@@ -36,7 +36,15 @@ PROVIDERS='codex'
 TIER_DEEP_MODEL='gpt-6.1-sol'
 TIER_STANDARD_MODEL='gpt-5.6-terra'
 TIER_FAST_MODEL='gpt-6-luna'
-DEFAULT_EFFORT='high'
+# The reasoning effort a tier runs at, read off DeepSWE pass@1 by effort (2026-10-02, the gpt-5.6 generation; gpt-6.1-sol and gpt-6-luna were not in it, so sol and luna are read through their 5.6 versions):
+#   sol    low 45%  medium 61%  high 69% ($2.66)  xhigh 71% ($3.60)  max 73% ($6.46)
+#   terra  low 24%  medium 35%  high 54% ($0.91)  xhigh 60% ($1.70)  max 70% ($3.96)
+#   luna   low  2%  medium 11%  high 44% ($0.16)  xhigh 57% ($0.31)  max 67% ($0.61)
+# Medium and below fall off a cliff for terra and luna, and for sol medium is 8 points under high. sol's high-to-xhigh step buys 2 points for 35% more cost, so `deep` stays at high; terra's and luna's high-to-xhigh steps buy 6 and 13 points, so `standard` and `fast` run at xhigh. Max costs 1.8 to 2.3 times xhigh for 2 to 10 points and takes the most tokens and steps, so nothing defaults to it.
+# Codex's own defaults are low for sol and medium for terra and luna, so a role that names no effort would otherwise arrive at the lowest of the three for the tier that asks for the most. The newer generation looks flatter at low effort (gpt-6-astra holds 73% at medium), so re-read this table when the DeepSWE numbers for gpt-6.1-sol and gpt-6-luna are published.
+TIER_DEEP_EFFORT='high'
+TIER_STANDARD_EFFORT='xhigh'
+TIER_FAST_EFFORT='xhigh'
 GENERAL_TIER='deep'
 
 # A worker reports by calling Orca from inside its own sandbox.
@@ -73,7 +81,7 @@ usage: ocs team <provider> [--agent <role>] [--worktree new|<path>] [--branch B]
              The lane's report and run directory are kept in the caller's state
              directory. --discard removes it regardless and loses what is there.
   --model:   override the model the role's tier resolves to
-  --effort:  override the reasoning effort (default: $DEFAULT_EFFORT)
+  --effort:  override the reasoning effort (default: the tier's, high for deep and xhigh for standard and fast)
   --timeout: seconds to wait for the worker (default: 3600)
   --resume:  continue the worker a previous invocation ran, in its session and
              worktree, with this task. For a correction to its own work, which a
@@ -213,21 +221,21 @@ fi
 # Names the lane's branch, run directory, report and terminal whether or not it has a role.
 lane=${role:-general}
 
-if [ -z "$model" ]; then
-  if [ -z "$role" ]; then tier=$GENERAL_TIER
-  else tier=$(python3 -c '
+# The tier is resolved even when `--model` names the model, because the effort follows the tier.
+if [ -z "$role" ]; then tier=$GENERAL_TIER
+else tier=$(python3 -c '
 import json, sys
 print(json.load(open(sys.argv[1]))[sys.argv[2]]["tier"])
 ' "$manifest" "$role")
-  fi
-  case "$tier" in
-    deep)     model=$TIER_DEEP_MODEL ;;
-    standard) model=$TIER_STANDARD_MODEL ;;
-    fast)     model=$TIER_FAST_MODEL ;;
-    *) printf "ocs team: role '%s' has unknown tier '%s'\n" "$role" "$tier" >&2; exit 1 ;;
-  esac
 fi
-[ -n "$effort" ] || effort=$DEFAULT_EFFORT
+case "$tier" in
+  deep)     tier_model=$TIER_DEEP_MODEL;     tier_effort=$TIER_DEEP_EFFORT ;;
+  standard) tier_model=$TIER_STANDARD_MODEL; tier_effort=$TIER_STANDARD_EFFORT ;;
+  fast)     tier_model=$TIER_FAST_MODEL;     tier_effort=$TIER_FAST_EFFORT ;;
+  *) printf "ocs team: role '%s' has unknown tier '%s'\n" "$role" "$tier" >&2; exit 1 ;;
+esac
+[ -n "$model" ] || model=$tier_model
+[ -n "$effort" ] || effort=$tier_effort
 
 # The plain home is pinned, never inherited, exactly as `ocs ask` does it, and `codex_vanilla_args` strips what it still carries.
 # Orca launches whatever command its client is configured with, which on this machine was a launcher pointing at the tuned home; a lane answering as the operator's own tuned lead is not the canonical role.
