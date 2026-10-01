@@ -75,7 +75,7 @@ else:
 NO_MUTATION = "Write, Edit, NotebookEdit"
 
 # Claude's half of the tier mapping.
-# The Codex half is gpt-5.6-sol / -terra / -luna, and carries a wrinkle this side does not: their default reasoning effort is low / medium / medium, so `deep` would arrive at the *lowest* effort unless the Codex renderer sets it explicitly.
+# The Codex half is sol / terra / luna (default effort measured on the gpt-5.6 generation, and not re-measured since), and carries a wrinkle this side does not: their default reasoning effort is low / medium / medium, so `deep` would arrive at the *lowest* effort unless the Codex renderer sets it explicitly.
 # Claude has no per-agent effort field; effort comes from the session.
 TIER_MODEL = {"deep": "opus", "standard": "sonnet", "fast": "haiku"}
 

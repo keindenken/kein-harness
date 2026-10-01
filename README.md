@@ -315,9 +315,9 @@ own lineup. Tiers follow omc 4.15.7's per-role model choice rather than a fresh 
 
 | tier | roles | Claude | Codex |
 | :--- | ---: | :--- | :--- |
-| `deep` | 6 | `opus` | `gpt-5.6-sol` |
+| `deep` | 6 | `opus` | `gpt-6.1-sol` |
 | `standard` | 7 | `sonnet` | `gpt-5.6-terra` |
-| `fast` | 1 | `haiku` | `gpt-5.6-luna` |
+| `fast` | 1 | `haiku` | `gpt-6-luna` |
 
 Routing lives in configuration, which is what the normalization policy means by
 "configure runtime model, effort, and sandbox separately". What it excludes is a model
