@@ -15,7 +15,7 @@ import shlex
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 WRITE_TOOL_NAMES = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 
@@ -124,7 +124,7 @@ def _resolve_relative_argument(text: str, execute_module, payload: Dict[str, Any
     if candidate.is_absolute():
         return candidate
     cwd = payload.get("cwd")
-    base = Path(cwd) if isinstance(cwd, str) and cwd else _canonical_worktree_root(execute_module, payload)
+    base = Path(cwd) if isinstance(cwd, str) and cwd else _canonical_worktree_root(execute_module, _resolution_pairs(payload)[0][1])
     return base / candidate
 
 
@@ -158,30 +158,69 @@ def _off_switch_present() -> bool:
     return (_config_dir() / "kein" / "fsd" / "hooks-off").is_file()
 
 
-def _reference_dir(payload: Dict[str, Any]) -> Path:
-    """The directory a resolution step runs from: `$CLAUDE_PROJECT_DIR` when set, else the hook input's own `cwd`, else this process's cwd -- the same order a hook subprocess can actually observe, since it has no guarantee `CLAUDE_PROJECT_DIR` is exported into its environment."""
-    hint = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd") or os.getcwd()
-    return Path(hint)
-
-
-def _state_dir_root(payload: Dict[str, Any]) -> Path:
-    """Mirrors `plugin/libexec/ocs-state-dir`'s own resolution order exactly, since the constraint is 'found the way `ocs state-dir` resolves' and a hook has no PATH guarantee that binary is reachable to shell out to: `KEIN_STATE_ROOT`, then `$CLAUDE_PROJECT_DIR`, then the nearest git worktree from the reference directory, then the vendor config home with no project in scope."""
-    if os.environ.get("KEIN_STATE_ROOT"):
-        return Path(os.environ["KEIN_STATE_ROOT"]) / ".agents" / "kein"
-    if os.environ.get("CLAUDE_PROJECT_DIR"):
-        return Path(os.environ["CLAUDE_PROJECT_DIR"]) / ".agents" / "kein"
-    reference = _reference_dir(payload)
+def _git_top_level(directory: Path) -> Optional[Path]:
     try:
         result = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"], cwd=str(reference),
+            ["git", "rev-parse", "--show-toplevel"], cwd=str(directory),
             capture_output=True, text=True, timeout=5,
         )
         top = result.stdout.strip()
         if result.returncode == 0 and top:
-            return Path(top) / ".agents" / "kein"
+            return Path(top)
     except (OSError, subprocess.SubprocessError):
         pass
-    return _config_dir() / "kein"
+    return None
+
+
+def _git_common_dir(directory: Path) -> Optional[Path]:
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "--git-common-dir"], cwd=str(directory),
+            capture_output=True, text=True, timeout=5,
+        )
+        common = result.stdout.strip()
+        if result.returncode == 0 and common:
+            return (directory / common).resolve()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def _same_repository(first: Path, second: Path) -> bool:
+    """Whether two directories belong to one repository, a checkout and its linked worktrees sharing one git common directory. A directory in no repository is not the same as anything."""
+    common = _git_common_dir(first)
+    return common is not None and common == _git_common_dir(second)
+
+
+def _state_dir_base(directory: Path, project_dir: bool) -> Path:
+    """The `.agents/kein` directory `ocs state-dir` resolves for one directory, in its own order: `KEIN_STATE_ROOT` pins it outright; a `$CLAUDE_PROJECT_DIR` is taken literally (`project_dir`); any other directory is a `cwd`, which resolves to its git top level, or to the vendor config home when it is in no repository, as `ocs state-dir` does with no project in scope. A hook has no PATH guarantee that `ocs` is reachable to shell out to, so this mirrors the script rather than calling it."""
+    if os.environ.get("KEIN_STATE_ROOT"):
+        return Path(os.environ["KEIN_STATE_ROOT"]) / ".agents" / "kein"
+    if project_dir:
+        return directory / ".agents" / "kein"
+    top = _git_top_level(directory)
+    return top / ".agents" / "kein" if top is not None else _config_dir() / "kein"
+
+
+def _resolution_pairs(payload: Dict[str, Any]) -> List[Tuple[Path, Path]]:
+    """`(state dir base, reference directory)` for each place a run may live, in the order they are tried: the hook input's own `cwd` first, then `$CLAUDE_PROJECT_DIR`, and this process's cwd only when neither is there.
+
+    `cwd` goes first because it is where the lead's Bash runs, and `ocs state-dir` there has no `CLAUDE_PROJECT_DIR` at all, so it writes a run under the git top level of that `cwd`. A hook process, by contrast, keeps the `CLAUDE_PROJECT_DIR` of the checkout the session was launched in, even after EnterWorktree moves the session into a linked worktree (measured for Stop, PreToolUse(Write), PostToolUse(Bash) and PostToolUse(Skill); `docs/skills/fsd/closed.md`). Reading it first searches the launch checkout and misses the run. It stays as the second answer for a `cwd` that holds no run, or for a payload with no usable `cwd`.
+
+The order flips when the `cwd` is not in the same repository as `CLAUDE_PROJECT_DIR` (`_same_repository`, one git common directory): a Bash call that wandered into another repository must not make a hook act on that repository's own live run, as `ocs-state-dir`'s header warns, so `CLAUDE_PROJECT_DIR` goes first there and the `cwd` second. A linked worktree shares its checkout's common directory, so the EnterWorktree case keeps `cwd` first. A `cwd` that wandered into a sibling worktree of the same repository is not told apart from one that moved there on purpose."""
+    cwd = payload.get("cwd")
+    project_dir = os.environ.get("CLAUDE_PROJECT_DIR")
+    pairs = []
+    if isinstance(cwd, str) and cwd:
+        pairs.append((_state_dir_base(Path(cwd), project_dir=False), Path(cwd)))
+    if project_dir:
+        pairs.append((_state_dir_base(Path(project_dir), project_dir=True), Path(project_dir)))
+    if not pairs:
+        pairs.append((_state_dir_base(Path(os.getcwd()), project_dir=False), Path(os.getcwd())))
+    pairs = [pair for index, pair in enumerate(pairs) if pair not in pairs[:index]]
+    if len(pairs) == 2 and not _same_repository(pairs[0][1], pairs[1][1]):
+        pairs.reverse()
+    return pairs
 
 
 def _load_fsd_and_execute():
@@ -189,8 +228,7 @@ def _load_fsd_and_execute():
     return fsd_module, fsd_module._execute
 
 
-def _canonical_worktree_root(execute_module, payload: Dict[str, Any]) -> Path:
-    reference = _reference_dir(payload)
+def _canonical_worktree_root(execute_module, reference: Path) -> Path:
     try:
         root, _ = execute_module.canonical_worktree(reference)
         return root
@@ -199,9 +237,11 @@ def _canonical_worktree_root(execute_module, payload: Dict[str, Any]) -> Path:
 
 
 def _find_active_state_path(fsd_module, execute_module, payload: Dict[str, Any]) -> Optional[Path]:
-    run_root = _state_dir_root(payload) / "runs" / "fsd"
-    worktree_root = _canonical_worktree_root(execute_module, payload)
-    return fsd_module._find_nonterminal_fsd_run(run_root, worktree_root)
+    for base, reference in _resolution_pairs(payload):
+        found = fsd_module._find_nonterminal_fsd_run(base / "runs" / "fsd", _canonical_worktree_root(execute_module, reference))
+        if found is not None:
+            return found
+    return None
 
 
 def _gap_action(fsd_module, state_path: Path, gap_result: Dict[str, Any]) -> Optional[str]:

@@ -234,10 +234,14 @@ def fsd_start(work, run_root, slug, input_text):
 # hook.py invocation -- always a real subprocess, `CLAUDE_PROJECT_DIR` and an isolated `CLAUDE_CONFIG_DIR` pinned so the check never touches this machine's own `~/.claude`. The default config directory is a fixed path under the case's own enclosing temp directory rather than a fresh `mkdtemp()` per call, since a hook only ever reads a file under it (`is_file()` tolerates a directory that was never created) and dozens of assertions share one case.
 
 
+# The checkout a session was launched in, when it differs from the directory its hooks are run for: a session moved into a linked worktree with EnterWorktree keeps the launch checkout as the hook process's `CLAUDE_PROJECT_DIR` while the payload `cwd` names the worktree.
+LAUNCH_DIR = None
+
+
 def _hook_env(work, config_dir):
     env = dict(os.environ)
     env.pop("KEIN_STATE_ROOT", None)
-    env["CLAUDE_PROJECT_DIR"] = str(work)
+    env["CLAUDE_PROJECT_DIR"] = str(LAUNCH_DIR or work)
     env["CLAUDE_CONFIG_DIR"] = str(config_dir) if config_dir is not None else str(work.parent / "_hook_config_default")
     return env
 
@@ -1907,6 +1911,140 @@ def _section_chain_hooks():
             failures.append("chain-hooks: slice 1's own file changed somewhere between continue and the end of the section")
 
 # ---------------------------------------------------------------------------
+# Case: a session launched in checkout A and moved into a linked worktree B -- the hook process keeps `CLAUDE_PROJECT_DIR` = A while the payload `cwd` and the Bash `ocs state-dir` write name B (measured 2026-09-28 and again for every fsd hook event on 2026-10-01) -- still has its run seen by every hook: stop blocks, pre-write denies, post-skill enters the stage, post-bash links the interview ledger and the ralplan run from the worktree.
+
+def _linked_worktree(main, name):
+    worktree = main.parent / name
+    git(main, "worktree", "add", "-q", "-b", name, str(worktree))
+    return worktree.resolve()
+
+
+def _section_worktree_session_hooks_see_the_run():
+    global LAUNCH_DIR
+    with tempfile.TemporaryDirectory() as tmp:
+        launch = (Path(tmp) / "launch").resolve()
+        init_repo(launch)
+        work = _linked_worktree(launch, "wt")
+        LAUNCH_DIR = launch
+        try:
+            run_root = work / ".agents" / "kein" / "runs" / "fsd"
+            state_path = fsd_start(work, run_root, "wt-session", "an idea")
+
+            assert_stop_blocks("worktree session: stop sees a run started in the worktree", work, "invoke /kein:interview")
+            assert_pretool_denies("worktree session: pre-write sees the run", work, "invoke /kein:interview", "Write")
+            subdirectory = work / "sub"
+            subdirectory.mkdir()
+            result = run_hook(work, "stop", stop_payload(subdirectory))
+            if '"decision": "block"' not in result.stdout:
+                failures.append(f"worktree session: stop from a subdirectory of the worktree did not block: stdout={result.stdout!r} stderr={result.stderr!r}")
+
+            assert_postskill_silent("worktree session: post-skill kein:interview", work, "kein:interview")
+            entered = json.loads(fsd(work, "status", str(state_path)).stdout)
+            if entered["stages"]["interview"]["status"] != "entered":
+                failures.append(f"worktree session: post-skill did not enter interview: {entered['stages']['interview']}")
+
+            interview_dir = work / ".agents" / "kein" / "runs" / "interview" / "260101-000000-wt-session"
+            interview_dir.mkdir(parents=True)
+            ledger = interview_dir / "ledger.md"
+            requirements_path = work / ".agents" / "kein" / "requirements" / "wt-session.md"
+            requirements_path.parent.mkdir(parents=True)
+            write_requirements(requirements_path, "Draft")
+            write_active_ledger(ledger, "260101-000000-wt-session", work, work, requirements_path)
+            assert_postbash_silent("worktree session: validate interview ledger", work, f"ocs validate interview ledger {ledger}")
+            linked = json.loads(fsd(work, "status", str(state_path)).stdout)
+            if linked["stages"]["interview"]["association"] != "kept" or linked["stages"]["interview"]["run"] != str(ledger):
+                failures.append(f"worktree session: post-bash did not link the interview ledger: {linked['stages']['interview']}")
+
+            write_requirements(requirements_path, "Approved")
+            write_completed_ledger(ledger, requirements_path)
+            assert_stop_blocks("worktree session: interview completed, ralplan not yet entered", work, "invoke /kein:ralplan")
+            assert_postskill_silent("worktree session: post-skill kein:ralplan", work, "kein:ralplan")
+            entered_ralplan = json.loads(fsd(work, "status", str(state_path)).stdout)
+            if entered_ralplan["stages"]["ralplan"]["status"] != "entered":
+                failures.append(f"worktree session: post-skill did not enter ralplan: {entered_ralplan['stages']['ralplan']}")
+
+            plan_path = work / ".agents" / "kein" / "plans" / "wt-session.md"
+            plan_path.parent.mkdir(parents=True)
+            write_plan(plan_path, "Draft", "first cut", "v0")
+            ralplan_run_root = work / ".agents" / "kein" / "runs" / "ralplan"
+            ralplan_result = must("starting the ralplan run for the worktree session",
+                                  ralplan(work, "start", "--run-root", str(ralplan_run_root), "--slug", "wt-session",
+                                          "--input", str(requirements_path), "--plan", str(plan_path), "--summary", "check",
+                                          "--lanes", "architect@claude,critic@claude"))
+            assert_postbash_silent("worktree session: ocs state ralplan start", work,
+                                   f"ocs state ralplan start --run-root {ralplan_run_root} --slug wt-session "
+                                   f"--input {requirements_path} --plan {plan_path} --summary check --lanes architect@claude,critic@claude",
+                                   stdout=ralplan_result.stdout)
+            after_start = json.loads(fsd(work, "status", str(state_path)).stdout)
+            if after_start["stages"]["ralplan"]["association"] != "kept" or after_start["stages"]["ralplan"]["run"] != ralplan_result.stdout.strip():
+                failures.append(f"worktree session: post-bash did not link the ralplan run from its own stdout: {after_start['stages']['ralplan']}")
+        finally:
+            LAUNCH_DIR = None
+
+# ---------------------------------------------------------------------------
+# Case: when both checkouts hold a nonterminal run of their own, the payload `cwd`'s run is the one a hook reads, not the launch checkout's `CLAUDE_PROJECT_DIR` one -- launch checkout A's run has its interview running (stop allows), the worktree B's own run has not entered it (stop blocks), and the hook from B must block.
+
+def _section_worktree_session_cwd_beats_project_dir():
+    global LAUNCH_DIR
+    with tempfile.TemporaryDirectory() as tmp:
+        launch = (Path(tmp) / "launch").resolve()
+        init_repo(launch)
+        work = _linked_worktree(launch, "wt")
+        launch_state = fsd_start(launch, launch / ".agents" / "kein" / "runs" / "fsd", "launch-run", "an idea")
+        must("entering interview in the launch checkout's own run", fsd(launch, "enter", str(launch_state), "interview"))
+        fsd_start(work, work / ".agents" / "kein" / "runs" / "fsd", "wt-run", "an idea")
+        LAUNCH_DIR = launch
+        try:
+            assert_stop_blocks("worktree session: the cwd's own run wins over the launch checkout's", work, "invoke /kein:interview")
+        finally:
+            LAUNCH_DIR = None
+
+# ---------------------------------------------------------------------------
+# Case: `CLAUDE_PROJECT_DIR` still answers when the payload `cwd` holds no run -- a Bash call that wandered into another repository, or into a directory in no repository at all -- so what resolved by `CLAUDE_PROJECT_DIR` before the cwd-first order still resolves.
+
+def _section_worktree_session_project_dir_fallback():
+    global LAUNCH_DIR
+    with tempfile.TemporaryDirectory() as tmp:
+        launch = (Path(tmp) / "launch").resolve()
+        init_repo(launch)
+        fsd_start(launch, launch / ".agents" / "kein" / "runs" / "fsd", "launch-run", "an idea")
+        stranger = (Path(tmp) / "stranger").resolve()
+        init_repo(stranger)
+        outside = (Path(tmp) / "outside").resolve()
+        outside.mkdir()
+        LAUNCH_DIR = launch
+        try:
+            assert_stop_blocks("fallback: cwd in another repository", stranger, "invoke /kein:interview")
+            assert_stop_blocks("fallback: cwd in no repository", outside, "invoke /kein:interview")
+            payload = stop_payload(launch)
+            del payload["cwd"]
+            result = run_hook(launch, "stop", payload)
+            if '"decision": "block"' not in result.stdout:
+                failures.append(f"fallback: a payload with no cwd did not resolve by CLAUDE_PROJECT_DIR: stdout={result.stdout!r} stderr={result.stderr!r}")
+        finally:
+            LAUNCH_DIR = None
+
+# ---------------------------------------------------------------------------
+# Case: a payload `cwd` that wandered into an unrelated repository holding a live run of its own does not make the hooks act on that run -- `CLAUDE_PROJECT_DIR`'s own run answers first when the two are not one repository, so the launch checkout's run (interview running, stop allows) beats the stranger's (not yet entered, stop would block).
+
+def _section_worktree_session_unrelated_repository_does_not_win():
+    global LAUNCH_DIR
+    with tempfile.TemporaryDirectory() as tmp:
+        launch = (Path(tmp) / "launch").resolve()
+        init_repo(launch)
+        launch_state = fsd_start(launch, launch / ".agents" / "kein" / "runs" / "fsd", "launch-run", "an idea")
+        must("entering interview in the launch checkout's own run", fsd(launch, "enter", str(launch_state), "interview"))
+        stranger = (Path(tmp) / "stranger").resolve()
+        init_repo(stranger)
+        fsd_start(stranger, stranger / ".agents" / "kein" / "runs" / "fsd", "stranger-run", "an idea")
+        LAUNCH_DIR = launch
+        try:
+            assert_stop_allows("unrelated repository: the launch checkout's run answers, not the stranger's", stranger)
+            assert_pretool_allows("unrelated repository: pre-write is not denied on the stranger's gap", stranger, "Write")
+        finally:
+            LAUNCH_DIR = None
+
+# ---------------------------------------------------------------------------
 # Section registry and CLI driver -- `--list` prints the section names below in the order they run; `--only <name>[,<name>...]` runs just those sections (plus whatever earlier ones a dependency map names, though every section here is self-contained and needs none); neither flag runs every section in order exactly as running this file always has.
 
 SECTIONS = [
@@ -1946,6 +2084,10 @@ SECTIONS = [
     ("active-no-gap-block", (), _section_active_no_gap_block),
     ("rest-procedure-in-closeout", (), _section_rest_procedure_in_closeout),
     ("chain-hooks", (), _section_chain_hooks),
+    ("worktree-session-hooks-see-the-run", (), _section_worktree_session_hooks_see_the_run),
+    ("worktree-session-cwd-beats-project-dir", (), _section_worktree_session_cwd_beats_project_dir),
+    ("worktree-session-project-dir-fallback", (), _section_worktree_session_project_dir_fallback),
+    ("worktree-session-unrelated-repository-does-not-win", (), _section_worktree_session_unrelated_repository_does_not_win),
 ]
 SECTION_NAMES = [name for name, _, _ in SECTIONS]
 SECTION_DEPS = {name: deps for name, deps, _ in SECTIONS}
@@ -2008,7 +2150,7 @@ def main():
     if mode == "only":
         print(f"{SCRIPT_NAME}: ran {', '.join(run_order)}")
     else:
-        print("check-fsd-hooks: stop blocks on every gap row -- both flavors of the closeout row, execute completed and execute blocked with a parked task -- with the resolved state path substituted into the reason; once a run is active with no gap, stop blocks again on whichever stage is genuinely running -- ralplan, execute, or closeout -- naming that running stage, the demand to keep it moving and check a waited-on lane is still alive, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives in closeout.md's own \"Bringing the run to rest\", never the run's own stale next_action or gap's own diagnosis, except while interview is the one running, which still allows outright, the same as a freshly entered stage still pending, a paused lifecycle, and a completed, halted, or aborted one, regardless of the evidence underneath; stop_hook_active and the off-switch both allow through either block, and neither block ever loops; unparseable or non-object stdin allows outright rather than falling through to an under-specified payload; pre-write denies only the write tools on the existing gap and names the same gap action the paired Stop assertion does, is never touched by the active-no-gap block, and its own off-switch allows a Write despite a real gap; post-skill records both the qualified and bare skill-name forms for both the entry stage and a downstream one, never blocks including through a skipped stage, and its own off-switch leaves state.json untouched; the pause -> answer -> resume -> post-skill(execute) sequence, with the run still blocked, also blocks Stop, naming execute as the stage running; and a chained state's own ralplan-pending row blocks Stop and denies pre-write, both naming the ordinary ralplan invocation and the requirements path, with every remaining acceptance criterion appearing as its own exact list line, an already-covered one appearing in neither, and `<state>` substituted only in the part of the action before the chain suffix separator")
+        print("check-fsd-hooks: stop blocks on every gap row -- both flavors of the closeout row, execute completed and execute blocked with a parked task -- with the resolved state path substituted into the reason; once a run is active with no gap, stop blocks again on whichever stage is genuinely running -- ralplan, execute, or closeout -- naming that running stage, the demand to keep it moving and check a waited-on lane is still alive, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives in closeout.md's own \"Bringing the run to rest\", never the run's own stale next_action or gap's own diagnosis, except while interview is the one running, which still allows outright, the same as a freshly entered stage still pending, a paused lifecycle, and a completed, halted, or aborted one, regardless of the evidence underneath; stop_hook_active and the off-switch both allow through either block, and neither block ever loops; unparseable or non-object stdin allows outright rather than falling through to an under-specified payload; pre-write denies only the write tools on the existing gap and names the same gap action the paired Stop assertion does, is never touched by the active-no-gap block, and its own off-switch allows a Write despite a real gap; post-skill records both the qualified and bare skill-name forms for both the entry stage and a downstream one, never blocks including through a skipped stage, and its own off-switch leaves state.json untouched; the pause -> answer -> resume -> post-skill(execute) sequence, with the run still blocked, also blocks Stop, naming execute as the stage running; and a chained state's own ralplan-pending row blocks Stop and denies pre-write, both naming the ordinary ralplan invocation and the requirements path, with every remaining acceptance criterion appearing as its own exact list line, an already-covered one appearing in neither, and `<state>` substituted only in the part of the action before the chain suffix separator; and a session moved into a linked worktree, whose hook process still names the launch checkout, has every hook read the run under the payload cwd first and fall back to CLAUDE_PROJECT_DIR when the cwd holds none")
 
 
 if __name__ == "__main__":
