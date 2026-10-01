@@ -535,7 +535,11 @@ if [ -n "$occupant" ]; then
   printf '  settle or close it before dispatching the same package again.\n' >&2
   exit 1
 fi
-[ -z "$alongside" ] || printf 'ocs team: a worker is already under way in this worktree, on another package:%s\n' "$alongside" >&2
+# Said as a note that this lane goes ahead: the first wording read as a refusal, and a lead that took it for one gave the same task to a second worker (2026-10-02, two workers on the same files).
+if [ -n "$alongside" ]; then
+  printf 'ocs team: note, not a refusal. A worker is already under way in this worktree on another package, and this lane proceeds anyway:%s\n' "$alongside" >&2
+  printf '  a different package is allowed; whether the two scopes meet is the ledger'"'"'s question (`split-check`).\n' >&2
+fi
 
 if [ "$check" -eq 1 ]; then
   # Everything above this line is a precondition; everything below creates something. So this is the
@@ -743,8 +747,9 @@ print("\n".join(t.get("tail") or []))' > "$dir/stalled-screen.txt" 2>/dev/null |
   fi
   if [ "$said_unsignalled" -eq 0 ] && [ -n "$report_seen" ] && [ $((elapsed - report_seen)) -ge 30 ]; then
     said_unsignalled=1
-    printf 'ocs team: the report exists and the dispatch has not settled.\n' >&2
-    printf '  the worker wrote %s without signalling completion; waiting cannot settle that.\n' "$report" >&2
+    printf 'ocs team: the report exists and the dispatch has not settled after %ss.\n' "$((elapsed - report_seen))" >&2
+    printf '  the worker wrote %s and has not signalled yet. It may still be running its last checks, since a report can be written before them (a lane on 2026-10-02 reported failed 5 minutes after its report appeared); a worker that has stopped will not settle however long this waits.\n' "$report" >&2
+    printf '  read it with: orca terminal read --terminal %s --screen\n' "$handle" >&2
   fi
   if [ -n "$(composer_draft)" ]; then
     draft_seen=$((draft_seen + 1))

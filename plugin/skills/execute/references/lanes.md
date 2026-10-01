@@ -18,7 +18,7 @@ The flag names vendors rather than roles, which is where this differs from RALPL
 
 Every lane blocks.
 
-`--executor <vendor>` takes exactly one vendor: the flag settles which vendor implements, and says nothing about how many tasks are under way. The command refuses a second worker only when it would carry the same package a live worker in this worktree already holds, reading the dispatch each prior lane recorded and asking whether it has settled.
+`--executor <vendor>` takes exactly one vendor: the flag settles which vendor implements, and says nothing about how many tasks are under way. The command refuses a second worker only when it would carry the same package a live worker in this worktree already holds, reading the dispatch each prior lane recorded and asking whether it has settled. A live worker on a different package is not refused: the command prints a note saying so, and the lane proceeds, since whether two scopes meet is the ledger's question.
 
 ## The write-capable lane
 
