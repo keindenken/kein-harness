@@ -70,7 +70,7 @@
     "tier": "standard"
   },
   "verifier": {
-    "description": "Read-only evaluation of whether evidence proves completion claims.",
+    "description": "Read-only evaluation of whether evidence proves completion claims. It changes no file, so a proof that needs a changed tree, such as a RED control, comes from a writer lane.",
     "sandbox_mode": "read-only",
     "tier": "standard"
   },
