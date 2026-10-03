@@ -124,3 +124,14 @@ In the descvi `text-canvas` worktree, `--resume` of run `261001-002014-executor`
 Not reproduced: resuming a fresh small session from the harness pane worked, including a resumed task that ran past 90 s, and `turn_start=unsupported` also appears there, so it does not tell the two apart. The likeliest cause is the resumed TUI still loading a long history when the brief was typed, so the input was lost, but nothing measured supports it over another. `ocs team`'s existing composer-draft nudge presses Enter only when Orca reports a draft in the composer.
 
 `ocs team` now warns once after 90 s when a resumed worker's session file has not been written since launch, and saves the worker's screen to `stalled-screen.txt` in the run directory. **Reopen when** that warning appears: the terminal it leaves open holds the screen, and `orca terminal read --terminal <handle> --screen` says what the resumed TUI was showing.
+
+## `execute withdraw` cannot retire a task that once held committed work, and an old ledger carries no such record — raised 2026-10-03
+
+`withdraw` (b5905f0) ends a `pending` or `parked` task that will never run. Two limits were left open after its last independent review, neither met by the run it was built for (descvi `text-canvas-3`, whose two withdrawn tasks both parked from pending with no work).
+
+- **A task whose own work reached the tree is never withdrawn, even if the work is later reverted.** A park that took the second route (`parked.route`: the scope reads clean against HEAD because the task's own write was committed) is kept on the task by `unpark` as `diverged_paths`, which only grows and is never cleared. Nothing records what the scope held before the work, so a revert cannot be shown to restore it. Such a task is finished or the run is aborted. If an owner needs an exit, keep the original dispatch seal beside the field and clear the field once the paths match the seal again; that is a design change to the seal, not a flag.
+- **A ledger written before the field existed cannot be vouched for.** A task parked by the second route under the code between 7666b8f and cb51d71 and unparked before 357e591 is `pending` with neither a park record nor the field, and `withdraw` accepts it. Before withdrawing in a run that predates this, read each target's park record, and its earlier history if it is `pending` but was parked once.
+
+Writes outside a task's declared scope were never tracked, before or after.
+
+**Reopen when** a lead has to retire a task whose work was reverted, or a run is found to have withdrawn one that held work.
