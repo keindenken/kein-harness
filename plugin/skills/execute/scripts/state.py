@@ -90,9 +90,10 @@ TASK_FIELDS = frozenset({
 # non-fresh closure-check verdict to the role that actually raised the `BLOCK` it is checking, rather
 # than admitting any role at all; a task with none recorded -- one never blocked, or a state predating
 # this field -- closes primed for no role and takes a fresh lane.
-TASK_OPTIONAL = frozenset({"scope_fingerprint", "dispatch_scope_fingerprint", "parked", "blocking_roles", "withdrawn"})
+TASK_OPTIONAL = frozenset({"scope_fingerprint", "dispatch_scope_fingerprint", "parked", "blocking_roles", "withdrawn", "diverged_paths"})
 PARKED_FIELDS = frozenset({"question", "from", "decision_ref", "at"})
 # `withdrawn` carries `reason`, `from`, `at`: required exactly when `status` is `withdrawn`, refused otherwise. A task is withdrawn only from `pending` or `parked` -- states in which it holds no writes of its own, except a park that carries `route` -- so withdrawing one cannot strand partial work. That holds for a park whose scope still matches the seal taken at dispatch, and for a pending task; a park that left a path diverged from the seal (`parked.route`, which reads clean against HEAD because the task's own write was committed) holds the task's work in the tree, and such a task is not withdrawn. It occupies no scope and counts as done for completion, and the completed receipt names it with its reason, so a task that left the plan is a recorded decision.
+# `diverged_paths` on a task is what `unpark` keeps of a park that took the second route: the paths whose own write was committed, so that they read clean against HEAD while still holding the task's unaccepted work. A park record is dropped when the task is unparked, and nothing else remembered that work was in the tree, which let `unpark` then `withdraw` get around the refusal. The field only grows -- `unpark` is the one writer, adding to what it already holds -- and a task that carries it is not withdrawn; it is finished, or the run is aborted.
 WITHDRAWN_FIELDS = frozenset({"reason", "from", "at"})
 WITHDRAWN_FROM_VALUES = frozenset({"pending", "parked"})
 WITHDRAWN_TASK_FIELDS = frozenset({"id", "title", "reason", "from"})
@@ -780,6 +781,14 @@ def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = f
                     errors.append(f"Task {task.get('id', '?')} parked.diverged_paths must be a non-empty list of non-empty strings")
     elif parked is not None:
         errors.append("Only a parked task may carry parked facts")
+    kept_paths = task.get("diverged_paths")
+    if kept_paths is not None:
+        if not isinstance(kept_paths, list) or not kept_paths or not all(isinstance(path, str) and path for path in kept_paths):
+            errors.append(f"Task {task.get('id', '?')} diverged_paths must be a non-empty list of non-empty strings")
+        elif kept_paths != sorted(set(kept_paths)):
+            errors.append(f"Task {task.get('id', '?')} diverged_paths must be sorted and unique")
+        if task.get("status") == "withdrawn":
+            errors.append(f"Task {task.get('id', '?')} cannot be withdrawn while it carries diverged_paths: its own work is in the tree")
     withdrawn = task.get("withdrawn")
     if task.get("status") == "withdrawn":
         if not isinstance(withdrawn, dict) or set(withdrawn) != WITHDRAWN_FIELDS:
@@ -1389,8 +1398,19 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                 old_seal = old.get("dispatch_scope_fingerprint")
                 if old_status in {"implementing", "correcting"} and (not isinstance(old_seal, dict) or _is_legacy_dispatch_seal(old_seal)):
                     errors.append(f"{task['id']} cannot park from {old_status}: it was dispatched without a seal")
+            # `diverged_paths` is written by `unpark` alone, from the park it drops, and only ever grows: any other transition keeps it exactly, and a withdrawal reads it from the predecessor, so a candidate cannot drop it and withdraw in one checkpoint.
+            old_kept = old.get("diverged_paths")
+            if old_status == "parked" and new_status == "pending":
+                dropped_park = old.get("parked") or {}
+                expected_kept = sorted(set(old_kept or []) | (set(dropped_park.get("diverged_paths") or []) if dropped_park.get("route") else set()))
+                if (task.get("diverged_paths") or None) != (expected_kept or None):
+                    errors.append(f"{task['id']} diverged_paths must carry what the dropped park left, and nothing else, when unparked")
+            elif task.get("diverged_paths") != old_kept:
+                errors.append(f"{task['id']} diverged_paths cannot change except when unparked")
+            if new_status == "withdrawn" and old_kept:
+                errors.append(f"{task['id']} cannot be withdrawn: its own work is in the tree at {', '.join(old_kept)}; finish it, or abort the run")
             if new_status == "withdrawn" and old_status == "parked" and isinstance((old.get("parked") or {}).get("route"), str):
-                errors.append(f"{task['id']} cannot be withdrawn: its park left paths diverged from the dispatch seal ({', '.join((old['parked'].get('diverged_paths') or []))}), so its own work is in the tree; unpark it and finish it, or restore those paths first")
+                errors.append(f"{task['id']} cannot be withdrawn: its park left paths diverged from the dispatch seal ({', '.join((old['parked'].get('diverged_paths') or []))}), so its own work is in the tree; finish it, or abort the run")
             if new_status == "withdrawn" and old_status != "withdrawn":
                 withdrawn_info = task.get("withdrawn")
                 if isinstance(withdrawn_info, dict) and withdrawn_info.get("from") != old_status:
@@ -2102,6 +2122,10 @@ def unpark(destination: Path, task_ids: List[str], next_action: Optional[str]) -
     candidate["worktree"]["observed"] = AUTO
     for task in candidate["tasks"]:
         if task.get("id") in task_ids:
+            # A park that took the second route is the one record that its own work is in the tree; keep what it names before the record goes, so a later withdrawal can see it.
+            dropped = task.get("parked") or {}
+            if dropped.get("route"):
+                task["diverged_paths"] = sorted(set(task.get("diverged_paths") or []) | set(dropped.get("diverged_paths") or []))
             task["status"] = "pending"
             task.pop("parked", None)
             task.pop("dispatch_scope_fingerprint", None)
@@ -2111,7 +2135,7 @@ def unpark(destination: Path, task_ids: List[str], next_action: Optional[str]) -
 
 def withdraw(destination: Path, task_ids: List[str], reason: str, next_action: Optional[str]) -> None:
     """`pending | parked -> withdrawn`, the terminal end of a task that will never run: one a decision superseded, or one whose work is being re-sequenced behind a task appended after it. The ledger never removes or reorders a task, and `parked` leads only back to `pending`, so without this a task that is never to be dispatched occupies its scope against every task listed after it, and keeps the run from completing, for good.
-    Only a task that holds no writes may be withdrawn, which is why `implementing`, `verifying`, `reviewing` and `correcting` are refused: park such a task first. A park has two routes, and only the first leaves nothing behind: a scope that matches its dispatch seal outright was restored, while `parked.route` records a scope that reads clean against HEAD only because the task's own write was committed. A task parked by that second route holds its work in the tree and is refused here, since withdrawing it would leave the work in place and drop the record of it. A withdrawn task occupies no scope, counts as done for completion, and is named with its reason in the completed receipt. Its `parked` record, seal and findings-by-verification are dropped, as `unpark` drops them. To keep the work and run it later, append a replacement task at the end of the ledger."""
+    Only a task that holds no writes may be withdrawn, which is why `implementing`, `verifying`, `reviewing` and `correcting` are refused: park such a task first. A park has two routes, and only the first leaves nothing behind: a scope that matches its dispatch seal outright was restored, while `parked.route` records a scope that reads clean against HEAD only because the task's own write was committed. A task parked by that second route holds its work in the tree and is refused, since withdrawing it would leave the work in place and drop the record of it; `unpark` keeps that fact on the task as `diverged_paths`, so unparking first does not get around the refusal, and such a task is finished or the run is aborted. The refusal is the checkpoint's own validation, which this builder runs, so a hand-authored candidate meets the same rule. A withdrawn task occupies no scope, counts as done for completion, and is named with its reason in the completed receipt. Its `parked` record, seal and findings-by-verification are dropped, as `unpark` drops them. To keep the work and run it later, append a replacement task at the end of the ledger."""
     state = _load(destination)
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
         raise ValueError("Terminal state cannot transition")
@@ -2122,13 +2146,6 @@ def withdraw(destination: Path, task_ids: List[str], reason: str, next_action: O
         status = by_id[task_id].get("status")
         if status not in WITHDRAWN_FROM_VALUES:
             raise ValueError(f"{task_id} is {status}; only a pending or parked task can be withdrawn (park a task under way first)")
-    for task_id in task_ids:
-        parked_info = by_id[task_id].get("parked") or {}
-        if by_id[task_id].get("status") == "parked" and parked_info.get("route"):
-            raise ValueError(
-                f"{task_id} cannot be withdrawn: its park left paths diverged from the dispatch seal ({', '.join(parked_info.get('diverged_paths') or [])}), "
-                "so its own work is in the tree; unpark it and finish it, or restore those paths first"
-            )
     at = datetime.now().astimezone().isoformat(timespec="seconds")
     candidate = copy.deepcopy(state)
     candidate["revision"] = AUTO

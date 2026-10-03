@@ -1417,7 +1417,7 @@ def _guard_action(state: Dict[str, Any], execute_run: Path) -> str:
     return (
         "if every offending task is still pending or parked, `ocs state execute withdraw "
         f"{shlex.quote(str(execute_run))} <task-id>... --reason <why it will not run>` clears this without restarting: "
-        "a withdrawn task never runs, so guard skips it (a parked task whose park left diverged paths cannot be withdrawn, and a task under way is parked first). "
+        "a withdrawn task never runs, so guard skips it (a task whose own work is in the tree, shown by a park that left diverged paths, cannot be withdrawn, and a task under way is parked first). "
         "Otherwise an existing task's scope cannot change and tasks cannot be removed, and parking the task does "
         "not clear this: its scope is unchanged while parked, so guard keeps failing and close keeps "
         "refusing. The fix is to abort this execute run and start its replacement, without the offending "

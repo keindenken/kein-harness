@@ -2307,6 +2307,45 @@ def _section_withdraw(tmp):
     if w_task("w-owner-2")["status"] != "parked":
         failures.append("a refused withdrawal changed the task")
 
+    # Unparking drops the park record, and with it the only note that the work is in the tree: `unpark` keeps what the second route named as `diverged_paths`, so withdrawing afterwards, directly or after another dispatch and park, is refused all the same.
+    result = run(w_root, "unpark", str(w_state), "w-owner-2")
+    if result.returncode != 0:
+        failures.append(f"unparking the committed-write task was refused: {result.stderr.strip()}")
+        return
+    kept = w_task("w-owner-2")
+    if kept.get("diverged_paths") != ["owner.txt"] or "parked" in kept:
+        failures.append(f"unpark did not keep the second route's diverged_paths on the task: {kept}")
+    w_refused("withdrawing right after unparking a task whose own work is in the tree", run(w_root, "withdraw", str(w_state), "w-owner-2", "--reason", "abandon"), "its own work is in the tree")
+    result = run(w_root, "dispatch", str(w_state), "w-owner-2")
+    if result.returncode != 0:
+        failures.append(f"re-dispatching the unparked task was refused: {result.stderr.strip()}")
+        return
+    result = run(w_root, "park", str(w_state), "w-owner-2", "--question", "park again; the new seal already holds the committed write")
+    if result.returncode != 0:
+        failures.append(f"parking the re-dispatched task was refused: {result.stderr.strip()}")
+        return
+    if "route" in w_task("w-owner-2").get("parked", {}):
+        failures.append("the second park took the second route; the case needs the first, whose seal already holds the committed write")
+    w_refused("withdrawing after a re-dispatch and a park by the first route", run(w_root, "withdraw", str(w_state), "w-owner-2", "--reason", "abandon"), "its own work is in the tree")
+
+    # The field is the unpark's alone: a candidate cannot erase it, forge it, or change it on any other transition.
+    def erase_kept(s):
+        task = next(t for t in s["tasks"] if t["id"] == "w-owner-2")
+        task.pop("diverged_paths", None)
+    w_refused("a candidate that erases diverged_paths", w_checkpoint_raw(w_root, w_state, w_cand, w_current, erase_kept), "diverged_paths cannot change except when unparked")
+    def forge_kept(s):
+        next(t for t in s["tasks"] if t["id"] == "w-done")["diverged_paths"] = ["done.txt"]
+    w_refused("a candidate that gives a task diverged_paths of its own", w_checkpoint_raw(w_root, w_state, w_cand, w_current, forge_kept), "diverged_paths cannot change except when unparked")
+    def forge_on_unpark(s):
+        task = next(t for t in s["tasks"] if t["id"] == "w-owner-2")
+        task.update({"status": "pending"}); task.pop("parked", None); task.pop("dispatch_scope_fingerprint", None)
+        task["diverged_paths"] = ["elsewhere.txt"]
+    w_refused("a candidate that unparks with diverged_paths that the park did not name", w_checkpoint_raw(w_root, w_state, w_cand, w_current, forge_on_unpark), "diverged_paths must carry what the dropped park left")
+    def drop_on_unpark(s):
+        task = next(t for t in s["tasks"] if t["id"] == "w-owner-2")
+        task.update({"status": "pending"}); task.pop("parked", None); task.pop("dispatch_scope_fingerprint", None); task.pop("diverged_paths", None)
+    w_refused("a candidate that unparks and drops diverged_paths in the same checkpoint", w_checkpoint_raw(w_root, w_state, w_cand, w_current, drop_on_unpark), "diverged_paths must carry what the dropped park left")
+
     # A second, small run for completion: one accepted task and one withdrawn, so the receipt has to name both, and a run that withdrew everything cannot complete.
     c_root = Path(tmp) / "withdraw-complete"
     c_root.mkdir()
