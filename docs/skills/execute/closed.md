@@ -63,3 +63,15 @@ What it would take, found by reading and not tried:
 - **The worktree has to outlive the first invocation.** A `--worktree new` lane's tree is removed by `ocs team close`, and a resume into a removed tree is meaningless.
 - **Only for writers.** Review lanes stay fresh by construction, and `ocs ask`'s `--ephemeral` is what gives them that; this is about `ocs team`'s Executor.
 - **Still unverified:** that `codex resume` on a session started with `developer_instructions`, a pinned `CODEX_HOME` and the per-launch `-c` overrides comes back with the same role layer, model, effort and sandbox, or whether those have to be passed again. Measure before building on it, and record the answer with `/kein-findings:findings`.
+
+## A task's acceptance has to precede every commit, and the skill never says so — closed 2026-10-04
+
+`SKILL.md` and the references say nothing about when to commit relative to `checkpoint`. The order matters because every task's `scope_fingerprint` carries HEAD (`references/state-schema.md`): a commit made before the acceptance moves HEAD, and the acceptance is refused with "Review verdict fingerprint does not match". Three descvi runs lost work to it. 2026-09-03: a lead chained accept, commit and dispatch in one shell command with `checkpoint | tail -1`; the pipe hid the refusal, so the commit and a codex worker went ahead, and restoring the reviewed tree cost an aborted worker and a `reset --mixed`. 2026-09-12 (`260912-143033-ki-batch`, task-006): a helper the lead had written printed the refusal and exited 0, and the `git commit` and `git push` after it ran anyway. 2026-09-30 (`260929-092539-text-canvas-3-canvas-entry`): three tasks were reviewed in parallel, committing the first moved HEAD for the other two, and the second's acceptance was refused; the recovery was `git reset --soft HEAD~1`, an unstage of that commit's files, accept, then commit.
+
+`state.py` already does its part: a refused checkpoint prints to stderr and `main` returns 1. What fails is the caller, through a pipe or a script that carries on after a nonzero status.
+
+Options, not yet decided: one sentence in the Task Loop of `SKILL.md` ("accept every task whose review is out before committing any of them, and gate the next step on `checkpoint`'s exit status"); or make the refusal name its likely cause ("HEAD moved since the review") instead of only the mismatch.
+
+**Reopen when** a run again loses a round to an acceptance refused after a commit, or the Task Loop in `SKILL.md` is next edited.
+
+Closed 2026-10-04: the first option was taken. The end of Task Loop step 7 in `plugin/skills/execute/SKILL.md` now says to commit only when no task sits between capturing its fingerprint and being accepted, and to read `checkpoint`'s own exit status before the next step. The line is drawn at the fingerprint capture rather than at "review is out", because a task whose review lane is still running has already captured its fingerprint at the old HEAD and is refused the same way. The second option, a refusal that names HEAD as the likely cause, was not taken; `Review verdict fingerprint does not match` is still all `state.py` prints.
