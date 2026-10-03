@@ -1198,7 +1198,8 @@ def _execute_occupant_tasks(occupant: Path) -> Optional[str]:
     if not isinstance(tasks, list) or not tasks:
         return None
     accepted = sum(1 for task in tasks if isinstance(task, dict) and task.get("status") == "accepted")
-    return f"tasks {accepted}/{len(tasks)} accepted"
+    withdrawn = sum(1 for task in tasks if isinstance(task, dict) and task.get("status") == "withdrawn")
+    return f"tasks {accepted}/{len(tasks) - withdrawn} accepted" + (f" ({withdrawn} withdrawn)" if withdrawn else "")
 
 
 def _execute_occupant_facts(occupant: Path) -> str:
@@ -1414,7 +1415,10 @@ def _guard_action(state: Dict[str, Any], execute_run: Path) -> str:
     plan_reference = _expected_execute_plan_reference(state)
     plan_argument = shlex.quote(plan_reference) if plan_reference is not None else "<the plan this flow executes>"
     return (
-        "an existing task's scope cannot change and tasks cannot be removed, and parking the task does "
+        "if every offending task is still pending or parked, `ocs state execute withdraw "
+        f"{shlex.quote(str(execute_run))} <task-id>... --reason <why it will not run>` clears this without restarting: "
+        "a withdrawn task never runs, so guard skips it (a parked task whose park left diverged paths cannot be withdrawn, and a task under way is parked first). "
+        "Otherwise an existing task's scope cannot change and tasks cannot be removed, and parking the task does "
         "not clear this: its scope is unchanged while parked, so guard keeps failing and close keeps "
         "refusing. The fix is to abort this execute run and start its replacement, without the offending "
         "task, in the same Bash tool call, joined with && so no hook ever observes the run aborted with "
@@ -1454,6 +1458,9 @@ def guard_check(state: Dict[str, Any]) -> Dict[str, Any]:
     worktree_root = Path(state["worktree"])
     violations = []
     for task in payload.get("tasks", []):
+        if task.get("status") == "withdrawn":
+            # A withdrawn task never runs, so its scope writes nothing and cannot be what keeps `close` refusing; it is the way out for a parked task whose scope named AGENTS.md.
+            continue
         for entry in task.get("scope") or []:
             if _covers_agents_md(entry, worktree_root):
                 violations.append({"task": task.get("id"), "scope_entry": entry})

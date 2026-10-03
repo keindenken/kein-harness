@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 
 SCHEMA_VERSION = 1
-TASK_STATUSES = frozenset({"pending", "implementing", "verifying", "reviewing", "correcting", "accepted", "parked"})
+TASK_STATUSES = frozenset({"pending", "implementing", "verifying", "reviewing", "correcting", "accepted", "parked", "withdrawn"})
 WRITE_ACTIVE_STATUSES = frozenset({"implementing", "verifying", "reviewing", "correcting"})
 NONTERMINAL_LIFECYCLES = frozenset({"active", "blocked", "interrupted"})
 TERMINAL_LIFECYCLES = frozenset({"completed", "aborted"})
@@ -34,13 +34,15 @@ PHASE_TRANSITIONS = {
 }
 # A parked task holds no writes: `pending` and a restored `implementing`/`correcting` may park, `verifying` and `reviewing` may not (their tree is between gates, not at a checked-in rest point), and `parked` only ever returns to `pending`, where the ordinary dispatch cycle picks it up again.
 TASK_TRANSITIONS = {
-    "pending": frozenset({"pending", "implementing", "parked"}),
+    "pending": frozenset({"pending", "implementing", "parked", "withdrawn"}),
     "implementing": frozenset({"implementing", "verifying", "parked"}),
     "verifying": frozenset({"verifying", "reviewing", "correcting"}),
     "reviewing": frozenset({"reviewing", "correcting", "accepted"}),
     "correcting": frozenset({"correcting", "verifying", "parked"}),
     "accepted": frozenset({"accepted", "correcting"}),
-    "parked": frozenset({"parked", "pending"}),
+    "parked": frozenset({"parked", "pending", "withdrawn"}),
+    # Terminal. A task that will never run leaves the ledger's plan order by ending here rather than by being removed, which the ledger never allows.
+    "withdrawn": frozenset({"withdrawn"}),
 }
 HEX_64 = "0123456789abcdef"
 
@@ -58,7 +60,7 @@ NONTERMINAL_FIELDS = frozenset({
 # against, the way `ralplan open --max-rounds` can, so a run that needs a higher bound is
 # amended or aborted rather than resumed past its original one.
 NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds"})
-COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds"})
+COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "withdrawn_tasks"})
 COMPLETED_FIELDS = frozenset({
     "schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input",
     "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings",
@@ -88,8 +90,12 @@ TASK_FIELDS = frozenset({
 # non-fresh closure-check verdict to the role that actually raised the `BLOCK` it is checking, rather
 # than admitting any role at all; a task with none recorded -- one never blocked, or a state predating
 # this field -- closes primed for no role and takes a fresh lane.
-TASK_OPTIONAL = frozenset({"scope_fingerprint", "dispatch_scope_fingerprint", "parked", "blocking_roles"})
+TASK_OPTIONAL = frozenset({"scope_fingerprint", "dispatch_scope_fingerprint", "parked", "blocking_roles", "withdrawn"})
 PARKED_FIELDS = frozenset({"question", "from", "decision_ref", "at"})
+# `withdrawn` carries `reason`, `from`, `at`: required exactly when `status` is `withdrawn`, refused otherwise. A task is withdrawn only from `pending` or `parked` -- states in which it holds no writes of its own, except a park that carries `route` -- so withdrawing one cannot strand partial work. That holds for a park whose scope still matches the seal taken at dispatch, and for a pending task; a park that left a path diverged from the seal (`parked.route`, which reads clean against HEAD because the task's own write was committed) holds the task's work in the tree, and such a task is not withdrawn. It occupies no scope and counts as done for completion, and the completed receipt names it with its reason, so a task that left the plan is a recorded decision.
+WITHDRAWN_FIELDS = frozenset({"reason", "from", "at"})
+WITHDRAWN_FROM_VALUES = frozenset({"pending", "parked"})
+WITHDRAWN_TASK_FIELDS = frozenset({"id", "title", "reason", "from"})
 PARKED_OPTIONAL = frozenset({"route", "diverged_paths"})
 PARKED_FROM_VALUES = frozenset({"pending", "implementing", "correcting"})
 # The one route this field ever names. A scope that matches its dispatch seal outright parks without this field at all, so `route` being present is itself the record that the seal comparison failed somewhere and the second question -- are the paths that failed it clean against HEAD right now -- was asked of those paths and answered yes.
@@ -774,6 +780,19 @@ def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = f
                     errors.append(f"Task {task.get('id', '?')} parked.diverged_paths must be a non-empty list of non-empty strings")
     elif parked is not None:
         errors.append("Only a parked task may carry parked facts")
+    withdrawn = task.get("withdrawn")
+    if task.get("status") == "withdrawn":
+        if not isinstance(withdrawn, dict) or set(withdrawn) != WITHDRAWN_FIELDS:
+            errors.append(_field_set_error(f"Task {task.get('id', '?')} withdrawn must use the exact field set", withdrawn, WITHDRAWN_FIELDS))
+        else:
+            if not isinstance(withdrawn.get("reason"), str) or not withdrawn["reason"].strip():
+                errors.append("Task withdrawn requires a non-empty reason")
+            if withdrawn.get("from") not in WITHDRAWN_FROM_VALUES:
+                errors.append(f"Task withdrawn.from must be one of {', '.join(sorted(WITHDRAWN_FROM_VALUES))}")
+            if not _valid_time(withdrawn.get("at")):
+                errors.append("Task withdrawn requires a timezone-aware at")
+    elif withdrawn is not None:
+        errors.append("Only a withdrawn task may carry withdrawn facts")
     verification = task.get("latest_verification")
     if not isinstance(verification, list):
         errors.append("Task latest_verification must be a list")
@@ -1096,6 +1115,24 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
                     errors.append("Accepted task summary cannot carry a blocking finding")
             if len(accepted_ids) != len(set(accepted_ids)):
                 errors.append("Accepted task summary ids must be unique")
+        if "withdrawn_tasks" in payload:
+            withdrawn_tasks = payload.get("withdrawn_tasks")
+            if not isinstance(withdrawn_tasks, list) or not withdrawn_tasks:
+                errors.append("Completed withdrawn_tasks must be a non-empty list when present")
+            else:
+                withdrawn_ids = []
+                for task in withdrawn_tasks:
+                    if not isinstance(task, dict) or set(task) != WITHDRAWN_TASK_FIELDS:
+                        errors.append("Withdrawn task summary must use the exact compact field set")
+                        continue
+                    withdrawn_ids.append(task.get("id"))
+                    for key in WITHDRAWN_TASK_FIELDS:
+                        if not isinstance(task.get(key), str) or not task[key].strip():
+                            errors.append(f"Withdrawn task summary requires non-empty {key}")
+                    if task.get("from") not in WITHDRAWN_FROM_VALUES:
+                        errors.append(f"Withdrawn task summary from must be one of {', '.join(sorted(WITHDRAWN_FROM_VALUES))}")
+                if len(withdrawn_ids) != len(set(withdrawn_ids)):
+                    errors.append("Withdrawn task summary ids must be unique")
         final_verification = payload.get("final_verification")
         if not isinstance(final_verification, list) or not final_verification:
             errors.append("Completed receipt requires final verification")
@@ -1158,6 +1195,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             task_id = task.get("id", "?")
             if task.get("dispatch_scope_fingerprint") is not None:
                 errors.append(f"{task_id} cannot carry a seal on the initial checkpoint; nothing has dispatched it yet")
+            if task.get("status") == "withdrawn":
+                errors.append(f"{task_id} cannot begin withdrawn; a task is withdrawn from a ledger that already holds it")
             if task.get("status") == "parked":
                 parked_info = task.get("parked")
                 from_status = parked_info.get("from") if isinstance(parked_info, dict) else None
@@ -1330,7 +1369,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                     if isinstance(added, dict) and added.get("worktree_fingerprint") != new_acc.get("worktree_fingerprint"):
                         errors.append(f"{task['id']} re-confirmation verdict must read the acceptance's own worktree_fingerprint")
             # `dispatch_scope_fingerprint` may change on exactly two transitions: `pending -> implementing`, where `dispatch` (or `_autofill`, for any candidate that leaves it unfilled) seals it fresh, and `parked -> pending`, where `unpark` drops it so the next dispatch seals again. Every other transition must carry it forward unchanged -- explicitly including `accepted -> correcting`, which is not a write-active status and so was once missed here, the gap a forged seal could pass through unchecked.
-            seal_may_change = (old_status == "pending" and new_status == "implementing") or (old_status == "parked" and new_status == "pending")
+            seal_may_change = (old_status == "pending" and new_status == "implementing") or (old_status == "parked" and new_status in {"pending", "withdrawn"})
             if not seal_may_change and old.get("dispatch_scope_fingerprint") != task.get("dispatch_scope_fingerprint"):
                 errors.append(f"{task['id']} dispatch_scope_fingerprint cannot change except when dispatched or unparked")
             # `blocking_roles` is sealed the same way: `_autofill` derives it fresh from the candidate's
@@ -1350,6 +1389,16 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                 old_seal = old.get("dispatch_scope_fingerprint")
                 if old_status in {"implementing", "correcting"} and (not isinstance(old_seal, dict) or _is_legacy_dispatch_seal(old_seal)):
                     errors.append(f"{task['id']} cannot park from {old_status}: it was dispatched without a seal")
+            if new_status == "withdrawn" and old_status == "parked" and isinstance((old.get("parked") or {}).get("route"), str):
+                errors.append(f"{task['id']} cannot be withdrawn: its park left paths diverged from the dispatch seal ({', '.join((old['parked'].get('diverged_paths') or []))}), so its own work is in the tree; unpark it and finish it, or restore those paths first")
+            if new_status == "withdrawn" and old_status != "withdrawn":
+                withdrawn_info = task.get("withdrawn")
+                if isinstance(withdrawn_info, dict) and withdrawn_info.get("from") != old_status:
+                    errors.append(f"{task['id']} withdrawn.from must record the status it withdrew from ({old_status})")
+                if task.get("latest_verification"):
+                    errors.append(f"{task['id']} withdrawing must clear previous verification")
+            if old_status == "withdrawn" and new_status == "withdrawn" and old.get("withdrawn") != task.get("withdrawn"):
+                errors.append(f"{task['id']} withdrawn record cannot change once withdrawn")
             # `parked -> parked` is the self-loop every status carries so a checkpoint that only moves other tasks can still restate this one unchanged; nothing legitimately rewrites what a park recorded while the task stays parked -- `unpark` drops the record entirely rather than editing it, and a later `park` only ever runs after that -- so the record is frozen here the same way `dispatch_scope_fingerprint` is frozen above except where a fresh dispatch or an unpark explicitly permits it to move.
             if old_status == "parked" and new_status == "parked" and old.get("parked") != task.get("parked"):
                 errors.append(f"{task['id']} parked record cannot change while parked")
@@ -1373,8 +1422,10 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             if candidate_phase not in {"task", "regression_verifying"}:
                 errors.append("Post-audit mutation must return to verification")
     if candidate.get("lifecycle") == "completed":
-        if any(task.get("status") != "accepted" for task in previous.get("tasks", [])):
-            errors.append("Completion requires every task accepted")
+        if any(task.get("status") not in {"accepted", "withdrawn"} for task in previous.get("tasks", [])):
+            errors.append("Completion requires every task accepted or withdrawn")
+        if not any(task.get("status") == "accepted" for task in previous.get("tasks", [])):
+            errors.append("Completion requires at least one accepted task; a run that withdrew everything is aborted instead")
         # An amendment can move the run's input without unseating an already-accepted task, so a task
         # accepted under a superseded revision is not, on its own, evidence the amendment left it
         # untouched -- it is only evidence nobody has re-confirmed it yet. The run cannot complete while
@@ -1429,10 +1480,16 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             {**{key: task.get(key) for key in ACCEPTED_TASK_FIELDS - {"carried_findings"}},
              "carried_findings": task.get("unresolved_findings", []),
              **({"fixed_findings": task["acceptance"]["fixed"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("fixed") else {})}
-            for task in previous.get("tasks", [])
+            for task in previous.get("tasks", []) if task.get("status") == "accepted"
         ]
         if candidate.get("accepted_tasks") != expected_tasks:
             errors.append("Completed task summaries must exactly project accepted tasks and what each carries")
+        expected_withdrawn = [
+            {"id": task.get("id"), "title": task.get("title"), "reason": (task.get("withdrawn") or {}).get("reason"), "from": (task.get("withdrawn") or {}).get("from")}
+            for task in previous.get("tasks", []) if task.get("status") == "withdrawn"
+        ]
+        if (candidate.get("withdrawn_tasks") or []) != expected_withdrawn or ("withdrawn_tasks" in candidate and not expected_withdrawn):
+            errors.append("Completed withdrawn tasks must exactly project the withdrawn tasks, and appear only when there are some")
         if candidate.get("carried_findings") != previous.get("unresolved_findings", []):
             errors.append("Completed carried findings must exactly project the checkpointed whole-change findings")
         if candidate.get("final_verification") != previous_verification:
@@ -2052,6 +2109,43 @@ def unpark(destination: Path, task_ids: List[str], next_action: Optional[str]) -
     _promote(destination, candidate)
 
 
+def withdraw(destination: Path, task_ids: List[str], reason: str, next_action: Optional[str]) -> None:
+    """`pending | parked -> withdrawn`, the terminal end of a task that will never run: one a decision superseded, or one whose work is being re-sequenced behind a task appended after it. The ledger never removes or reorders a task, and `parked` leads only back to `pending`, so without this a task that is never to be dispatched occupies its scope against every task listed after it, and keeps the run from completing, for good.
+    Only a task that holds no writes may be withdrawn, which is why `implementing`, `verifying`, `reviewing` and `correcting` are refused: park such a task first. A park has two routes, and only the first leaves nothing behind: a scope that matches its dispatch seal outright was restored, while `parked.route` records a scope that reads clean against HEAD only because the task's own write was committed. A task parked by that second route holds its work in the tree and is refused here, since withdrawing it would leave the work in place and drop the record of it. A withdrawn task occupies no scope, counts as done for completion, and is named with its reason in the completed receipt. Its `parked` record, seal and findings-by-verification are dropped, as `unpark` drops them. To keep the work and run it later, append a replacement task at the end of the ledger."""
+    state = _load(destination)
+    if state.get("lifecycle") in TERMINAL_LIFECYCLES:
+        raise ValueError("Terminal state cannot transition")
+    if not reason.strip():
+        raise ValueError("withdraw needs --reason <text>")
+    by_id = _named_tasks(state, task_ids)
+    for task_id in task_ids:
+        status = by_id[task_id].get("status")
+        if status not in WITHDRAWN_FROM_VALUES:
+            raise ValueError(f"{task_id} is {status}; only a pending or parked task can be withdrawn (park a task under way first)")
+    for task_id in task_ids:
+        parked_info = by_id[task_id].get("parked") or {}
+        if by_id[task_id].get("status") == "parked" and parked_info.get("route"):
+            raise ValueError(
+                f"{task_id} cannot be withdrawn: its park left paths diverged from the dispatch seal ({', '.join(parked_info.get('diverged_paths') or [])}), "
+                "so its own work is in the tree; unpark it and finish it, or restore those paths first"
+            )
+    at = datetime.now().astimezone().isoformat(timespec="seconds")
+    candidate = copy.deepcopy(state)
+    candidate["revision"] = AUTO
+    candidate["worktree"]["observed"] = AUTO
+    for task in candidate["tasks"]:
+        if task.get("id") in task_ids:
+            from_status = by_id[task["id"]]["status"]
+            task["status"] = "withdrawn"
+            task["withdrawn"] = {"reason": reason.strip(), "from": from_status, "at": at}
+            task.pop("parked", None)
+            task.pop("dispatch_scope_fingerprint", None)
+            task["latest_verification"] = []
+            task["acceptance"] = None
+    candidate["next_action"] = next_action or f"{', '.join(task_ids)} withdrawn: {reason.strip()}"
+    _promote(destination, candidate)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -2107,6 +2201,12 @@ def main() -> int:
     unpark_parser.add_argument("task_ids", nargs="+", metavar="task-id")
     unpark_parser.add_argument("--next", dest="next_action", default=None)
 
+    withdraw_parser = commands.add_parser("withdraw", help="pending|parked -> withdrawn; ends a task that will never run, which then occupies no scope and counts as done")
+    withdraw_parser.add_argument("destination", type=Path)
+    withdraw_parser.add_argument("task_ids", nargs="+", metavar="task-id")
+    withdraw_parser.add_argument("--reason", required=True, help="why the task will not run, recorded in the completed receipt")
+    withdraw_parser.add_argument("--next", dest="next_action", default=None)
+
     checkpoint_parser = commands.add_parser("checkpoint")
     checkpoint_parser.add_argument("destination", type=Path)
     checkpoint_parser.add_argument("candidate", type=Path)
@@ -2150,6 +2250,10 @@ def main() -> int:
             return 0
         if args.command == "unpark":
             unpark(args.destination, args.task_ids, args.next_action)
+            print(args.destination)
+            return 0
+        if args.command == "withdraw":
+            withdraw(args.destination, args.task_ids, args.reason, args.next_action)
             print(args.destination)
             return 0
         if args.command == "start":
