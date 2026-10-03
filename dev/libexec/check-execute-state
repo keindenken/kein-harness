@@ -2110,6 +2110,392 @@ def _section_isolated_completion(tmp):
                     failures.append(f"completion refusal cited an unrelated invariant ({unrelated!r}) that this fixture supplied directly; the case does not isolate the parked-task refusal: {result.stderr.strip()}")
 
 
+def _section_withdraw(tmp):
+    # The ledger's order is the plan's dependency order, so a task listed earlier occupies its scope against every task listed after it, parked or not, and nothing leaves the ledger: `parked` leads only to `pending`, and existing tasks cannot be removed or reordered. A descvi run met the consequence on 2026-10-03: a task appended to fix a defect in a file that two earlier parked tasks also covered could never dispatch, one of those two had been superseded and would never run, and the run could not complete while either stayed parked. `withdraw` is the exit this fixture exercises, on the same shape: two parked tasks whose scopes meet a later appended one.
+    w_root = Path(tmp) / "withdraw"
+    w_root.mkdir()
+    w_root = w_root.resolve()
+    git(w_root, "init", "-q")
+    git(w_root, "config", "user.email", "check@example.invalid")
+    git(w_root, "config", "user.name", "check")
+    (w_root / "seed.txt").write_text("seed\n")
+    git(w_root, "add", "-A")
+    git(w_root, "commit", "-qm", "seed")
+    w_run = w_root / ".agents" / "kein" / "runs" / "execute" / "260101-000010-withdraw"
+    w_run.parent.mkdir(parents=True, exist_ok=True)
+    w_tasks_path = w_run.parent / "tasks.json"
+    write(w_tasks_path, [
+        {"id": "w-done", "title": "done", "scope": ["done.txt"], "completion_condition": "done",
+         "verification_path": ["check done"], "rationale": "withdraw fixture"},
+        {"id": "w-owner", "title": "owner rulings", "scope": ["hook.txt", "owner.txt"], "completion_condition": "owner",
+         "verification_path": ["check owner"], "rationale": "withdraw fixture: later work that is parked on a decision"},
+        {"id": "w-dead", "title": "superseded", "scope": ["hook.txt"], "completion_condition": "dead",
+         "verification_path": ["check dead"], "rationale": "withdraw fixture: superseded, will never run"},
+    ])
+    w_state = w_run / "state.json"
+    w_cand = w_run.parent / "w-cand.json"
+
+    def w_current():
+        return json.loads(w_state.read_text())
+
+    def w_task(task_id):
+        return next(t for t in w_current()["tasks"] if t["id"] == task_id)
+
+    def w_checkpoint(label, mutate):
+        s = w_current(); s["revision"] = "auto"; s["worktree"]["observed"] = "auto"
+        mutate(s)
+        write(w_cand, s)
+        result = run(w_root, "checkpoint", str(w_state), str(w_cand))
+        if result.returncode != 0:
+            failures.append(f"{label} was refused and should not be: {result.stderr.strip()}")
+        return result
+
+    def w_refused(label, result, reason):
+        if result.returncode == 0:
+            failures.append(f"{label} was accepted and must not be")
+        elif reason not in result.stderr:
+            failures.append(f"{label} was refused for the wrong reason: {result.stderr.strip()}")
+
+    result = run(w_root, "start", str(w_state), "--kind", "brief", "--summary", "withdraw fixture", "--worktree", str(w_root), "--tasks", str(w_tasks_path))
+    if result.returncode != 0:
+        failures.append(f"the withdraw fixture did not start: {result.stderr.strip()}")
+        return
+    for task_id in ("w-owner", "w-dead"):
+        result = run(w_root, "park", str(w_state), task_id, "--question", "waiting on a decision")
+        if result.returncode != 0:
+            failures.append(f"parking {task_id} in the withdraw fixture was refused: {result.stderr.strip()}")
+
+    # The fix, appended after both: it cannot dispatch, because each earlier parked task occupies hook.txt against it.
+    def append_fix(s):
+        s["tasks"].append({"id": "w-fix", "title": "fix", "scope": ["hook.txt"], "completion_condition": "fix",
+                           "verification_path": ["check fix"], "rationale": "withdraw fixture: found late", "status": "pending", "round": 0,
+                           "latest_verification": [], "unresolved_findings": [], "acceptance": None})
+    w_checkpoint("appending the late fix", append_fix)
+    w_refused("dispatching the late fix behind two parked tasks that meet its scope", run(w_root, "dispatch", str(w_state), "w-fix"),
+              "cannot both be under way")
+
+    # What `withdraw` refuses.
+    w_refused("withdraw without a reason", run(w_root, "withdraw", str(w_state), "w-dead", "--reason", "  "), "withdraw needs --reason")
+    w_refused("withdrawing a task that does not exist", run(w_root, "withdraw", str(w_state), "w-nope", "--reason", "r"), "no such task")
+    w_refused("withdrawing the same task twice in one call", run(w_root, "withdraw", str(w_state), "w-dead", "w-dead", "--reason", "r"), "a task is named twice")
+    if w_task("w-dead")["status"] != "parked":
+        failures.append("a refused withdraw changed the task")
+
+    # Withdrawing the superseded task is not enough on its own: the other parked task still holds hook.txt ahead of the fix.
+    result = run(w_root, "withdraw", str(w_state), "w-dead", "--reason", "superseded by the fix")
+    if result.returncode != 0:
+        # Everything below needs this task withdrawn, so a refusal here ends the section rather than letting later steps misread an unchanged ledger.
+        failures.append(f"withdrawing the superseded parked task was refused: {result.stderr.strip()}")
+        return
+    dead = w_task("w-dead")
+    if dead["status"] != "withdrawn" or "parked" in dead or "dispatch_scope_fingerprint" in dead or dead.get("acceptance") is not None or dead.get("latest_verification") != []:
+        failures.append(f"withdraw did not leave a clean withdrawn task: {dead}")
+    record = dead.get("withdrawn") or {}
+    if record.get("reason") != "superseded by the fix" or record.get("from") != "parked" or not record.get("at"):
+        failures.append(f"withdraw did not record reason, the status left, and when: {record}")
+    w_refused("dispatching the late fix while the other parked task still holds its scope", run(w_root, "dispatch", str(w_state), "w-fix"), "w-owner")
+    w_refused("withdrawing a task that is already withdrawn", run(w_root, "withdraw", str(w_state), "w-dead", "--reason", "again"), "only a pending or parked task can be withdrawn")
+    w_refused("unparking a withdrawn task", run(w_root, "unpark", str(w_state), "w-dead"), "only a parked task can be unparked")
+
+    # A withdrawn task is terminal: no candidate moves it back, and its record does not change.
+    def reopen(s):
+        next(t for t in s["tasks"] if t["id"] == "w-dead").update({"status": "pending"})
+        next(t for t in s["tasks"] if t["id"] == "w-dead").pop("withdrawn", None)
+    w_refused("a candidate that moves a withdrawn task back to pending", w_checkpoint_raw(w_root, w_state, w_cand, w_current, reopen), "withdrawn -> pending is not allowed")
+    if w_task("w-dead")["status"] != "withdrawn":
+        return
+
+    def rewrite_record(s):
+        next(t for t in s["tasks"] if t["id"] == "w-dead")["withdrawn"]["reason"] = "rewritten"
+    w_refused("a candidate that rewrites a withdrawn record", w_checkpoint_raw(w_root, w_state, w_cand, w_current, rewrite_record), "withdrawn record cannot change once withdrawn")
+    if w_task("w-dead")["withdrawn"]["reason"] != "superseded by the fix":
+        return
+
+    def withdrawn_without_facts(s):
+        next(t for t in s["tasks"] if t["id"] == "w-owner").update({"status": "withdrawn"})
+        next(t for t in s["tasks"] if t["id"] == "w-owner").pop("parked", None)
+    w_refused("a candidate that withdraws without recording why", w_checkpoint_raw(w_root, w_state, w_cand, w_current, withdrawn_without_facts), "withdrawn must use the exact field set")
+
+    def facts_on_a_pending_task(s):
+        next(t for t in s["tasks"] if t["id"] == "w-fix")["withdrawn"] = {"reason": "r", "from": "pending", "at": STAMP}
+    w_refused("a candidate that gives a pending task withdrawn facts", w_checkpoint_raw(w_root, w_state, w_cand, w_current, facts_on_a_pending_task), "Only a withdrawn task may carry withdrawn facts")
+
+    # The parked task that is real work is withdrawn too, and its work re-appended after the fix: order becomes fix, then owner rulings.
+    result = run(w_root, "withdraw", str(w_state), "w-owner", "--reason", "re-sequenced behind the fix; appended again after it")
+    if result.returncode != 0:
+        failures.append(f"withdrawing the parked owner task was refused: {result.stderr.strip()}")
+        return
+    result = run(w_root, "dispatch", str(w_state), "w-fix")
+    if result.returncode != 0:
+        failures.append(f"dispatching the late fix once both earlier tasks were withdrawn was refused: {result.stderr.strip()}")
+
+    def append_owner_again(s):
+        s["tasks"].append({"id": "w-owner-2", "title": "owner rulings", "scope": ["hook.txt", "owner.txt"], "completion_condition": "owner",
+                           "verification_path": ["check owner"], "rationale": "withdraw fixture: w-owner, re-appended", "status": "pending", "round": 0,
+                           "latest_verification": [], "unresolved_findings": [], "acceptance": None})
+    w_checkpoint("appending the owner task again behind the fix", append_owner_again)
+    # `split-check` exits nonzero when the scopes meet; its report is what this reads.
+    result = run(w_root, "split-check", str(w_state), "w-owner-2")
+    try:
+        report = json.loads(result.stdout)
+    except ValueError:
+        report = {}
+    if report.get("disjoint") is not False or [c["tasks"] for c in report.get("collisions", [])] != [["w-owner-2", "w-fix"]]:
+        failures.append(f"the re-appended owner task did not wait behind exactly the live fix: {result.stdout.strip()} {result.stderr.strip()}")
+    w_refused("withdrawing a task that is under way", run(w_root, "withdraw", str(w_state), "w-fix", "--reason", "r"), "park a task under way first")
+    w_refused("split-checking a withdrawn task", run(w_root, "split-check", str(w_state), "w-dead"), "only a pending task can be dispatched")
+
+    # A hand-authored candidate cannot withdraw a task that holds writes. The live one, w-fix, is implementing, so that is checked through a real checkpoint; the other statuses are checked on the transition table that refuses them.
+    def straight_to_withdrawn(s):
+        next(t for t in s["tasks"] if t["id"] == "w-fix").update({"status": "withdrawn", "withdrawn": {"reason": "r", "from": "pending", "at": STAMP}})
+    w_refused("a candidate that moves an implementing task straight to withdrawn", w_checkpoint_raw(w_root, w_state, w_cand, w_current, straight_to_withdrawn), "implementing -> withdrawn is not allowed")
+    transitions = state_module().TASK_TRANSITIONS
+    for held in ("implementing", "verifying", "reviewing", "correcting", "accepted"):
+        if "withdrawn" in transitions[held]:
+            failures.append(f"the transition table lets a {held} task, which holds writes, become withdrawn")
+    for free in ("pending", "parked"):
+        if "withdrawn" not in transitions[free]:
+            failures.append(f"the transition table does not let a {free} task become withdrawn")
+    if transitions["withdrawn"] != frozenset({"withdrawn"}):
+        failures.append(f"withdrawn is not terminal in the transition table: {transitions['withdrawn']}")
+
+    # A task parked from implementing, by the first route (its scope matches the dispatch seal): withdrawing it drops the seal and leaves nothing behind.
+    result = run(w_root, "park", str(w_state), "w-fix", "--question", "pause the fix")
+    if result.returncode != 0:
+        failures.append(f"parking the fix, which has written nothing, was refused: {result.stderr.strip()}")
+        return
+    parked_fix = w_task("w-fix")
+    if "route" in parked_fix.get("parked", {}) or not isinstance(parked_fix.get("dispatch_scope_fingerprint"), dict):
+        failures.append(f"the fix did not park by the first route with its seal intact: {parked_fix}")
+    def wrong_from(s):
+        fix = next(t for t in s["tasks"] if t["id"] == "w-fix")
+        fix.update({"status": "withdrawn", "withdrawn": {"reason": "r", "from": "pending", "at": STAMP}, "latest_verification": []})
+        fix.pop("parked", None)
+    w_refused("a candidate whose withdrawn.from names a status the task was not in", w_checkpoint_raw(w_root, w_state, w_cand, w_current, wrong_from), "withdrawn.from must record the status it withdrew from (parked)")
+    result = run(w_root, "withdraw", str(w_state), "w-fix", "--reason", "fix re-sequenced")
+    if result.returncode != 0:
+        failures.append(f"withdrawing a task parked from implementing by the first route was refused: {result.stderr.strip()}")
+    else:
+        fix = w_task("w-fix")
+        if fix["status"] != "withdrawn" or "dispatch_scope_fingerprint" in fix or "parked" in fix or fix["withdrawn"]["from"] != "parked":
+            failures.append(f"withdrawing a task parked from implementing left a seal, a park record, or the wrong origin: {fix}")
+
+    # The second route: a task whose own write was committed parks clean against HEAD, which does not mean it holds nothing, so it cannot be withdrawn, in the builder or in a hand-authored candidate.
+    result = run(w_root, "unpark", str(w_state), "w-owner-2")
+    if result.returncode == 0:
+        failures.append("unparking a task that is not parked was accepted")
+    result = run(w_root, "dispatch", str(w_state), "w-owner-2")
+    if result.returncode != 0:
+        failures.append(f"dispatching the re-appended owner task once the fix was withdrawn was refused: {result.stderr.strip()}")
+        return
+    (w_root / "owner.txt").write_text("the task's own write\n")
+    git(w_root, "add", "owner.txt")
+    git(w_root, "commit", "-qm", "commit the task's own write")
+    result = run(w_root, "park", str(w_state), "w-owner-2", "--question", "pause with the work committed")
+    if result.returncode != 0:
+        failures.append(f"parking a task whose write was committed was refused: {result.stderr.strip()}")
+        return
+    if w_task("w-owner-2").get("parked", {}).get("route") != "clean_against_head":
+        failures.append(f"the committed-write park did not take the second route: {w_task('w-owner-2').get('parked')}")
+    w_refused("withdrawing a task whose park left its own work in the tree", run(w_root, "withdraw", str(w_state), "w-owner-2", "--reason", "abandon"), "its own work is in the tree")
+    def withdraw_diverged(s):
+        task = next(t for t in s["tasks"] if t["id"] == "w-owner-2")
+        task.update({"status": "withdrawn", "withdrawn": {"reason": "abandon", "from": "parked", "at": STAMP}, "latest_verification": []})
+        task.pop("parked", None)
+    # A candidate sees the predecessor's park record, so the same refusal holds when the withdrawal is hand-authored.
+    w_refused("a hand-authored candidate withdrawing a task whose park left its own work in the tree", w_checkpoint_raw(w_root, w_state, w_cand, w_current, withdraw_diverged), "its own work is in the tree")
+    if w_task("w-owner-2")["status"] != "parked":
+        failures.append("a refused withdrawal changed the task")
+
+    # Unparking drops the park record, and with it the only note that the work is in the tree: `unpark` keeps what the second route named as `diverged_paths`, so withdrawing afterwards, directly or after another dispatch and park, is refused all the same.
+    result = run(w_root, "unpark", str(w_state), "w-owner-2")
+    if result.returncode != 0:
+        failures.append(f"unparking the committed-write task was refused: {result.stderr.strip()}")
+        return
+    kept = w_task("w-owner-2")
+    if kept.get("diverged_paths") != ["owner.txt"] or "parked" in kept:
+        failures.append(f"unpark did not keep the second route's diverged_paths on the task: {kept}")
+    w_refused("withdrawing right after unparking a task whose own work is in the tree", run(w_root, "withdraw", str(w_state), "w-owner-2", "--reason", "abandon"), "its own work is in the tree")
+    result = run(w_root, "dispatch", str(w_state), "w-owner-2")
+    if result.returncode != 0:
+        failures.append(f"re-dispatching the unparked task was refused: {result.stderr.strip()}")
+        return
+    result = run(w_root, "park", str(w_state), "w-owner-2", "--question", "park again; the new seal already holds the committed write")
+    if result.returncode != 0:
+        failures.append(f"parking the re-dispatched task was refused: {result.stderr.strip()}")
+        return
+    if "route" in w_task("w-owner-2").get("parked", {}):
+        failures.append("the second park took the second route; the case needs the first, whose seal already holds the committed write")
+    w_refused("withdrawing after a re-dispatch and a park by the first route", run(w_root, "withdraw", str(w_state), "w-owner-2", "--reason", "abandon"), "its own work is in the tree")
+
+    # The field is the unpark's alone: a candidate cannot erase it, forge it, or change it on any other transition.
+    def erase_kept(s):
+        task = next(t for t in s["tasks"] if t["id"] == "w-owner-2")
+        task.pop("diverged_paths", None)
+    w_refused("a candidate that erases diverged_paths", w_checkpoint_raw(w_root, w_state, w_cand, w_current, erase_kept), "diverged_paths cannot change except when unparked")
+    def forge_kept(s):
+        next(t for t in s["tasks"] if t["id"] == "w-done")["diverged_paths"] = ["done.txt"]
+    w_refused("a candidate that gives a task diverged_paths of its own", w_checkpoint_raw(w_root, w_state, w_cand, w_current, forge_kept), "diverged_paths cannot change except when unparked")
+    def forge_on_unpark(s):
+        task = next(t for t in s["tasks"] if t["id"] == "w-owner-2")
+        task.update({"status": "pending"}); task.pop("parked", None); task.pop("dispatch_scope_fingerprint", None)
+        task["diverged_paths"] = ["elsewhere.txt"]
+    w_refused("a candidate that unparks with diverged_paths that the park did not name", w_checkpoint_raw(w_root, w_state, w_cand, w_current, forge_on_unpark), "diverged_paths must carry what the dropped park left")
+    def drop_on_unpark(s):
+        task = next(t for t in s["tasks"] if t["id"] == "w-owner-2")
+        task.update({"status": "pending"}); task.pop("parked", None); task.pop("dispatch_scope_fingerprint", None); task.pop("diverged_paths", None)
+    w_refused("a candidate that unparks and drops diverged_paths in the same checkpoint", w_checkpoint_raw(w_root, w_state, w_cand, w_current, drop_on_unpark), "diverged_paths must carry what the dropped park left")
+
+    # A second, small run for completion: one accepted task and one withdrawn, so the receipt has to name both, and a run that withdrew everything cannot complete.
+    c_root = Path(tmp) / "withdraw-complete"
+    c_root.mkdir()
+    c_root = c_root.resolve()
+    git(c_root, "init", "-q")
+    git(c_root, "config", "user.email", "check@example.invalid")
+    git(c_root, "config", "user.name", "check")
+    (c_root / "seed.txt").write_text("seed\n")
+    git(c_root, "add", "-A")
+    git(c_root, "commit", "-qm", "seed")
+    c_run = c_root / ".agents" / "kein" / "runs" / "execute" / "260101-000011-withdraw-complete"
+    c_run.parent.mkdir(parents=True, exist_ok=True)
+    c_tasks_path = c_run.parent / "tasks.json"
+    write(c_tasks_path, [
+        {"id": "c-keep", "title": "keep", "scope": ["keep/k.txt"], "completion_condition": "keep",
+         "verification_path": ["check keep"], "rationale": "withdraw completion fixture"},
+        {"id": "c-drop", "title": "drop", "scope": ["drop/d.txt"], "completion_condition": "drop",
+         "verification_path": ["check drop"], "rationale": "withdraw completion fixture"},
+    ])
+    c_state = c_run / "state.json"
+    c_cand = c_run.parent / "c-cand.json"
+
+    def c_current():
+        return json.loads(c_state.read_text())
+
+    result = run(c_root, "start", str(c_state), "--kind", "brief", "--summary", "withdraw completion fixture", "--worktree", str(c_root), "--tasks", str(c_tasks_path))
+    if result.returncode != 0:
+        failures.append(f"the withdraw completion fixture did not start: {result.stderr.strip()}")
+        return
+    result = run(c_root, "withdraw", str(c_state), "c-drop", "--reason", "no longer needed")
+    if result.returncode != 0:
+        failures.append(f"withdrawing a pending task was refused: {result.stderr.strip()}")
+    if (c_current()["tasks"][1].get("withdrawn") or {}).get("from") != "pending":
+        failures.append("withdrawing a pending task did not record that it left pending")
+    result = run(c_root, "dispatch", str(c_state), "c-keep")
+    if result.returncode != 0:
+        failures.append(f"dispatching c-keep was refused: {result.stderr.strip()}")
+    (c_root / "keep").mkdir(exist_ok=True)
+    (c_root / "keep" / "k.txt").write_text("keep's work\n")
+    for step in ("verifying", "reviewing", "accepted"):
+        s = c_current(); s["revision"] = "auto"; s["worktree"]["observed"] = "auto"
+        keep = next(t for t in s["tasks"] if t["id"] == "c-keep")
+        if step == "verifying":
+            keep.update({"status": "verifying", "round": 0, "latest_verification": [split_verification("c-keep", 0)]})
+        elif step == "reviewing":
+            keep["status"] = "reviewing"
+        else:
+            keep.update({"status": "accepted", "acceptance": {"round": 0, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [split_verdict("c-keep", "PASS", 0)]}})
+        write(c_cand, s)
+        result = run(c_root, "checkpoint", str(c_state), str(c_cand))
+        if result.returncode != 0:
+            failures.append(f"{step} c-keep was refused: {result.stderr.strip()}")
+    c_final = c_current()
+    if [t["status"] for t in c_final["tasks"]] != ["accepted", "withdrawn"]:
+        failures.append(f"the completion fixture did not reach one accepted and one withdrawn task: {[t['status'] for t in c_final['tasks']]}")
+        return
+    fingerprint = c_final["worktree"]["observed"]["fingerprint"]
+    ready = json.loads(json.dumps(c_final))
+    ready["phase"] = "final_audit"
+    ready["latest_verification"] = [{"command": "whole-change check", "exit_code": 0, "observed_at": STAMP, "round": ready["current_round"], "worktree_fingerprint": fingerprint}]
+    ready["final_audit"] = [{"reviewer_role": "code-reviewer", "verdict": "PASS", "task_id": "whole-change", "round": ready["current_round"],
+                             "worktree_fingerprint": fingerprint, "reviewed_at": STAMP, "fresh": True, "independent": True}]
+    write(c_state, ready)
+    result = run(c_root, "validate", str(c_state))
+    if result.returncode != 0:
+        failures.append(f"a final-audit state with one task accepted and one withdrawn failed to validate: {result.stderr.strip()}")
+
+    def receipt(accepted, withdrawn=None):
+        value = {
+            "schema_version": 1, "revision": "auto", "workflow": "execute", "run_id": ready["run_id"],
+            "lifecycle": "completed", "completed_at": STAMP,
+            "input": {"reference": None, "sha256": ready["input"]["sha256"]},
+            "worktree": {"root": ready["worktree"]["root"], "final_fingerprint": "auto"},
+            "accepted_tasks": accepted,
+            "final_verification": ready["latest_verification"], "final_audit": ready["final_audit"], "carried_findings": [],
+        }
+        if withdrawn is not None:
+            value["withdrawn_tasks"] = withdrawn
+        return value
+
+    keep_summary = {"id": "c-keep", "title": "keep", "completion_condition": "keep", "carried_findings": []}
+    drop_summary = {"id": "c-drop", "title": "drop", "reason": "no longer needed", "from": "pending"}
+    write(c_cand, receipt([keep_summary]))
+    w_refused("completing without naming the withdrawn task", run(c_root, "checkpoint", str(c_state), str(c_cand)), "Completed withdrawn tasks must exactly project")
+    write(c_cand, receipt([keep_summary, {"id": "c-drop", "title": "drop", "completion_condition": "drop", "carried_findings": []}]))
+    w_refused("completing with the withdrawn task listed as accepted", run(c_root, "checkpoint", str(c_state), str(c_cand)), "Completed task summaries must exactly project")
+    write(c_cand, receipt([keep_summary], [{**drop_summary, "reason": "a different reason"}]))
+    w_refused("completing with a rewritten withdrawal reason", run(c_root, "checkpoint", str(c_state), str(c_cand)), "Completed withdrawn tasks must exactly project")
+    write(c_cand, receipt([keep_summary], [drop_summary]))
+    result = run(c_root, "checkpoint", str(c_state), str(c_cand))
+    if result.returncode != 0:
+        failures.append(f"completing with every task accepted or withdrawn, the withdrawn one named with its reason, was refused: {result.stderr.strip()}")
+    else:
+        done = c_current()
+        if done.get("lifecycle") != "completed" or done.get("withdrawn_tasks") != [drop_summary] or [t["id"] for t in done.get("accepted_tasks", [])] != ["c-keep"]:
+            failures.append(f"the completed receipt did not keep the accepted and the withdrawn tasks apart: {done}")
+        result = run(c_root, "validate", str(c_state))
+        if result.returncode != 0:
+            failures.append(f"the completed receipt with withdrawn_tasks failed to validate: {result.stderr.strip()}")
+
+    # A run that withdrew every task has nothing to complete. The receipt's own shape already refuses an empty accepted list, so this is held by that rule and by completion's own "at least one accepted task" check behind it, which only a receipt that lists accepted tasks the ledger does not have could reach.
+    a_root = Path(tmp) / "withdraw-all"
+    a_root.mkdir()
+    a_root = a_root.resolve()
+    git(a_root, "init", "-q")
+    git(a_root, "config", "user.email", "check@example.invalid")
+    git(a_root, "config", "user.name", "check")
+    (a_root / "seed.txt").write_text("seed\n")
+    git(a_root, "add", "-A")
+    git(a_root, "commit", "-qm", "seed")
+    a_run = a_root / ".agents" / "kein" / "runs" / "execute" / "260101-000012-withdraw-all"
+    a_run.parent.mkdir(parents=True, exist_ok=True)
+    a_tasks_path = a_run.parent / "tasks.json"
+    write(a_tasks_path, [{"id": "a-only", "title": "only", "scope": ["only.txt"], "completion_condition": "only",
+                           "verification_path": ["check only"], "rationale": "withdraw-all fixture"}])
+    a_state = a_run / "state.json"
+    a_cand = a_run.parent / "a-cand.json"
+    result = run(a_root, "start", str(a_state), "--kind", "brief", "--summary", "withdraw-all fixture", "--worktree", str(a_root), "--tasks", str(a_tasks_path))
+    if result.returncode != 0:
+        failures.append(f"the withdraw-all fixture did not start: {result.stderr.strip()}")
+        return
+    result = run(a_root, "withdraw", str(a_state), "a-only", "--reason", "nothing left to do")
+    if result.returncode != 0:
+        failures.append(f"withdrawing the only task was refused: {result.stderr.strip()}")
+    a_ready = json.loads(a_state.read_text())
+    a_fp = a_ready["worktree"]["observed"]["fingerprint"]
+    a_ready["phase"] = "final_audit"
+    a_ready["latest_verification"] = [{"command": "whole-change check", "exit_code": 0, "observed_at": STAMP, "round": a_ready["current_round"], "worktree_fingerprint": a_fp}]
+    a_ready["final_audit"] = [{"reviewer_role": "code-reviewer", "verdict": "PASS", "task_id": "whole-change", "round": a_ready["current_round"],
+                               "worktree_fingerprint": a_fp, "reviewed_at": STAMP, "fresh": True, "independent": True}]
+    write(a_state, a_ready)
+    write(a_cand, {
+        "schema_version": 1, "revision": "auto", "workflow": "execute", "run_id": a_ready["run_id"],
+        "lifecycle": "completed", "completed_at": STAMP,
+        "input": {"reference": None, "sha256": a_ready["input"]["sha256"]},
+        "worktree": {"root": a_ready["worktree"]["root"], "final_fingerprint": "auto"},
+        "accepted_tasks": [], "withdrawn_tasks": [{"id": "a-only", "title": "only", "reason": "nothing left to do", "from": "pending"}],
+        "final_verification": a_ready["latest_verification"], "final_audit": a_ready["final_audit"], "carried_findings": [],
+    })
+    w_refused("completing a run that withdrew every task", run(a_root, "checkpoint", str(a_state), str(a_cand)), "Completed receipt requires accepted task summaries")
+
+
+def w_checkpoint_raw(root, state_path, cand_path, current, mutate):
+    """A hand-authored checkpoint candidate built from the current state, returned without judging it, so a refusal can be asserted by its own reason."""
+    s = current(); s["revision"] = "auto"; s["worktree"]["observed"] = "auto"
+    mutate(s)
+    write(cand_path, s)
+    return run(root, "checkpoint", str(state_path), str(cand_path))
+
+
 def _section_revision_confirmation(tmp):
     # R4 - each acceptance records the input hash current when it was made. `amend` moves the run's
     # input without touching an already-accepted task, so the task keeps naming the revision it was
@@ -2785,6 +3171,7 @@ SECTIONS = [
     ("legacy-root-scope-collision", (), _section_legacy_root_scope_collision),
     ("park-lifecycle-continued", (), _section_park_lifecycle_continued),
     ("isolated-completion", (), _section_isolated_completion),
+    ("withdraw", (), _section_withdraw),
     ("revision-confirmation", (), _section_revision_confirmation),
     ("primed-acceptance", (), _section_primed_acceptance),
     ("max-rounds", (), _section_max_rounds),

@@ -1180,6 +1180,45 @@ def _section_scenario8d_guard_action_literal_recovery_text():
             failures.append(f"guard did not read the replacement started with the recovery's own --kind plan --input: {guard_literal}")
 
 # ---------------------------------------------------------------------------
+# Guard and withdraw: a task scoped to AGENTS.md that has not started is the offender `guard` names, and `execute withdraw` clears it without restarting the run -- the withdrawn task never runs, so `guard` skips it. `guard`'s action names that route first, and keeps the abort-and-restart for an offender that is under way. The occupant block's task count leaves a withdrawn task out of its denominator and says how many there are.
+
+def _section_guard_withdraw():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        fsd_run_root = work / ".agents" / "kein" / "runs" / "fsd"
+        execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
+        plan_path = work / "plan-guard-withdraw.md"
+        write_plan(plan_path, "Approved")
+        state_path = require_path(must("starting the guard-withdraw case", fsd(work, "start", "--run-root", str(fsd_run_root), "--slug", "guardwithdraw", "--input", str(plan_path), "--worktree", str(work))))
+        execute_state = execute_start(work, execute_run_root, "guardwithdraw", [execute_task("task-good", ["README.md"]), execute_task("task-bad", ["AGENTS.md"])], plan_path=plan_path)
+        must("entering execute for the guard-withdraw case", fsd(work, "enter", str(state_path), "execute"))
+        must("attaching the execute run for the guard-withdraw case", fsd(work, "attach", str(state_path), "execute", str(execute_state)))
+
+        failed = json.loads(fsd(work, "guard", str(state_path)).stdout)
+        if failed["clean"]:
+            failures.append("guard reported clean over a pending task scoped to AGENTS.md")
+        action = failed.get("action", "")
+        if "ocs state execute withdraw" not in action or str(execute_state) not in action:
+            failures.append(f"guard's action did not name withdrawing the offending task on this execute run: {action!r}")
+        if action.find("ocs state execute withdraw") > action.find("ocs state execute checkpoint") >= 0:
+            failures.append(f"guard's action named the restart before withdrawing, which clears a task that has not started: {action!r}")
+        if "ocs state execute start" not in action:
+            failures.append(f"guard's action dropped the abort-and-restart for an offender that is under way: {action!r}")
+
+        before = _fsd_module()._execute_occupant_tasks(execute_state)
+        if before != "tasks 0/2 accepted":
+            failures.append(f"the occupant block's task count before any withdrawal was {before!r}")
+        must("withdrawing the offending pending task", execute(work, "withdraw", str(execute_state), "task-bad", "--reason", "it would edit AGENTS.md"))
+        clean = json.loads(fsd(work, "guard", str(state_path)).stdout)
+        if not clean["clean"]:
+            failures.append(f"guard still failed once the only offending task was withdrawn: {clean}")
+        after = _fsd_module()._execute_occupant_tasks(execute_state)
+        if after != "tasks 0/1 accepted (1 withdrawn)":
+            failures.append(f"the occupant block's task count did not leave the withdrawn task out of its denominator and name it: {after!r}")
+
+
+# ---------------------------------------------------------------------------
 # Scenario 9: guard is clean while execute is entered but has no kept link there yet (the ordinary window before `execute start`/`attach` records an association), and not clean -- pointing at `attach` -- once a kept association exists but cannot be read.
 
 def _section_scenario9_guard_clean_no_run_yet_then_unreadable():
@@ -4828,6 +4867,7 @@ SECTIONS = [
     ("scenario7-ralplan-non-convergence-deferrals", (), _section_scenario7_ralplan_non_convergence_deferrals),
     ("scenario8-guard-action-clears-failure-restart", (), _section_scenario8_guard_action_clears_failure_restart),
     ("scenario8d-guard-action-literal-recovery-text", (), _section_scenario8d_guard_action_literal_recovery_text),
+    ("guard-withdraw", (), _section_guard_withdraw),
     ("scenario9-guard-clean-no-run-yet-then-unreadable", (), _section_scenario9_guard_clean_no_run_yet_then_unreadable),
     ("scenario10-gap-status-tolerate-unreadable-evidence", (), _section_scenario10_gap_status_tolerate_unreadable_evidence),
     ("scenario11-interview-aborted-closeout-row", (), _section_scenario11_interview_aborted_closeout_row),
