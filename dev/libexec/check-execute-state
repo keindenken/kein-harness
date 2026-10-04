@@ -9,7 +9,7 @@
 # Written because nothing else exercises this file. The one recorded execute run is a compacted
 # receipt, so no leftover candidate shows what a live loop actually costs.
 #
-# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, revision-confirmation, primed-acceptance, max-rounds, future-time, and role-normalization -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
+# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, revision-confirmation, primed-acceptance, max-rounds, future-time, and role-normalization -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
 import concurrent.futures
 import hashlib
 import importlib.util
@@ -156,6 +156,22 @@ def _confirm_task(task_id, role="architect", word="PASS", fresh=True, independen
     return mutate
 
 
+def _hand_receipt(ready, accepted, withdrawn=None, carried=None, amendments=None, completed_at=STAMP, reference=None, **options):
+    """The completed receipt as the completion sections write it by hand over a state in `final_audit`: only the parts a lead types are arguments (`accepted` and `withdrawn` summaries, run-level `carried` findings, `amendments`, the input's `reference` when the run started from a plan file, and `primed` or `max_rounds` as `options`), and the rest is read off `ready` the way those sections read it. `final_fingerprint` stays `"auto"` for the checkpoint to fill."""
+    value = {
+        "schema_version": 1, "revision": "auto", "workflow": "execute", "run_id": ready["run_id"],
+        "lifecycle": "completed", "completed_at": completed_at,
+        "input": {"reference": reference, "sha256": ready["input"]["sha256"], **({"amendments": amendments} if amendments else {})},
+        "worktree": {"root": ready["worktree"]["root"], "final_fingerprint": "auto"},
+        "accepted_tasks": accepted,
+        "final_verification": ready["latest_verification"], "final_audit": ready["final_audit"], "carried_findings": carried or [],
+        **options,
+    }
+    if withdrawn is not None:
+        value["withdrawn_tasks"] = withdrawn
+    return value
+
+
 def _work_paths(tmp):
     """The first run's fixed derived paths, rebuilt from the shared temp root -- deterministic, so any section after `derive-and-reconcile` recomputes the same `work`/`destination`/`candidate` it built rather than needing them threaded in as extra state."""
     work = (Path(tmp) / "repo").resolve()
@@ -212,16 +228,18 @@ def _seeded_repo(tmp, name):
     return repo
 
 
-def _start_lane(repo, run_name, tasks, summary):
+def _start_lane(repo, run_name, tasks, summary, plan=None):
     """Start a fresh execute run in `repo` with exactly `tasks` pending, the same `start` call every
     standalone-repo section already makes over its own `tasks.json` -- hoisted for the same reason
-    `_seeded_repo` is: many small lanes now make this call where one section used to make it once."""
+    `_seeded_repo` is: many small lanes now make this call where one section used to make it once.
+    `plan` is the path of a plan file to start a plan input from instead of the brief `summary`."""
     run_dir = repo / ".agents" / "kein" / "runs" / "execute" / run_name
     run_dir.parent.mkdir(parents=True, exist_ok=True)
     tasks_path = run_dir.parent / f"{run_name}-tasks.json"
     write(tasks_path, tasks)
     state_path = run_dir / "state.json"
-    result = run(repo, "start", str(state_path), "--kind", "brief", "--summary", summary,
+    input_args = ["--kind", "brief", "--summary", summary] if plan is None else ["--kind", "plan", "--input", str(plan)]
+    result = run(repo, "start", str(state_path), *input_args,
                  "--worktree", str(repo), "--tasks", str(tasks_path))
     if result.returncode != 0:
         failures.append(f"the {run_name} fixture did not start: {result.stderr.strip()}")
@@ -2415,17 +2433,7 @@ def _section_withdraw(tmp):
         failures.append(f"a final-audit state with one task accepted and one withdrawn failed to validate: {result.stderr.strip()}")
 
     def receipt(accepted, withdrawn=None):
-        value = {
-            "schema_version": 1, "revision": "auto", "workflow": "execute", "run_id": ready["run_id"],
-            "lifecycle": "completed", "completed_at": STAMP,
-            "input": {"reference": None, "sha256": ready["input"]["sha256"]},
-            "worktree": {"root": ready["worktree"]["root"], "final_fingerprint": "auto"},
-            "accepted_tasks": accepted,
-            "final_verification": ready["latest_verification"], "final_audit": ready["final_audit"], "carried_findings": [],
-        }
-        if withdrawn is not None:
-            value["withdrawn_tasks"] = withdrawn
-        return value
+        return _hand_receipt(ready, accepted, withdrawn)
 
     keep_summary = {"id": "c-keep", "title": "keep", "completion_condition": "keep", "carried_findings": []}
     drop_summary = {"id": "c-drop", "title": "drop", "reason": "no longer needed", "from": "pending"}
@@ -2597,6 +2605,303 @@ def _section_abort(tmp):
     refused("aborting a completed run", run(Path(tmp), "abort", str(done_path), "--reason", "late"), "Terminal state cannot transition")
     if done_path.read_text() != saved:
         failures.append("a refused abort of a completed run changed the receipt")
+
+
+def _close_variants(tmp, refused):
+    # The small runs `close` is held to besides the full one in `_section_close`. Two end in a receipt with none of its optional parts, one started from a brief and one from a plan file, so the receipt is compared with `_hand_receipt` without `primed`, `max_rounds`, amendments or withdrawn tasks, and the plan run carries a real `input.reference` that `close` has to copy from the saved state rather than write as `None`. Two are refused by a completion rule that the receipt's own shape check would otherwise hide: a run that withdrew every task, and a run closed before its final audit.
+    verification = {"command": "true", "exit_code": 0, "observed_at": STAMP, "round": 1, "worktree_fingerprint": "auto"}
+    receipt_fields = {"schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input", "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings"}
+
+    def lane(name, run_name, plan=None):
+        repo = _seeded_repo(tmp, name)
+        tasks = [{"id": "cv-task", "title": "task", "scope": ["task.txt"], "completion_condition": "task works", "verification_path": ["true"], "rationale": "close fixture"}]
+        state_path, candidate_path = _start_lane(repo, run_name, tasks, f"{name} fixture", plan)
+        if not state_path.exists():
+            return None
+        current, attempt, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
+        return repo, state_path, candidate_path, current, must
+
+    def accept_task(must):
+        must("dispatching cv-task", set_status("cv-task", "implementing"))
+        must("verifying cv-task", set_status("cv-task", "verifying", latest_verification=[verification]))
+        must("reviewing cv-task", set_status("cv-task", "reviewing"))
+        must("accepting cv-task", set_status("cv-task", "accepted", acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [split_verdict("cv-task", "PASS", 1)]}))
+
+    def to_final_audit(state):
+        state["phase"] = "final_audit"
+        state["latest_verification"] = [dict(verification, round=state["current_round"])]
+        state["final_audit"] = [split_verdict("whole-change", "PASS", state["current_round"])]
+
+    def run_files(repo):
+        return {str(p.relative_to(repo)) for p in (repo / ".agents").rglob("*") if p.is_file()}
+
+    def closes_like_the_hand_receipt(label, name, run_name, plan=None):
+        context = lane(name, run_name, plan)
+        if context is None:
+            return
+        repo, state_path, candidate_path, current, must = context
+        accept_task(must)
+        must(f"entering final audit in the {label} fixture", to_final_audit)
+        ready = current()
+        if ready["phase"] != "final_audit" or [t["status"] for t in ready["tasks"]] != ["accepted"] or "primed" in ready or "max_rounds" in ready or ready["input"].get("amendments"):
+            failures.append(f"the {label} fixture did not reach final_audit with one accepted task and no optional part")
+            return
+        if ready["input"]["reference"] != (None if plan is None else str(plan)):
+            failures.append(f"the {label} fixture's saved input.reference is {ready['input']['reference']!r}")
+            return
+        saved = state_path.read_bytes()
+        summaries = [{"id": "cv-task", "title": "task", "completion_condition": "task works", "carried_findings": []}]
+        write(candidate_path, _hand_receipt(ready, summaries, reference=ready["input"]["reference"]))
+        result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+        candidate_path.unlink(missing_ok=True)
+        if result.returncode != 0:
+            failures.append(f"the hand-built receipt, the oracle for close in the {label} fixture, was refused: {result.stderr.strip()}")
+            return
+        oracle = current()
+        state_path.write_bytes(saved)
+        files_before = run_files(repo)
+        result = run(repo, "close", str(state_path))
+        if result.returncode != 0:
+            failures.append(f"closing the {label} fixture was refused: {result.stderr.strip()}")
+            return
+        receipt = current()
+        if set(receipt) != receipt_fields:
+            failures.append(f"the {label} fixture's receipt carries an optional part it has no reason to: {sorted(set(receipt) ^ receipt_fields)}")
+        if receipt["input"]["reference"] != ready["input"]["reference"]:
+            failures.append(f"the {label} fixture's receipt names input.reference {receipt['input']['reference']!r}, the saved state has {ready['input']['reference']!r}")
+        if {k: v for k, v in receipt.items() if k != "completed_at"} != {k: v for k, v in oracle.items() if k != "completed_at"}:
+            differing = sorted(k for k in set(receipt) | set(oracle) if k != "completed_at" and receipt.get(k) != oracle.get(k))
+            failures.append(f"close's receipt differs from the hand-built one in {differing} in the {label} fixture")
+        if run_files(repo) != files_before:
+            failures.append(f"closing the {label} fixture added or removed files under the run directory: {sorted(run_files(repo) ^ files_before)}")
+
+    closes_like_the_hand_receipt("plain", "close-plain", "260101-000032-close-plain")
+    plan = Path(tmp) / "close-plan-input.md"
+    plan.write_text("# a plan\n\nthe input a plan run reads and hashes\n")
+    closes_like_the_hand_receipt("plan-input", "close-plan", "260101-000033-close-plan", plan)
+
+    def refused_and_wrote_nothing(label, context, reasons):
+        repo, state_path, candidate_path, current, must = context
+        before_bytes, before_files = state_path.read_bytes(), run_files(repo)
+        result = run(repo, "close", str(state_path))
+        for reason in reasons:
+            refused(label, result, reason)
+        if state_path.read_bytes() != before_bytes:
+            failures.append(f"{label} changed the state")
+        if run_files(repo) != before_files:
+            failures.append(f"{label} changed the files under the run directory: {sorted(run_files(repo) ^ before_files)}")
+
+    # A run that withdrew its only task: the rule's own message says to abort, which the shape message `Completed receipt requires accepted task summaries` alone does not.
+    context = lane("close-withdrawn", "260101-000034-close-withdrawn")
+    if context is not None:
+        repo, state_path, candidate_path, current, must = context
+        result = run(repo, "withdraw", str(state_path), "cv-task", "--reason", "no longer needed")
+        if result.returncode != 0:
+            failures.append(f"withdrawing the only task of the close-withdrawn fixture was refused: {result.stderr.strip()}")
+        else:
+            must("leaving initializing in the close-withdrawn fixture", lambda state: state.update({"phase": "task"}))
+            must("entering final audit with every task withdrawn", to_final_audit)
+            refused_and_wrote_nothing("closing a run that withdrew every task", context, ["Completion requires at least one accepted task; a run that withdrew everything is aborted instead"])
+
+    # A run closed before its final audit: the phase and verification rules speak for themselves, rather than only the receipt's shape.
+    context = lane("close-early", "260101-000035-close-early")
+    if context is not None:
+        refused_and_wrote_nothing("closing a run before its final audit", context, ["Completion requires every task accepted or withdrawn", "Completion requires a checkpointed final_audit phase", "Completion requires checkpointed final verification", "Completion requires checkpointed final audit PASS or coherent REVISE"])
+
+
+def _section_close(tmp):
+    # Before `close`, ending a run that finished meant a lead hand-building the completed receipt and calling `checkpoint`, with `completed_at` typed in by whoever wrote it and every other field copied by hand from the state. `close` builds the receipt from the saved state alone, reads the time at the checkpoint, and takes no candidate file. The oracle is the receipt the completion sections build by hand (`_hand_receipt`), put through `checkpoint` over the same saved state: `close`'s receipt must equal it in everything but `completed_at`. The fixture is chosen so that every optional part of the receipt is present: `primed`, `max_rounds`, an amendment, a withdrawn task, a task carrying a finding, a task that fixed one, and a run-level finding.
+    receipt_fields = {"schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input", "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings"}
+    receipt_optional = {"primed", "max_rounds", "withdrawn_tasks"}
+    module = state_module()
+    if set(module.COMPLETED_FIELDS) != receipt_fields or set(module.COMPLETED_OPTIONAL) != receipt_optional:
+        failures.append(f"the completed receipt's field set changed: {sorted(module.COMPLETED_FIELDS)} + {sorted(module.COMPLETED_OPTIONAL)}")
+
+    def refused(label, result, reason, hint=False):
+        # `hint` is whether the refusal carries the sentence about closing before committing, which only the fingerprint refusal does.
+        if result.returncode == 0:
+            failures.append(f"{label} was accepted and must not be")
+        elif reason not in result.stderr:
+            failures.append(f"{label} was refused for the wrong reason: {result.stderr.strip()}")
+        elif ("close before committing" in result.stderr) != hint:
+            failures.append(f"{label} {'does not tell' if hint else 'tells'} the lead to close before committing: {result.stderr.strip()}")
+
+    _close_variants(tmp, refused)
+    repo = _seeded_repo(tmp, "close")
+    run_dir = repo / ".agents" / "kein" / "runs" / "execute" / "260101-000030-close"
+    run_dir.parent.mkdir(parents=True, exist_ok=True)
+    run_root = repo / ".agents" / "kein" / "runs"
+    tasks_path = run_dir.parent / "close-tasks.json"
+    write(tasks_path, [
+        {"id": "cl-fixed", "title": "fixed", "scope": ["fixed.txt"], "completion_condition": "fixed works", "verification_path": ["true"], "rationale": "close fixture"},
+        {"id": "cl-carry", "title": "carry", "scope": ["carry.txt"], "completion_condition": "carry works", "verification_path": ["true"], "rationale": "close fixture"},
+        {"id": "cl-drop", "title": "drop", "scope": ["drop.txt"], "completion_condition": "drop works", "verification_path": ["true"], "rationale": "close fixture"},
+    ])
+    state_path = run_dir / "state.json"
+    candidate_path = run_dir / "candidate.json"
+    result = run(repo, "start", str(state_path), "--kind", "brief", "--summary", "close fixture", "--worktree", str(repo), "--tasks", str(tasks_path), "--primed", "--max-rounds", "3")
+    if result.returncode != 0:
+        failures.append(f"the close fixture did not start: {result.stderr.strip()}")
+        return
+    current, attempt, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
+    verification = {"command": "true", "exit_code": 0, "observed_at": STAMP, "round": 1, "worktree_fingerprint": "auto"}
+
+    result = run(repo, "withdraw", str(state_path), "cl-drop", "--reason", "no longer needed")
+    if result.returncode != 0:
+        failures.append(f"withdrawing cl-drop in the close fixture was refused: {result.stderr.strip()}")
+        return
+    fixed_finding = finding("code-reviewer", "minor", None)
+    carry_finding = finding("code-reviewer", "minor", None)
+    # cl-fixed first, while the tree is otherwise clean: its reviewer reads the tree before the fix, and the fix moves the acceptance's own fingerprint past it.
+    must("dispatching cl-fixed", set_status("cl-fixed", "implementing"))
+    must("verifying cl-fixed", set_status("cl-fixed", "verifying", latest_verification=[verification]))
+    must("reviewing cl-fixed", set_status("cl-fixed", "reviewing"))
+    pre_fix_fingerprint = current()["worktree"]["observed"]["fingerprint"]
+    (repo / "fixed.txt").write_text("corrected\n")
+    must("accepting cl-fixed over a fix the gates re-ran", set_status("cl-fixed", "accepted",
+        latest_verification=[dict(verification, round=1)],
+        acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto",
+                    "reviewers": [dict(split_verdict("cl-fixed", "REVISE", 1), worktree_fingerprint=pre_fix_fingerprint)], "fixed": [fixed_finding]}))
+    must("dispatching cl-carry", set_status("cl-carry", "implementing"))
+    must("verifying cl-carry", set_status("cl-carry", "verifying", latest_verification=[verification]))
+    must("reviewing cl-carry", set_status("cl-carry", "reviewing"))
+    must("accepting cl-carry with a finding it carries", set_status("cl-carry", "accepted", unresolved_findings=[carry_finding],
+        acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [split_verdict("cl-carry", "REVISE", 1)]}))
+    run_finding = finding("code-reviewer", "minor", None, carried_because="a known trade-off; tracked, not fixed")
+
+    def to_final_audit(state):
+        state["phase"] = "final_audit"
+        state["latest_verification"] = [dict(verification, round=state["current_round"])]
+        state["final_audit"] = [split_verdict("whole-change", "REVISE", state["current_round"])]
+        state["unresolved_findings"] = [run_finding]
+    must("entering final audit", to_final_audit)
+    # An amendment after the audit leaves both accepted tasks naming the superseded input, so closing is refused until each is re-confirmed.
+    result = run(repo, "amend", str(state_path), "--summary", "close fixture, amended", "--reason", "owner ruling moved the plan")
+    if result.returncode != 0:
+        failures.append(f"the close fixture's amendment was refused: {result.stderr.strip()}")
+        return
+    elsewhere = Path(tmp) / "close-elsewhere"
+    elsewhere.mkdir()
+
+    def run_files():
+        return {str(p.relative_to(run_root)) for p in run_root.rglob("*") if p.is_file()}
+
+    def refuses_and_writes_nothing(label, reason, over=None, hint=False):
+        # `over` is a state written straight over the saved one, for a shape no command produces and which has to validate for its refusal to mean anything; the saved state is put back afterwards.
+        saved = state_path.read_text()
+        if over is not None:
+            write(state_path, over)
+            if run(repo, "validate", str(state_path)).returncode != 0:
+                failures.append(f"the state behind {label} is not valid, so its refusal proves nothing")
+        before_bytes, before_files = state_path.read_bytes(), run_files()
+        result = run(repo, "close", str(state_path))
+        refused(label, result, reason, hint)
+        if state_path.read_bytes() != before_bytes:
+            failures.append(f"{label} changed the state")
+        if run_files() != before_files:
+            failures.append(f"{label} changed the files under the run directory: {sorted(run_files() ^ before_files)}")
+        state_path.write_text(saved)
+        return result
+
+    candidate_path.unlink(missing_ok=True)
+    refuses_and_writes_nothing("closing a run whose accepted tasks name a superseded input", "unconfirmed: cl-carry, cl-fixed")
+    must("a fresh independent lane re-confirms both accepted tasks against the amended input", both(_confirm_task("cl-fixed"), _confirm_task("cl-carry")))
+    candidate_path.unlink(missing_ok=True)
+    ready = current()
+    if ready["phase"] != "final_audit" or ready["lifecycle"] != "active" or [t["status"] for t in ready["tasks"]] != ["accepted", "accepted", "withdrawn"] or not ready["input"].get("amendments"):
+        failures.append("the close fixture did not reach final_audit with two accepted tasks, one withdrawn, and an amendment")
+        return
+
+    # Rules that no command can leave broken are written straight over the saved state, each changing one thing.
+    not_final = json.loads(json.dumps(ready))
+    not_final["phase"] = "task"
+    refuses_and_writes_nothing("closing a run that is not in final_audit", "Completion requires a checkpointed final_audit phase", not_final)
+    unfinished = json.loads(json.dumps(ready))
+    dropped = by_id(unfinished, "cl-drop")
+    dropped.update({"status": "pending", "round": 0})
+    dropped.pop("withdrawn", None)
+    refuses_and_writes_nothing("closing a run with a pending task", "Completion requires every task accepted or withdrawn", unfinished)
+
+    # A commit after the final audit moves HEAD. An empty commit moves nothing else, so the tree is put back exactly by resetting it.
+    git(repo, "commit", "-q", "--allow-empty", "-m", "committed before closing")
+    refuses_and_writes_nothing("closing a run after a commit moved HEAD", "Completed fingerprint does not match the worktree", hint=True)
+    git(repo, "reset", "-q", "--hard", "HEAD~1")
+    # Any change to the tree after the audit gets the same refusal, so an untracked file is held to it too, and the sentence names the way out.
+    (repo / "stray.txt").write_text("added after the audit\n")
+    result = refuses_and_writes_nothing("closing a run after an untracked file appeared", "Completed fingerprint does not match the worktree", hint=True)
+    if "Undo the change, or run verification and the final audit again" not in result.stderr:
+        failures.append("the fingerprint refusal does not name the recovery")
+    (repo / "stray.txt").unlink()
+
+    # The oracle: the hand-built receipt, put through `checkpoint` over this same saved state, then the state is put back for `close`.
+    saved = state_path.read_bytes()
+    expected_accepted = [
+        {"id": "cl-fixed", "title": "fixed", "completion_condition": "fixed works", "carried_findings": [], "fixed_findings": [fixed_finding]},
+        {"id": "cl-carry", "title": "carry", "completion_condition": "carry works", "carried_findings": [carry_finding]},
+    ]
+    expected_withdrawn = [{"id": "cl-drop", "title": "drop", "reason": "no longer needed", "from": "pending"}]
+    write(candidate_path, _hand_receipt(ready, expected_accepted, expected_withdrawn, [run_finding], ready["input"]["amendments"], primed=True, max_rounds=3))
+    result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+    candidate_path.unlink(missing_ok=True)
+    if result.returncode != 0:
+        failures.append(f"the hand-built receipt, the oracle for close, was refused: {result.stderr.strip()}")
+        return
+    oracle = current()
+    state_path.write_bytes(saved)
+    if set(oracle) != receipt_fields | receipt_optional or oracle["completed_at"] != STAMP:
+        failures.append(f"the hand-built receipt does not carry every part the fixture exists to prove: {sorted(oracle)}")
+        return
+
+    # The state file's last write is put far behind the call, so a `completed_at` taken from its modification time cannot pass for one taken from the clock.
+    backdated = time.time() - 60
+    os.utime(state_path, (backdated, backdated))
+    files_before = run_files()
+    started = datetime.now().astimezone()
+    # Run from a directory outside the repository, so a worktree root read from the working directory cannot pass for one read from the saved state.
+    result = run(elsewhere, "close", str(state_path))
+    finished = datetime.now().astimezone()
+    if result.returncode != 0:
+        failures.append(f"closing a run that satisfies every completion rule was refused: {result.stderr.strip()}")
+        return
+    if result.stdout.strip() != str(state_path):
+        failures.append(f"close did not print the state path: {result.stdout.strip()!r}")
+    if run_files() != files_before:
+        failures.append(f"closing a run added or removed files under the run directory, so a candidate or another file was left: {sorted(run_files() ^ files_before)}")
+    if candidate_path.exists():
+        failures.append("closing a run left a candidate file")
+    receipt = current()
+    if receipt["worktree"]["root"] != ready["worktree"]["root"] or receipt["worktree"]["root"] != str(repo):
+        failures.append(f"the receipt's worktree root is not the saved state's: {receipt['worktree']['root']}")
+    stamped = datetime.fromisoformat(receipt["completed_at"])
+    if stamped.tzinfo is None or not (started - timedelta(seconds=1) <= stamped <= finished + timedelta(seconds=1)):
+        failures.append(f"completed_at is not the time of the checkpoint ({started.isoformat()} .. {finished.isoformat()}): {receipt['completed_at']}")
+    if receipt["schema_version"] != ready["schema_version"] or receipt["revision"] != ready["revision"] + 1:
+        failures.append(f"the receipt's schema_version or revision is wrong: {receipt['schema_version']}, {receipt['revision']}")
+    if {k: v for k, v in receipt.items() if k != "completed_at"} != {k: v for k, v in oracle.items() if k != "completed_at"}:
+        differing = sorted(k for k in set(receipt) | set(oracle) if k != "completed_at" and receipt.get(k) != oracle.get(k))
+        failures.append(f"close's receipt differs from the hand-built one in {differing}")
+    result = run(repo, "validate", str(state_path))
+    if result.returncode != 0:
+        failures.append(f"the receipt close wrote failed to validate: {result.stderr.strip()}")
+    result = run(repo, "check-worktree", str(run_root), str(repo))
+    if result.returncode != 0 or json.loads(result.stdout).get("occupying_state") is not None:
+        failures.append(f"the worktree of a closed run is still occupied: {result.stdout.strip()}")
+
+    # A terminal run is refused with the validator's wording, whichever terminal receipt it is, and written over by nothing.
+    saved = state_path.read_bytes()
+    refused("closing an already completed run", run(repo, "close", str(state_path)), "Terminal state cannot transition")
+    if state_path.read_bytes() != saved:
+        failures.append("a refused close of a completed run changed the receipt")
+    aborted_repo = _seeded_repo(tmp, "close-aborted")
+    aborted_path, aborted_candidate = _start_lane(aborted_repo, "260101-000031-close-aborted", [{"id": "ca-task", "title": "t", "scope": ["a.txt"], "completion_condition": "a", "verification_path": ["true"], "rationale": "close fixture"}], "close aborted fixture")
+    result = run(aborted_repo, "abort", str(aborted_path), "--reason", "stopped")
+    if result.returncode != 0:
+        failures.append(f"aborting the close-aborted fixture was refused: {result.stderr.strip()}")
+    else:
+        saved = aborted_path.read_bytes()
+        refused("closing an aborted run", run(aborted_repo, "close", str(aborted_path)), "Terminal state cannot transition")
+        if aborted_path.read_bytes() != saved:
+            failures.append("a refused close of an aborted run changed the receipt")
 
 
 def _section_revision_confirmation(tmp):
@@ -3276,6 +3581,7 @@ SECTIONS = [
     ("isolated-completion", (), _section_isolated_completion),
     ("withdraw", (), _section_withdraw),
     ("abort", (), _section_abort),
+    ("close", (), _section_close),
     ("revision-confirmation", (), _section_revision_confirmation),
     ("primed-acceptance", (), _section_primed_acceptance),
     ("max-rounds", (), _section_max_rounds),

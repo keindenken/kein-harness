@@ -127,6 +127,8 @@ COMPLETED_INPUT_FIELDS = frozenset({"reference", "sha256"})
 COMPLETED_WORKTREE_FIELDS = frozenset({"root", "final_fingerprint"})
 ACCEPTED_TASK_FIELDS = frozenset({"id", "title", "completion_condition", "carried_findings"})
 ACCEPTED_TASK_OPTIONAL = frozenset({"fixed_findings"})
+# The refusal a completed receipt gets when the tree no longer matches the fingerprint the final audit saw; `close` matches on this text to add its hint.
+FINGERPRINT_MISMATCH = "Completed fingerprint does not match the worktree"
 # `observed_at` and `reviewed_at` are captured by whichever step ran before the checkpoint that
 # records them, so they should never read later than that checkpoint's own clock. A few seconds
 # of slack absorbs ordinary drift between the process that captured the evidence and the one now
@@ -1835,7 +1837,7 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
             assert root is not None
             actual = worktree_fingerprint(root)["fingerprint"]
             if actual != candidate["worktree"]["final_fingerprint"]:
-                raise ValueError("Completed fingerprint does not match the worktree")
+                raise ValueError(FINGERPRINT_MISMATCH)
 
     def atomic_write() -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -2182,6 +2184,61 @@ def abort(destination: Path, reason: str) -> None:
     _promote(destination, candidate)
 
 
+def close(destination: Path) -> None:
+    """`final_audit -> completed`, the terminal end of a run that finished. The receipt is built from the saved state alone, so the lead hand-builds no candidate: every field is projected from the state exactly as `validate_transition` requires, `revision` is filled by the checkpoint, and `completed_at` is read here, when the checkpoint is made.
+    The projection is not checked by this builder, but the validator's transition check is run over it before the checkpoint, because the checkpoint validates the candidate's own shape first and a receipt projected from a run that broke a completion rule would be refused for its shape (`Completed receipt requires accepted task summaries`) and never reach the rule's own message. A run that breaks a completion rule (a task not accepted or withdrawn, nothing accepted, a phase other than `final_audit`, an accepted task unconfirmed against the current input, a final audit or verification that does not stand) is therefore refused with that rule's own validator message, joined after any shape messages, and writes nothing. A run that is already terminal is refused here, before any candidate is built, with the validator's wording, `Terminal state cannot transition`, because a terminal receipt carries no `worktree.observed` to project from and an aborted one no `worktree` at all.
+    `worktree.final_fingerprint` is the saved state's own observed fingerprint, so any change the fingerprint reads after the final audit (HEAD, the staged or unstaged diff, untracked files outside the run ledger), a commit included, is refused at the checkpoint as `Completed fingerprint does not match the worktree`. That one refusal gets a sentence naming the cause and the recovery, since closing is the step a lead takes after committing out of habit; every other refusal is passed through as it is."""
+    state = _load(destination)
+    if state.get("lifecycle") in TERMINAL_LIFECYCLES:
+        raise ValueError("Terminal state cannot transition")
+    state_input = state.get("input") or {}
+    state_worktree = state.get("worktree") or {}
+    tasks = [task for task in state.get("tasks") or [] if isinstance(task, dict)]
+    input_receipt = {"reference": state_input.get("reference"), "sha256": state_input.get("sha256")}
+    if state_input.get("amendments"):
+        input_receipt["amendments"] = state_input["amendments"]
+    candidate = {
+        "schema_version": state.get("schema_version"),
+        "revision": AUTO,
+        "workflow": state.get("workflow"),
+        "run_id": state.get("run_id"),
+        "lifecycle": "completed",
+        "completed_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "input": input_receipt,
+        "worktree": {"root": state_worktree.get("root"), "final_fingerprint": (state_worktree.get("observed") or {}).get("fingerprint")},
+        # The same projection `validate_transition` compares against, kept in step with it by the receipt check in check-execute-state.
+        "accepted_tasks": [
+            {**{key: task.get(key) for key in ACCEPTED_TASK_FIELDS - {"carried_findings"}},
+             "carried_findings": task.get("unresolved_findings", []),
+             **({"fixed_findings": task["acceptance"]["fixed"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("fixed") else {})}
+            for task in tasks if task.get("status") == "accepted"
+        ],
+        "final_verification": state.get("latest_verification", []),
+        "final_audit": state.get("final_audit", []),
+        "carried_findings": state.get("unresolved_findings", []),
+    }
+    for key in ("primed", "max_rounds"):
+        if key in state:
+            candidate[key] = state[key]
+    withdrawn = [
+        {"id": task.get("id"), "title": task.get("title"), "reason": (task.get("withdrawn") or {}).get("reason"), "from": (task.get("withdrawn") or {}).get("from")}
+        for task in tasks if task.get("status") == "withdrawn"
+    ]
+    if withdrawn:
+        candidate["withdrawn_tasks"] = withdrawn
+    # This makes the same call `_promote` makes under the claim: the same revision, a fresh `now`, and the stamps and roles derived from the predecessor.
+    # It runs first so the completion rules' own messages are not hidden by the receipt-shape messages, and it raises before `_promote` so nothing is written.
+    transition_errors = validate_transition(state, {**copy.deepcopy(candidate), "revision": state.get("revision", -1) + 1}, datetime.now().astimezone())
+    if transition_errors:
+        raise ValueError("; ".join(transition_errors))
+    try:
+        _promote(destination, candidate)
+    except ValueError as error:
+        if str(error) == FINGERPRINT_MISMATCH:
+            raise ValueError(f"{error}. The worktree no longer matches the tree the final audit saw: any change the fingerprint reads (HEAD, the staged or unstaged diff, untracked files outside the run ledger) after the final audit, a commit included, produces this refusal, so close before committing. Undo the change, or run verification and the final audit again.") from None
+        raise
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -2247,6 +2304,9 @@ def main() -> int:
     abort_parser.add_argument("destination", type=Path)
     abort_parser.add_argument("--reason", required=True, help="why the run stops, recorded in the aborted receipt")
 
+    close_parser = commands.add_parser("close", help="final_audit -> completed; builds the completed receipt from the saved state and stamps completed_at itself; run it before committing, since a commit after the final audit moves HEAD")
+    close_parser.add_argument("destination", type=Path)
+
     checkpoint_parser = commands.add_parser("checkpoint")
     checkpoint_parser.add_argument("destination", type=Path)
     checkpoint_parser.add_argument("candidate", type=Path)
@@ -2298,6 +2358,10 @@ def main() -> int:
             return 0
         if args.command == "abort":
             abort(args.destination, args.reason)
+            print(args.destination)
+            return 0
+        if args.command == "close":
+            close(args.destination)
             print(args.destination)
             return 0
         if args.command == "start":
