@@ -21,6 +21,7 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 
 ROOT = Path(os.environ["KEIN_ROOT"])
@@ -2608,6 +2609,33 @@ def _section_abort(tmp):
         failures.append("a refused abort of a completed run changed the receipt")
 
 
+CLOSE_LINE = re.compile(r"^ocs: execute run closed after (\d+) checkpoints for (\d+) tasks \((\d+\.\d) per task\)$")
+
+
+def _check_close_output(label, result, state_path, receipt):
+    # What a successful `close` printed, each property on its own: the exit status, stdout, and the one stderr line with its numbers.
+    # The expected numbers come from the receipt JSON here, not from `state.py`: N is the receipt's own `revision`, M the length of its `accepted_tasks` (withdrawn tasks are not in it), the ratio N / M to the nearest tenth with halves up.
+    checkpoints = receipt["revision"]
+    accepted = len(receipt["accepted_tasks"])
+    ratio = (Decimal(checkpoints) / Decimal(accepted)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+    if result.returncode != 0:
+        failures.append(f"close's exit status in the {label} fixture is {result.returncode}, not 0")
+    if result.stdout != f"{state_path}\n":
+        failures.append(f"close's stdout in the {label} fixture is not exactly the state path and a newline: {result.stdout!r}")
+    lines = result.stderr.splitlines()
+    if len(lines) != 1 or not result.stderr.endswith("\n") or result.stderr.endswith("\n\n"):
+        failures.append(f"close's stderr in the {label} fixture is not exactly one line: {result.stderr!r}")
+        return
+    found = CLOSE_LINE.match(lines[0])
+    if found is None:
+        failures.append(f"close's stderr line in the {label} fixture is not of the form 'ocs: execute run closed after N checkpoints for M tasks (R per task)': {lines[0]!r}")
+        return
+    if (found.group(1), found.group(2), found.group(3)) != (str(checkpoints), str(accepted), str(ratio)):
+        failures.append(f"close's stderr line in the {label} fixture carries {found.groups()}, the receipt has revision {checkpoints}, {accepted} accepted tasks, ratio {ratio}")
+    if lines[0] != f"ocs: execute run closed after {checkpoints} checkpoints for {accepted} tasks ({ratio} per task)":
+        failures.append(f"close's stderr line in the {label} fixture is not the expected line: {lines[0]!r}")
+
+
 def _close_variants(tmp, refused):
     # The small runs `close` is held to besides the full one in `_section_close`. Two end in a receipt with none of its optional parts, one started from a brief and one from a plan file, so the receipt is compared with `_hand_receipt` without `primed`, `max_rounds`, amendments or withdrawn tasks, and the plan run carries a real `input.reference` that `close` has to copy from the saved state rather than write as `None`. Two are refused by a completion rule that the receipt's own shape check would otherwise hide: a run that withdrew every task, and a run closed before its final audit.
     verification = {"command": "true", "exit_code": 0, "observed_at": STAMP, "round": 1, "worktree_fingerprint": "auto"}
@@ -2666,6 +2694,9 @@ def _close_variants(tmp, refused):
             failures.append(f"closing the {label} fixture was refused: {result.stderr.strip()}")
             return
         receipt = current()
+        _check_close_output(label, result, state_path, receipt)
+        if len(receipt["accepted_tasks"]) != 1:
+            failures.append(f"the {label} fixture's receipt has {len(receipt['accepted_tasks'])} accepted tasks, not the one this fixture exists to close")
         if set(receipt) != receipt_fields:
             failures.append(f"the {label} fixture's receipt carries an optional part it has no reason to: {sorted(set(receipt) ^ receipt_fields)}")
         if receipt["input"]["reference"] != ready["input"]["reference"]:
@@ -2726,6 +2757,28 @@ def _section_close(tmp):
             failures.append(f"{label} was refused for the wrong reason: {result.stderr.strip()}")
         elif ("close before committing" in result.stderr) != hint:
             failures.append(f"{label} {'does not tell' if hint else 'tells'} the lead to close before committing: {result.stderr.strip()}")
+        # A refusal prints none of what a close prints, on either stream, and keeps its exit status.
+        if "execute run closed after" in result.stderr or "per task)" in result.stderr:
+            failures.append(f"{label} printed the closing line on stderr: {result.stderr.strip()}")
+        if result.stdout != "":
+            failures.append(f"{label} printed on stdout: {result.stdout!r}")
+        if result.returncode != 1:
+            failures.append(f"{label} exited {result.returncode}, not 1")
+
+    # The one-decimal rule, pinned on the pure function with numbers written out here: the ratio is the exact quotient rounded half up, so 17 over 4 is exactly 4.25 and reads 4.3 where a float's `:.1f` ties to even and reads 4.2, 23 over 20 is exactly 1.15 and reads 1.2 where the float 1.15 sits below it and reads 1.1, 8 over 3 is 2.667 and reads 2.7 where rounding down reads 2.6, 41 over 7 is 5.857 and reads 5.9, 2108 over 238 is the measured 8.857 and reads 8.9, and a single task reads its revision with a decimal.
+    # Each row is held twice: against the literal written out here, and against the half-up rounding of the exact Decimal quotient, so a wrong literal and a wrong oracle cannot both hide a wrong rule.
+    summarize = getattr(module, "_close_summary", None)
+    for checkpoints, tasks, shown in ((17, 4, "4.3"), (19, 4, "4.8"), (9, 4, "2.3"), (23, 20, "1.2"), (3, 20, "0.2"), (41, 7, "5.9"), (8, 3, "2.7"), (2108, 238, "8.9"), (1, 4, "0.3"), (10, 8, "1.3"), (5, 1, "5.0"), (9, 2, "4.5"), (4, 1, "4.0")):
+        if summarize is None:
+            failures.append("state.py has no _close_summary")
+            break
+        exact = (Decimal(checkpoints) / Decimal(tasks)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        if str(exact) != shown:
+            failures.append(f"the check's own row for {checkpoints} checkpoints and {tasks} tasks reads {shown}, the exact half-up quotient is {exact}")
+        expected = f"ocs: execute run closed after {checkpoints} checkpoints for {tasks} tasks ({shown} per task)"
+        got = summarize({"revision": checkpoints, "accepted_tasks": [{} for _ in range(tasks)], "withdrawn_tasks": [{}]})
+        if got != expected:
+            failures.append(f"the closing line for {checkpoints} checkpoints and {tasks} tasks is {got!r}, not {expected!r}")
 
     _close_variants(tmp, refused)
     repo = _seeded_repo(tmp, "close")
@@ -2871,6 +2924,9 @@ def _section_close(tmp):
     if candidate_path.exists():
         failures.append("closing a run left a candidate file")
     receipt = current()
+    _check_close_output("rich", result, state_path, receipt)
+    if len(receipt["accepted_tasks"]) != 2 or len(receipt["withdrawn_tasks"]) != 1:
+        failures.append("the rich close fixture's receipt does not have two accepted tasks and one withdrawn, so its count of tasks would not tell accepted from withdrawn")
     if receipt["worktree"]["root"] != ready["worktree"]["root"] or receipt["worktree"]["root"] != str(repo):
         failures.append(f"the receipt's worktree root is not the saved state's: {receipt['worktree']['root']}")
     stamped = datetime.fromisoformat(receipt["completed_at"])

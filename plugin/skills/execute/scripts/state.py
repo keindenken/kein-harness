@@ -2338,6 +2338,17 @@ def close(destination: Path) -> None:
         raise
 
 
+def _close_summary(receipt: Dict[str, Any]) -> str:
+    """The one stderr line `close` prints after it succeeded, from the completed receipt it just wrote.
+    N is the receipt's own `revision`, which is zero-based and ends at the close itself, so it is the number of checkpoints made after the first; it is not `revision + 1`, because the figure has to stay comparable with the measurement of completed runs.
+    M is the number of accepted tasks, so withdrawn tasks are not counted, and the ratio N / M is shown to one decimal, rounded half up from the exact quotient.
+    The rounding runs on integers, because a float's `:.1f` rounds a tie to even and reads the float's binary value, so 17 / 4 would print 4.2 and 23 / 20 would print 1.1."""
+    checkpoints = receipt["revision"]
+    tasks = len(receipt["accepted_tasks"])
+    tenths = (20 * checkpoints + tasks) // (2 * tasks)
+    return f"ocs: execute run closed after {checkpoints} checkpoints for {tasks} tasks ({tenths // 10}.{tenths % 10} per task)"
+
+
 LEGACY_NOTICES = {
     "split-check": "legacy: ocs state execute split-check is replaced by dispatch, which refuses the same scope collisions; it will be removed.",
 }
@@ -2482,6 +2493,7 @@ def main() -> int:
         if args.command == "close":
             close(args.destination)
             print(args.destination)
+            print(_close_summary(_load(args.destination)), file=sys.stderr)
             return 0
         if args.command == "start":
             destination = _resolve_start_destination(args)
