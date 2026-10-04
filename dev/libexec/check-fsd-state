@@ -197,6 +197,83 @@ def execute_checkpoint(work, state_path, mutate):
     return execute(work, "checkpoint", str(state_path), str(candidate_path))
 
 
+def ocs_shim(directory):
+    # A one-file `ocs` that maps `ocs state execute ...` onto this tree's own execute `state.py` -- the same script mapping `execute(...)` above uses -- so a printed command can be run by a real shell exactly as printed, quoting included, without depending on whichever `ocs` happens to be first on this machine's PATH. Any other `ocs` call is refused with status 99. Returns the directory to put at the front of PATH.
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    shim = directory / "ocs"
+    shim.write_text(f'#!/bin/sh\n[ "$1 $2" = "state execute" ] || exit 99\nshift 2\nexec {shlex.quote(sys.executable)} {shlex.quote(str(EXECUTE))} "$@"\n')
+    shim.chmod(0o755)
+    return str(directory)
+
+
+def run_printed(work, command, shim_dir):
+    # Runs one printed command line through a real shell, in `work`, with `ocs_shim`'s directory first on PATH.
+    return subprocess.run(command, shell=True, cwd=str(work), capture_output=True, text=True, timeout=60,
+                          env=dict(os.environ, PATH=f"{shim_dir}{os.pathsep}{os.environ['PATH']}"))
+
+
+def split_chain(command):
+    # The argv of each `&&`-joined command in a printed line, split the way a shell splits it: a quoted `&&` inside one argument stays inside that argument only if the quoting is real, so an unquoted substituted value shows up here as extra tokens.
+    segments, current = [], []
+    for token in shlex.split(command):
+        if token == "&&":
+            segments.append(current)
+            current = []
+        else:
+            current.append(token)
+    segments.append(current)
+    return segments
+
+
+def check_printed_abort(label, tokens, state_path):
+    # One printed abort command, as argv: exactly `ocs state execute abort <the run's own state.json> --reason <one non-blank argument>`, with no inline python, no `-c`, no candidate file and no `checkpoint`. A path or a reason that is not quoted splits into extra tokens and fails the length. Returns the reason argument, or None.
+    if len(tokens) != 7 or tokens[:4] != ["ocs", "state", "execute", "abort"] or tokens[4] != str(state_path) or tokens[5] != "--reason" or not tokens[6].strip():
+        failures.append(f"{label}: the printed abort was not exactly `ocs state execute abort {state_path} --reason <one argument>`: {tokens!r}")
+        return None
+    return tokens[6]
+
+
+def check_no_old_recipe(label, text):
+    for needle in ("python3", "aborted-candidate", "execute checkpoint", " -c "):
+        if needle in text:
+            failures.append(f"{label}: the printed command still carries {needle!r}: {text!r}")
+
+
+OCCUPANT_COMMAND_MARKER = "in one call: "
+GUARD_CHAIN_START = "no replacement yet: "
+GUARD_CHAIN_END = ". The post-bash hook attaches the replacement automatically"
+
+
+def guard_recovery_chain(label, action_text):
+    # The one runnable chain inside `guard`'s action, cut out by the prose that surrounds it.
+    start = action_text.find(GUARD_CHAIN_START)
+    end = action_text.find(GUARD_CHAIN_END)
+    if start == -1 or end == -1 or end < start:
+        failures.append(f"{label}: could not find the recovery chain between its wrapping prose: {action_text!r}")
+        return None
+    return action_text[start + len(GUARD_CHAIN_START):end]
+
+
+def check_guard_recovery(label, action_text, execute_run):
+    # The whole recovery line: exactly two `&&`-joined commands, the first this run's own abort, the second `ocs state execute start`, with nothing of the old recipe left. Returns the abort half as printed, for a caller to run, or None.
+    chain = guard_recovery_chain(label, action_text)
+    if chain is None:
+        return None
+    check_no_old_recipe(label, action_text)
+    if chain.count(" && ") != 1 or chain.count("&&") != 1:
+        failures.append(f"{label}: the recovery was not a single `&&`-chained call of exactly two commands: {chain!r}")
+        return None
+    segments = split_chain(chain)
+    if len(segments) != 2:
+        failures.append(f"{label}: the recovery did not split at && into exactly two commands: {segments!r}")
+        return None
+    check_printed_abort(f"{label} (abort half)", segments[0], execute_run)
+    if segments[1][:4] != ["ocs", "state", "execute", "start"]:
+        failures.append(f"{label}: the second half of the recovery did not start with `ocs state execute start`: {segments[1]!r}")
+    return chain.split(" && ", 1)[0]
+
+
 def durable_retro_path(state):
     worktree = Path(state["worktree"])
     slug = state["run_id"].split("-", 2)[2]
@@ -1077,7 +1154,7 @@ def _section_scenario8_guard_action_clears_failure_restart():
         }
         aborted_path = tmp / "aborted.json"
         write(aborted_path, aborted_candidate)
-        must("aborting the bad execute run through checkpoint (execute has no abort builder)", execute(work, "checkpoint", str(execute_state_1), str(aborted_path)))
+        must("aborting the bad execute run through a hand-built aborted candidate", execute(work, "checkpoint", str(execute_state_1), str(aborted_path)))
 
         # Exactly the window between the abort and the replacement's own `execute start` -- `stages.execute.run` still names the just-aborted run, and no replacement exists yet at all. `gap` must read no gap off that stale aborted link (an aborted execute is never evidence of a stage-to-stage gap any more -- see `gap`'s own docstring) and `guard` must report clean (nothing left to check on an aborted receipt with no tasks), neither one guessing that the flow has been abandoned.
         gap_between_abort_and_start = json.loads(fsd(work, "gap", str(state_path)).stdout)
@@ -1134,14 +1211,10 @@ def _section_scenario8d_guard_action_literal_recovery_text():
             failures.append(f"guard's action did not name --kind plan and drop brief entirely: {action_text!r}")
         if str(plan_path) not in action_text:
             failures.append(f"guard's action did not print the actual plan path this flow executes: {action_text!r}")
-        if "checkpoint" not in action_text or " && " not in action_text:
-            failures.append(f"guard's action did not chain the abort and the replacement's start into one Bash call with &&: {action_text!r}")
         if "ocs state fsd attach" in action_text or "marker" in action_text:
             failures.append(f"guard's action still names a marker file or an explicit attach command, which the post-bash hook makes unnecessary: {action_text!r}")
-        checkpoint_index = action_text.find("ocs state execute checkpoint")
-        start_index = action_text.find("ocs state execute start")
-        if checkpoint_index == -1 or start_index == -1 or checkpoint_index > start_index:
-            failures.append(f"guard's action did not print the abort before the replacement's start: {action_text!r}")
+        # The recovery is one `&&`-chained call of exactly two commands -- this run's own `ocs state execute abort <state> --reason <text>`, then `ocs state execute start` -- with no inline python, no `aborted-candidate` placeholder and no `checkpoint` left.
+        abort_half = check_guard_recovery("guard-recovery", action_text, execute_state_1)
 
         # Parse the restart's own `--input` and `--worktree` straight out of the printed action text -- proving the command as printed is actually complete and runnable, not merely containing the right substrings -- rather than reusing this fixture's own `plan_path`/`work` variables to build the restart below.
         argv_match = re.search(r"--kind plan --input (\S+) --worktree (\S+) --tasks", action_text)
@@ -1151,15 +1224,18 @@ def _section_scenario8d_guard_action_literal_recovery_text():
         else:
             parsed_input, parsed_worktree = argv_match.group(1), argv_match.group(2)
 
-        aborted_source = read_json(execute_state_1)
-        aborted_candidate = {
-            "schema_version": 1, "revision": "auto", "workflow": "execute", "run_id": aborted_source["run_id"],
-            "lifecycle": "aborted", "aborted_at": STAMP,
-            "worktree_root": aborted_source["worktree"]["root"], "reason": "task-bad scopes AGENTS.md; restarting without it",
-        }
-        aborted_path = tmp / "aborted-literal.json"
-        write(aborted_path, aborted_candidate)
-        must("aborting through checkpoint, as the action names", execute(work, "checkpoint", str(execute_state_1), str(aborted_path)))
+        # The abort half runs exactly as printed, through a real shell and an `ocs` that maps onto this tree's execute `state.py`: the run ends aborted, with the printed reason on its receipt, and the worktree reports no occupant.
+        if abort_half is None:
+            failures.append("guard-recovery: no abort half was printed to run")
+        else:
+            aborted_run = run_printed(work, abort_half, ocs_shim(tmp / "bin"))
+            if aborted_run.returncode != 0:
+                failures.append(f"guard-recovery: the printed abort half did not run as printed: exit={aborted_run.returncode} stderr={aborted_run.stderr!r} command={abort_half!r}")
+            aborted_receipt = read_json(execute_state_1)
+            if aborted_receipt.get("lifecycle") != "aborted" or aborted_receipt.get("reason") != shlex.split(abort_half)[-1]:
+                failures.append(f"guard-recovery: the printed abort half did not end the run as aborted with the printed reason: {aborted_receipt}")
+            if _fsd_module()._execute_occupant(work) is not None:
+                failures.append("guard-recovery: the worktree still reports an occupant after the printed abort half ran")
 
         # The restart is built from the parsed `--input`/`--worktree`, not from this fixture's own `plan_path`/`work` -- exactly the argv guard's own action text names, typed as printed.
         literal_tasks_path = Path(tempfile.mkdtemp()) / "tasks.json"
@@ -1201,7 +1277,7 @@ def _section_guard_withdraw():
         action = failed.get("action", "")
         if "ocs state execute withdraw" not in action or str(execute_state) not in action:
             failures.append(f"guard's action did not name withdrawing the offending task on this execute run: {action!r}")
-        if action.find("ocs state execute withdraw") > action.find("ocs state execute checkpoint") >= 0:
+        if action.find("ocs state execute withdraw") > action.find("ocs state execute abort") >= 0:
             failures.append(f"guard's action named the restart before withdrawing, which clears a task that has not started: {action!r}")
         if "ocs state execute start" not in action:
             failures.append(f"guard's action dropped the abort-and-restart for an offender that is under way: {action!r}")
@@ -2398,7 +2474,7 @@ def _section_scenario32_resumed_kept_occupant_strict_test_failure_no_occupant_ro
         if not gap_after["gap"] or gap_after["next"] != "execute":
             failures.append(f"gap did not report the ordinary resumed execute-pending row: {gap_after}")
         action = gap_after.get("action", "")
-        if "occupies the worktree" in action or "abort it" in action or "python3 -c" in action:
+        if "occupies the worktree" in action or "abort it" in action or "ocs state execute abort" in action:
             failures.append(f"gap treated the flow's own kept, still-live execute run as a mismatched occupant to abort, once its own strict test would newly fail: {action!r}")
         if "invoke /kein:execute" not in action or str(plan_path) not in action:
             failures.append(f"gap did not print the ordinary invoke-execute action for the resumed, still-blocked run: {action!r}")
@@ -4695,7 +4771,7 @@ def _section_occupant_facts():
         action = gap_payload.get("action", "")
         if not gap_payload["gap"] or gap_payload["next"] != "execute":
             failures.append(f"gap did not report the entry-stage row while blocked on a foreign occupant: {gap_payload}")
-        if "occupies the worktree" not in action or "python3 -c" not in action:
+        if "occupies the worktree" not in action or "ocs state execute abort" not in action:
             failures.append(f"gap's action did not read as the occupant block at all: {action!r}")
 
         facts = _occupant_facts_list(action)
@@ -4729,13 +4805,13 @@ def _section_occupant_facts():
         if "with --parks 'whole run', then run ocs state fsd closeout <state>." not in action:
             failures.append(f"the occupant block's parked branch did not name the closeout step decision-policy.md continues with: {action!r}")
 
-        abort_index = action.find("python3 -c")
+        abort_index = action.find("ocs state execute abort")
         for label in (f"run id {occupant_run_id}", "started ", "last checkpoint ", "phase task", "tasks 2/4 accepted"):
             fact_index = action.find(label)
             if fact_index == -1 or fact_index > abort_index:
                 failures.append(f"the occupant block did not print {label!r} before its abort command: {action!r}")
 
-        # A second, separate worktree for the partial-occupant half below, rather than reusing `work`: the first occupant above is still `active` (this section never aborts it -- there is no `execute abort` builder, and doing it by hand would only be proving this same block against a run this section already exercised), and `find_occupying_run` would otherwise keep finding it ahead of the hand-authored one this half needs to be the sole occupant of its own worktree.
+        # A second, separate worktree for the partial-occupant half below, rather than reusing `work`: the first occupant above is still `active` (this section never aborts it -- running the printed abort against a run this section already exercised would prove nothing new, and `occupant-abort-command-runs-as-printed` below runs it), and `find_occupying_run` would otherwise keep finding it ahead of the hand-authored one this half needs to be the sole occupant of its own worktree.
         work_partial = (tmp / "repo-partial").resolve()
         init_repo(work_partial)
         execute_run_root_partial = work_partial / ".agents" / "kein" / "runs" / "execute"
@@ -4758,7 +4834,7 @@ def _section_occupant_facts():
         action_partial = gap_payload_partial.get("action", "")
         if not gap_payload_partial["gap"] or gap_payload_partial["next"] != "execute":
             failures.append(f"gap did not still block on the hand-authored occupant: {gap_payload_partial}")
-        if "occupies the worktree" not in action_partial or "python3 -c" not in action_partial:
+        if "occupies the worktree" not in action_partial or "ocs state execute abort" not in action_partial:
             failures.append(f"a hand-authored occupant did not still produce the occupant block: {action_partial!r}")
 
         facts_partial = _occupant_facts_list(action_partial)
@@ -4801,7 +4877,7 @@ def _section_occupant_facts():
         action_partial_empty = gap_payload_partial_empty.get("action", "")
         if not gap_payload_partial_empty["gap"] or gap_payload_partial_empty["next"] != "execute":
             failures.append(f"gap did not still block on the empty-typed hand-authored occupant: {gap_payload_partial_empty}")
-        if "occupies the worktree" not in action_partial_empty or "python3 -c" not in action_partial_empty:
+        if "occupies the worktree" not in action_partial_empty or "ocs state execute abort" not in action_partial_empty:
             failures.append(f"an empty-typed hand-authored occupant did not still produce the occupant block: {action_partial_empty!r}")
 
         facts_partial_empty = _occupant_facts_list(action_partial_empty)
@@ -4839,7 +4915,7 @@ def _section_occupant_facts():
         action_partial_unanchored = gap_payload_partial_unanchored.get("action", "")
         if not gap_payload_partial_unanchored["gap"] or gap_payload_partial_unanchored["next"] != "execute":
             failures.append(f"gap did not still block on the unanchored-stamp hand-authored occupant: {gap_payload_partial_unanchored}")
-        if "occupies the worktree" not in action_partial_unanchored or "python3 -c" not in action_partial_unanchored:
+        if "occupies the worktree" not in action_partial_unanchored or "ocs state execute abort" not in action_partial_unanchored:
             failures.append(f"an unanchored-stamp hand-authored occupant did not still produce the occupant block: {action_partial_unanchored!r}")
 
         facts_partial_unanchored = _occupant_facts_list(action_partial_unanchored)
@@ -4850,6 +4926,101 @@ def _section_occupant_facts():
 
         if "with --parks 'whole run', then run ocs state fsd closeout <state>." not in action_partial_unanchored:
             failures.append(f"the unanchored-stamp occupant block's parked branch did not name the closeout step decision-policy.md continues with: {action_partial_unanchored!r}")
+
+# Occupant abort command: the command `_execute_occupant_block` prints is exactly `ocs state execute abort <the occupant's own state.json> --reason <one argument>` -- no inline python, no `-c`, no candidate file, no `checkpoint`, nothing chained to it, so it needs no Write step and cannot deadlock under `pre-write` -- and it runs as printed. Run twice, once from a plain repository path and once from one holding a space, through a real shell and an `ocs` that maps onto this tree's execute `state.py`: the occupant ends aborted with the printed reason on its receipt, and the worktree reports no occupant. An unquoted path or reason splits into extra arguments and fails the token count and the run alike.
+
+def _section_occupant_abort_command_runs_as_printed():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        shim_dir = ocs_shim(tmp / "bin")
+        for name in ("repo", "repo with space"):
+            label = f"occupant-abort ({name})"
+            work = (tmp / name).resolve()
+            init_repo(work)
+            fsd_run_root = work / ".agents" / "kein" / "runs" / "fsd"
+            execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
+            plan_path = work / "plan-occupant-abort.md"
+            write_plan(plan_path, "Approved")
+            state_path = require_path(must(f"{label}: starting the fsd run", fsd(work, "start", "--run-root", str(fsd_run_root), "--slug", "occabort", "--input", str(plan_path), "--worktree", str(work))))
+            # A `--kind brief` occupant, whose own `input.reference` is `null`, so it never belongs to this plan-driven flow.
+            occupant = execute_start(work, execute_run_root, "occabort-other", [execute_task("task-x", ["README.md"])])
+
+            gap_payload = json.loads(must(f"{label}: gap over the occupant", fsd(work, "gap", str(state_path))).stdout)
+            action = gap_payload.get("action", "")
+            marker_index = action.find(OCCUPANT_COMMAND_MARKER)
+            if not gap_payload["gap"] or marker_index == -1:
+                failures.append(f"{label}: gap did not print the occupant block with its runnable command: {gap_payload}")
+                continue
+            command = action[marker_index + len(OCCUPANT_COMMAND_MARKER):]
+            check_no_old_recipe(label, command)
+            if "&&" in command:
+                failures.append(f"{label}: the printed occupant abort chains another command to it: {command!r}")
+            reason = check_printed_abort(label, shlex.split(command), occupant)
+            if not reason:
+                continue
+
+            ran = run_printed(work, command, shim_dir)
+            if ran.returncode != 0:
+                failures.append(f"{label}: the printed command did not run as printed: exit={ran.returncode} stderr={ran.stderr!r} command={command!r}")
+            receipt = read_json(occupant)
+            if receipt.get("lifecycle") != "aborted" or receipt.get("reason") != reason:
+                failures.append(f"{label}: the printed command did not end the occupant as aborted with the printed reason: {receipt}")
+            if _fsd_module()._execute_occupant(work) is not None:
+                failures.append(f"{label}: the worktree still reports an occupant after the printed command ran")
+
+
+# Guard recovery, from a repository path and a plan path that each hold a space: the whole `&&`-chained recovery `guard` prints, with its three placeholders filled in, runs as printed through a real shell. The violating run ends aborted with the printed reason, and the start half opens a live replacement whose input reference is the plan path and whose worktree root is the repository, each as one argument, so an unquoted `--input`, `--worktree` or abort path fails.
+
+def _section_guard_recovery_abort_runs_with_space_in_path():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        shim_dir = ocs_shim(tmp / "bin")
+        work = (tmp / "repo with space").resolve()
+        init_repo(work)
+        fsd_run_root = work / ".agents" / "kein" / "runs" / "fsd"
+        execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
+        plan_path = work / "plan guard space.md"
+        write_plan(plan_path, "Approved")
+        state_path = require_path(must("guard-space: starting the fsd run", fsd(work, "start", "--run-root", str(fsd_run_root), "--slug", "guardspace", "--input", str(plan_path), "--worktree", str(work))))
+        execute_state = execute_start(work, execute_run_root, "guardspace-1", [execute_task("task-good", ["README.md"]), execute_task("task-bad", ["AGENTS.md"])], plan_path=plan_path)
+        must("guard-space: entering execute", fsd(work, "enter", str(state_path), "execute"))
+        must("guard-space: attaching the execute run", fsd(work, "attach", str(state_path), "execute", str(execute_state)))
+        must("guard-space: dispatching task-bad so it is under way", execute(work, "dispatch", str(execute_state), "task-bad"))
+
+        guard_payload = json.loads(fsd(work, "guard", str(state_path)).stdout)
+        if guard_payload["clean"]:
+            failures.append("guard-space: guard reported clean over a task scoped to AGENTS.md")
+        action_text = guard_payload.get("action", "")
+        abort_half = check_guard_recovery("guard-space", action_text, execute_state)
+        chain = guard_recovery_chain("guard-space", action_text)
+        if abort_half is None or chain is None:
+            return
+        tasks_path = tmp / "guard-space-tasks.json"
+        tasks_path.write_text(json.dumps([execute_task("task-good", ["README.md"])]))
+        filled = (chain.replace("<runs/execute>", shlex.quote(str(execute_run_root))).replace("<s>", "guardspace-2")
+                  .replace("<replacement-tasks-ledger.json, without the offending task>", shlex.quote(str(tasks_path))))
+        if "<" in filled:
+            failures.append(f"guard-space: a placeholder other than the three the lead fills in is left in the recovery: {filled!r}")
+            return
+        ran = run_printed(work, filled, shim_dir)
+        if ran.returncode != 0:
+            failures.append(f"guard-space: the printed recovery did not run as printed from a path holding a space: exit={ran.returncode} stdout={ran.stdout!r} stderr={ran.stderr!r} command={filled!r}")
+        receipt = read_json(execute_state)
+        if receipt.get("lifecycle") != "aborted" or receipt.get("reason") != shlex.split(abort_half)[-1]:
+            failures.append(f"guard-space: the printed abort half did not end the run as aborted with the printed reason: {receipt}")
+        if ran.returncode != 0:
+            return
+        new_run = Path(ran.stdout.strip().splitlines()[-1]) if ran.stdout.strip() else None
+        if new_run is None or not new_run.is_file():
+            failures.append(f"guard-space: the printed start half did not print the replacement's state path: {ran.stdout!r}")
+            return
+        replacement = read_json(new_run)
+        if replacement.get("lifecycle") not in _fsd_module()._execute.NONTERMINAL_LIFECYCLES:
+            failures.append(f"guard-space: the replacement the printed start half opened is not a live run: {replacement}")
+        if replacement.get("input", {}).get("reference") != str(plan_path):
+            failures.append(f"guard-space: the replacement's input reference is not the plan path holding a space, so the printed --input was not one quoted argument: {replacement.get('input')!r} expected={str(plan_path)!r}")
+        if replacement.get("worktree", {}).get("root") != str(work):
+            failures.append(f"guard-space: the replacement's worktree root is not the repository path holding a space, so the printed --worktree was not one quoted argument: {replacement.get('worktree')!r} expected={str(work)!r}")
 
 # ---------------------------------------------------------------------------
 # Section registry and CLI driver -- `--list` prints the section names below in the order they run; `--only <name>[,<name>...]` runs just those sections (plus whatever earlier ones a dependency map names, though every scenario here is self-contained and needs none); neither flag runs every section in order exactly as running this file always has.
@@ -4921,6 +5092,8 @@ SECTIONS = [
     ("gap", (), _section_gap_diagnosis_field),
     ("attach", (), _section_attach_terminal_candidate_message),
     ("occupant", (), _section_occupant_facts),
+    ("occupant-abort-command-runs-as-printed", (), _section_occupant_abort_command_runs_as_printed),
+    ("guard-recovery-abort-runs-with-space-in-path", (), _section_guard_recovery_abort_runs_with_space_in_path),
     ("attach-completed", (), _section_attach_completed),
 ]
 SECTION_NAMES = [name for name, _, _ in SECTIONS]

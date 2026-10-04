@@ -1089,6 +1089,11 @@ def _resolve_start_destination(args: Any) -> Path:
     return mint_run_dir(args.run_root, args.slug) / "state.json"
 
 
+LEGACY_NOTICES = {
+    "validate-state": "legacy: ocs state ralplan validate-state is replaced by reconcile, which validates the saved state and also checks the plan and input hashes; it will be removed.",
+}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -1096,6 +1101,7 @@ def main() -> int:
     validate_plan_parser = subparsers.add_parser("validate-plan")
     validate_plan_parser.add_argument("path", type=Path)
 
+    # legacy: replaced by reconcile; remove after no real run calls it
     validate_state_parser = subparsers.add_parser("validate-state")
     validate_state_parser.add_argument("path", type=Path)
 
@@ -1162,16 +1168,20 @@ def main() -> int:
                             help="JSON array of the approved findings the correction answered, exactly as approval recorded them")
     fix_parser.add_argument("--next", dest="next_action", default=None)
 
-    # `complete` stays as an alias for callers that learned it first. It is not the name because Claude Code refuses any Bash command naming `complete`, `eval`, `trap` or `source` once a session has entered a worktree with EnterWorktree, even as a plain argument.
-    close_parser = subparsers.add_parser("close", aliases=["complete"], help="compact an approved run to its receipt")
+    # `close` is the name and `complete` is gone, because Claude Code refuses any Bash command naming `complete`, `eval`, `trap` or `source` once a session has entered a worktree with EnterWorktree, even as a plain argument.
+    close_parser = subparsers.add_parser("close", help="compact an approved run to its receipt")
     close_parser.add_argument("destination", type=Path)
 
     abort_parser = subparsers.add_parser("abort", help="compact to an aborted receipt")
     abort_parser.add_argument("destination", type=Path)
     abort_parser.add_argument("--reason", required=True)
 
+    # A legacy parser is added with no `help`, so it has no row in the command list (`help=argparse.SUPPRESS` prints a `==SUPPRESS==` row instead), and the `{...}` choices line is spelled out here because argparse builds it from every registered name.
+    subparsers.metavar = "{" + ",".join(name for name in subparsers.choices if name not in LEGACY_NOTICES) + "}"
     args = parser.parse_args()
-    builders = {"start", "open", "block", "revised", "approve", "fix", "close", "complete", "abort"}
+    if args.command in LEGACY_NOTICES:
+        print(LEGACY_NOTICES[args.command], file=sys.stderr)
+    builders = {"start", "open", "block", "revised", "approve", "fix", "close", "abort"}
     if args.command in builders:
         try:
             if args.command == "start":
@@ -1193,7 +1203,7 @@ def main() -> int:
                 approve(args.destination, overrides, args.findings, args.next_action)
             elif args.command == "fix":
                 fix(args.destination, args.findings, args.next_action)
-            elif args.command in ("close", "complete"):
+            elif args.command == "close":
                 complete(args.destination)
             else:
                 abort(args.destination, args.reason)

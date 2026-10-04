@@ -2,6 +2,7 @@
 #: Feed fsd's stage-transition hook synthetic Stop/PreToolUse/PostToolUse JSON against fixture states built with the real `ocs state fsd` and `ocs state execute` commands, and fail if any case U4's Acceptance lists stops holding; --list prints its cases and --only <name>[,<name>...] runs just those.
 #
 # `hook.py` reads a live `fsd` `state.json` and calls `fsd`'s own `gap()`; nothing here re-derives what counts as a gap (`check-fsd-state` already owns that). This check drives real fixtures the way a live run would produce them -- `fsd start`/`enter`, `execute`'s CLI, `ralplan`'s CLI, and a couple of hand-authored ledgers for shapes neither CLI builds -- then pipes synthetic hook stdin into `hook.py` as a subprocess (never by importing it: a hook only ever runs as a subprocess, and its own top-level exception guard is part of what this check has to prove). `CLAUDE_PROJECT_DIR` and `CLAUDE_CONFIG_DIR` are pinned into each subprocess's environment so the check never reads or writes this machine's real `~/.claude`, and every fixture is disposed of with its own `tempfile.TemporaryDirectory()` -- every scratch path this file creates, including `run_hook`'s default config directory and `execute_start`/`execute_checkpoint`'s candidate files, is minted under that same enclosing directory rather than the system temp root, so nothing here leaks. Nothing here weakens a case to make it pass; a failure here means `hook.py` is wrong, not the fixture. Every case below is an independent, self-contained function -- its own fixture, its own worktree -- registered in the `SECTIONS` list near the end of this file, so `--only` never needs a dependency to name.
+import importlib.util
 import json
 import os
 import re
@@ -49,6 +50,42 @@ def ralplan(work, *args):
 
 def git(work, *args):
     subprocess.run(["git", *args], cwd=str(work), check=True, capture_output=True)
+
+
+def ocs_shim(directory):
+    # A one-file `ocs` that maps `ocs state execute ...` onto this tree's own execute `state.py` -- the same script mapping `execute(...)` above uses -- so a printed command can be run by a real shell exactly as printed, quoting included, without depending on whichever `ocs` happens to be first on this machine's PATH. Any other `ocs` call is refused with status 99. Returns the directory to put at the front of PATH.
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    shim = directory / "ocs"
+    shim.write_text(f'#!/bin/sh\n[ "$1 $2" = "state execute" ] || exit 99\nshift 2\nexec {shlex.quote(sys.executable)} {shlex.quote(str(EXECUTE))} "$@"\n')
+    shim.chmod(0o755)
+    return str(directory)
+
+
+def run_printed(work, command, shim_dir):
+    # Runs one printed command line through a real shell, in `work`, with `ocs_shim`'s directory first on PATH.
+    return subprocess.run(command, shell=True, cwd=str(work), capture_output=True, text=True, timeout=30,
+                          env=dict(os.environ, PATH=f"{shim_dir}{os.pathsep}{os.environ['PATH']}"))
+
+
+def _execute_occupant_of(work):
+    # Whichever nonterminal execute run holds `work`'s own per-worktree claim, read by execute's own `find_occupying_run` straight off this tree's execute `state.py` -- the same question fsd's own `_execute_occupant` asks -- or None.
+    spec = importlib.util.spec_from_file_location("_kein_check_fsd_hooks_execute", str(EXECUTE))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.find_occupying_run(Path(work) / ".agents" / "kein" / "runs", Path(work))
+
+
+def check_printed_abort(label, command, occupant):
+    # The printed command is exactly `ocs state execute abort <the occupant's own state.json> --reason <one argument>`, split the way a shell splits it, with nothing chained to it, no inline python, no `-c`, no candidate file and no `checkpoint`. An unquoted path or reason splits into extra tokens and fails the length. Returns the reason argument, or None.
+    for needle in ("python3", "aborted-candidate", "execute checkpoint", " -c ", "&&"):
+        if needle in command:
+            failures.append(f"{label}: the printed command still carries {needle!r}: {command!r}")
+    tokens = shlex.split(command)
+    if len(tokens) != 7 or tokens[:4] != ["ocs", "state", "execute", "abort"] or tokens[4] != str(occupant) or tokens[5] != "--reason" or not tokens[6].strip():
+        failures.append(f"{label}: the printed command was not exactly `ocs state execute abort {occupant} --reason <one argument>`: {tokens!r}")
+        return None
+    return tokens[6]
 
 
 def read_json(path):
@@ -586,7 +623,7 @@ def _section_unrelated_occupant_execute_entry_no_false_instruction():
                     failures.append(f"occupantentry: pre-write denied with a false single-invocation instruction to invoke /kein:execute: {pre_reason!r}")
 
 # ---------------------------------------------------------------------------
-# Case: the occupant gap row's own printed action is a single Bash command, runnable exactly as printed even while pre-write is actively denying the Write tool over this same row -- it builds the aborted candidate itself, with no Write tool call at all, and checkpoints it in the same call. Required: running the action as printed clears the row.
+# Case: the occupant gap row's own printed action is a single Bash command, runnable exactly as printed even while pre-write is actively denying the Write tool over this same row -- it is exactly `ocs state execute abort <the occupant's state.json> --reason <text>`, which builds the aborted receipt from the occupant's saved state, so there is no Write tool call and no candidate file at all. Required: the printed command has that shape (no inline python, no `-c`, no `aborted-candidate`, nothing chained), and running it as printed aborts the occupant, leaves no occupant, and clears the row.
 
 def _section_occupant_block_action_runs_as_printed():
     with tempfile.TemporaryDirectory() as tmp:
@@ -605,8 +642,8 @@ def _section_occupant_block_action_runs_as_printed():
         if not gap_before["gap"]:
             failures.append(f"occupant-block-action: the fixture did not actually produce a gap: {gap_before}")
         action = gap_before.get("action", "")
-        if "python3 -c" not in action or "&&" not in action or "ocs state execute checkpoint" not in action:
-            failures.append(f"occupant-block-action: gap's own action was not the single chained Bash command expected: {action!r}")
+        if "ocs state execute abort" not in action:
+            failures.append(f"occupant-block-action: gap's own action did not carry the single Bash abort command expected: {action!r}")
         if str(occupant) not in action:
             failures.append(f"occupant-block-action: gap's own action did not name the occupant: {action!r}")
 
@@ -622,13 +659,17 @@ def _section_occupant_block_action_runs_as_printed():
         else:
             command = action[marker_index + len(marker):]
 
-        run_result = subprocess.run(command, shell=True, cwd=str(work), capture_output=True, text=True, timeout=30)
+        reason = check_printed_abort("occupant-block-action", command, occupant)
+
+        run_result = run_printed(work, command, ocs_shim(Path(tmp) / "bin"))
         if run_result.returncode != 0:
             failures.append(f"occupant-block-action: the printed action did not run successfully as a single Bash command: exit={run_result.returncode} stdout={run_result.stdout!r} stderr={run_result.stderr!r}")
 
         occupant_after = read_json(occupant)
-        if occupant_after.get("lifecycle") != "aborted":
-            failures.append(f"occupant-block-action: the printed action did not actually abort the occupant: {occupant_after}")
+        if occupant_after.get("lifecycle") != "aborted" or (reason is not None and occupant_after.get("reason") != reason):
+            failures.append(f"occupant-block-action: the printed action did not actually abort the occupant with the printed reason: {occupant_after}")
+        if _execute_occupant_of(work) is not None:
+            failures.append("occupant-block-action: the worktree still reports an occupant after the printed action ran")
 
         gap_after = json.loads(fsd(work, "gap", str(state_path)).stdout)
         if gap_after.get("action", "") == action or "own run" in gap_after.get("action", ""):
@@ -637,7 +678,7 @@ def _section_occupant_block_action_runs_as_printed():
             failures.append(f"occupant-block-action: clearing the occupant did not restore the ordinary invoke-execute row: {gap_after}")
 
 # ---------------------------------------------------------------------------
-# Case: the occupant gap row's own printed action still runs as one Bash command when the repository itself lives at a path containing a space -- the inline `python3 -c` script is passed as a single `shlex.quote`d argument, and the occupant's and the candidate's own paths are each `shlex.quote`d again in the trailing `checkpoint` call, so the whole line stays valid shell syntax end to end. Required case: the occupant abort command runs as printed from a repository path containing a space.
+# Case: the occupant gap row's own printed action still runs as one Bash command when the repository itself lives at a path containing a space -- the occupant's own path and the reason are each `shlex.quote`d, so the line stays valid shell syntax end to end and splits into exactly the seven arguments of `ocs state execute abort <state.json> --reason <text>`. Required case: the occupant abort command runs as printed from a repository path containing a space, and leaves no occupant.
 
 def _section_occupant_block_action_runs_with_space_in_repository_path():
     with tempfile.TemporaryDirectory() as tmp:
@@ -665,13 +706,17 @@ def _section_occupant_block_action_runs_with_space_in_repository_path():
         else:
             command = action[marker_index + len(marker):]
 
-        run_result = subprocess.run(command, shell=True, cwd=str(work), capture_output=True, text=True, timeout=30)
+        reason = check_printed_abort("occupant-block-action-space", command, occupant)
+
+        run_result = run_printed(work, command, ocs_shim(Path(tmp) / "bin"))
         if run_result.returncode != 0:
             failures.append(f"occupant-block-action-space: the printed action did not run as one Bash command from a repository path containing a space: exit={run_result.returncode} stdout={run_result.stdout!r} stderr={run_result.stderr!r} command={command!r}")
 
         occupant_after = read_json(occupant)
-        if occupant_after.get("lifecycle") != "aborted":
-            failures.append(f"occupant-block-action-space: the printed action did not actually abort the occupant: {occupant_after}")
+        if occupant_after.get("lifecycle") != "aborted" or (reason is not None and occupant_after.get("reason") != reason):
+            failures.append(f"occupant-block-action-space: the printed action did not actually abort the occupant with the printed reason: {occupant_after}")
+        if _execute_occupant_of(work) is not None:
+            failures.append("occupant-block-action-space: the worktree still reports an occupant after the printed action ran")
 
 # ---------------------------------------------------------------------------
 # Case: post-skill for `kein:ralplan` records the stage entry, and the next Stop blocks again -- ralplan, not interview, is the stage running, so the active-no-gap block picks the run right back up and names ralplan as the stage running, not the fixture's own `next_action`. Run twice -- the qualified form and the bare form -- since a real Skill-tool call was measured to leave either one verbatim in the hook's `tool_input.skill` (docs/skills/fsd/260919-hook-probe.md).
@@ -1267,6 +1312,68 @@ def _section_postbash_chained_start_then_dispatch_attaches():
         after = json.loads(fsd(work, "status", str(state_path)).stdout)
         if after["stages"]["execute"]["association"] != "kept" or after["stages"]["execute"]["run"] != str(execute_dest):
             failures.append(f"post-bash did not attach the execute run from the start segment of a chained command: {after['stages']['execute']}")
+
+# Case: `guard`'s printed recovery, with its three placeholders filled in, runs as one Bash call through a real shell, from a repository path holding a space so an unquoted substituted path fails here alone -- `ocs state execute abort <run> --reason <text> && ocs state execute start ...` -- and `post-bash`, fed that very line and its real stdout, attaches the replacement from the `start` half's own stdout. The old run ends aborted, the replacement is the kept link, and no `attach` step was ever named. The line is exactly two commands joined by `&&`, the second beginning `ocs state execute start`, with no inline python, no `-c` and no `aborted-candidate` left.
+
+def _section_guard_recovery_chain_runs_and_attaches():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo with space").resolve()
+        init_repo(work)
+        run_root = work / ".agents" / "kein" / "runs" / "fsd"
+        execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
+        plan_path = work / "plan-guard-recovery.md"
+        write_plan(plan_path, "Approved")
+        state_path = fsd_start(work, run_root, "guardrecovery", str(plan_path))
+        old_run = execute_start(work, execute_run_root, "guardrecovery-1", [execute_task("task-good", ["README.md"]), execute_task("task-bad", ["AGENTS.md"])], plan_path=plan_path)
+        must("entering execute for guard-recovery", fsd(work, "enter", str(state_path), "execute"))
+        must("attaching the violating execute run for guard-recovery", fsd(work, "attach", str(state_path), "execute", str(old_run)))
+        must("dispatching task-bad for guard-recovery", execute(work, "dispatch", str(old_run), "task-bad"))
+
+        guard_result = fsd(work, "guard", str(state_path))
+        action = json.loads(guard_result.stdout).get("action", "")
+        start_marker, end_marker = "no replacement yet: ", ". The post-bash hook attaches the replacement automatically"
+        start_index, end_index = action.find(start_marker), action.find(end_marker)
+        if guard_result.returncode == 0 or start_index == -1 or end_index == -1 or end_index < start_index:
+            failures.append(f"guard-recovery: guard did not print a recovery chain between its wrapping prose: exit={guard_result.returncode} action={action!r}")
+            return
+        chain = action[start_index + len(start_marker):end_index]
+        for needle in ("python3", "aborted-candidate", "execute checkpoint", " -c "):
+            if needle in action:
+                failures.append(f"guard-recovery: the recovery still carries {needle!r}: {action!r}")
+        if chain.count("&&") != 1:
+            failures.append(f"guard-recovery: the recovery was not exactly two commands joined by &&: {chain!r}")
+            return
+        abort_half, start_half = chain.split(" && ", 1)
+        abort_tokens = shlex.split(abort_half)
+        if len(abort_tokens) != 7 or abort_tokens[:4] != ["ocs", "state", "execute", "abort"] or abort_tokens[4] != str(old_run) or abort_tokens[5] != "--reason" or not abort_tokens[6].strip():
+            failures.append(f"guard-recovery: the first half was not exactly `ocs state execute abort {old_run} --reason <one argument>`: {abort_tokens!r}")
+        if not start_half.startswith("ocs state execute start "):
+            failures.append(f"guard-recovery: the second half did not begin with `ocs state execute start`: {start_half!r}")
+
+        tasks_path = Path(tmp) / "guard-recovery-tasks.json"
+        tasks_path.write_text(json.dumps([execute_task("task-good", ["README.md"])]))
+        filled = (chain.replace("<runs/execute>", shlex.quote(str(execute_run_root))).replace("<s>", "guardrecovery-2")
+                  .replace("<replacement-tasks-ledger.json, without the offending task>", shlex.quote(str(tasks_path))))
+        if "<" in filled:
+            failures.append(f"guard-recovery: a placeholder other than the three the lead fills in is left in the recovery: {filled!r}")
+            return
+        ran = run_printed(work, filled, ocs_shim(Path(tmp) / "bin"))
+        if ran.returncode != 0:
+            failures.append(f"guard-recovery: the recovery did not run as one Bash call: exit={ran.returncode} stdout={ran.stdout!r} stderr={ran.stderr!r} command={filled!r}")
+            return
+        if read_json(old_run).get("lifecycle") != "aborted":
+            failures.append(f"guard-recovery: the recovery did not abort the violating run: {read_json(old_run)}")
+        new_run = Path(ran.stdout.strip().splitlines()[-1]) if ran.stdout.strip() else None
+        if new_run is None or not new_run.is_file():
+            failures.append(f"guard-recovery: the recovery's start half did not print the replacement's state path: {ran.stdout!r}")
+            return
+
+        assert_postbash_silent("guard-recovery: post-bash over the recovery line", work, filled, stdout=ran.stdout)
+        after = json.loads(fsd(work, "status", str(state_path)).stdout)
+        if after["stages"]["execute"]["association"] != "kept" or after["stages"]["execute"]["run"] != str(new_run):
+            failures.append(f"guard-recovery: post-bash did not attach the replacement from the recovery's own start half: {after['stages']['execute']}")
+        if json.loads(fsd(work, "guard", str(state_path)).stdout)["clean"] is not True:
+            failures.append("guard-recovery: guard did not read clean over the replacement started by the printed recovery")
 
 # ---------------------------------------------------------------------------
 # Case: a `;` glued straight onto the previous word (`cd <work>;` with no space before it, unlike every other case here which always writes `cd <work>; ...`) still separates `cd <work>` from the `ocs state execute start ...` segment that follows -- post-bash tokenizes the command with a punctuation-aware `shlex.shlex` pass rather than a plain `shlex.split`, which would otherwise leave the glued `;` stuck to `<work>` as one token that matches nothing.
@@ -2076,6 +2183,7 @@ SECTIONS = [
     ("postbash-non-start-command-noop", (), _section_postbash_non_start_command_noop),
     ("postbash-ledger-path-with-space-attaches", (), _section_postbash_ledger_path_with_space_attaches),
     ("postbash-chained-start-then-dispatch-attaches", (), _section_postbash_chained_start_then_dispatch_attaches),
+    ("guard-recovery-chain-runs-and-attaches", (), _section_guard_recovery_chain_runs_and_attaches),
     ("postbash-glued-semicolon-before-start-attaches", (), _section_postbash_glued_semicolon_before_start_attaches),
     ("postbash-newline-separated-validate-attaches", (), _section_postbash_newline_separated_validate_attaches),
     ("postbash-heredoc-then-start-attaches", (), _section_postbash_heredoc_then_start_attaches),

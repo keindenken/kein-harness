@@ -17,6 +17,7 @@ Claude Code용 `kein` 하네스를 만드는 리포다. 설치 방법, 로딩 �
 ## 상태와 기록
 
 - 런 상태와 작업 산출물은 `ocs state-dir`이 가리키는 `.agents/kein/` 아래에 둔다. `runs/`는 임시이고, `requirements/`, `plans/`, `handoff/`는 남기는 기록이다.
+- `.agents/kein/reports/`에는 `ocs team`이 워커 런마다 남기는 `<run_name>.md`와, 다른 프로젝트의 세션이 하네스에 남기는 `YYMMDD-<slug>.md` 보고서가 하나씩 쌓인다. 보고서가 문제를 일으키면(이 체크아웃에서 실행 중인 런의 fingerprint가 움직이거나 `git status`가 더러워지면) 이 디렉터리를 `.gitignore`에 넣는다.
 - `docs/`는 참고 문서용이다. 스킬별 측정 결과는 `docs/skills/<skill>/YYMMDD-<주제>.md`, 보류한 일은 같은 폴더의 `open.md`, 스킬에 묶이지 않는 보류 건은 `docs/open-threads.md`에 둔다. 보류 항목이 닫히면 지우지 않고 같은 폴더의 `closed.md`, 또는 `docs/closed-threads.md`로 옮긴다.
 
 ## 스킬과 프롬프트 개선

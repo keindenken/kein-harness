@@ -55,10 +55,7 @@ NONTERMINAL_FIELDS = frozenset({
     "latest_verification", "unresolved_findings", "final_audit", "next_action",
 })
 # Present only when the run uses them, so a run that does not is shaped exactly as before.
-# `primed` and `max_rounds` are the invocation's flags, fixed at `start` and unchanged for the
-# rest of the run -- there is no dedicated round-opening command here to raise `max_rounds`
-# against, the way `ralplan open --max-rounds` can, so a run that needs a higher bound is
-# amended or aborted rather than resumed past its original one.
+# `primed` and `max_rounds` are the invocation's flags, fixed at `start` and unchanged for the rest of the run -- there is no dedicated round-opening command here to raise `max_rounds` against, the way `ralplan open --max-rounds` can, and `amend` moves only the input, so a run that needs a higher bound is aborted and a new run started.
 NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds"})
 COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "withdrawn_tasks"})
 COMPLETED_FIELDS = frozenset({
@@ -127,6 +124,8 @@ COMPLETED_INPUT_FIELDS = frozenset({"reference", "sha256"})
 COMPLETED_WORKTREE_FIELDS = frozenset({"root", "final_fingerprint"})
 ACCEPTED_TASK_FIELDS = frozenset({"id", "title", "completion_condition", "carried_findings"})
 ACCEPTED_TASK_OPTIONAL = frozenset({"fixed_findings"})
+# The refusal a completed receipt gets when the tree no longer matches the fingerprint the final audit saw; `close` matches on this text to add its hint.
+FINGERPRINT_MISMATCH = "Completed fingerprint does not match the worktree"
 # `observed_at` and `reviewed_at` are captured by whichever step ran before the checkpoint that
 # records them, so they should never read later than that checkpoint's own clock. A few seconds
 # of slack absorbs ordinary drift between the process that captured the evidence and the one now
@@ -670,9 +669,7 @@ def _verdict_coherence(reviewers: Any, findings: Any) -> List[str]:
 def _field_set_error(label: str, actual: Any, expected: frozenset, optional: frozenset = frozenset()) -> str:
     """Name the difference rather than the set the caller then has to go find.
 
-    Every state in this workflow is hand-authored -- there are no transitions that build one -- so a
-    field-set mismatch is the first thing a run hits. The first measured run hit it and answered by
-    writing a script to read the constant out of this file.
+    A field-set mismatch is the first thing a hand-authored `checkpoint` candidate hits, since `start`, `dispatch`, `submit`, `abort` and `close` build their own states. The first measured run hit it and answered by writing a script to read the constant out of this file.
     """
     keys = set(actual) if isinstance(actual, dict) else set()
     missing = sorted(expected - keys)
@@ -937,6 +934,30 @@ def _validate_amendments(input_value: Dict[str, Any]) -> List[str]:
         previous_hash = entry.get("to")
     if amendments and previous_hash != input_value.get("sha256"):
         errors.append("The last amendment must end at the input's current sha256; an input that moved again needs another `amend --reason`")
+    return errors
+
+
+def _review_entry_errors(task: Dict[str, Any], observed_fingerprint: Any) -> List[str]:
+    """What a checkpoint that newly moves a task into `reviewing` owes: a passing verification of this round, at the scope's fingerprint as this checkpoint reads it.
+
+    This is a rule on the transition and not on the standing state, so a state written before it still validates and a task already `reviewing` is never asked again. It exists because the only other verification check sat at acceptance, after a reviewer had already spent a lane on a tree nobody had run.
+    `TASK_TRANSITIONS` is not touched: a task still reaches `reviewing` only from `verifying`, and this is what a hand-written checkpoint over that edge has to carry. A task with no `scope_fingerprint` of its own, recorded before the field existed, is read at the whole tree's only when `validate_transition` is called directly on a state that bypassed `_autofill`.
+    At a checkpoint `_autofill` first fills every task not yet accepted with its scope fingerprint, so that fallback is not reached there, and a verification recorded at the whole tree's fingerprint before the field existed no longer matches and has to be made again.
+    """
+    label = task.get("id", "?")
+    verification = task.get("latest_verification")
+    if not isinstance(verification, list) or not verification:
+        return [f"{label} cannot enter reviewing without a verification: its latest_verification is empty"]
+    scoped = task.get("scope_fingerprint")
+    expected = scoped.get("fingerprint") if isinstance(scoped, dict) else observed_fingerprint
+    items = [item for item in verification if isinstance(item, dict)]
+    errors: List[str] = []
+    if any(item.get("exit_code") != 0 for item in items):
+        errors.append(f"{label} cannot enter reviewing: every verification must have exit_code 0")
+    if any(item.get("round") != task.get("round") for item in items):
+        errors.append(f"{label} cannot enter reviewing: every verification must be of the task's current round")
+    if any(item.get("worktree_fingerprint") != expected for item in items):
+        errors.append(f"{label} cannot enter reviewing: every verification must match the task's scope fingerprint at this checkpoint; the scope moved after it ran")
     return errors
 
 
@@ -1206,6 +1227,10 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                 errors.append(f"{task_id} cannot carry a seal on the initial checkpoint; nothing has dispatched it yet")
             if task.get("status") == "withdrawn":
                 errors.append(f"{task_id} cannot begin withdrawn; a task is withdrawn from a ledger that already holds it")
+            # A first checkpoint that declares a task already `reviewing` moves it there as much as a later one does, so it owes the same verification; otherwise it is a way past the rule that no checkpoint after it has.
+            if task.get("status") == "reviewing":
+                initial_observed = (candidate.get("worktree") or {}).get("observed") if isinstance(candidate.get("worktree"), dict) else None
+                errors.extend(_review_entry_errors(task, initial_observed.get("fingerprint") if isinstance(initial_observed, dict) else None))
             if task.get("status") == "parked":
                 parked_info = task.get("parked")
                 from_status = parked_info.get("from") if isinstance(parked_info, dict) else None
@@ -1249,9 +1274,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         input_changed = previous.get("input") != candidate.get("input")
         if input_changed:
             errors.extend(_amendment_transition_errors(previous.get("input"), candidate.get("input")))
-        # Fixed at `start`, for the life of the run: there is no round-opening command here to hook a
-        # raise onto the way `ralplan open --max-rounds` does, so a run that needs a higher bound is
-        # amended or aborted rather than resumed past its original one.
+        # Fixed at `start`, for the life of the run: there is no round-opening command here to hook a raise onto the way `ralplan open --max-rounds` does, and `amend` moves only the input, so a run that needs a higher bound is aborted and a new run started.
         for key in ("primed", "max_rounds"):
             if previous.get(key) != candidate.get(key):
                 errors.append(f"Transition cannot change {key}")
@@ -1289,6 +1312,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             new_status = task.get("status")
             if new_status not in TASK_TRANSITIONS.get(old_status, frozenset()):
                 errors.append(f"Task status transition {old_status} -> {new_status} is not allowed")
+            if new_status == "reviewing" and old_status != "reviewing":
+                errors.extend(_review_entry_errors(task, candidate.get("worktree", {}).get("observed", {}).get("fingerprint")))
             if new_status in WRITE_ACTIVE_STATUSES and old_status not in WRITE_ACTIVE_STATUSES:
                 newly_active_ids.append(task["id"])
             old_round = old.get("round", 0)
@@ -1377,7 +1402,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                     # through the generic fill `_autofill` already runs over every task.
                     if isinstance(added, dict) and added.get("worktree_fingerprint") != new_acc.get("worktree_fingerprint"):
                         errors.append(f"{task['id']} re-confirmation verdict must read the acceptance's own worktree_fingerprint")
-            # `dispatch_scope_fingerprint` may change on exactly two transitions: `pending -> implementing`, where `dispatch` (or `_autofill`, for any candidate that leaves it unfilled) seals it fresh, and `parked -> pending`, where `unpark` drops it so the next dispatch seals again. Every other transition must carry it forward unchanged -- explicitly including `accepted -> correcting`, which is not a write-active status and so was once missed here, the gap a forged seal could pass through unchecked.
+            # `dispatch_scope_fingerprint` may change on exactly three transitions: `pending -> implementing`, where `dispatch` (or `_autofill`, for any candidate that leaves it unfilled) seals it fresh, `parked -> pending`, where `unpark` drops it so the next dispatch seals again, and `parked -> withdrawn`, where `withdraw` drops it. Every other transition must carry it forward unchanged -- explicitly including `accepted -> correcting`, which is not a write-active status and so was once missed here, the gap a forged seal could pass through unchecked.
             seal_may_change = (old_status == "pending" and new_status == "implementing") or (old_status == "parked" and new_status in {"pending", "withdrawn"})
             if not seal_may_change and old.get("dispatch_scope_fingerprint") != task.get("dispatch_scope_fingerprint"):
                 errors.append(f"{task['id']} dispatch_scope_fingerprint cannot change except when dispatched or unparked")
@@ -1422,7 +1447,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             # `parked -> parked` is the self-loop every status carries so a checkpoint that only moves other tasks can still restate this one unchanged; nothing legitimately rewrites what a park recorded while the task stays parked -- `unpark` drops the record entirely rather than editing it, and a later `park` only ever runs after that -- so the record is frozen here the same way `dispatch_scope_fingerprint` is frozen above except where a fresh dispatch or an unpark explicitly permits it to move.
             if old_status == "parked" and new_status == "parked" and old.get("parked") != task.get("parked"):
                 errors.append(f"{task['id']} parked record cannot change while parked")
-        # Tasks are written at once only where their scopes do not meet, and never ahead of an earlier task whose scope meets theirs (`_scope_collisions`). This is checked here, against the tasks this transition newly makes write-active -- a fresh dispatch (`pending -> implementing`) or a reopened correction (`accepted -> correcting`) -- rather than as a standing fact `validate_state` re-checks about every snapshot regardless of what changed: a task already write-active before this correction changed what an empty-parts scope entry (`.`, `./`, `""`) collides with -- everything now, where it used to collide with nothing -- is left exactly as it was, so a run in that shape is not stranded on every later checkpoint, including `abort`, over a rule that postdates it. `split-check` answers the same "could these dispatch together" question independently, on request rather than on every checkpoint.
+        # Tasks are written at once only where their scopes do not meet, and never ahead of an earlier task whose scope meets theirs (`_scope_collisions`). This is checked here, against the tasks this transition newly makes write-active -- a fresh dispatch (`pending -> implementing`) or a reopened correction (`accepted -> correcting`) -- rather than as a standing fact `validate_state` re-checks about every snapshot regardless of what changed: a task already write-active before this correction changed what an empty-parts scope entry (`.`, `./`, `""`) collides with -- everything now, where it used to collide with nothing -- is left exactly as it was, so a run in that shape is not stranded on every later checkpoint, including `abort`, over a rule that postdates it. `dispatch` runs this same check, so it refuses the same collisions before anything is written.
         if newly_active_ids and len(candidate_ids) == len(set(candidate_ids)):
             for collision in _scope_collisions(candidate_task_list, newly_active_ids):
                 left, right = collision["tasks"]
@@ -1835,7 +1860,7 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
             assert root is not None
             actual = worktree_fingerprint(root)["fingerprint"]
             if actual != candidate["worktree"]["final_fingerprint"]:
-                raise ValueError("Completed fingerprint does not match the worktree")
+                raise ValueError(FINGERPRINT_MISMATCH)
 
     def atomic_write() -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -2163,6 +2188,165 @@ def withdraw(destination: Path, task_ids: List[str], reason: str, next_action: O
     _promote(destination, candidate)
 
 
+def _load_submitted_verification(path: Path) -> List[Dict[str, Any]]:
+    """The commands a lead ran and the exit code of each, as `submit` takes them: a non-empty JSON array of objects with `command` and `exit_code` and nothing else. Everything else a verification record carries is derived by the checkpoint, so the lead types none of it."""
+    payload = json.loads(path.read_text())
+    if not isinstance(payload, list) or not payload:
+        raise ValueError("The verification file must be a non-empty JSON array of {command, exit_code}")
+    for index, item in enumerate(payload):
+        if not isinstance(item, dict) or set(item) != {"command", "exit_code"}:
+            raise ValueError(_field_set_error(f"Verification {index} must carry exactly command and exit_code", item, frozenset({"command", "exit_code"})))
+        if not isinstance(item["command"], str) or not item["command"].strip():
+            raise ValueError(f"Verification {index} requires a non-empty command")
+        if type(item["exit_code"]) is not int:
+            raise ValueError(f"Verification {index} requires an integer exit_code")
+    return payload
+
+
+def submit(destination: Path, task_id: str, verification_path: Path, next_action: Optional[str]) -> None:
+    """`implementing | correcting | verifying -> verifying -> reviewing` for one task, recording the verification that opens the review, as two checkpoints inside one command.
+    The two stay two on purpose: one revision from `implementing` or `correcting` straight to `reviewing` would need edges `TASK_TRANSITIONS` does not have, and a hand-written checkpoint could use them to skip verification. Both go through `_promote`, so the second is refused unless the first left a passing, current verification, which is also what any hand-written checkpoint into `reviewing` is held to in `validate_transition`.
+    Each entry written gets `observed_at` read here, when the checkpoint is made, the task's own round, and `"auto"` for the fingerprint, which the checkpoint fills with the task's scope fingerprint at that moment. The run-level `latest_verification` is left as it was: `validate_state` holds a non-empty one to the whole tree's current fingerprint at every nonterminal checkpoint, so one written here would go stale on the next write anywhere in the tree and refuse it. `current_task_id`, `current_round` and `phase` are set, and `next_action` defaults to the instruction `reconcile` will return word for word: await the review of this task, this round and this fingerprint.
+    A task already `verifying` is accepted so a verification that failed can be submitted again; its self-loop is the edge that allows it. A red result, any non-zero `exit_code` (a negative one included), records the task in `verifying` and stops there: the review is not opened, no correction round opens, and the command exits non-zero saying so. A task in any other status is refused before anything is written.
+    `--next` is recorded where the run rests: on a red result at the first checkpoint, on a green one only at the second. The first checkpoint of a green submit always carries `submit <task> again: ...`, so a second checkpoint that is refused leaves a `next_action` that tells the lead to submit again and not the `--next` text meant for a review that never opened.
+    What `submit` leaves alone is what the checkpoints it runs then hold the state to. It touches no findings, no run-level `latest_verification` and no `final_audit` verdicts, and it sets `phase` to `task` without touching `lifecycle`. So a stale blocking finding on the task at the `--max-rounds` bound, a run-level `latest_verification` that no longer matches the tree, retained `final_audit` verdicts, or a `blocked` or `interrupted` lifecycle makes a checkpoint refuse with the validator's own message ('is at --max-rounds N's bound with an open BLOCK', 'Verification does not match the current worktree fingerprint', 'Post-audit mutation must clear final audit verdicts', 'Blocked lifecycle requires blocked phase', 'Interrupted lifecycle requires interrupted phase'). A hand-written checkpoint clears those first. When it is the second checkpoint that is refused, the task stays `verifying` with its green verification and the saved `next_action` says to submit again; when it is the first, nothing is written."""
+    state = _load(destination)
+    if state.get("lifecycle") in TERMINAL_LIFECYCLES:
+        raise ValueError("Terminal state cannot transition")
+    by_id = _named_tasks(state, [task_id])
+    status = by_id[task_id].get("status")
+    if status not in {"implementing", "verifying", "correcting"}:
+        raise ValueError(f"{task_id} is {status}; only an implementing, verifying, or correcting task can be submitted")
+    commands = _load_submitted_verification(verification_path)
+    round_number = by_id[task_id].get("round")
+    at = datetime.now().astimezone().isoformat(timespec="seconds")
+
+    def entries() -> List[Dict[str, Any]]:
+        return [{"command": item["command"], "exit_code": item["exit_code"], "observed_at": at, "round": round_number, "worktree_fingerprint": AUTO} for item in commands]
+
+    candidate = copy.deepcopy(state)
+    candidate["revision"] = AUTO
+    candidate["worktree"]["observed"] = AUTO
+    candidate["phase"] = "task"
+    candidate["current_task_id"] = task_id
+    candidate["current_round"] = round_number
+    for task in candidate["tasks"]:
+        if task.get("id") == task_id:
+            task["status"] = "verifying"
+            task["latest_verification"] = entries()
+    failed = [item for item in commands if item["exit_code"] != 0]
+    again = f"submit {task_id} again: its verification at round {round_number} did not open a review"
+    candidate["next_action"] = (next_action if failed else None) or again
+    _promote(destination, candidate)
+    if failed:
+        raise ValueError(f"{task_id} verification failed ({len(failed)} of {len(commands)} commands exited non-zero); recorded in verifying, reviewing was not opened")
+    # Built from what the first checkpoint saved, with the revision named rather than left to `"auto"`, so a checkpoint that lands after this read makes the second one stale and refused instead of written over it; one that landed before it and moved the task out of `verifying` is refused here, since there is no verification of its own left to open a review on.
+    saved = _load(destination)
+    saved_task = next((task for task in saved.get("tasks") or [] if isinstance(task, dict) and task.get("id") == task_id), None)
+    if saved_task is None or saved_task.get("status") != "verifying" or not saved_task.get("latest_verification"):
+        raise ValueError(f"{task_id} is no longer verifying: a checkpoint landed after the one that recorded its verification, so reviewing was not opened")
+    fingerprint = saved_task["latest_verification"][0]["worktree_fingerprint"]
+    candidate = copy.deepcopy(saved)
+    candidate["revision"] = saved["revision"] + 1
+    candidate["worktree"]["observed"] = AUTO
+    for task in candidate["tasks"]:
+        if task.get("id") == task_id:
+            task["status"] = "reviewing"
+    candidate["next_action"] = next_action or f"await independent review of {task_id} round {round_number} at {fingerprint}"
+    _promote(destination, candidate)
+
+
+def abort(destination: Path, reason: str) -> None:
+    """`nonterminal -> aborted`, the terminal end of a run that stops without completing. The receipt is built from the saved state alone, so the lead hand-builds no candidate: identity (`schema_version`, `workflow`, `run_id`) and `worktree_root` come from the state, `revision` is filled by the checkpoint, and `aborted_at` is read here, when the checkpoint is made.
+    An empty or blank `reason` is refused by the receipt's own non-empty `reason` rule. A run that is already terminal is refused here, before any candidate is built, with the validator's wording, `Terminal state cannot transition`. An aborted receipt has no `worktree` key, so a candidate built from one fails candidate validation first with `Aborted receipt requires non-empty worktree_root`, which is why abort refuses a terminal run itself with the validator's wording. The checkpoint records no occupant for the worktree afterwards, so a new run may claim it."""
+    state = _load(destination)
+    if state.get("lifecycle") in TERMINAL_LIFECYCLES:
+        raise ValueError("Terminal state cannot transition")
+    candidate = {
+        "schema_version": state.get("schema_version"),
+        "revision": AUTO,
+        "workflow": state.get("workflow"),
+        "run_id": state.get("run_id"),
+        "lifecycle": "aborted",
+        "aborted_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "worktree_root": (state.get("worktree") or {}).get("root"),
+        "reason": reason.strip(),
+    }
+    _promote(destination, candidate)
+
+
+def close(destination: Path) -> None:
+    """`final_audit -> completed`, the terminal end of a run that finished. The receipt is built from the saved state alone, so the lead hand-builds no candidate: every field is projected from the state exactly as `validate_transition` requires, `revision` is filled by the checkpoint, and `completed_at` is read here, when the checkpoint is made.
+    The projection is not checked by this builder, but the validator's transition check is run over it before the checkpoint, because the checkpoint validates the candidate's own shape first and a receipt projected from a run that broke a completion rule would be refused for its shape (`Completed receipt requires accepted task summaries`) and never reach the rule's own message. A run that breaks a completion rule (a task not accepted or withdrawn, nothing accepted, a phase other than `final_audit`, an accepted task unconfirmed against the current input, a final audit or verification that does not stand) is therefore refused with that rule's own validator message, joined after any shape messages, and writes nothing. A run that is already terminal is refused here, before any candidate is built, with the validator's wording, `Terminal state cannot transition`, because a terminal receipt carries no `worktree.observed` to project from and an aborted one no `worktree` at all.
+    `worktree.final_fingerprint` is the saved state's own observed fingerprint, so any change the fingerprint reads after the final audit (HEAD, the staged or unstaged diff, untracked files outside the run ledger), a commit included, is refused at the checkpoint as `Completed fingerprint does not match the worktree`. That one refusal gets a sentence naming the cause and the recovery, since closing is the step a lead takes after committing out of habit; every other refusal is passed through as it is."""
+    state = _load(destination)
+    if state.get("lifecycle") in TERMINAL_LIFECYCLES:
+        raise ValueError("Terminal state cannot transition")
+    state_input = state.get("input") or {}
+    state_worktree = state.get("worktree") or {}
+    tasks = [task for task in state.get("tasks") or [] if isinstance(task, dict)]
+    input_receipt = {"reference": state_input.get("reference"), "sha256": state_input.get("sha256")}
+    if state_input.get("amendments"):
+        input_receipt["amendments"] = state_input["amendments"]
+    candidate = {
+        "schema_version": state.get("schema_version"),
+        "revision": AUTO,
+        "workflow": state.get("workflow"),
+        "run_id": state.get("run_id"),
+        "lifecycle": "completed",
+        "completed_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "input": input_receipt,
+        "worktree": {"root": state_worktree.get("root"), "final_fingerprint": (state_worktree.get("observed") or {}).get("fingerprint")},
+        # The same projection `validate_transition` requires.
+        # The validator refuses a drifted one.
+        "accepted_tasks": [
+            {**{key: task.get(key) for key in ACCEPTED_TASK_FIELDS - {"carried_findings"}},
+             "carried_findings": task.get("unresolved_findings", []),
+             **({"fixed_findings": task["acceptance"]["fixed"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("fixed") else {})}
+            for task in tasks if task.get("status") == "accepted"
+        ],
+        "final_verification": state.get("latest_verification", []),
+        "final_audit": state.get("final_audit", []),
+        "carried_findings": state.get("unresolved_findings", []),
+    }
+    for key in ("primed", "max_rounds"):
+        if key in state:
+            candidate[key] = state[key]
+    withdrawn = [
+        {"id": task.get("id"), "title": task.get("title"), "reason": (task.get("withdrawn") or {}).get("reason"), "from": (task.get("withdrawn") or {}).get("from")}
+        for task in tasks if task.get("status") == "withdrawn"
+    ]
+    if withdrawn:
+        candidate["withdrawn_tasks"] = withdrawn
+    # This makes the same call `_promote` makes under the claim: the same revision, a fresh `now`, and the stamps and roles derived from the predecessor.
+    # It runs first so the completion rules' own messages are not hidden by the receipt-shape messages, and it raises before `_promote` so nothing is written.
+    transition_errors = validate_transition(state, {**copy.deepcopy(candidate), "revision": state.get("revision", -1) + 1}, datetime.now().astimezone())
+    if transition_errors:
+        raise ValueError("; ".join(transition_errors))
+    try:
+        _promote(destination, candidate)
+    except ValueError as error:
+        if str(error) == FINGERPRINT_MISMATCH:
+            raise ValueError(f"{error}. The worktree no longer matches the tree the final audit saw: any change the fingerprint reads (HEAD, the staged or unstaged diff, untracked files outside the run ledger) after the final audit, a commit included, produces this refusal, so close before committing. Undo the change, or run verification and the final audit again.") from None
+        raise
+
+
+def _close_summary(receipt: Dict[str, Any]) -> str:
+    """The one stderr line `close` prints after it succeeded, from the completed receipt it just wrote.
+    N is the receipt's own `revision`, which is zero-based and ends at the close itself, so it is the number of checkpoints made after the first; it is not `revision + 1`, because the figure has to stay comparable with the measurement of completed runs.
+    M is the number of accepted tasks, so withdrawn tasks are not counted, and the ratio N / M is shown to one decimal, rounded half up from the exact quotient.
+    The rounding runs on integers, because a float's `:.1f` rounds a tie to even and reads the float's binary value, so 17 / 4 would print 4.2 and 23 / 20 would print 1.1."""
+    checkpoints = receipt["revision"]
+    tasks = len(receipt["accepted_tasks"])
+    tenths = (20 * checkpoints + tasks) // (2 * tasks)
+    return f"ocs: execute run closed after {checkpoints} checkpoints for {tasks} tasks ({tenths // 10}.{tenths % 10} per task)"
+
+
+LEGACY_NOTICES = {
+    "split-check": "legacy: ocs state execute split-check is replaced by dispatch, which refuses the same scope collisions; it will be removed.",
+}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -2173,7 +2357,8 @@ def main() -> int:
     worktree_parser = commands.add_parser("check-worktree")
     worktree_parser.add_argument("run_root", type=Path)
     worktree_parser.add_argument("worktree", type=Path)
-    split_parser = commands.add_parser("split-check", help="whether the named pending tasks can be dispatched now, together: their scopes must not meet each other's, a task already under way, or an earlier task still pending")
+    # legacy: replaced by dispatch; remove after no real run calls it
+    split_parser = commands.add_parser("split-check")
     split_parser.add_argument("state", type=Path)
     split_parser.add_argument("task_ids", nargs="+", metavar="task-id")
     start_parser = commands.add_parser("start", help="first checkpoint of a run; builds the state from its parts")
@@ -2224,10 +2409,27 @@ def main() -> int:
     withdraw_parser.add_argument("--reason", required=True, help="why the task will not run, recorded in the completed receipt")
     withdraw_parser.add_argument("--next", dest="next_action", default=None)
 
+    submit_parser = commands.add_parser("submit", help="implementing|correcting|verifying -> verifying -> reviewing for one task, recording the verification that opens the review; a failing verification stays in verifying, opens no review, and exits non-zero")
+    submit_parser.add_argument("destination", type=Path)
+    submit_parser.add_argument("task_id", metavar="task-id")
+    submit_parser.add_argument("--verification", type=Path, required=True, help="JSON array of {command, exit_code}, one entry per command that was run")
+    submit_parser.add_argument("--next", dest="next_action", default=None)
+
+    abort_parser = commands.add_parser("abort", help="any nonterminal run -> aborted; builds the aborted receipt from the saved state and stamps aborted_at itself")
+    abort_parser.add_argument("destination", type=Path)
+    abort_parser.add_argument("--reason", required=True, help="why the run stops, recorded in the aborted receipt")
+
+    close_parser = commands.add_parser("close", help="final_audit -> completed; builds the completed receipt from the saved state and stamps completed_at itself; run it before committing, since a commit after the final audit moves HEAD")
+    close_parser.add_argument("destination", type=Path)
+
     checkpoint_parser = commands.add_parser("checkpoint")
     checkpoint_parser.add_argument("destination", type=Path)
     checkpoint_parser.add_argument("candidate", type=Path)
+    # A legacy parser is added with no `help`, so it has no row in the command list (`help=argparse.SUPPRESS` prints a `==SUPPRESS==` row instead), and the `{...}` choices line is spelled out here because argparse builds it from every registered name.
+    commands.metavar = "{" + ",".join(name for name in commands.choices if name not in LEGACY_NOTICES) + "}"
     args = parser.parse_args()
+    if args.command in LEGACY_NOTICES:
+        print(LEGACY_NOTICES[args.command], file=sys.stderr)
     try:
         if args.command == "validate":
             payload = _load(args.state)
@@ -2272,6 +2474,19 @@ def main() -> int:
         if args.command == "withdraw":
             withdraw(args.destination, args.task_ids, args.reason, args.next_action)
             print(args.destination)
+            return 0
+        if args.command == "submit":
+            submit(args.destination, args.task_id, args.verification, args.next_action)
+            print(args.destination)
+            return 0
+        if args.command == "abort":
+            abort(args.destination, args.reason)
+            print(args.destination)
+            return 0
+        if args.command == "close":
+            close(args.destination)
+            print(args.destination)
+            print(_close_summary(_load(args.destination)), file=sys.stderr)
             return 0
         if args.command == "start":
             destination = _resolve_start_destination(args)
