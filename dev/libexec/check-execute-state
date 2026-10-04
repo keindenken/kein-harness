@@ -9,7 +9,7 @@
 # Written because nothing else exercises this file. The one recorded execute run is a compacted
 # receipt, so no leftover candidate shows what a live loop actually costs.
 #
-# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, revision-confirmation, primed-acceptance, max-rounds, future-time, and role-normalization -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
+# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, revision-confirmation, primed-acceptance, max-rounds, future-time, and role-normalization -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
 import concurrent.futures
 import hashlib
 import importlib.util
@@ -18,6 +18,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -2496,6 +2497,108 @@ def w_checkpoint_raw(root, state_path, cand_path, current, mutate):
     return run(root, "checkpoint", str(state_path), str(cand_path))
 
 
+def _section_abort(tmp):
+    # Before `abort`, ending a run that stops without completing meant a lead hand-building the aborted receipt and calling `checkpoint`, with `aborted_at` typed in by whoever wrote it. `abort` builds the receipt from the saved state alone, reads the time at the checkpoint, and takes no candidate file; this section proves that for a run in each nonterminal lifecycle, that its two refusals are the validator's own and write nothing, and that the worktree is free afterwards.
+    aborted_fields = {"schema_version", "revision", "workflow", "run_id", "lifecycle", "aborted_at", "worktree_root", "reason"}
+    task = {"id": "ab-task", "title": "the task", "scope": ["ab.txt"], "completion_condition": "ab", "verification_path": ["check ab"], "rationale": "abort fixture"}
+
+    def refused(label, result, reason):
+        if result.returncode == 0:
+            failures.append(f"{label} was accepted and must not be")
+        elif reason not in result.stderr:
+            failures.append(f"{label} was refused for the wrong reason: {result.stderr.strip()}")
+
+    elsewhere = Path(tmp) / "abort-elsewhere"
+    elsewhere.mkdir()
+
+    for lifecycle in ("active", "blocked", "interrupted"):
+        repo = _seeded_repo(tmp, f"abort-{lifecycle}")
+        state_path, candidate_path = _start_lane(repo, f"260101-000020-abort-{lifecycle}", [task], f"abort {lifecycle} fixture")
+        run_root = repo / ".agents" / "kein" / "runs"
+        if not state_path.exists():
+            continue
+
+        def run_files(run_root=run_root):
+            return {str(p.relative_to(run_root)) for p in run_root.rglob("*") if p.is_file()}
+
+        if lifecycle == "active":
+            result = run(repo, "dispatch", str(state_path), "ab-task")
+            if result.returncode != 0:
+                failures.append(f"dispatching in the abort {lifecycle} fixture was refused: {result.stderr.strip()}")
+        else:
+            _, _, must, _ = _checkpoint_helpers(repo, state_path, candidate_path)
+
+            def rest(state, lifecycle=lifecycle):
+                state["phase"] = lifecycle
+                state["lifecycle"] = lifecycle
+            must(f"resting the abort fixture {lifecycle}", rest)
+            candidate_path.unlink(missing_ok=True)
+        before = json.loads(state_path.read_text())
+        if before["lifecycle"] != lifecycle:
+            failures.append(f"the abort fixture did not reach {lifecycle}: {before['lifecycle']}")
+            continue
+        if run(repo, "check-worktree", str(run_root), str(repo)).returncode != 1:
+            failures.append(f"the {lifecycle} run does not occupy its worktree before the abort, so the check after it proves nothing")
+
+        # The state file's last write is put far behind the abort, so an `aborted_at` taken from the file's modification time cannot pass for one taken from the clock.
+        backdated = time.time() - 60
+        os.utime(state_path, (backdated, backdated))
+        files_before = run_files()
+
+        # Refused first, and each refusal leaves the state exactly as it was and the run directory as it was.
+        saved = state_path.read_text()
+        refused(f"aborting a {lifecycle} run with an empty reason", run(repo, "abort", str(state_path), "--reason", ""), "Aborted receipt requires non-empty reason")
+        refused(f"aborting a {lifecycle} run with a blank reason", run(repo, "abort", str(state_path), "--reason", "   "), "Aborted receipt requires non-empty reason")
+        if state_path.read_text() != saved:
+            failures.append(f"a refused abort of a {lifecycle} run changed the state")
+        if run_files() != files_before:
+            failures.append(f"a refused abort of a {lifecycle} run changed the files under the run directory: {sorted(run_files() ^ files_before)}")
+
+        # Run from a directory outside the repository, so a `worktree_root` read from the working directory cannot pass for one read from the saved state.
+        started = datetime.now().astimezone()
+        result = run(elsewhere, "abort", str(state_path), "--reason", f"  stopped while {lifecycle}  ")
+        finished = datetime.now().astimezone()
+        if result.returncode != 0:
+            failures.append(f"aborting a {lifecycle} run was refused: {result.stderr.strip()}")
+            continue
+        if run_files() != files_before:
+            failures.append(f"aborting a {lifecycle} run added or removed files under the run directory, so a candidate or another file was left: {sorted(run_files() ^ files_before)}")
+        if candidate_path.exists():
+            failures.append(f"aborting a {lifecycle} run left a candidate file")
+        receipt = json.loads(state_path.read_text())
+        if set(receipt) != aborted_fields:
+            failures.append(f"the aborted receipt of a {lifecycle} run does not use the exact field set: {sorted(receipt)}")
+            continue
+        expected = {"schema_version": before["schema_version"], "revision": before["revision"] + 1, "workflow": before["workflow"], "run_id": before["run_id"],
+                    "lifecycle": "aborted", "worktree_root": before["worktree"]["root"], "reason": f"stopped while {lifecycle}"}
+        for key, value in expected.items():
+            if receipt[key] != value:
+                failures.append(f"the aborted receipt of a {lifecycle} run has {key}={receipt[key]!r}, expected {value!r}")
+        stamped = datetime.fromisoformat(receipt["aborted_at"])
+        if stamped.tzinfo is None or not (started - timedelta(seconds=1) <= stamped <= finished + timedelta(seconds=1)):
+            failures.append(f"aborted_at of a {lifecycle} run is not the time of its checkpoint ({started.isoformat()} .. {finished.isoformat()}): {receipt['aborted_at']}")
+        result = run(repo, "validate", str(state_path))
+        if result.returncode != 0:
+            failures.append(f"the aborted receipt of a {lifecycle} run failed to validate: {result.stderr.strip()}")
+        result = run(repo, "check-worktree", str(run_root), str(repo))
+        if result.returncode != 0 or json.loads(result.stdout).get("occupying_state") is not None:
+            failures.append(f"the worktree of an aborted {lifecycle} run is still occupied: {result.stdout.strip()}")
+
+        # A terminal run is refused, with the same message the validator gives, and written over by nothing.
+        saved = state_path.read_text()
+        refused(f"aborting an already aborted run (from {lifecycle})", run(repo, "abort", str(state_path), "--reason", "again"), "Terminal state cannot transition")
+        if state_path.read_text() != saved:
+            failures.append(f"a refused abort of an aborted run changed the receipt (from {lifecycle})")
+
+    # The other terminal lifecycle takes the same refusal. Only `lifecycle` is read before the checkpoint, so a stub stands for a completed receipt.
+    done_path = Path(tmp) / "abort-completed.json"
+    write(done_path, {"lifecycle": "completed"})
+    saved = done_path.read_text()
+    refused("aborting a completed run", run(Path(tmp), "abort", str(done_path), "--reason", "late"), "Terminal state cannot transition")
+    if done_path.read_text() != saved:
+        failures.append("a refused abort of a completed run changed the receipt")
+
+
 def _section_revision_confirmation(tmp):
     # R4 - each acceptance records the input hash current when it was made. `amend` moves the run's
     # input without touching an already-accepted task, so the task keeps naming the revision it was
@@ -3172,6 +3275,7 @@ SECTIONS = [
     ("park-lifecycle-continued", (), _section_park_lifecycle_continued),
     ("isolated-completion", (), _section_isolated_completion),
     ("withdraw", (), _section_withdraw),
+    ("abort", (), _section_abort),
     ("revision-confirmation", (), _section_revision_confirmation),
     ("primed-acceptance", (), _section_primed_acceptance),
     ("max-rounds", (), _section_max_rounds),

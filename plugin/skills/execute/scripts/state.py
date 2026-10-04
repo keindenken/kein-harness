@@ -2163,6 +2163,25 @@ def withdraw(destination: Path, task_ids: List[str], reason: str, next_action: O
     _promote(destination, candidate)
 
 
+def abort(destination: Path, reason: str) -> None:
+    """`nonterminal -> aborted`, the terminal end of a run that stops without completing. The receipt is built from the saved state alone, so the lead hand-builds no candidate: identity (`schema_version`, `workflow`, `run_id`) and `worktree_root` come from the state, `revision` is filled by the checkpoint, and `aborted_at` is read here, when the checkpoint is made.
+    An empty or blank `reason` is refused by the receipt's own non-empty `reason` rule. A run that is already terminal is refused here, before any candidate is built, with the validator's wording, `Terminal state cannot transition`. An aborted receipt has no `worktree` key, so a candidate built from one fails candidate validation first with `Aborted receipt requires non-empty worktree_root`, which is why abort refuses a terminal run itself with the validator's wording. The checkpoint records no occupant for the worktree afterwards, so a new run may claim it."""
+    state = _load(destination)
+    if state.get("lifecycle") in TERMINAL_LIFECYCLES:
+        raise ValueError("Terminal state cannot transition")
+    candidate = {
+        "schema_version": state.get("schema_version"),
+        "revision": AUTO,
+        "workflow": state.get("workflow"),
+        "run_id": state.get("run_id"),
+        "lifecycle": "aborted",
+        "aborted_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "worktree_root": (state.get("worktree") or {}).get("root"),
+        "reason": reason.strip(),
+    }
+    _promote(destination, candidate)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -2224,6 +2243,10 @@ def main() -> int:
     withdraw_parser.add_argument("--reason", required=True, help="why the task will not run, recorded in the completed receipt")
     withdraw_parser.add_argument("--next", dest="next_action", default=None)
 
+    abort_parser = commands.add_parser("abort", help="any nonterminal run -> aborted; builds the aborted receipt from the saved state and stamps aborted_at itself")
+    abort_parser.add_argument("destination", type=Path)
+    abort_parser.add_argument("--reason", required=True, help="why the run stops, recorded in the aborted receipt")
+
     checkpoint_parser = commands.add_parser("checkpoint")
     checkpoint_parser.add_argument("destination", type=Path)
     checkpoint_parser.add_argument("candidate", type=Path)
@@ -2271,6 +2294,10 @@ def main() -> int:
             return 0
         if args.command == "withdraw":
             withdraw(args.destination, args.task_ids, args.reason, args.next_action)
+            print(args.destination)
+            return 0
+        if args.command == "abort":
+            abort(args.destination, args.reason)
             print(args.destination)
             return 0
         if args.command == "start":
