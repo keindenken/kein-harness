@@ -1162,8 +1162,8 @@ def main() -> int:
                             help="JSON array of the approved findings the correction answered, exactly as approval recorded them")
     fix_parser.add_argument("--next", dest="next_action", default=None)
 
-    # `complete` stays as an alias for callers that learned it first. It is not the name because Claude Code refuses any Bash command naming `complete`, `eval`, `trap` or `source` once a session has entered a worktree with EnterWorktree, even as a plain argument.
-    close_parser = subparsers.add_parser("close", aliases=["complete"], help="compact an approved run to its receipt")
+    # `close` is the name and `complete` is gone, because Claude Code refuses any Bash command naming `complete`, `eval`, `trap` or `source` once a session has entered a worktree with EnterWorktree, even as a plain argument.
+    close_parser = subparsers.add_parser("close", help="compact an approved run to its receipt")
     close_parser.add_argument("destination", type=Path)
 
     abort_parser = subparsers.add_parser("abort", help="compact to an aborted receipt")
@@ -1171,7 +1171,7 @@ def main() -> int:
     abort_parser.add_argument("--reason", required=True)
 
     args = parser.parse_args()
-    builders = {"start", "open", "block", "revised", "approve", "fix", "close", "complete", "abort"}
+    builders = {"start", "open", "block", "revised", "approve", "fix", "close", "abort"}
     if args.command in builders:
         try:
             if args.command == "start":
@@ -1193,7 +1193,7 @@ def main() -> int:
                 approve(args.destination, overrides, args.findings, args.next_action)
             elif args.command == "fix":
                 fix(args.destination, args.findings, args.next_action)
-            elif args.command in ("close", "complete"):
+            elif args.command == "close":
                 complete(args.destination)
             else:
                 abort(args.destination, args.reason)

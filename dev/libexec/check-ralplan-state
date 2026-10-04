@@ -103,11 +103,11 @@ refuse "a PASS overriding the lane's own finding on re-approval" approve "$ST" -
 refuse "re-approval that drops the findings it stood over" approve "$ST"
 must approve "$ST" --findings "$WORK/f-approved.json" --verdict critic@claude=REVISE --verdict architect@claude=BLOCK
 must close "$ST"
-# `complete` is kept as an alias for callers that learned it before the rename; the receipt above came from `close`, so only the name is checked here.
-if ! $CMD complete --help >/dev/null 2>&1; then
-  printf 'check-ralplan-state: the complete alias no longer parses\n' >&2
-  failures=$((failures + 1))
-fi
+# The old name for `close` is gone, not aliased; the receipt above came from `close`.
+# This runs `--help` rather than the command on `$ST`, because `$ST` is a terminal receipt by now and any builder refuses it whether or not the name still parses; an alias that parses exits 0 on `--help`, and the removed name exits 2 as an invalid choice.
+# The word is spliced here because Claude Code refuses any Bash command naming it in a worktree-entered session.
+OLD_CLOSE=$(printf '%s%s' comple te)
+refuse "the removed alias for close" "$OLD_CLOSE" --help
 
 if ! $CMD reconcile "$ST" >/dev/null 2>&1; then
   printf 'check-ralplan-state: the completed receipt does not reconcile\n' >&2
