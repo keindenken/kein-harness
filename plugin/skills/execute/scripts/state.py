@@ -2338,6 +2338,11 @@ def close(destination: Path) -> None:
         raise
 
 
+LEGACY_NOTICES = {
+    "split-check": "legacy: ocs state execute split-check is replaced by dispatch, which refuses the same scope collisions; it will be removed.",
+}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -2348,7 +2353,8 @@ def main() -> int:
     worktree_parser = commands.add_parser("check-worktree")
     worktree_parser.add_argument("run_root", type=Path)
     worktree_parser.add_argument("worktree", type=Path)
-    split_parser = commands.add_parser("split-check", help="whether the named pending tasks can be dispatched now, together: their scopes must not meet each other's, a task already under way, or an earlier task still pending")
+    # legacy: replaced by dispatch; remove after no real run calls it
+    split_parser = commands.add_parser("split-check")
     split_parser.add_argument("state", type=Path)
     split_parser.add_argument("task_ids", nargs="+", metavar="task-id")
     start_parser = commands.add_parser("start", help="first checkpoint of a run; builds the state from its parts")
@@ -2415,7 +2421,11 @@ def main() -> int:
     checkpoint_parser = commands.add_parser("checkpoint")
     checkpoint_parser.add_argument("destination", type=Path)
     checkpoint_parser.add_argument("candidate", type=Path)
+    # A legacy parser is added with no `help`, so it has no row in the command list (`help=argparse.SUPPRESS` prints a `==SUPPRESS==` row instead), and the `{...}` choices line is spelled out here because argparse builds it from every registered name.
+    commands.metavar = "{" + ",".join(name for name in commands.choices if name not in LEGACY_NOTICES) + "}"
     args = parser.parse_args()
+    if args.command in LEGACY_NOTICES:
+        print(LEGACY_NOTICES[args.command], file=sys.stderr)
     try:
         if args.command == "validate":
             payload = _load(args.state)

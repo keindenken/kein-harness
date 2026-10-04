@@ -494,11 +494,8 @@ for k in sys.argv[1].split("."):
     v = (v or {}).get(k) if isinstance(v, dict) else None
 print(v or "")' "$1"; }
 
-# The one accident measured here was the same package dispatched twice: the first measured run made
-# the second one while the first still held its terminal. That is what this refuses, and only that.
-# Two workers in one worktree on different packages is the ledger's question -- `split-check` and
-# `checkpoint` judge whether their scopes meet -- so a live worker on another package is reported
-# and not refused.
+# The one accident measured here was the same package dispatched twice: the first measured run made the second one while the first still held its terminal. That is what this refuses, and only that.
+# Two workers in one worktree on different packages is the ledger's question -- whether their scopes meet is what `dispatch` and `checkpoint` answer, by refusing -- so a live worker on another package is reported and not refused.
 #
 # Every dispatch this command makes records its own id and its spec, so the sibling run directories
 # are the roster. A dispatch settles when its terminal dies, so a stale record cannot lock the
@@ -538,7 +535,7 @@ fi
 # Said as a note that this lane goes ahead: the first wording read as a refusal, and a lead that took it for one gave the same task to a second worker (2026-10-02, two workers on the same files).
 if [ -n "$alongside" ]; then
   printf 'ocs team: note, not a refusal. A worker is already under way in this worktree on another package, and this lane proceeds anyway:%s\n' "$alongside" >&2
-  printf '  a different package is allowed; whether the two scopes meet is the ledger'"'"'s question (`split-check`).\n' >&2
+  printf '  a different package is allowed; whether the two scopes meet is the ledger'"'"'s question, which `dispatch` answers by refusing.\n' >&2
 fi
 
 if [ "$check" -eq 1 ]; then
