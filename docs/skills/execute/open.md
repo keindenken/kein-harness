@@ -36,6 +36,19 @@ Stage 1b made `split-check` and ralplan `validate-state` hidden legacy commands 
 - **Smaller code notes:** `_field_set_error`'s docstring names five of the commands that build their own state and omits `park`, `unpark`, `withdraw` and `amend`; `_close_summary` runs after the receipt is committed, so a failure there would exit non-zero for a close that succeeded (unreachable today); `check-worktree`'s run-root argument is ambiguous between `runs` and `runs/execute`; the metavar override changes the label of argparse's missing and unknown command errors.
 - **Python 3.10 to 3.13 are untested**; the checks ran under 3.9.6 and 3.14.6.
 
+## Stage 2 of the `ocs state` simplification, `review`, is planned and parked
+
+The draft is `.agents/kein/plans/state-simplify-stage2.md`: `ocs state execute review <state> <task-id> --lanes <file> [--verification <file>]`, one lanes file of what the reviewers returned plus `fresh` and `independent` per lane, filling the task id, round, `reviewed_at` and the fingerprint `submit` recorded, and landing the task in `accepted`, `correcting`, or a blocked checkpoint at the `--max-rounds` bound. It was parked on 2026-10-05 in favour of the fsd stages (3 and 4), after two critic rounds (BLOCK, then REVISE). Its value is removing the typed fields and the per-lead wrapper scripts; it does not lower the checkpoint count, which sits in BLOCK rounds (7 for one BLOCK) and the final audit. Decisions the second round left open:
+
+- **Same-role lanes in one round:** the plan refuses them, but the validator would judge them coherent, so the refusal is a precondition the validator lacks; either drop it and let the validator judge, or state it as a deliberate departure with a merge rule.
+- **A run blocked at the `--max-rounds` bound cannot be cleared by a hand-written checkpoint** (the task is `reviewing` at the bound with an open BLOCK, and `reviewing -> correcting` is refused there); a lead deletes the findings or aborts, so the lifecycle refusal's wording cannot say "clear it by hand".
+- **A standing finding from an earlier round cannot be dispositioned `fixed`,** because the lanes file only carries this round's findings; a role that was not re-run keeps a finding the correction already fixed, and an important one without `carried_because` is a dead end.
+- **Per-role supersession narrows the review contract's "a finding cannot be answered by deleting it from the list"**, and a blind PASS erases a finding that carried an explicit `carried_because`; the count over archived runs that would settle it was never located.
+- **A hand-written `reviewing -> reviewing` verification refresh** moves `latest_verification[0]`, so the premise that verdicts bind to what `submit` recorded fails silently.
+- **Size:** the schema cap needs about 8.2 KB, not 7.5 KB, and `review-routes` should split in two.
+
+**Reopen when** a measured run shows leads still writing acceptance wrappers after `submit` and `close`, or the owner asks for it.
+
 ## A completion condition's own wording cannot be corrected inside a run
 
 `state.py` refuses any change to an existing task's `scope` or `completion_condition`, and `amend` moves only the plan. So when measurement falsifies the literal words a condition was ledgered with, the only exit is `blocked`, then abort and a new run. oh-my-claudecode 5.x gave ralph the opposite route: a criterion is replaced or superseded, the original kept verbatim with reason, evidence, authority and time, and every completion claim and approval bound to the criteria revision it was made under.
