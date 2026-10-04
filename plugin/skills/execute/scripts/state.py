@@ -55,10 +55,7 @@ NONTERMINAL_FIELDS = frozenset({
     "latest_verification", "unresolved_findings", "final_audit", "next_action",
 })
 # Present only when the run uses them, so a run that does not is shaped exactly as before.
-# `primed` and `max_rounds` are the invocation's flags, fixed at `start` and unchanged for the
-# rest of the run -- there is no dedicated round-opening command here to raise `max_rounds`
-# against, the way `ralplan open --max-rounds` can, so a run that needs a higher bound is
-# amended or aborted rather than resumed past its original one.
+# `primed` and `max_rounds` are the invocation's flags, fixed at `start` and unchanged for the rest of the run -- there is no dedicated round-opening command here to raise `max_rounds` against, the way `ralplan open --max-rounds` can, and `amend` moves only the input, so a run that needs a higher bound is aborted and a new run started.
 NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds"})
 COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "withdrawn_tasks"})
 COMPLETED_FIELDS = frozenset({
@@ -672,9 +669,7 @@ def _verdict_coherence(reviewers: Any, findings: Any) -> List[str]:
 def _field_set_error(label: str, actual: Any, expected: frozenset, optional: frozenset = frozenset()) -> str:
     """Name the difference rather than the set the caller then has to go find.
 
-    Every state in this workflow is hand-authored -- there are no transitions that build one -- so a
-    field-set mismatch is the first thing a run hits. The first measured run hit it and answered by
-    writing a script to read the constant out of this file.
+    A field-set mismatch is the first thing a hand-authored `checkpoint` candidate hits, since `start`, `dispatch`, `submit`, `abort` and `close` build their own states. The first measured run hit it and answered by writing a script to read the constant out of this file.
     """
     keys = set(actual) if isinstance(actual, dict) else set()
     missing = sorted(expected - keys)
@@ -1279,9 +1274,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         input_changed = previous.get("input") != candidate.get("input")
         if input_changed:
             errors.extend(_amendment_transition_errors(previous.get("input"), candidate.get("input")))
-        # Fixed at `start`, for the life of the run: there is no round-opening command here to hook a
-        # raise onto the way `ralplan open --max-rounds` does, so a run that needs a higher bound is
-        # amended or aborted rather than resumed past its original one.
+        # Fixed at `start`, for the life of the run: there is no round-opening command here to hook a raise onto the way `ralplan open --max-rounds` does, and `amend` moves only the input, so a run that needs a higher bound is aborted and a new run started.
         for key in ("primed", "max_rounds"):
             if previous.get(key) != candidate.get(key):
                 errors.append(f"Transition cannot change {key}")
@@ -1409,7 +1402,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                     # through the generic fill `_autofill` already runs over every task.
                     if isinstance(added, dict) and added.get("worktree_fingerprint") != new_acc.get("worktree_fingerprint"):
                         errors.append(f"{task['id']} re-confirmation verdict must read the acceptance's own worktree_fingerprint")
-            # `dispatch_scope_fingerprint` may change on exactly two transitions: `pending -> implementing`, where `dispatch` (or `_autofill`, for any candidate that leaves it unfilled) seals it fresh, and `parked -> pending`, where `unpark` drops it so the next dispatch seals again. Every other transition must carry it forward unchanged -- explicitly including `accepted -> correcting`, which is not a write-active status and so was once missed here, the gap a forged seal could pass through unchecked.
+            # `dispatch_scope_fingerprint` may change on exactly three transitions: `pending -> implementing`, where `dispatch` (or `_autofill`, for any candidate that leaves it unfilled) seals it fresh, `parked -> pending`, where `unpark` drops it so the next dispatch seals again, and `parked -> withdrawn`, where `withdraw` drops it. Every other transition must carry it forward unchanged -- explicitly including `accepted -> correcting`, which is not a write-active status and so was once missed here, the gap a forged seal could pass through unchecked.
             seal_may_change = (old_status == "pending" and new_status == "implementing") or (old_status == "parked" and new_status in {"pending", "withdrawn"})
             if not seal_may_change and old.get("dispatch_scope_fingerprint") != task.get("dispatch_scope_fingerprint"):
                 errors.append(f"{task['id']} dispatch_scope_fingerprint cannot change except when dispatched or unparked")
@@ -1454,7 +1447,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             # `parked -> parked` is the self-loop every status carries so a checkpoint that only moves other tasks can still restate this one unchanged; nothing legitimately rewrites what a park recorded while the task stays parked -- `unpark` drops the record entirely rather than editing it, and a later `park` only ever runs after that -- so the record is frozen here the same way `dispatch_scope_fingerprint` is frozen above except where a fresh dispatch or an unpark explicitly permits it to move.
             if old_status == "parked" and new_status == "parked" and old.get("parked") != task.get("parked"):
                 errors.append(f"{task['id']} parked record cannot change while parked")
-        # Tasks are written at once only where their scopes do not meet, and never ahead of an earlier task whose scope meets theirs (`_scope_collisions`). This is checked here, against the tasks this transition newly makes write-active -- a fresh dispatch (`pending -> implementing`) or a reopened correction (`accepted -> correcting`) -- rather than as a standing fact `validate_state` re-checks about every snapshot regardless of what changed: a task already write-active before this correction changed what an empty-parts scope entry (`.`, `./`, `""`) collides with -- everything now, where it used to collide with nothing -- is left exactly as it was, so a run in that shape is not stranded on every later checkpoint, including `abort`, over a rule that postdates it. `split-check` answers the same "could these dispatch together" question independently, on request rather than on every checkpoint.
+        # Tasks are written at once only where their scopes do not meet, and never ahead of an earlier task whose scope meets theirs (`_scope_collisions`). This is checked here, against the tasks this transition newly makes write-active -- a fresh dispatch (`pending -> implementing`) or a reopened correction (`accepted -> correcting`) -- rather than as a standing fact `validate_state` re-checks about every snapshot regardless of what changed: a task already write-active before this correction changed what an empty-parts scope entry (`.`, `./`, `""`) collides with -- everything now, where it used to collide with nothing -- is left exactly as it was, so a run in that shape is not stranded on every later checkpoint, including `abort`, over a rule that postdates it. `dispatch` runs this same check, so it refuses the same collisions before anything is written.
         if newly_active_ids and len(candidate_ids) == len(set(candidate_ids)):
             for collision in _scope_collisions(candidate_task_list, newly_active_ids):
                 left, right = collision["tasks"]
