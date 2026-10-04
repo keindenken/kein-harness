@@ -57,13 +57,13 @@ ocs state ralplan close   <state.json>                    # compact to the recei
 ocs state ralplan abort   <state.json> --reason <text>
 ```
 
-`<run-root>` is the output of `ocs state-dir runs/ralplan`. `start` mints `<run-root>/<YYMMDD-HHMMSS>-<slug>/state.json` and prints that path; every later command takes it, and a lead that lost it finds it in that directory. The round, both hashes and `Status` are read from the plan, never supplied.
+`<run-root>` is the output of `ocs state-dir runs/ralplan`. `start` mints `<run-root>/<YYMMDD-HHMMSS>-<slug>/state.json` and prints that path; every later command takes it, and a lead that lost it finds it in that directory. The round is the state's own count, advanced by `open`; both hashes and `Status` are read from the plan, never supplied.
 
 `--next <text>` overrides `next_action` on every command above but `close` and `abort`.
 
-`approve` reads `Status` from the plan, so set `Status: Approved — ...` first. A second `approve` on the same round and review hash restates the approval, replacing the verdicts and the findings together. `--verdict <lane>=<verdict>` overrides one lane and is the only way to record an advisory lane, which is otherwise left unset.
+`approve` reads `Status` from the plan, so set `Status: Approved — ...` first. A second `approve` on the same round and review hash restates the approval until a `fix` is recorded, replacing the verdicts and the findings together. `--verdict <lane>=<verdict>` overrides one lane and is the only way to record an advisory lane, which is otherwise left unset.
 
-`revised` rewrites `closure` on every call, and an approved state refuses any closure entry but `CLOSED`, so a later `revised` without `--closure` is how a non-`CLOSED` one is cleared. `fix --findings` takes the `REVISE` entries exactly as `approve` recorded them, with no ground and no deferral.
+`revised` rewrites `closure` on every call, and an approved state refuses any closure entry but `CLOSED`, so a non-`CLOSED` one is cleared by setting `Status` back to `In Review` and running `revised` without `--closure`, then `open` for a fresh round before approving again. `fix --findings` takes the `REVISE` entries exactly as `approve` recorded them, with no ground and no deferral.
 
 `close` compacts an approved run to a `completed` receipt (plan hashes, `approvals`, the findings the plan stands over, `round`, and `fixes`/`primed` when present); `abort` compacts to an `aborted` receipt. Neither is hand-written, and a receipt takes no further transition.
 

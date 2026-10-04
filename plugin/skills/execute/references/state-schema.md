@@ -36,7 +36,7 @@ ocs state execute close <state.json>
 
 `abort --reason` ends any nonterminal run and frees the worktree.
 
-`close` builds the completed receipt from the saved state, stamps `completed_at` and prints one stderr line with the checkpoint count. Run it before committing, because a change the fingerprint reads after the final audit makes it refuse.
+`close` builds the completed receipt from the saved state, stamps `completed_at` and prints one stderr line with the run's checkpoint count, its accepted task count and the checkpoints per task. Run it before committing, because a change the fingerprint reads after the final audit makes it refuse.
 
 `amend --reason` re-hashes the plan, or takes `--summary` for a brief, and appends `{at, reason, from, to}` to `input.amendments`; a changed input is amended, never restarted. A plan edit outside a task's scope moves the whole-tree fingerprint, which the run-level `latest_verification` and `final_audit` verdicts bind to, but not that task's; a committed edit moves `head`, which every scope fingerprint contains.
 
