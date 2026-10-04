@@ -2304,7 +2304,8 @@ def close(destination: Path) -> None:
         "completed_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "input": input_receipt,
         "worktree": {"root": state_worktree.get("root"), "final_fingerprint": (state_worktree.get("observed") or {}).get("fingerprint")},
-        # The same projection `validate_transition` compares against, kept in step with it by the receipt check in check-execute-state.
+        # The same projection `validate_transition` requires.
+        # The validator refuses a drifted one.
         "accepted_tasks": [
             {**{key: task.get(key) for key in ACCEPTED_TASK_FIELDS - {"carried_findings"}},
              "carried_findings": task.get("unresolved_findings", []),
