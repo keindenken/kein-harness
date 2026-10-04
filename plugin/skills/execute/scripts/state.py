@@ -942,6 +942,30 @@ def _validate_amendments(input_value: Dict[str, Any]) -> List[str]:
     return errors
 
 
+def _review_entry_errors(task: Dict[str, Any], observed_fingerprint: Any) -> List[str]:
+    """What a checkpoint that newly moves a task into `reviewing` owes: a passing verification of this round, at the scope's fingerprint as this checkpoint reads it.
+
+    This is a rule on the transition and not on the standing state, so a state written before it still validates and a task already `reviewing` is never asked again. It exists because the only other verification check sat at acceptance, after a reviewer had already spent a lane on a tree nobody had run.
+    `TASK_TRANSITIONS` is not touched: a task still reaches `reviewing` only from `verifying`, and this is what a hand-written checkpoint over that edge has to carry. A task with no `scope_fingerprint` of its own, recorded before the field existed, is read at the whole tree's only when `validate_transition` is called directly on a state that bypassed `_autofill`.
+    At a checkpoint `_autofill` first fills every task not yet accepted with its scope fingerprint, so that fallback is not reached there, and a verification recorded at the whole tree's fingerprint before the field existed no longer matches and has to be made again.
+    """
+    label = task.get("id", "?")
+    verification = task.get("latest_verification")
+    if not isinstance(verification, list) or not verification:
+        return [f"{label} cannot enter reviewing without a verification: its latest_verification is empty"]
+    scoped = task.get("scope_fingerprint")
+    expected = scoped.get("fingerprint") if isinstance(scoped, dict) else observed_fingerprint
+    items = [item for item in verification if isinstance(item, dict)]
+    errors: List[str] = []
+    if any(item.get("exit_code") != 0 for item in items):
+        errors.append(f"{label} cannot enter reviewing: every verification must have exit_code 0")
+    if any(item.get("round") != task.get("round") for item in items):
+        errors.append(f"{label} cannot enter reviewing: every verification must be of the task's current round")
+    if any(item.get("worktree_fingerprint") != expected for item in items):
+        errors.append(f"{label} cannot enter reviewing: every verification must match the task's scope fingerprint at this checkpoint; the scope moved after it ran")
+    return errors
+
+
 def _amendment_transition_errors(previous: Any, candidate: Any) -> List[str]:
     """The input may move under a run, and only through an amendment that says why.
 
@@ -1208,6 +1232,10 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                 errors.append(f"{task_id} cannot carry a seal on the initial checkpoint; nothing has dispatched it yet")
             if task.get("status") == "withdrawn":
                 errors.append(f"{task_id} cannot begin withdrawn; a task is withdrawn from a ledger that already holds it")
+            # A first checkpoint that declares a task already `reviewing` moves it there as much as a later one does, so it owes the same verification; otherwise it is a way past the rule that no checkpoint after it has.
+            if task.get("status") == "reviewing":
+                initial_observed = (candidate.get("worktree") or {}).get("observed") if isinstance(candidate.get("worktree"), dict) else None
+                errors.extend(_review_entry_errors(task, initial_observed.get("fingerprint") if isinstance(initial_observed, dict) else None))
             if task.get("status") == "parked":
                 parked_info = task.get("parked")
                 from_status = parked_info.get("from") if isinstance(parked_info, dict) else None
@@ -1291,6 +1319,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             new_status = task.get("status")
             if new_status not in TASK_TRANSITIONS.get(old_status, frozenset()):
                 errors.append(f"Task status transition {old_status} -> {new_status} is not allowed")
+            if new_status == "reviewing" and old_status != "reviewing":
+                errors.extend(_review_entry_errors(task, candidate.get("worktree", {}).get("observed", {}).get("fingerprint")))
             if new_status in WRITE_ACTIVE_STATUSES and old_status not in WRITE_ACTIVE_STATUSES:
                 newly_active_ids.append(task["id"])
             old_round = old.get("round", 0)
@@ -2165,6 +2195,74 @@ def withdraw(destination: Path, task_ids: List[str], reason: str, next_action: O
     _promote(destination, candidate)
 
 
+def _load_submitted_verification(path: Path) -> List[Dict[str, Any]]:
+    """The commands a lead ran and the exit code of each, as `submit` takes them: a non-empty JSON array of objects with `command` and `exit_code` and nothing else. Everything else a verification record carries is derived by the checkpoint, so the lead types none of it."""
+    payload = json.loads(path.read_text())
+    if not isinstance(payload, list) or not payload:
+        raise ValueError("The verification file must be a non-empty JSON array of {command, exit_code}")
+    for index, item in enumerate(payload):
+        if not isinstance(item, dict) or set(item) != {"command", "exit_code"}:
+            raise ValueError(_field_set_error(f"Verification {index} must carry exactly command and exit_code", item, frozenset({"command", "exit_code"})))
+        if not isinstance(item["command"], str) or not item["command"].strip():
+            raise ValueError(f"Verification {index} requires a non-empty command")
+        if type(item["exit_code"]) is not int:
+            raise ValueError(f"Verification {index} requires an integer exit_code")
+    return payload
+
+
+def submit(destination: Path, task_id: str, verification_path: Path, next_action: Optional[str]) -> None:
+    """`implementing | correcting | verifying -> verifying -> reviewing` for one task, recording the verification that opens the review, as two checkpoints inside one command.
+    The two stay two on purpose: one revision from `implementing` or `correcting` straight to `reviewing` would need edges `TASK_TRANSITIONS` does not have, and a hand-written checkpoint could use them to skip verification. Both go through `_promote`, so the second is refused unless the first left a passing, current verification, which is also what any hand-written checkpoint into `reviewing` is held to in `validate_transition`.
+    Each entry written gets `observed_at` read here, when the checkpoint is made, the task's own round, and `"auto"` for the fingerprint, which the checkpoint fills with the task's scope fingerprint at that moment. The run-level `latest_verification` is left as it was: `validate_state` holds a non-empty one to the whole tree's current fingerprint at every nonterminal checkpoint, so one written here would go stale on the next write anywhere in the tree and refuse it. `current_task_id`, `current_round` and `phase` are set, and `next_action` defaults to the instruction `reconcile` will return word for word: await the review of this task, this round and this fingerprint.
+    A task already `verifying` is accepted so a verification that failed can be submitted again; its self-loop is the edge that allows it. A red result, any non-zero `exit_code` (a negative one included), records the task in `verifying` and stops there: the review is not opened, no correction round opens, and the command exits non-zero saying so. A task in any other status is refused before anything is written.
+    `--next` is recorded where the run rests: on a red result at the first checkpoint, on a green one only at the second. The first checkpoint of a green submit always carries `submit <task> again: ...`, so a second checkpoint that is refused leaves a `next_action` that tells the lead to submit again and not the `--next` text meant for a review that never opened.
+    What `submit` leaves alone is what the checkpoints it runs then hold the state to. It touches no findings, no run-level `latest_verification` and no `final_audit` verdicts, and it sets `phase` to `task` without touching `lifecycle`. So a stale blocking finding on the task at the `--max-rounds` bound, a run-level `latest_verification` that no longer matches the tree, retained `final_audit` verdicts, or a `blocked` or `interrupted` lifecycle makes a checkpoint refuse with the validator's own message ('is at --max-rounds N's bound with an open BLOCK', 'Verification does not match the current worktree fingerprint', 'Post-audit mutation must clear final audit verdicts', 'Blocked lifecycle requires blocked phase', 'Interrupted lifecycle requires interrupted phase'). A hand-written checkpoint clears those first. When it is the second checkpoint that is refused, the task stays `verifying` with its green verification and the saved `next_action` says to submit again; when it is the first, nothing is written."""
+    state = _load(destination)
+    if state.get("lifecycle") in TERMINAL_LIFECYCLES:
+        raise ValueError("Terminal state cannot transition")
+    by_id = _named_tasks(state, [task_id])
+    status = by_id[task_id].get("status")
+    if status not in {"implementing", "verifying", "correcting"}:
+        raise ValueError(f"{task_id} is {status}; only an implementing, verifying, or correcting task can be submitted")
+    commands = _load_submitted_verification(verification_path)
+    round_number = by_id[task_id].get("round")
+    at = datetime.now().astimezone().isoformat(timespec="seconds")
+
+    def entries() -> List[Dict[str, Any]]:
+        return [{"command": item["command"], "exit_code": item["exit_code"], "observed_at": at, "round": round_number, "worktree_fingerprint": AUTO} for item in commands]
+
+    candidate = copy.deepcopy(state)
+    candidate["revision"] = AUTO
+    candidate["worktree"]["observed"] = AUTO
+    candidate["phase"] = "task"
+    candidate["current_task_id"] = task_id
+    candidate["current_round"] = round_number
+    for task in candidate["tasks"]:
+        if task.get("id") == task_id:
+            task["status"] = "verifying"
+            task["latest_verification"] = entries()
+    failed = [item for item in commands if item["exit_code"] != 0]
+    again = f"submit {task_id} again: its verification at round {round_number} did not open a review"
+    candidate["next_action"] = (next_action if failed else None) or again
+    _promote(destination, candidate)
+    if failed:
+        raise ValueError(f"{task_id} verification failed ({len(failed)} of {len(commands)} commands exited non-zero); recorded in verifying, reviewing was not opened")
+    # Built from what the first checkpoint saved, with the revision named rather than left to `"auto"`, so a checkpoint that lands after this read makes the second one stale and refused instead of written over it; one that landed before it and moved the task out of `verifying` is refused here, since there is no verification of its own left to open a review on.
+    saved = _load(destination)
+    saved_task = next((task for task in saved.get("tasks") or [] if isinstance(task, dict) and task.get("id") == task_id), None)
+    if saved_task is None or saved_task.get("status") != "verifying" or not saved_task.get("latest_verification"):
+        raise ValueError(f"{task_id} is no longer verifying: a checkpoint landed after the one that recorded its verification, so reviewing was not opened")
+    fingerprint = saved_task["latest_verification"][0]["worktree_fingerprint"]
+    candidate = copy.deepcopy(saved)
+    candidate["revision"] = saved["revision"] + 1
+    candidate["worktree"]["observed"] = AUTO
+    for task in candidate["tasks"]:
+        if task.get("id") == task_id:
+            task["status"] = "reviewing"
+    candidate["next_action"] = next_action or f"await independent review of {task_id} round {round_number} at {fingerprint}"
+    _promote(destination, candidate)
+
+
 def abort(destination: Path, reason: str) -> None:
     """`nonterminal -> aborted`, the terminal end of a run that stops without completing. The receipt is built from the saved state alone, so the lead hand-builds no candidate: identity (`schema_version`, `workflow`, `run_id`) and `worktree_root` come from the state, `revision` is filled by the checkpoint, and `aborted_at` is read here, when the checkpoint is made.
     An empty or blank `reason` is refused by the receipt's own non-empty `reason` rule. A run that is already terminal is refused here, before any candidate is built, with the validator's wording, `Terminal state cannot transition`. An aborted receipt has no `worktree` key, so a candidate built from one fails candidate validation first with `Aborted receipt requires non-empty worktree_root`, which is why abort refuses a terminal run itself with the validator's wording. The checkpoint records no occupant for the worktree afterwards, so a new run may claim it."""
@@ -2300,6 +2398,12 @@ def main() -> int:
     withdraw_parser.add_argument("--reason", required=True, help="why the task will not run, recorded in the completed receipt")
     withdraw_parser.add_argument("--next", dest="next_action", default=None)
 
+    submit_parser = commands.add_parser("submit", help="implementing|correcting|verifying -> verifying -> reviewing for one task, recording the verification that opens the review; a failing verification stays in verifying, opens no review, and exits non-zero")
+    submit_parser.add_argument("destination", type=Path)
+    submit_parser.add_argument("task_id", metavar="task-id")
+    submit_parser.add_argument("--verification", type=Path, required=True, help="JSON array of {command, exit_code}, one entry per command that was run")
+    submit_parser.add_argument("--next", dest="next_action", default=None)
+
     abort_parser = commands.add_parser("abort", help="any nonterminal run -> aborted; builds the aborted receipt from the saved state and stamps aborted_at itself")
     abort_parser.add_argument("destination", type=Path)
     abort_parser.add_argument("--reason", required=True, help="why the run stops, recorded in the aborted receipt")
@@ -2354,6 +2458,10 @@ def main() -> int:
             return 0
         if args.command == "withdraw":
             withdraw(args.destination, args.task_ids, args.reason, args.next_action)
+            print(args.destination)
+            return 0
+        if args.command == "submit":
+            submit(args.destination, args.task_id, args.verification, args.next_action)
             print(args.destination)
             return 0
         if args.command == "abort":
