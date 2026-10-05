@@ -418,6 +418,44 @@ def assert_postbash_silent(label, work, command, stdout="", config_dir=None):
         failures.append(f"{label}: post-bash did not allow silently for {command!r}: exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}")
 
 
+def _file_fingerprint(path):
+    # What "left byte-for-byte unchanged" has to mean for a file a builder rewrites by replacing it: the bytes, and the inode and modification time a rewrite that happened to write the same bytes would still move.
+    path = Path(path)
+    stat = path.stat()
+    return path.read_bytes(), stat.st_ino, stat.st_mtime_ns
+
+
+def assert_postbash_writes_nothing(label, work, command, state_path, stdout="", config_dir=None):
+    # post-bash allows silently AND leaves the fsd state file as it found it: a command it does not act on never touches the file, which silence alone would not show (a hook that attached and printed nothing is just as silent).
+    before = _file_fingerprint(state_path)
+    assert_postbash_silent(label, work, command, stdout=stdout, config_dir=config_dir)
+    if _file_fingerprint(state_path) != before:
+        failures.append(f"{label}: post-bash rewrote the fsd state file (its bytes, inode or modification time moved) for a command it does not act on")
+
+
+def assert_joined_by_pointer(label, work, state_path, stage, child_path, connected=None):
+    # `child_path` joined the flow through the `flow` pointer its own `start` wrote: `status` reads it as association `flow` at that path, and the saved fsd state holds no pin (`run` and `resolved_reference` null), so nothing -- no hook call, no `attach` -- wrote a link. `connected`, when given, is the seam `status` shows beside it.
+    stage_report = json.loads(fsd(work, "status", str(state_path)).stdout)["stages"][stage]
+    if stage_report["association"] != "flow" or stage_report["run"] != str(child_path):
+        failures.append(f"{label}: {stage} did not join by pointer at {child_path}: {stage_report}")
+    if connected is not None and stage_report.get("connected") is not connected:
+        failures.append(f"{label}: {stage}'s seam did not read connected={connected!r}: {stage_report}")
+    saved = read_json(state_path)["stages"][stage]
+    if saved["run"] is not None or saved["resolved_reference"] is not None:
+        failures.append(f"{label}: the saved fsd state carries a pin for {stage} although the child joined by its own pointer: {saved}")
+
+
+def assert_diagnosis_names(label, work, state_path, stage, phrase):
+    # A block reason is asserted never to carry `gap`'s own diagnosis text, and that negative only means something where the diagnosis really carries it, so a case proves the diagnosis first.
+    result = fsd(work, "gap", str(state_path))
+    try:
+        diagnosis = json.loads(result.stdout).get("diagnosis") or {}
+    except (ValueError, json.JSONDecodeError):
+        diagnosis = {}
+    if phrase not in str(diagnosis.get(stage, "")):
+        failures.append(f"{label}: gap's diagnosis for {stage} does not carry {phrase!r}, so asserting that a block reason never carries it proves nothing: {diagnosis!r}")
+
+
 def _expected_active_no_gap_reason(quoted_state, running_stage):
     """The full exact `"fsd: ..."` reason text `_active_no_gap_reason` prints for `running_stage` genuinely running and `quoted_state` -- `shlex.quote(str(state_path))` -- already resolved, hand-typed here, never derived from or imported through `hook.py`, so a mutation in `hook.py` cannot move both sides of a comparison together. `CLOSEOUT_MD` mirrors `hook.py`'s own resolution of the same reference file from its own location, computed once at import time since it is the same absolute path regardless of which fixture is asking. This is the whole reason, not merely a closing section, compared for exact equality wherever it is used -- catching an added sentence, dropped clause, or reworded exit anywhere in the message by inequality, whatever it says: comparing the whole reason rather than only a piece of it is what makes that guarantee hold regardless of which fields the reason happens to carry."""
     return (
@@ -573,12 +611,12 @@ def _section_execute_blocked_parked():
 
         assert_postskill_silent("row5 post-skill kein:execute after resume", work, "kein:execute")
         after_post_skill = read_json(state_path)
-        if after_post_skill["stages"]["execute"]["status"] != "entered" or after_post_skill["stages"]["execute"]["run"] != str(execute_state):
+        if after_post_skill["stages"]["execute"]["status"] != "entered" or after_post_skill["stages"]["execute"]["run"] != str(execute_state):  # pin: this section reads the run through the pin
             failures.append("post-skill kein:execute after resume did not re-enter execute with the kept association")
 
         assert_new_no_gap_reason_property(
             "row5 post-resume, execute still blocked, no gap -- the active-no-gap block names the running stage, not next_action or a diagnosis clause",
-            work, shlex.quote(str(state_path)), "execute", (after_post_skill["next_action"], "no run linked yet"))
+            work, shlex.quote(str(state_path)), "execute", (after_post_skill["next_action"],))
         assert_pretool_allows("row5 pre-write allows the lead's checkpoint candidate", work, "Write")
 
 # ---------------------------------------------------------------------------
@@ -751,6 +789,7 @@ def _section_postskill_ralplan_forms():
                 failures.append(f"{slug}: post-skill {skill_name!r} did not record the ralplan stage entry")
 
             # ralplan is the stage running -- interview's own `status` is still `entered` too, from before, but `ralplan` is the *later* entered stage, so it is the one `_running_stage` reads as current -- and ralplan is not `interview`, so the block fires: Stop blocks again, naming ralplan as the stage running rather than the fixture's own `next_action`.
+            assert_diagnosis_names(f"{slug} ralplan is entered with no run", work, state_path, "ralplan", "no run linked yet")
             assert_new_no_gap_reason_property(
                 f"{slug} next stop after post-skill -- ralplan is running, not interview", work,
                 shlex.quote(str(state_path)), "ralplan", (after["next_action"], "no run linked yet"))
@@ -772,6 +811,7 @@ def _section_live_running_stages():
         must("dispatching task-001 for live-execute", execute(work, "dispatch", str(execute_state), "task-001"))
 
         next_action = read_json(state_path)["next_action"]
+        assert_diagnosis_names("live-execute: a brief run carries no pointer", work, state_path, "execute", "no run linked yet")
         assert_new_no_gap_reason_property(
             "live-execute: active run, task-001 implementing, no gap -- execute is running and not interview, so the block fires",
             work, shlex.quote(str(state_path)), "execute", (next_action, "no run linked yet"))
@@ -794,6 +834,7 @@ def _section_live_running_stages():
         must("opening ralplan round 1 for live-ralplan", ralplan(work, "open", str(ralplan_dest)))
 
         next_action = read_json(state_path)["next_action"]
+        assert_diagnosis_names("live-ralplan: the run directory is stamped before this flow", work, state_path, "ralplan", "no run linked yet")
         assert_new_no_gap_reason_property(
             "live-ralplan: active run, phase reviewing, no gap -- ralplan is running and not interview, so the block fires",
             work, shlex.quote(str(state_path)), "ralplan", (next_action, "no run linked yet"))
@@ -1013,9 +1054,9 @@ def _section_closeout_path_end_to_end():
         assert_pretool_allows("closeout-path: after entering closeout, pre-write still allows Write", work, "Write")
 
 # ---------------------------------------------------------------------------
-# Case: the ordinary interview -> ralplan -> execute path associates every stage's run purely from the post-bash hook watching the real start/validate commands and their own real stdout -- no manual `attach` call anywhere -- and the flow reaches closeout, then `completed`. Also proves, along the way, that a completed ralplan (a receipt with no `input` field left) stays associated once post-bash has pinned it, and that a `completed` fsd lifecycle allows Stop regardless of the stage evidence underneath -- the S1 no-gap block only ever applies to an `active` run. Required cases.
+# Case: the ordinary interview -> ralplan -> execute path joins every stage with no pin written for ralplan or execute. The interview ledger is linked by post-bash watching `ocs validate interview ledger`; the ralplan and execute runs join through the `flow` pointer their own `start` wrote, which `status`, `gap` and `close` find in the standard run directory beside the fsd run's own. The real start commands and their real stdout are still fed to post-bash, as a live session's hook would see them, and each leaves the fsd state file's bytes, inode and modification time unchanged. A completed ralplan (a receipt with no `input` field left) stays joined by its pointer once it compacts, the Stop and pre-write hooks read the joined children (`gap(state, state_path)`: the ralplan-completed row and the closeout row each fire from a child no pin names), and a `completed` fsd lifecycle allows Stop regardless of the stage evidence underneath -- the S1 no-gap block only ever applies to an `active` run. Required cases.
 
-def _section_postbash_ordinary_path_associates_without_attach():
+def _section_postbash_ordinary_path_joins_by_pointer():
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
@@ -1055,27 +1096,26 @@ def _section_postbash_ordinary_path_associates_without_attach():
                                       "--lanes", "architect@claude,critic@claude"))
         ralplan_dest = Path(ralplan_result.stdout.strip())
 
-        # `ralplan start`'s own real stdout -- exactly what a live Bash tool call's `tool_response.stdout` would carry -- fed straight into post-bash.
-        assert_postbash_silent("postbash-ordinary: ocs state ralplan start", work,
-                                f"ocs state ralplan start --run-root {ralplan_run_root} --slug postbash-ordinary "
-                                f"--input {requirements_path} --plan {plan_path} --summary check --lanes architect@claude,critic@claude",
-                                stdout=ralplan_result.stdout)
-        after_ralplan_start = json.loads(fsd(work, "status", str(state_path)).stdout)
-        if after_ralplan_start["stages"]["ralplan"]["association"] != "kept" or after_ralplan_start["stages"]["ralplan"]["run"] != str(ralplan_dest):
-            failures.append(f"post-bash did not attach the ralplan run from `ocs state ralplan start`'s own stdout: {after_ralplan_start['stages']['ralplan']}")
+        # `ralplan start`'s own real stdout -- exactly what a live Bash tool call's `tool_response.stdout` would carry -- fed straight into post-bash, which writes nothing: the run joins through the pointer its own start wrote.
+        assert_postbash_writes_nothing("postbash-ordinary: ocs state ralplan start", work,
+                                       f"ocs state ralplan start --run-root {ralplan_run_root} --slug postbash-ordinary "
+                                       f"--input {requirements_path} --plan {plan_path} --summary check --lanes architect@claude,critic@claude",
+                                       state_path, stdout=ralplan_result.stdout)
+        assert_joined_by_pointer("postbash-ordinary: ralplan joined at its own start", work, state_path, "ralplan", ralplan_dest, connected=True)  # join: the pointer its own start wrote; no pin, the hook wrote nothing
 
         must("opening ralplan round 1", ralplan(work, "open", str(ralplan_dest)))
         write_plan(plan_path, "Approved", "good", "v0")
         must("approving ralplan round 1", ralplan(work, "approve", str(ralplan_dest)))
         must("completing ralplan", ralplan(work, "close", str(ralplan_dest)))
 
-        after_ralplan_complete = json.loads(fsd(work, "status", str(state_path)).stdout)
-        if after_ralplan_complete["stages"]["ralplan"]["association"] != "kept" or after_ralplan_complete["stages"]["ralplan"]["run"] != str(ralplan_dest):
-            failures.append(f"the completed ralplan run's association was lost once its receipt compacted: {after_ralplan_complete['stages']['ralplan']}")
+        assert_joined_by_pointer("postbash-ordinary: the completed ralplan receipt stays joined once it compacts", work, state_path, "ralplan", ralplan_dest, connected=True)  # join: the receipt keeps the pointer; nothing pinned it
         if "input" in read_json(ralplan_dest):
             failures.append("the completed ralplan receipt still carries input; this case does not actually exercise compaction")
 
-        assert_stop_blocks("postbash-ordinary: ralplan completed, execute not yet entered", work, "invoke /kein:execute")
+        # The ralplan-completed row reads the plan out of a child no pin names, so Stop and pre-write each pass the state path to `gap` or name nothing: both reasons carry the plan path the receipt stores.
+        quoted_plan = shlex.quote(str(plan_path))
+        assert_stop_blocks("postbash-ordinary: ralplan completed, execute not yet entered", work, "invoke /kein:execute", required_substrings=(quoted_plan,))
+        assert_pretool_denies("postbash-ordinary: ralplan completed, pre-write denies naming execute and the plan", work, f"invoke /kein:execute {quoted_plan}", "Write")
         assert_postskill_silent("postbash-ordinary: post-skill kein:execute", work, "kein:execute")
 
         execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
@@ -1086,13 +1126,11 @@ def _section_postbash_ordinary_path_associates_without_attach():
                                       "--kind", "plan", "--input", str(plan_path), "--worktree", str(work), "--tasks", str(tasks_path)))
         execute_dest = Path(execute_result.stdout.strip())
 
-        assert_postbash_silent("postbash-ordinary: ocs state execute start", work,
-                                f"ocs state execute start --run-root {execute_run_root} --slug postbash-ordinary "
-                                f"--kind plan --input {plan_path} --worktree {work} --tasks {tasks_path}",
-                                stdout=execute_result.stdout)
-        after_execute_start = json.loads(fsd(work, "status", str(state_path)).stdout)
-        if after_execute_start["stages"]["execute"]["association"] != "kept" or after_execute_start["stages"]["execute"]["run"] != str(execute_dest):
-            failures.append(f"post-bash did not attach the execute run from `ocs state execute start`'s own stdout: {after_execute_start['stages']['execute']}")
+        assert_postbash_writes_nothing("postbash-ordinary: ocs state execute start", work,
+                                       f"ocs state execute start --run-root {execute_run_root} --slug postbash-ordinary "
+                                       f"--kind plan --input {plan_path} --worktree {work} --tasks {tasks_path}",
+                                       state_path, stdout=execute_result.stdout)
+        assert_joined_by_pointer("postbash-ordinary: execute joined at its own start", work, state_path, "execute", execute_dest, connected=True)  # join: the pointer its own start wrote; no pin, the hook wrote nothing
 
         drive_task_to_acceptance(work, execute_dest, "task-001")
         must("entering final_audit for postbash-ordinary", execute_to_final_audit(work, execute_dest))
@@ -1103,14 +1141,14 @@ def _section_postbash_ordinary_path_associates_without_attach():
         must("entering closeout for postbash-ordinary", fsd(work, "closeout", str(state_path)))
         retro_path = state_path.parent / "retro.md"
         retro_path.write_text("# Retrospective\n\nNothing recorded.\n")
-        must("closing the ordinary-path run through post-bash associations alone", fsd(work, "close", str(state_path), "--retro", str(retro_path)))
+        must("closing the ordinary-path run with no pin written for ralplan or execute", fsd(work, "close", str(state_path), "--retro", str(retro_path)))
         if read_json(state_path)["lifecycle"] != "completed":
-            failures.append("close did not complete the ordinary-path run despite every association coming from post-bash alone")
+            failures.append("close did not complete the ordinary-path run although ralplan and execute joined by their own pointers")
 
         assert_stop_allows("postbash-ordinary: completed lifecycle allows regardless of stage evidence", work)
 
 # ---------------------------------------------------------------------------
-# Case: an interview ledger validated by post-bash for the first time only after it has already completed -- never attached while it was active, the way the ordinary path above always does first -- is never linked at all: a completed ledger is terminal, and the belonging test only ever accepts an active one. Required case: attach of any terminal run is refused, interview included, and `attach`'s own explicit call is refused the identical way.
+# Case: an interview ledger validated by post-bash for the first time only after it has already completed -- never attached while it was active, the way the ordinary path above always does first -- is never linked at all: a completed ledger is terminal, and the belonging test the hook applies only ever accepts an active one. Two completed ledgers over one Approved requirements document, because each proves a different thing: the one stamped `680101-...` starts later than this fsd run whatever day it runs, so the completed-run route `attach` offers does accept it on its start time, document and place -- the hook would link it if it dropped its belonging test -- and the one stamped `260101-...` starts earlier than the fsd run, which that route refuses, for `attach`'s own refusal. Required case: neither ledger is linked by post-bash, the early one is refused by an explicit `attach` the identical way, and the late one is then linked by an explicit `attach`, which shows the hook's silence above is its own test and not a ledger no route would link.
 
 def _section_postbash_interview_completed_never_linked():
     with tempfile.TemporaryDirectory() as tmp:
@@ -1120,34 +1158,43 @@ def _section_postbash_interview_completed_never_linked():
         state_path = fsd_start(work, run_root, "postbash-completed-only", "an idea")
         must("entering interview for postbash-completed-only", fsd(work, "enter", str(state_path), "interview"))
 
-        interview_dir = work / ".agents" / "kein" / "runs" / "interview" / "260101-000000-postbash-completed-only"
-        interview_dir.mkdir(parents=True)
-        ledger = interview_dir / "ledger.md"
         requirements_path = work / ".agents" / "kein" / "requirements" / "postbash-completed-only.md"
         requirements_path.parent.mkdir(parents=True)
         write_requirements(requirements_path, "Approved")
-        # Written straight to its completed shape -- post-bash never sees this ledger while active at all, unlike the ordinary path, which always validates it once active first.
-        write_completed_ledger(ledger, requirements_path)
+        interview_root = work / ".agents" / "kein" / "runs" / "interview"
+        late_ledger = interview_root / "680101-000000-postbash-completed-late" / "ledger.md"
+        early_ledger = interview_root / "260101-000000-postbash-completed-early" / "ledger.md"
+        for ledger in (late_ledger, early_ledger):
+            ledger.parent.mkdir(parents=True)
+            # Written straight to its completed shape -- post-bash never sees either ledger while active at all, unlike the ordinary path, which always validates it once active first.
+            write_completed_ledger(ledger, requirements_path)
 
-        assert_postbash_silent("postbash-completed-only: validate interview ledger (completed, never seen active)", work, f"ocs validate interview ledger {ledger}")
-        after = json.loads(fsd(work, "status", str(state_path)).stdout)
-        if after["stages"]["interview"]["association"] != "none" or after["stages"]["interview"]["run"] is not None:
-            failures.append(f"post-bash attached a completed interview ledger, which is terminal and never belongs: {after['stages']['interview']}")
+        for label, ledger in (("late ledger", late_ledger), ("early ledger", early_ledger)):
+            assert_postbash_writes_nothing(f"postbash-completed-only: validate interview ledger ({label}, completed, never seen active)", work,
+                                           f"ocs validate interview ledger {ledger}", state_path)
+            after = json.loads(fsd(work, "status", str(state_path)).stdout)
+            if after["stages"]["interview"]["association"] != "none" or after["stages"]["interview"]["run"] is not None:
+                failures.append(f"post-bash attached a completed interview ledger ({label}), which is terminal and never belongs: {after['stages']['interview']}")
 
-        refuse("attaching a completed interview ledger explicitly", fsd(work, "attach", str(state_path), "interview", str(ledger)),
+        refuse("attaching the completed interview ledger stamped before this fsd run explicitly", fsd(work, "attach", str(state_path), "interview", str(early_ledger)),
                reason="does not belong")
 
-# ---------------------------------------------------------------------------
-# Case: post-bash never attaches a run that does not strictly belong -- a plan-kind execute run for a different plan, and a brief-kind execute run with no reference at all -- even though each one's own real `ocs state execute start` command and its own real stdout are fed to it exactly as a live Bash call would produce them. Required case.
+        must("attaching the completed interview ledger stamped after this fsd run explicitly, through the completed-run route", fsd(work, "attach", str(state_path), "interview", str(late_ledger)))
+        linked = json.loads(fsd(work, "status", str(state_path)).stdout)
+        if linked["stages"]["interview"]["association"] != "kept" or linked["stages"]["interview"]["run"] != str(late_ledger):
+            failures.append(f"the completed-run route did not link the late ledger, so the hook's refusal above proves nothing about its belonging test: {linked['stages']['interview']}")
 
-def _section_postbash_unrelated_run_never_attached():
+# ---------------------------------------------------------------------------
+# Case: a start command fed to post-bash writes nothing to the fsd state, whichever run it started: a plan-kind execute run for a different plan, a brief-kind execute run with no reference at all, and a run over the flow's own plan, each with its own real `ocs state execute start` command and its own real stdout fed to it exactly as a live Bash call would produce them. The fsd file's bytes, inode and modification time are unchanged after each call, and its saved `execute.run` stays null: what the stranger and the flow's own run are read as is the pointer's business -- the stranger started in the standard place joins by its pointer and reads not connected, a brief run carries no pointer and joins nothing, the flow's own run joins and reads connected. Required case.
+
+def _section_postbash_start_commands_write_nothing():
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
         run_root = work / ".agents" / "kein" / "runs" / "fsd"
-        approved_plan = work / "plan-postbash-unrelated.md"
+        approved_plan = work / "plan-postbash-starts.md"
         write_plan(approved_plan, "Approved")
-        state_path = fsd_start(work, run_root, "postbash-unrelated", str(approved_plan))
+        state_path = fsd_start(work, run_root, "postbash-starts", str(approved_plan))
         must("entering execute", fsd(work, "enter", str(state_path), "execute"))
 
         execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
@@ -1157,48 +1204,54 @@ def _section_postbash_unrelated_run_never_attached():
         tasks_path_plan = Path(tmp) / "tasks-plan.json"
         tasks_path_plan.write_text(json.dumps([execute_task("task-x", ["README.md"])]))
         plan_result = must("starting an unrelated plan-kind execute run",
-                           execute(work, "start", "--run-root", str(execute_run_root), "--slug", "postbash-unrelated-plan",
+                           execute(work, "start", "--run-root", str(execute_run_root), "--slug", "postbash-starts-other-plan",
                                    "--kind", "plan", "--input", str(other_plan), "--worktree", str(work), "--tasks", str(tasks_path_plan)))
-        assert_postbash_silent("postbash-unrelated: ocs state execute start (unrelated plan)", work,
-                                f"ocs state execute start --run-root {execute_run_root} --slug postbash-unrelated-plan "
-                                f"--kind plan --input {other_plan} --worktree {work} --tasks {tasks_path_plan}",
-                                stdout=plan_result.stdout)
-        # Edited in place (the reader joins by pointer): the hook still writes no pin, so the saved state's own `run` stays null, while `status` reads the stranger through the pointer its own start wrote and shows it not connected.
-        after_plan = json.loads(fsd(work, "status", str(state_path)).stdout)
-        if read_json(state_path)["stages"]["execute"]["run"] is not None:
-            failures.append(f"post-bash attached an unrelated plan-kind run for a different plan: {read_json(state_path)['stages']['execute']}")
-        if after_plan["stages"]["execute"].get("connected") is not False:
-            failures.append(f"status did not show the unrelated plan-kind run as not connected: {after_plan['stages']['execute']}")
-
-        # The plan-kind run above still holds execute's own per-worktree claim; abort it (execute's own escape hatch, `checkpoint`) so the brief-kind run below can start in the same worktree at all.
         plan_dest = Path(plan_result.stdout.strip())
-        plan_source = read_json(plan_dest)
-        plan_aborted = {
-            "schema_version": 1, "revision": "auto", "workflow": "execute", "run_id": plan_source["run_id"],
-            "lifecycle": "aborted", "aborted_at": "2026-01-01T00:00:00+09:00",
-            "worktree_root": plan_source["worktree"]["root"], "reason": "freeing the worktree claim for the next fixture run",
-        }
-        if "flow" in plan_source:
-            plan_aborted["flow"] = plan_source["flow"]
-        plan_aborted_path = Path(tmp) / "postbash-unrelated-plan-aborted.json"
-        write(plan_aborted_path, plan_aborted)
-        must("aborting the unrelated plan-kind run to free the worktree claim", execute(work, "checkpoint", str(plan_dest), str(plan_aborted_path)))
+        assert_postbash_writes_nothing("postbash-starts: ocs state execute start (unrelated plan)", work,
+                                       f"ocs state execute start --run-root {execute_run_root} --slug postbash-starts-other-plan "
+                                       f"--kind plan --input {other_plan} --worktree {work} --tasks {tasks_path_plan}",
+                                       state_path, stdout=plan_result.stdout)
+        if read_json(state_path)["stages"]["execute"]["run"] is not None:  # none: the hook writes no pin for an execute start
+            failures.append(f"post-bash attached an unrelated plan-kind run for a different plan: {read_json(state_path)['stages']['execute']}")
+        stranger = json.loads(fsd(work, "status", str(state_path)).stdout)["stages"]["execute"]
+        if stranger["association"] != "flow" or stranger["run"] != str(plan_dest) or stranger.get("connected") is not False:  # join: the stranger's own pointer joins it, and its seam reads false
+            failures.append(f"status did not read the unrelated plan-kind run through its own pointer as not connected: {stranger}")
+
+        # The plan-kind run above still holds execute's own per-worktree claim; abort it so the brief-kind run below can start in the same worktree at all.
+        must("aborting the unrelated plan-kind run to free the worktree claim", execute(work, "abort", str(plan_dest), "--reason", "freeing the worktree claim for the next fixture run"))
 
         tasks_path_brief = Path(tmp) / "tasks-brief.json"
         tasks_path_brief.write_text(json.dumps([execute_task("task-y", ["README.md"])]))
         brief_result = must("starting an unrelated brief-kind execute run",
-                            execute(work, "start", "--run-root", str(execute_run_root), "--slug", "postbash-unrelated-brief",
+                            execute(work, "start", "--run-root", str(execute_run_root), "--slug", "postbash-starts-brief",
                                     "--kind", "brief", "--summary", "an unrelated brief", "--worktree", str(work), "--tasks", str(tasks_path_brief)))
-        assert_postbash_silent("postbash-unrelated: ocs state execute start (brief)", work,
-                                f"ocs state execute start --run-root {execute_run_root} --slug postbash-unrelated-brief "
-                                f"--kind brief --summary an-unrelated-brief --worktree {work} --tasks {tasks_path_brief}",
-                                stdout=brief_result.stdout)
-        # Edited in place for the same reason: the saved pin is what the hook could have written, and `status` still reads the earlier plan-kind run's pointer, which the brief run (no pointer, `auto` false for a brief) does not replace.
-        if read_json(state_path)["stages"]["execute"]["run"] is not None:
+        brief_dest = Path(brief_result.stdout.strip())
+        assert_postbash_writes_nothing("postbash-starts: ocs state execute start (brief)", work,
+                                       f"ocs state execute start --run-root {execute_run_root} --slug postbash-starts-brief "
+                                       f"--kind brief --summary an-unrelated-brief --worktree {work} --tasks {tasks_path_brief}",
+                                       state_path, stdout=brief_result.stdout)
+        if read_json(state_path)["stages"]["execute"]["run"] is not None:  # none: the hook writes no pin for a brief run either
             failures.append(f"post-bash attached an unrelated brief-kind run with no reference at all: {read_json(state_path)['stages']['execute']}")
+        after_brief = json.loads(fsd(work, "status", str(state_path)).stdout)["stages"]["execute"]
+        if after_brief["association"] != "flow" or after_brief["run"] != str(plan_dest):  # join: the brief run carries no pointer, so the aborted plan-kind run's pointer still names the joined child
+            failures.append(f"a brief-kind run (no pointer) changed which run execute reads: {after_brief}")
+
+        must("aborting the brief-kind run to free the worktree claim", execute(work, "abort", str(brief_dest), "--reason", "freeing the worktree claim for the flow's own run"))
+
+        tasks_path_own = Path(tmp) / "tasks-own.json"
+        tasks_path_own.write_text(json.dumps([execute_task("task-z", ["README.md"])]))
+        own_result = must("starting the flow's own plan-kind execute run",
+                          execute(work, "start", "--run-root", str(execute_run_root), "--slug", "postbash-starts-own",
+                                  "--kind", "plan", "--input", str(approved_plan), "--worktree", str(work), "--tasks", str(tasks_path_own)))
+        own_dest = Path(own_result.stdout.strip())
+        assert_postbash_writes_nothing("postbash-starts: ocs state execute start (the flow's own plan)", work,
+                                       f"ocs state execute start --run-root {execute_run_root} --slug postbash-starts-own "
+                                       f"--kind plan --input {approved_plan} --worktree {work} --tasks {tasks_path_own}",
+                                       state_path, stdout=own_result.stdout)
+        assert_joined_by_pointer("postbash-starts: the flow's own run joins by its pointer, the hook having written nothing", work, state_path, "execute", own_dest, connected=True)  # join: the newest live child naming this flow wins over the aborted ones
 
 # ---------------------------------------------------------------------------
-# Case: post-bash does nothing for a Bash command that is none of the three it watches -- state.json is left byte-for-byte as it read it, not merely "does not block" (which a no-op and a silently-broken match would both satisfy).
+# Case: post-bash does nothing for a Bash command that is not the one it watches -- state.json is left byte-for-byte as it read it, not merely "does not block" (which a no-op and a silently-broken match would both satisfy).
 
 def _section_postbash_non_start_command_noop():
     with tempfile.TemporaryDirectory() as tmp:
@@ -1249,45 +1302,39 @@ def _section_postbash_ledger_path_with_space_attaches():
             failures.append(f"post-bash did not attach an interview ledger path holding a space: {after['stages']['interview']}")
 
 # ---------------------------------------------------------------------------
-# Case: a chained `ocs state execute start ... && ocs state execute dispatch ...` still attaches from the `start` segment's own destination -- post-bash tokenizes the whole line with a punctuation-aware `shlex.shlex` pass that splits `&&` into its own token wherever it appears, matching each segment against the command prefixes it watches rather than searching the raw text for a lookalike substring, and reads the candidate off the stdout line that actually names an existing state.json rather than unconditionally the chain's last line.
+# Case: a chained command holding two `ocs validate interview ledger` segments -- `cd <work> && ocs validate interview ledger <completed ledger> && ocs validate interview ledger <active ledger>` -- still attaches the active ledger: post-bash tokenizes the whole line with a punctuation-aware `shlex.shlex` pass that splits `&&` into its own token wherever it appears, matches each segment against the command prefix it watches rather than searching the raw text for a lookalike substring, and tries every matching segment in order rather than only the first, so a first ledger that does not belong (a completed one) does not stop the second from attaching.
 
-def _section_postbash_chained_start_then_dispatch_attaches():
+def _section_postbash_chained_validate_attaches():
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
         run_root = work / ".agents" / "kein" / "runs" / "fsd"
-        plan_path = work / "plan-postbash-chained.md"
-        write_plan(plan_path, "Approved")
-        state_path = fsd_start(work, run_root, "postbash-chained", str(plan_path))
-        must("entering execute for postbash-chained", fsd(work, "enter", str(state_path), "execute"))
+        state_path = fsd_start(work, run_root, "postbash-chained", "an idea")
+        must("entering interview for postbash-chained", fsd(work, "enter", str(state_path), "interview"))
 
-        execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
-        tasks_path = Path(tmp) / "postbash-chained-tasks.json"
-        tasks_path.write_text(json.dumps([execute_task("task-001", ["README.md"])]))
-        start_result = must("starting the execute run for postbash-chained",
-                            execute(work, "start", "--run-root", str(execute_run_root), "--slug", "postbash-chained",
-                                    "--kind", "plan", "--input", str(plan_path), "--worktree", str(work), "--tasks", str(tasks_path)))
-        execute_dest = Path(start_result.stdout.strip())
-
-        # `dispatch` is a real, separate CLI call here too -- its own printed stdout is genuinely captured, not assumed -- so the combined stdout below is exactly what one Bash tool call running both chained commands would have captured.
-        dispatch_result = must("dispatching task-001 for postbash-chained", execute(work, "dispatch", str(execute_dest), "task-001"))
+        requirements_path = work / ".agents" / "kein" / "requirements" / "postbash-chained.md"
+        requirements_path.parent.mkdir(parents=True)
+        write_requirements(requirements_path, "Draft")
+        interview_root = work / ".agents" / "kein" / "runs" / "interview"
+        completed_ledger = interview_root / "260101-000000-postbash-chained-done" / "ledger.md"
+        active_ledger = interview_root / "260101-000000-postbash-chained" / "ledger.md"
+        completed_ledger.parent.mkdir(parents=True)
+        active_ledger.parent.mkdir(parents=True)
+        write_completed_ledger(completed_ledger, requirements_path)
+        write_active_ledger(active_ledger, "260101-000000-postbash-chained", work, work, requirements_path)
 
         chained_command = (
-            f"ocs state execute start --run-root {execute_run_root} --slug postbash-chained "
-            f"--kind plan --input {plan_path} --worktree {work} --tasks {tasks_path} "
-            f"&& ocs state execute dispatch {execute_dest} task-001"
+            f"cd {work} && ocs validate interview ledger {completed_ledger} "
+            f"&& ocs validate interview ledger {active_ledger}"
         )
-        combined_stdout = start_result.stdout + dispatch_result.stdout
-
-        assert_postbash_silent("postbash-chained: ocs state execute start && ocs state execute dispatch", work,
-                                chained_command, stdout=combined_stdout)
+        assert_postbash_silent("postbash-chained: cd && validate (completed ledger) && validate (active ledger)", work, chained_command)
         after = json.loads(fsd(work, "status", str(state_path)).stdout)
-        if after["stages"]["execute"]["association"] != "kept" or after["stages"]["execute"]["run"] != str(execute_dest):
-            failures.append(f"post-bash did not attach the execute run from the start segment of a chained command: {after['stages']['execute']}")
+        if after["stages"]["interview"]["association"] != "kept" or after["stages"]["interview"]["run"] != str(active_ledger):
+            failures.append(f"post-bash did not attach the active ledger from the second validate segment of a chained command: {after['stages']['interview']}")
 
-# Case: `guard`'s printed recovery, with its three placeholders filled in, runs as one Bash call through a real shell, from a repository path holding a space so an unquoted substituted path fails here alone -- `ocs state execute abort <run> --reason <text> && ocs state execute start ...` -- and `post-bash`, fed that very line and its real stdout, attaches the replacement from the `start` half's own stdout. The old run ends aborted, the replacement is the kept link, and no `attach` step was ever named. The line is exactly two commands joined by `&&`, the second beginning `ocs state execute start`, with no inline python, no `-c` and no `aborted-candidate` left.
+# Case: `guard`'s printed recovery, with its three placeholders filled in, runs as one Bash call through a real shell, from a repository path holding a space so an unquoted substituted path fails here alone -- `ocs state execute abort <run> --reason <text> && ocs state execute start ...` -- and the replacement joins the flow through the pointer its own `start` wrote: `post-bash`, fed that very line and its real stdout, writes nothing to the fsd state, the saved state holds no pin for execute before or after, and `status` reads the replacement while the aborted run stays behind it. The line is exactly two commands joined by `&&`, the second beginning `ocs state execute start`, with no inline python, no `-c` and no `aborted-candidate` left, and its closing sentence says the replacement joins on its own and names no `attach` command.
 
-def _section_guard_recovery_chain_runs_and_attaches():
+def _section_guard_recovery_chain_runs_and_joins():
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo with space").resolve()
         init_repo(work)
@@ -1298,18 +1345,18 @@ def _section_guard_recovery_chain_runs_and_attaches():
         state_path = fsd_start(work, run_root, "guardrecovery", str(plan_path))
         old_run = execute_start(work, execute_run_root, "guardrecovery-1", [execute_task("task-good", ["README.md"]), execute_task("task-bad", ["AGENTS.md"])], plan_path=plan_path)
         must("entering execute for guard-recovery", fsd(work, "enter", str(state_path), "execute"))
-        must("attaching the violating execute run for guard-recovery", fsd(work, "attach", str(state_path), "execute", str(old_run)))  # pin: this section reads the run through the pin
         must("dispatching task-bad for guard-recovery", execute(work, "dispatch", str(old_run), "task-bad"))
+        assert_joined_by_pointer("guard-recovery: the violating run joined by its own pointer", work, state_path, "execute", old_run)  # join: no attach; the run's own start wrote the pointer
 
         guard_result = fsd(work, "guard", str(state_path))
         action = json.loads(guard_result.stdout).get("action", "")
-        start_marker, end_marker = "no replacement yet: ", ". The post-bash hook attaches the replacement automatically"
+        start_marker, end_marker = "no replacement yet: ", ". The replacement joins this flow on its own"
         start_index, end_index = action.find(start_marker), action.find(end_marker)
         if guard_result.returncode == 0 or start_index == -1 or end_index == -1 or end_index < start_index:
             failures.append(f"guard-recovery: guard did not print a recovery chain between its wrapping prose: exit={guard_result.returncode} action={action!r}")
             return
         chain = action[start_index + len(start_marker):end_index]
-        for needle in ("python3", "aborted-candidate", "execute checkpoint", " -c "):
+        for needle in ("python3", "aborted-candidate", "execute checkpoint", " -c ", "ocs state fsd attach"):
             if needle in action:
                 failures.append(f"guard-recovery: the recovery still carries {needle!r}: {action!r}")
         if chain.count("&&") != 1:
@@ -1340,47 +1387,39 @@ def _section_guard_recovery_chain_runs_and_attaches():
             failures.append(f"guard-recovery: the recovery's start half did not print the replacement's state path: {ran.stdout!r}")
             return
 
-        assert_postbash_silent("guard-recovery: post-bash over the recovery line", work, filled, stdout=ran.stdout)
-        after = json.loads(fsd(work, "status", str(state_path)).stdout)
-        if after["stages"]["execute"]["association"] != "kept" or after["stages"]["execute"]["run"] != str(new_run):
-            failures.append(f"guard-recovery: post-bash did not attach the replacement from the recovery's own start half: {after['stages']['execute']}")
+        assert_postbash_writes_nothing("guard-recovery: post-bash over the recovery line", work, filled, state_path, stdout=ran.stdout)
+        assert_joined_by_pointer("guard-recovery: the replacement joined by the pointer its own start wrote", work, state_path, "execute", new_run)  # join: no attach step was named or run; the aborted run stays behind
         if json.loads(fsd(work, "guard", str(state_path)).stdout)["clean"] is not True:
             failures.append("guard-recovery: guard did not read clean over the replacement started by the printed recovery")
 
 # ---------------------------------------------------------------------------
-# Case: a `;` glued straight onto the previous word (`cd <work>;` with no space before it, unlike every other case here which always writes `cd <work>; ...`) still separates `cd <work>` from the `ocs state execute start ...` segment that follows -- post-bash tokenizes the command with a punctuation-aware `shlex.shlex` pass rather than a plain `shlex.split`, which would otherwise leave the glued `;` stuck to `<work>` as one token that matches nothing.
+# Case: a `;` glued straight onto the previous word (`cd <work>;` with no space before it, unlike every other case here which always writes `cd <work>; ...`) still separates `cd <work>` from the `ocs validate interview ledger ...` segment that follows -- post-bash tokenizes the command with a punctuation-aware `shlex.shlex` pass rather than a plain `shlex.split`, which would otherwise leave the glued `;` stuck to `<work>` as one token that matches nothing.
 
-def _section_postbash_glued_semicolon_before_start_attaches():
+def _section_postbash_glued_semicolon_before_validate_attaches():
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
         run_root = work / ".agents" / "kein" / "runs" / "fsd"
-        plan_path = work / "plan-postbash-glued.md"
-        write_plan(plan_path, "Approved")
-        state_path = fsd_start(work, run_root, "postbash-glued", str(plan_path))
-        must("entering execute for postbash-glued", fsd(work, "enter", str(state_path), "execute"))
+        state_path = fsd_start(work, run_root, "postbash-glued", "an idea")
+        must("entering interview for postbash-glued", fsd(work, "enter", str(state_path), "interview"))
 
-        execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
-        tasks_path = Path(tmp) / "postbash-glued-tasks.json"
-        tasks_path.write_text(json.dumps([execute_task("task-001", ["README.md"])]))
-        start_result = must("starting the execute run for postbash-glued",
-                            execute(work, "start", "--run-root", str(execute_run_root), "--slug", "postbash-glued",
-                                    "--kind", "plan", "--input", str(plan_path), "--worktree", str(work), "--tasks", str(tasks_path)))
-        execute_dest = Path(start_result.stdout.strip())
+        interview_dir = work / ".agents" / "kein" / "runs" / "interview" / "260101-000000-postbash-glued"
+        interview_dir.mkdir(parents=True)
+        ledger = interview_dir / "ledger.md"
+        requirements_path = work / ".agents" / "kein" / "requirements" / "postbash-glued.md"
+        requirements_path.parent.mkdir(parents=True)
+        write_requirements(requirements_path, "Draft")
+        write_active_ledger(ledger, "260101-000000-postbash-glued", work, work, requirements_path)
 
         # No space before the `;` -- it sits glued straight onto `{work}`, the way `cd x; command` is ordinarily typed, rather than `{work} ; ocs ...` with a space on both sides.
-        glued_command = (
-            f"cd {work}; ocs state execute start --run-root {execute_run_root} --slug postbash-glued "
-            f"--kind plan --input {plan_path} --worktree {work} --tasks {tasks_path}"
-        )
+        glued_command = f"cd {work}; ocs validate interview ledger {ledger}"
         if f"{work}; ocs" not in glued_command or f"{work} ;" in glued_command:
             failures.append(f"postbash-glued: the fixture's own command does not actually glue ; onto the previous word; this case proves nothing: {glued_command!r}")
 
-        assert_postbash_silent("postbash-glued: cd <work>; ocs state execute start (; glued to the previous word)", work,
-                                glued_command, stdout=start_result.stdout)
+        assert_postbash_silent("postbash-glued: cd <work>; ocs validate interview ledger (; glued to the previous word)", work, glued_command)
         after = json.loads(fsd(work, "status", str(state_path)).stdout)
-        if after["stages"]["execute"]["association"] != "kept" or after["stages"]["execute"]["run"] != str(execute_dest):
-            failures.append(f"post-bash did not attach the execute run from a start segment following a ; glued to the previous word: {after['stages']['execute']}")
+        if after["stages"]["interview"]["association"] != "kept" or after["stages"]["interview"]["run"] != str(ledger):
+            failures.append(f"post-bash did not attach the interview ledger from a validate segment following a ; glued to the previous word: {after['stages']['interview']}")
 
 # ---------------------------------------------------------------------------
 # Case: `ocs validate interview ledger <path>` on its own later line -- not the first line of the Bash call, and joined to nothing before it by `&&`/`;`/`|` at all -- still attaches, since post-bash splits the command text on its own literal newlines before tokenizing each line for the commands it watches.
@@ -1411,39 +1450,37 @@ def _section_postbash_newline_separated_validate_attaches():
             failures.append(f"post-bash did not attach the interview ledger validated on a later, newline-separated line: {after['stages']['interview']}")
 
 # ---------------------------------------------------------------------------
-# Case: a heredoc whose own body happens to contain text that would otherwise look like a watched command (`ocs state execute start ...`, verbatim) does not attach from that body line -- post-bash skips every line of a heredoc body (`<<'EOF'` through its own terminator) before tokenizing anything, so only the real `ocs state execute start ...` on the line after the heredoc's own terminator is ever considered.
+# Case: a heredoc whose own body happens to contain a line that is itself a watched command (`ocs validate interview ledger <decoy>`, verbatim, over a second ledger that would belong if it were read) does not attach from that body line -- post-bash skips every line of a heredoc body (`<<'EOF'` through its own terminator) before tokenizing anything, so only the real `ocs validate interview ledger ...` on the line after the heredoc's own terminator is ever considered. The decoy is a real, belonging ledger and comes first, so a hook that read the body would attach it before it ever reached the real one.
 
-def _section_postbash_heredoc_then_start_attaches():
+def _section_postbash_heredoc_then_validate_attaches():
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
         run_root = work / ".agents" / "kein" / "runs" / "fsd"
-        plan_path = work / "plan-postbash-heredoc.md"
-        write_plan(plan_path, "Approved")
-        state_path = fsd_start(work, run_root, "postbash-heredoc", str(plan_path))
-        must("entering execute for postbash-heredoc", fsd(work, "enter", str(state_path), "execute"))
+        state_path = fsd_start(work, run_root, "postbash-heredoc", "an idea")
+        must("entering interview for postbash-heredoc", fsd(work, "enter", str(state_path), "interview"))
 
-        execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
-        tasks_path = Path(tmp) / "postbash-heredoc-tasks.json"
-        tasks_path.write_text(json.dumps([execute_task("task-001", ["README.md"])]))
-        start_result = must("starting the execute run for postbash-heredoc",
-                            execute(work, "start", "--run-root", str(execute_run_root), "--slug", "postbash-heredoc",
-                                    "--kind", "plan", "--input", str(plan_path), "--worktree", str(work), "--tasks", str(tasks_path)))
-        execute_dest = Path(start_result.stdout.strip())
+        requirements_path = work / ".agents" / "kein" / "requirements" / "postbash-heredoc.md"
+        requirements_path.parent.mkdir(parents=True)
+        write_requirements(requirements_path, "Draft")
+        interview_root = work / ".agents" / "kein" / "runs" / "interview"
+        decoy_ledger = interview_root / "260101-000000-postbash-heredoc-decoy" / "ledger.md"
+        real_ledger = interview_root / "260101-000000-postbash-heredoc-real" / "ledger.md"
+        for ledger, run_id in ((decoy_ledger, "260101-000000-postbash-heredoc-decoy"), (real_ledger, "260101-000000-postbash-heredoc-real")):
+            ledger.parent.mkdir(parents=True)
+            write_active_ledger(ledger, run_id, work, work, requirements_path)
 
         heredoc_command = (
             "cat <<'EOF'\n"
-            "ocs state execute start --run-root fake --slug fake-from-heredoc-body --kind plan --input fake --worktree fake --tasks fake\n"
+            f"ocs validate interview ledger {decoy_ledger}\n"
             "EOF\n"
-            f"ocs state execute start --run-root {execute_run_root} --slug postbash-heredoc "
-            f"--kind plan --input {plan_path} --worktree {work} --tasks {tasks_path}"
+            f"ocs validate interview ledger {real_ledger}"
         )
 
-        assert_postbash_silent("postbash-heredoc: heredoc body line looks like a watched command, real start follows on a later line", work,
-                                heredoc_command, stdout=start_result.stdout)
+        assert_postbash_silent("postbash-heredoc: heredoc body line is a watched command over a belonging ledger, the real validate follows on a later line", work, heredoc_command)
         after = json.loads(fsd(work, "status", str(state_path)).stdout)
-        if after["stages"]["execute"]["association"] != "kept" or after["stages"]["execute"]["run"] != str(execute_dest):
-            failures.append(f"post-bash did not attach the real execute run started after a heredoc: {after['stages']['execute']}")
+        if after["stages"]["interview"]["association"] != "kept" or after["stages"]["interview"]["run"] != str(real_ledger):
+            failures.append(f"post-bash did not attach the real ledger validated after a heredoc (a run naming the decoy means the heredoc body was read as commands): {after['stages']['interview']}")
 
 # ---------------------------------------------------------------------------
 # Case: a heredoc terminator line that only reduces to the delimiter after stripping surrounding whitespace (an indented `  EOF`) does not end a plain `<<EOF` heredoc -- POSIX requires the terminator line to equal the delimiter exactly, with no leading or trailing whitespace tolerated, unlike `<<-EOF`, which alone strips leading tabs -- so a real `ocs validate interview ledger ...` line sitting between that indented false terminator and the heredoc's own genuine (unindented) one is still inside the body and is never read as a command at all.
@@ -1510,7 +1547,7 @@ def _section_paused_lifecycle():
         assert_pretool_allows("paused-case: lifecycle paused allows Write regardless of the evidence underneath", work, "Write")
 
 # ---------------------------------------------------------------------------
-# Case: the active-no-gap block itself, isolated from the fixtures above that exercise it along the way. An active run with `execute` entered and no association at all (so `gap()` reports no gap, with a `diagnosis`) blocks Stop exactly once: the block itself, naming the running stage rather than the run's own stale `next_action` or `gap`'s own diagnosis, the demand to keep it moving with its lane-liveness check, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives (`closeout.md`'s "Bringing the run to rest"); the machine-wide off-switch is deliberately not offered, since it silently disables every hook mode for every fsd run -- then the identical payload with `stop_hook_active: true` allows, which is the guarantee that keeps the block from looping (`mode_stop` checks `stop_hook_active` before either block, and a comment beside this one says so). The off-switch marker allows outright too, over the same no-gap active state. `halted` and `aborted` -- the two terminal lifecycles `paused-lifecycle` above does not already cover -- allow regardless of which stage is entered, the same as `completed` (proved in postbash-ordinary-path-associates-without-attach) and `paused` (proved just above): all four are `_find_nonterminal_fsd_run`'s job to keep out of `_resolve` in the first place, `paused` aside, which is why this block's own `lifecycle == "active"` guard never even has cause to fire for them. Three further fixtures below walk the real CLI to rest along that shared tail: a structural refusal (a task scoped to AGENTS.md) where `close` refuses and `halt` succeeds, ending `halted`; a fixable refusal (a retrospective missing an id) where `halt` itself answers that `close` would succeed, and fixing the retrospective -- not halting -- is what actually pauses the run; and the end exit with no question at all, where `close` refuses because execute is still live and `halt` ends it.
+# Case: the active-no-gap block itself, isolated from the fixtures above that exercise it along the way. An active run with `execute` entered and no association at all (so `gap()` reports no gap, with a `diagnosis`) blocks Stop exactly once: the block itself, naming the running stage rather than the run's own stale `next_action` or `gap`'s own diagnosis, the demand to keep it moving with its lane-liveness check, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives (`closeout.md`'s "Bringing the run to rest"); the machine-wide off-switch is deliberately not offered, since it silently disables every hook mode for every fsd run -- then the identical payload with `stop_hook_active: true` allows, which is the guarantee that keeps the block from looping (`mode_stop` checks `stop_hook_active` before either block, and a comment beside this one says so). The off-switch marker allows outright too, over the same no-gap active state. `halted` and `aborted` -- the two terminal lifecycles `paused-lifecycle` above does not already cover -- allow regardless of which stage is entered, the same as `completed` (proved in postbash-ordinary-path-joins-by-pointer) and `paused` (proved just above): all four are `_find_nonterminal_fsd_run`'s job to keep out of `_resolve` in the first place, `paused` aside, which is why this block's own `lifecycle == "active"` guard never even has cause to fire for them. Three further fixtures below walk the real CLI to rest along that shared tail: a structural refusal (a task scoped to AGENTS.md) where `close` refuses and `halt` succeeds, ending `halted`; a fixable refusal (a retrospective missing an id) where `halt` itself answers that `close` would succeed, and fixing the retrospective -- not halting -- is what actually pauses the run; and the end exit with no question at all, where `close` refuses because execute is still live and `halt` ends it.
 
 def _section_active_no_gap_block():
     with tempfile.TemporaryDirectory() as tmp:
@@ -1524,6 +1561,7 @@ def _section_active_no_gap_block():
         must("entering execute for active-no-gap", fsd(work, "enter", str(state_path), "execute"))
         next_action = read_json(state_path)["next_action"]
         quoted_state = shlex.quote(str(state_path))
+        assert_diagnosis_names("active-no-gap: execute is entered with no run", work, state_path, "execute", "no run linked yet")
 
         result = run_hook(work, "stop", stop_payload(work))
         if result.returncode != 0:
@@ -1654,9 +1692,9 @@ def _section_active_no_gap_block():
         status_after = json.loads(fsd(work, "status", str(state_path)).stdout)
         if status_after["stages"]["interview"]["association"] != "none":
             failures.append(f"active-no-gap-running-linked fixture did not leave interview entered-but-unlinked, so this case would be vacuous: {status_after['stages']['interview']}")
-        if status_after["stages"]["execute"]["association"] != "kept":
+        if status_after["stages"]["execute"]["association"] != "kept":  # pin: this section reads the run through the pin
             failures.append(f"active-no-gap-running-linked fixture did not leave execute entered-and-linked, so this case would be vacuous: {status_after['stages']['execute']}")
-        if status_after["gap"] is not False or not status_after.get("diagnosis") or "interview" not in status_after["diagnosis"]:
+        if status_after["gap"] is not False or "no run linked yet" not in (status_after.get("diagnosis") or {}).get("interview", ""):
             failures.append(f"active-no-gap-running-linked fixture's own gap() did not report no-gap with interview named in its diagnosis, so this case does not actually exercise the two-reading difference: {status_after}")
 
         assert_stop_blocks("active-no-gap-running-linked: execute is running and already linked, interview is entered but unlinked", work,
@@ -1798,7 +1836,7 @@ def _section_rest_procedure_in_closeout():
             failures.append(f"rest-procedure-in-closeout: {heading!r} is missing {phrase!r}")
 
 # ---------------------------------------------------------------------------
-# Case: the hooks on a chained state work exactly as they do on any other state. Slice 1 is linked purely by `post-bash` watching its own real `ocs state ralplan start` and `ocs state execute start` commands and their own real stdout, never `attach`, then driven to a completed execute receipt and continued -- before any hook call on slice 2, a probe right there asserts slice 1 reads back `completed` and that a fresh `ocs state fsd start` for the same worktree already refuses on slice 2's own state path alone, never slice 1's. Slice 2's own ralplan-pending row is then checked: Stop blocks and pre-write denies naming the ordinary ralplan invocation and the requirements path, both remaining criteria (AC2 and the one whose own text carries a literal `<state>`) appear as their own exact list-entry line in each reason, `<state>` included verbatim -- `_gap_action` substitutes `<state>` only before the chain suffix separator -- and AC1, which slice 1 already covered, is named in neither reason. The continue reason driving this itself names no criterion id, so that last check cannot pass by accident. From there, post-skill and post-bash enter and link slice 2's own ralplan and execute runs the identical way slice 1's were, and the section ends on the no-gap block firing with its fixed reason text on slice 2's own state path once execute is genuinely running. Slice 1's own file is captured right after `continue` closes it and compared unchanged twice more: once post-skill has entered slice 2's ralplan, and again at the very end.
+# Case: the hooks on a chained state work exactly as they do on any other state. Slice 1's ralplan and execute runs join purely through the `flow` pointer their own `start` commands write, with no `attach` and no pin, post-bash being fed each real start command and leaving the fsd file's bytes, inode and modification time unchanged; slice 1 is then driven to a completed execute receipt and continued -- before any hook call on slice 2, a probe right there asserts slice 1 reads back `completed` and that a fresh `ocs state fsd start` for the same worktree already refuses on slice 2's own state path alone, never slice 1's. Slice 2's own ralplan-pending row is then checked: Stop blocks and pre-write denies naming the ordinary ralplan invocation and the requirements path, both remaining criteria (AC2 and the one whose own text carries a literal `<state>`) appear as their own exact list-entry line in each reason, `<state>` included verbatim -- `_gap_action` substitutes `<state>` only before the chain suffix separator -- and AC1, which slice 1 already covered, is named in neither reason. The continue reason driving this itself names no criterion id, so that last check cannot pass by accident. From there, post-skill enters slice 2's own ralplan and execute stages and slice 2's own runs join by the pointers their own starts write, the identical way slice 1's did, and the section ends on the no-gap block firing with its fixed reason text on slice 2's own state path once execute is genuinely running. Slice 1's own file is captured right after `continue` closes it and compared unchanged twice more: once post-skill has entered slice 2's ralplan, and again at the very end.
 
 def _section_chain_hooks():
     with tempfile.TemporaryDirectory() as tmp:
@@ -1813,7 +1851,7 @@ def _section_chain_hooks():
         # Approved requirements as the whole run's own input classify straight to entry `ralplan`, interview skipped -- the shape a chained state requires.
         state_path = fsd_start(work, run_root, "chain-hooks", str(requirements_path))
 
-        # Slice 1: ralplan and execute each started for real, attached from nothing but post-bash watching their own start commands and stdout -- the same association path a live run takes, proving the gate's claim against it rather than against a shortcut `attach` fixture.
+        # Slice 1: ralplan and execute each started for real and joined by the pointer their own start commands write, with post-bash fed each command and its real stdout and writing nothing -- the same path a live run takes, rather than a shortcut `attach` fixture.
         must("entering ralplan for chain-hooks slice 1", fsd(work, "enter", str(state_path), "ralplan"))
         plan1_path = work / "plan-chain-hooks-1.md"
         write_plan(plan1_path, "Draft", "first cut", "v0")
@@ -1823,13 +1861,11 @@ def _section_chain_hooks():
                                        "--input", str(requirements_path), "--plan", str(plan1_path), "--summary", "check",
                                        "--lanes", "architect@claude,critic@claude"))
         ralplan1_dest = Path(ralplan1_result.stdout.strip())
-        assert_postbash_silent("chain-hooks slice 1: ocs state ralplan start", work,
-                                f"ocs state ralplan start --run-root {ralplan_run_root} --slug chain-hooks "
-                                f"--input {requirements_path} --plan {plan1_path} --summary check --lanes architect@claude,critic@claude",
-                                stdout=ralplan1_result.stdout)
-        after_ralplan1_start = read_json(state_path)
-        if after_ralplan1_start["stages"]["ralplan"]["run"] != str(ralplan1_dest):
-            failures.append(f"chain-hooks: post-bash did not attach slice 1's ralplan run from ocs state ralplan start's own stdout: {after_ralplan1_start['stages']['ralplan']}")
+        assert_postbash_writes_nothing("chain-hooks slice 1: ocs state ralplan start", work,
+                                       f"ocs state ralplan start --run-root {ralplan_run_root} --slug chain-hooks "
+                                       f"--input {requirements_path} --plan {plan1_path} --summary check --lanes architect@claude,critic@claude",
+                                       state_path, stdout=ralplan1_result.stdout)
+        assert_joined_by_pointer("chain-hooks slice 1: ralplan", work, state_path, "ralplan", ralplan1_dest, connected=True)  # join: slice 1's ralplan run, by its own pointer
 
         must("opening ralplan round 1 for chain-hooks slice 1", ralplan(work, "open", str(ralplan1_dest)))
         write_plan(plan1_path, "Approved", "good", "v0")
@@ -1844,13 +1880,11 @@ def _section_chain_hooks():
                                execute(work, "start", "--run-root", str(execute_run_root), "--slug", "chain-hooks",
                                        "--kind", "plan", "--input", str(plan1_path), "--worktree", str(work), "--tasks", str(tasks1_path)))
         execute1_dest = Path(execute1_result.stdout.strip())
-        assert_postbash_silent("chain-hooks slice 1: ocs state execute start", work,
-                                f"ocs state execute start --run-root {execute_run_root} --slug chain-hooks "
-                                f"--kind plan --input {plan1_path} --worktree {work} --tasks {tasks1_path}",
-                                stdout=execute1_result.stdout)
-        after_execute1_start = read_json(state_path)
-        if after_execute1_start["stages"]["execute"]["run"] != str(execute1_dest):
-            failures.append(f"chain-hooks: post-bash did not attach slice 1's execute run from ocs state execute start's own stdout: {after_execute1_start['stages']['execute']}")
+        assert_postbash_writes_nothing("chain-hooks slice 1: ocs state execute start", work,
+                                       f"ocs state execute start --run-root {execute_run_root} --slug chain-hooks "
+                                       f"--kind plan --input {plan1_path} --worktree {work} --tasks {tasks1_path}",
+                                       state_path, stdout=execute1_result.stdout)
+        assert_joined_by_pointer("chain-hooks slice 1: execute", work, state_path, "execute", execute1_dest, connected=True)  # join: slice 1's execute run, by its own pointer
 
         drive_task_to_acceptance(work, execute1_dest, "task-001")
         must("entering final_audit for chain-hooks slice 1", execute_to_final_audit(work, execute1_dest))
@@ -1925,7 +1959,7 @@ def _section_chain_hooks():
         if state_path.read_bytes() != slice1_bytes_after_continue:
             failures.append("chain-hooks: post-skill kein:ralplan for slice 2 changed slice 1's own file")
 
-        # Post-bash fed slice 2's own real `ocs state ralplan start` command and its own real stdout sets slice 2's own ralplan run link, the identical association path slice 1 took.
+        # Post-bash fed slice 2's own real `ocs state ralplan start` command and its own real stdout writes nothing, and slice 2's own ralplan run joins by the pointer its own start wrote -- naming slice 2, not slice 1, though slice 1's runs sit in the same run directories.
         plan2_path = work / "plan-chain-hooks-2.md"
         write_plan(plan2_path, "Draft", "first cut", "v0")
         ralplan2_result = must("starting the ralplan run for chain-hooks slice 2",
@@ -1933,20 +1967,18 @@ def _section_chain_hooks():
                                        "--input", str(requirements_path), "--plan", str(plan2_path), "--summary", "check",
                                        "--lanes", "architect@claude,critic@claude"))
         ralplan2_dest = Path(ralplan2_result.stdout.strip())
-        assert_postbash_silent("chain-hooks slice 2: ocs state ralplan start", work,
-                                f"ocs state ralplan start --run-root {ralplan_run_root} --slug chain-hooks-2 "
-                                f"--input {requirements_path} --plan {plan2_path} --summary check --lanes architect@claude,critic@claude",
-                                stdout=ralplan2_result.stdout)
-        after_ralplan2_start = read_json(state2_path)
-        if after_ralplan2_start["stages"]["ralplan"]["run"] != str(ralplan2_dest):
-            failures.append(f"chain-hooks: post-bash did not attach slice 2's ralplan run from ocs state ralplan start's own stdout: {after_ralplan2_start['stages']['ralplan']}")
+        assert_postbash_writes_nothing("chain-hooks slice 2: ocs state ralplan start", work,
+                                       f"ocs state ralplan start --run-root {ralplan_run_root} --slug chain-hooks-2 "
+                                       f"--input {requirements_path} --plan {plan2_path} --summary check --lanes architect@claude,critic@claude",
+                                       state2_path, stdout=ralplan2_result.stdout)
+        assert_joined_by_pointer("chain-hooks slice 2: ralplan", work, state2_path, "ralplan", ralplan2_dest)  # join: slice 2's ralplan run, by its own pointer
 
         must("opening ralplan round 1 for chain-hooks slice 2", ralplan(work, "open", str(ralplan2_dest)))
         write_plan(plan2_path, "Approved", "good", "v0")
         must("approving ralplan round 1 for chain-hooks slice 2", ralplan(work, "approve", str(ralplan2_dest)))
         must("completing ralplan for chain-hooks slice 2", ralplan(work, "close", str(ralplan2_dest)))
 
-        # With slice 2's own ralplan run completed, stop blocks naming the ordinary execute invocation and slice 2's own plan path -- the ordinary unchained ralplan-completed row, since the chain suffix belongs only to the ralplan-pending row. Post-bash then sets slice 2's own execute run link from its own real `ocs state execute start` command and stdout.
+        # With slice 2's own ralplan run completed, stop blocks naming the ordinary execute invocation and slice 2's own plan path -- the ordinary unchained ralplan-completed row, since the chain suffix belongs only to the ralplan-pending row. Slice 2's own execute run then joins by the pointer its own real `ocs state execute start` wrote, post-bash writing nothing.
         quoted_plan2 = shlex.quote(str(plan2_path))
         assert_stop_blocks("chain-hooks: slice 2 ralplan completed, stop blocks naming execute and slice 2's own plan",
                             work, "invoke /kein:execute", required_substrings=(quoted_plan2,))
@@ -1958,13 +1990,11 @@ def _section_chain_hooks():
                                execute(work, "start", "--run-root", str(execute_run_root), "--slug", "chain-hooks-2",
                                        "--kind", "plan", "--input", str(plan2_path), "--worktree", str(work), "--tasks", str(tasks2_path)))
         execute2_dest = Path(execute2_result.stdout.strip())
-        assert_postbash_silent("chain-hooks slice 2: ocs state execute start", work,
-                                f"ocs state execute start --run-root {execute_run_root} --slug chain-hooks-2 "
-                                f"--kind plan --input {plan2_path} --worktree {work} --tasks {tasks2_path}",
-                                stdout=execute2_result.stdout)
-        after_execute2_start = read_json(state2_path)
-        if after_execute2_start["stages"]["execute"]["run"] != str(execute2_dest):
-            failures.append(f"chain-hooks: post-bash did not attach slice 2's execute run from ocs state execute start's own stdout: {after_execute2_start['stages']['execute']}")
+        assert_postbash_writes_nothing("chain-hooks slice 2: ocs state execute start", work,
+                                       f"ocs state execute start --run-root {execute_run_root} --slug chain-hooks-2 "
+                                       f"--kind plan --input {plan2_path} --worktree {work} --tasks {tasks2_path}",
+                                       state2_path, stdout=execute2_result.stdout)
+        assert_joined_by_pointer("chain-hooks slice 2: execute", work, state2_path, "execute", execute2_dest)  # join: slice 2's execute run, by its own pointer
 
         # With slice 2's own execute run genuinely running and linked, stop blocks with the fixed no-gap text, named against slice 2's own state path.
         quoted_state2 = shlex.quote(str(state2_path))
@@ -1990,7 +2020,7 @@ def _section_chain_hooks():
             failures.append("chain-hooks: slice 1's own file changed somewhere between continue and the end of the section")
 
 # ---------------------------------------------------------------------------
-# Case: a session launched in checkout A and moved into a linked worktree B -- the hook process keeps `CLAUDE_PROJECT_DIR` = A while the payload `cwd` and the Bash `ocs state-dir` write name B (measured 2026-09-28 and again for every fsd hook event on 2026-10-01) -- still has its run seen by every hook: stop blocks, pre-write denies, post-skill enters the stage, post-bash links the interview ledger and the ralplan run from the worktree.
+# Case: a session launched in checkout A and moved into a linked worktree B -- the hook process keeps `CLAUDE_PROJECT_DIR` = A while the payload `cwd` and the Bash `ocs state-dir` write name B (measured 2026-09-28 and again for every fsd hook event on 2026-10-01) -- still has its run seen by every hook: stop blocks, pre-write denies, post-skill enters the stage, post-bash links the interview ledger. The ralplan and execute runs are started from the linked worktree with no post-bash call at all, the case the three incidents were: each joins by the pointer its own `start` wrote, resolved from the worktree's own root, so `status` reads association `flow` while the saved fsd state holds no pin, and Stop, which reads the joined ralplan run through the state path, blocks naming the execute invocation.
 
 def _linked_worktree(main, name):
     worktree = main.parent / name
@@ -2045,18 +2075,33 @@ def _section_worktree_session_hooks_see_the_run():
             plan_path = work / ".agents" / "kein" / "plans" / "wt-session.md"
             plan_path.parent.mkdir(parents=True)
             write_plan(plan_path, "Draft", "first cut", "v0")
+            # No post-bash call sees either start command: each child is started from the linked worktree and nothing watches the command, the shape a session whose hooks did not see the run leaves behind.
             ralplan_run_root = work / ".agents" / "kein" / "runs" / "ralplan"
             ralplan_result = must("starting the ralplan run for the worktree session",
                                   ralplan(work, "start", "--run-root", str(ralplan_run_root), "--slug", "wt-session",
                                           "--input", str(requirements_path), "--plan", str(plan_path), "--summary", "check",
                                           "--lanes", "architect@claude,critic@claude"))
-            assert_postbash_silent("worktree session: ocs state ralplan start", work,
-                                   f"ocs state ralplan start --run-root {ralplan_run_root} --slug wt-session "
-                                   f"--input {requirements_path} --plan {plan_path} --summary check --lanes architect@claude,critic@claude",
-                                   stdout=ralplan_result.stdout)
-            after_start = json.loads(fsd(work, "status", str(state_path)).stdout)
-            if after_start["stages"]["ralplan"]["association"] != "kept" or after_start["stages"]["ralplan"]["run"] != ralplan_result.stdout.strip():
-                failures.append(f"worktree session: post-bash did not link the ralplan run from its own stdout: {after_start['stages']['ralplan']}")
+            ralplan_dest = Path(ralplan_result.stdout.strip())
+            assert_joined_by_pointer("worktree session: ralplan started with no hook call", work, state_path, "ralplan", ralplan_dest, connected=True)  # join: resolved from the linked worktree's own root, not the launch checkout's
+
+            must("opening the worktree session's ralplan round 1", ralplan(work, "open", str(ralplan_dest)))
+            write_plan(plan_path, "Approved", "good", "v0")
+            must("approving the worktree session's ralplan round 1", ralplan(work, "approve", str(ralplan_dest)))
+            must("completing the worktree session's ralplan", ralplan(work, "close", str(ralplan_dest)))
+            assert_stop_blocks("worktree session: ralplan completed and joined by pointer, stop reads it through the state path", work, "invoke /kein:execute",
+                               required_substrings=(shlex.quote(str(plan_path)),))
+            assert_pretool_denies("worktree session: ralplan completed and joined by pointer, pre-write reads it through the state path", work,
+                                  f"invoke /kein:execute {shlex.quote(str(plan_path))}", "Write")
+
+            assert_postskill_silent("worktree session: post-skill kein:execute", work, "kein:execute")
+            execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
+            tasks_path = Path(tmp) / "wt-session-tasks.json"
+            tasks_path.write_text(json.dumps([execute_task("task-001", ["README.md"])]))
+            execute_result = must("starting the execute run for the worktree session",
+                                  execute(work, "start", "--run-root", str(execute_run_root), "--slug", "wt-session",
+                                          "--kind", "plan", "--input", str(plan_path), "--worktree", str(work), "--tasks", str(tasks_path)))
+            execute_dest = Path(execute_result.stdout.strip())
+            assert_joined_by_pointer("worktree session: execute started with no hook call", work, state_path, "execute", execute_dest, connected=True)  # join: resolved from the linked worktree's own root, not the launch checkout's
         finally:
             LAUNCH_DIR = None
 
@@ -2148,16 +2193,16 @@ SECTIONS = [
     ("prewrite-off-switch", (), _section_prewrite_off_switch),
     ("postskill-interview-forms", (), _section_postskill_interview_forms),
     ("closeout-path-end-to-end", (), _section_closeout_path_end_to_end),
-    ("postbash-ordinary-path-associates-without-attach", (), _section_postbash_ordinary_path_associates_without_attach),
+    ("postbash-ordinary-path-joins-by-pointer", (), _section_postbash_ordinary_path_joins_by_pointer),
     ("postbash-interview-completed-never-linked", (), _section_postbash_interview_completed_never_linked),
-    ("postbash-unrelated-run-never-attached", (), _section_postbash_unrelated_run_never_attached),
+    ("postbash-start-commands-write-nothing", (), _section_postbash_start_commands_write_nothing),
     ("postbash-non-start-command-noop", (), _section_postbash_non_start_command_noop),
     ("postbash-ledger-path-with-space-attaches", (), _section_postbash_ledger_path_with_space_attaches),
-    ("postbash-chained-start-then-dispatch-attaches", (), _section_postbash_chained_start_then_dispatch_attaches),
-    ("guard-recovery-chain-runs-and-attaches", (), _section_guard_recovery_chain_runs_and_attaches),
-    ("postbash-glued-semicolon-before-start-attaches", (), _section_postbash_glued_semicolon_before_start_attaches),
+    ("postbash-chained-validate-attaches", (), _section_postbash_chained_validate_attaches),
+    ("guard-recovery-chain-runs-and-joins", (), _section_guard_recovery_chain_runs_and_joins),
+    ("postbash-glued-semicolon-before-validate-attaches", (), _section_postbash_glued_semicolon_before_validate_attaches),
     ("postbash-newline-separated-validate-attaches", (), _section_postbash_newline_separated_validate_attaches),
-    ("postbash-heredoc-then-start-attaches", (), _section_postbash_heredoc_then_start_attaches),
+    ("postbash-heredoc-then-validate-attaches", (), _section_postbash_heredoc_then_validate_attaches),
     ("postbash-heredoc-indented-false-terminator-not-attached", (), _section_postbash_heredoc_indented_false_terminator_not_attached),
     ("paused-lifecycle", (), _section_paused_lifecycle),
     ("active-no-gap-block", (), _section_active_no_gap_block),

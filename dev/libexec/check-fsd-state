@@ -242,7 +242,7 @@ def check_no_old_recipe(label, text):
 
 OCCUPANT_COMMAND_MARKER = "in one call: "
 GUARD_CHAIN_START = "no replacement yet: "
-GUARD_CHAIN_END = ". The post-bash hook attaches the replacement automatically"
+GUARD_CHAIN_END = ". The replacement joins this flow on its own"
 
 
 def guard_recovery_chain(label, action_text):
@@ -624,7 +624,7 @@ def _section_scenario2_full_drive_lifecycle():
         ralplan_run_root = work / ".agents" / "kein" / "runs" / "ralplan"
         ralplan_dest = ralplan_run_root / "260101-000000-flow" / "state.json"
         must("starting the ralplan run", ralplan(work, "start", str(ralplan_dest), "--input", str(requirements_path), "--plan", str(plan_path), "--summary", "check", "--lanes", "architect@claude,critic@claude"))
-        # Attached explicitly, simulating what the post-bash hook does automatically from `ocs state ralplan start`'s own printed stdout (proven end to end in check-fsd-hooks): ralplan's own completed receipt drops `input` from its compact shape entirely, so nothing would otherwise confirm this same run belongs once it completes.
+        # Pinned explicitly with `attach`, so this section reads the run through the pin (the join by the pointer a run's own start writes is proven end to end in check-fsd-hooks).
         must("attaching the ralplan run while still nonterminal", fsd(work, "attach", str(fsd_state), "ralplan", str(ralplan_dest)))  # pin: this section reads the run through the pin
         status2 = json.loads(fsd(work, "status", str(fsd_state)).stdout)
         if status2["stages"]["ralplan"]["run"] != str(ralplan_dest):
@@ -650,7 +650,7 @@ def _section_scenario2_full_drive_lifecycle():
         # Edited in place (the reader joins by pointer): execute's own start wrote a pointer to this flow, so the run is joined before anything attaches it, and the explicit attach below pins the very run the scan already found.
         if status2b["stages"]["execute"]["association"] != "flow" or status2b["stages"]["execute"]["run"] != str(execute_state) or status2b["stages"]["execute"]["connected"] is not True:
             failures.append(f"execute was not joined by its own pointer before anything attached it: {status2b['stages']['execute']}")
-        # Attached explicitly, simulating what the post-bash hook does automatically from `ocs state execute start`'s own printed stdout (proven end to end in check-fsd-hooks).
+        # Pinned explicitly with `attach`, so this section reads the run through the pin (the join by the pointer a run's own start writes is proven end to end in check-fsd-hooks).
         must("attaching the execute run while still nonterminal", fsd(work, "attach", str(fsd_state), "execute", str(execute_state)))  # pin: this section reads the run through the pin
         status3 = json.loads(fsd(work, "status", str(fsd_state)).stdout)
         if status3["stages"]["execute"]["run"] != str(execute_state) or status3["stages"]["execute"]["association"] != "kept":
@@ -1012,7 +1012,7 @@ def _section_scenario7_ralplan_non_convergence_deferrals():
             failures.append("the completed receipt lost a deferral")
 
 # ---------------------------------------------------------------------------
-# Scenario 8: guard's action actually clears the failure, using the shrunk, chained recovery -- abort, then start the replacement without the offending task, with no marker file and no `attach` step named at all: the replacement's own association is attached the way `post-bash` attaches it (proven end to end, from a real Bash payload, in check-fsd-hooks), simulated here with an explicit `attach` call since this file drives `state.py` directly rather than through hooks.
+# Scenario 8: guard's action actually clears the failure, using the shrunk, chained recovery -- abort, then start the replacement without the offending task, with no marker file and no `attach` step named at all: the replacement is pinned here with an explicit `attach` call, which this section reads it through (the replacement joining by the pointer its own start writes is proven end to end in check-fsd-hooks).
 # Parking the offending task does not clear the failure, since its scope is unchanged while parked and guard reads every task regardless of status.
 
 def _section_scenario8_guard_action_clears_failure_restart():
@@ -1113,7 +1113,7 @@ def _section_scenario8d_guard_action_literal_recovery_text():
         if str(plan_path) not in action_text:
             failures.append(f"guard's action did not print the actual plan path this flow executes: {action_text!r}")
         if "ocs state fsd attach" in action_text or "marker" in action_text:
-            failures.append(f"guard's action still names a marker file or an explicit attach command, which the post-bash hook makes unnecessary: {action_text!r}")
+            failures.append(f"guard's action still names a marker file or an explicit attach command, which the flow pointer makes unnecessary: {action_text!r}")
         # The recovery is one `&&`-chained call of exactly two commands -- this run's own `ocs state execute abort <state> --reason <text>`, then `ocs state execute start` -- with no inline python, no `aborted-candidate` placeholder and no `checkpoint` left.
         abort_half = check_guard_recovery("guard-recovery", action_text, execute_state_1)
 

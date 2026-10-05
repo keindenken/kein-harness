@@ -559,7 +559,7 @@ def _stage_link_fields(payload: Dict[str, Any], stage: str) -> Tuple[Any, Any]:
 
 
 def checkpoint(destination: Path, candidate_path: Path) -> None:
-    """Promotes a hand-authored candidate -- the escape hatch -- except over a stage's own kept link: `run` and its companion `resolved_reference` change only through `attach` and the `post-bash` hook (which calls `attach` once it has run `_candidate_belongs` on a run it watched start), never through a candidate this function's own caller wrote by hand. Those two builders each commit straight through `_commit`, never through this function, so refusing a link change here does not touch them at all -- there is no exemption to thread through, only a door this function itself never opens. Refusing it here, rather than as a general rule every commit obeys, is what keeps the checkpoint escape hatch from being the one path that could otherwise promote a candidate whose `run` was simply copied from somewhere else, bypassing the checks the other two builders always run first.
+    """Promotes a hand-authored candidate -- the escape hatch -- except over a stage's own kept link: `run` and its companion `resolved_reference` change only through `attach` and the `post-bash` hook (which calls `attach` once it has run `_interview_candidate_belongs` on an interview ledger it watched validated), never through a candidate this function's own caller wrote by hand. Those two builders each commit straight through `_commit`, never through this function, so refusing a link change here does not touch them at all -- there is no exemption to thread through, only a door this function itself never opens. Refusing it here, rather than as a general rule every commit obeys, is what keeps the checkpoint escape hatch from being the one path that could otherwise promote a candidate whose `run` was simply copied from somewhere else, bypassing the checks the other two builders always run first.
     That guard only has a previous state to compare against once `destination` already exists, so `checkpoint` refuses outright, before ever loading the candidate for anything but this check, when it does not: a first checkpoint to a brand-new destination has no `previous` for the per-stage `run`/`resolved_reference` comparison to run against, and would otherwise commit a hand-authored candidate's own `run`, `resolved_reference`, and `agents_md` (whose own initial-checkpoint rule in `validate_transition` only checks the span count, not where its `sha256` came from) exactly as given -- the same bypass this function exists to close, just reached by never having a destination for `_stage_link_fields` to read instead of by changing one. `start` is the one builder of a new fsd run; a checkpoint naming a destination `start` has not already created is refused by name, pointing at `start`.
     Five things are refused in all, each message naming the builder to use: a destination `start` has not created, a change to a stage's `run` or `resolved_reference`, a new `agents_md` span, a move into `paused`, and a change to `continued`."""
     if not destination.exists():
@@ -598,31 +598,11 @@ def checkpoint(destination: Path, candidate_path: Path) -> None:
 # Stage association: recorded when a stage's run is created, not inferred afterward.
 #
 # Earlier drafts of this file tried to decide which pre-existing run belongs to a stage after the fact -- a snapshot diff against the stage's run root, execute's own per-worktree claim read as a resume signal, a repository scan for `ralplan`/`interview`, a restart marker file for the window `guard`'s own recovery opens, and, in `attach` alone, a looser worktree-sharing fallback for a run the automatic path could not verify and a willingness to match a candidate that had already compacted to a terminal shape. Review kept finding another hole in each exception: a strict-only reading over a terminal receipt lost the flow's own completed `ralplan` in one pass and admitted a stranger in the next, and the loose fallback traded a confirmed mismatch for an unconfirmed guess by worktree alone.
-# This round removes every exception rather than patching another one in. `stages.<stage>.run` -- the "kept link" -- is written only by `attach` (explicit, from the lead) or by the `post-bash` hook (automatic, from the very `ocs state ralplan start` / `ocs state execute start` / `ocs validate interview ledger` command that creates or first validates the run, read in `hook.py`), and, for the interview, only once that candidate has passed the stage's own strict belonging test (`_interview_candidate_belongs`) while it was still live -- nonterminal -- to check, or, through `attach` alone, the narrower completed-run test (`_completed_candidate_link`). The `post-bash` hook still runs `_candidate_belongs` on a ralplan or execute run it watched start until the hook is trimmed, whereas `attach` for those two stages is a pin that tests existence, workflow kind, a nonterminal fsd state and a stage that is not skipped. Once written, a kept link is trusted outright and never re-verified or overridden -- not by a later read of the run's own current shape, not by whichever run currently holds execute's own worktree claim -- so every reader (`enter`, `gap`, `guard`, `close`, `status`, `resume`) sees the same association regardless of what has happened to the run's own file since, including its own compaction to a terminal receipt. A stage that never had a strictly-verified live candidate pinned to it simply has no association: `gap` and `guard` then treat it exactly as an unresolved stage, allowing by default, the same policy they already apply to any other missing evidence.
-
-
-def _same_plan_reference(candidate_reference: Any, candidate_root: Any, expected_reference: Any, flow_worktree_root: Path, candidate_working_directory: Any = None) -> bool:
-    """Whether two references name the same file, each resolved against its *own* root rather than both against the flow's, and whether the candidate's own root is genuinely this flow's canonical worktree rather than merely a path that happens to resolve to an equal-looking one. `candidate_root` is compared to `flow_worktree_root` by canonicalizing both through `_execute.canonical_worktree` -- the same git-toplevel resolution `execute start` already applies to its own `worktree.root` -- rather than a plain `Path.resolve()`: `ralplan start` stores `--repository`, or `Path.cwd()` when it is omitted, exactly as given, so a run started from a subdirectory of the repository carries that subdirectory as its own root, and only canonicalizing both sides lets it still match the flow's own (already-canonical) worktree.
-    `candidate_root` must be present and must canonicalize to the same worktree as `flow_worktree_root`, or the candidate is refused outright -- there is no reading left in which a missing or non-canonicalizing root is treated as unconfirmed-but-acceptable evidence; a run that genuinely lives in a different repository, or whose own root cannot be read as a worktree at all, is refused even where a coincidental absolute-path collision of the reference alone might otherwise suggest a match.
-    Once the root has cleared, each reference is resolved against its own root, with a plain `Path.resolve()`, which handles `..`-bearing paths and an absolute spelling `os.path.realpath` has not touched (macOS's own `/var` -> `/private/var`, the same gap `_normalize_scope_entry` accounts for in `guard`) without requiring the file to exist. `expected_reference` always resolves against `flow_worktree_root`. `candidate_reference` resolves against `candidate_working_directory` when the caller supplies one -- `ralplan` alone records that field (`working_directory`'s own literal value, the exact cwd `ralplan start` ran from, not its canonicalized worktree) -- and falls back to the candidate's own canonical root otherwise, which is `execute`'s only option: an execute run records no cwd of its own, only the already-canonical `worktree.root` `execute start` computed at the time, so a relative `--input` typed from a subdirectory of the repository is read as relative to the repository's own root instead, the one place left able to name it, and a genuinely subdirectory-relative execute reference does not match by this path -- resolving it against the *literal* `candidate_root` here, rather than its canonicalized form, would not fix that either, since `candidate_root` for execute is already `worktree.root`, always canonical to begin with. A `ralplan` candidate's own relative reference, by contrast, was typed relative to whatever directory `ralplan start` actually ran from -- `working_directory` records exactly that, verbatim, and resolving against it (rather than against the candidate's canonicalized root, a different directory entirely once the run started below the repository's top level) is what lets a subdirectory-started ralplan run with a relative `--input`/`--plan` still land on the same file the flow's own absolute reference names. `resolve()` can raise for reasons that have nothing to do with a genuine mismatch -- a symlink loop raises `RuntimeError` on some Python versions, `OSError` on others -- so the catch here is broad by design: every caller reads its answer as ordinary evidence rather than expecting it to raise. Neither `candidate_reference` nor `expected_reference` may be `None`: two absent references are not treated as a match, since there would be nothing there to compare."""
-    if not isinstance(candidate_reference, str) or not isinstance(expected_reference, str):
-        return False
-    if not isinstance(candidate_root, str) or not candidate_root or candidate_root == "none":
-        return False
-    try:
-        resolved_candidate_root, _ = _execute.canonical_worktree(Path(candidate_root))
-    except Exception:
-        return False
-    if resolved_candidate_root != flow_worktree_root.resolve():
-        return False
-    reference_root = resolved_candidate_root
-    if isinstance(candidate_working_directory, str) and candidate_working_directory:
-        reference_root = Path(candidate_working_directory)
-    return _resolve_reference_path(candidate_reference, reference_root) == _resolve_reference_path(expected_reference, flow_worktree_root)
+# `stages.<stage>.run` -- the "kept link" -- is written only by `attach` (explicit, from the lead) and, for the interview, by the `post-bash` hook (automatic, from the `ocs validate interview ledger` command that first validates the ledger, read in `hook.py`), and for the interview only once that candidate has passed the interview's own strict belonging test (`_interview_candidate_belongs`) while it was still live -- nonterminal -- to check, or, through `attach` alone, the narrower completed-run test (`_completed_candidate_link`). A `ralplan` or `execute` run writes a `flow` pointer for itself when it starts and is found by it (`_joined_child`), and `attach` for those two stages is a pin that tests existence, workflow kind, a nonterminal fsd state and a stage that is not skipped. Once written, a kept link is trusted outright -- not re-verified against the run's own current shape, and not replaced by whichever run currently holds execute's own worktree claim -- so every reader (`enter`, `gap`, `guard`, `close`, `status`, `resume`) sees the same association regardless of what has happened to the run's own file since, including its own compaction to a terminal receipt; the one thing that moves a ralplan or execute pin is an `aborted` referent, which yields to a newer child that names this flow (`_joined_child`). A stage with no pin and no child carrying this flow's pointer simply has no association: `gap` and `guard` then treat it exactly as an unresolved stage, allowing by default, the same policy they already apply to any other missing evidence.
 
 
 def _resolve_reference_path(value: Any, root: Path) -> Optional[Path]:
-    """A reference joined onto `root` first when it is relative, then resolved with a plain `Path.resolve()` -- the same join-then-resolve `_same_plan_reference`'s own comparison applies to each side, factored out here so the identical resolved value can also be *stored*, at the moment a candidate is attached, as a stage's own `resolved_reference` rather than only ever recomputed in place for a single comparison. `resolve()` can raise for reasons that have nothing to do with a genuine mismatch -- a symlink loop raises `RuntimeError` on some Python versions, `OSError` on others -- so a raise here falls back to the joined-but-unresolved path rather than `None`, the same tolerance `_same_plan_reference`'s own comparison has always had. `None` only when `value` itself is not a non-empty string, which every caller here already reads as "nothing to resolve" rather than a path of its own."""
+    """A reference joined onto `root` first when it is relative, then resolved with a plain `Path.resolve()` -- the join-then-resolve the seam (`_seam`) applies to each side of its comparison, factored out here so the identical resolved value can also be *stored*, at the moment an interview ledger is attached, as a stage's own `resolved_reference` rather than only ever recomputed in place for a single comparison. `resolve()` can raise for reasons that have nothing to do with a genuine mismatch -- a symlink loop raises `RuntimeError` on some Python versions, `OSError` on others -- so a raise here falls back to the joined-but-unresolved path rather than `None`. `None` only when `value` itself is not a non-empty string, which every caller here already reads as "nothing to resolve" rather than a path of its own."""
     if not isinstance(value, str) or not value:
         return None
     path = Path(value)
@@ -634,30 +614,9 @@ def _resolve_reference_path(value: Any, root: Path) -> Optional[Path]:
         return path
 
 
-def _expected_execute_plan_reference(state: Dict[str, Any]) -> Optional[str]:
-    """The plan path this flow is driving `execute` against: the fsd input's own `reference` when `execute` is the entry stage -- the only classification that reaches `execute` directly, and one that always carries a plan reference (`classify_input`'s plan branch) -- or, when `ralplan` led here instead, `stages.ralplan.resolved_reference` -- the plan's own absolute path, already resolved against the ralplan candidate's own `working_directory` at the moment `attach` linked it (`_resolved_reference_for_attach`) while that field was still live and readable -- or, when `attach` linked a run that had already completed (`_completed_candidate_link`), against this flow's worktree root, since the completed shape has dropped `working_directory`. That stored absolute is what actually closes the gap a raw re-read of the completed receipt cannot: `ralplan`'s own completed shape keeps `plan.path` exactly as `ralplan start` was given it -- possibly relative to a subdirectory `working_directory` the completed shape itself drops -- so resolving it fresh here, after completion, against this flow's own worktree root would land on the wrong file for a subdirectory-started ralplan run.
-    The kept ralplan run's own current lifecycle is checked *before* the stored value is ever consulted, not after: `resolved_reference` is written the moment `attach` links ralplan, while that run is still live, not only once it completes -- so trusting it unconditionally would let an execute candidate started while ralplan is still open read as belonging, which `_execute_candidate_belongs` must never do (the phrase `a candidate never belongs` in state-schema.md's Stage association section). Only once the kept run reads back `completed` does the stored absolute (or, for a state written before this field existed, a raw re-read of the completed receipt's own `plan.path`) ever get returned. `None` when the kept run is missing, unreadable, or not yet completed: too little evidence to call any candidate a match, so it reads as a mismatch rather than a guess in either direction."""
-    if state["entry"] == "execute":
-        return state["input"].get("reference")
-    run_path = _resolve_association(state, "ralplan")
-    if run_path is None:
-        return None
-    try:
-        payload = _load(run_path)
-    except Exception:
-        return None
-    if payload.get("lifecycle") != "completed":
-        return None
-    stored = state["stages"]["ralplan"].get("resolved_reference")
-    if stored:
-        return stored
-    # Falls back to today's logic -- re-reading the completed receipt's own (possibly relative, possibly subdirectory-relative) `plan.path` -- only for a state written before `resolved_reference` existed, or for a stage `attach` linked without ever managing to compute one.
-    return payload.get("plan", {}).get("path")
-
-
 def _expected_ralplan_reference(state: Dict[str, Any]) -> Optional[str]:
-    """The reference this flow's own `ralplan` stage has to match, established the same way `_expected_execute_plan_reference` establishes execute's: the fsd input's own `reference` when `ralplan` is the entry stage -- carrying either a requirements path or a not-yet-approved plan path, `classify_input`'s two ways to reach `ralplan` directly -- or, when `interview` led here instead, `stages.interview.resolved_reference` -- the ledger's own `output_path`, already resolved absolute against the ledger's own `working_directory` at the moment `attach` linked it, while the ledger was still active and both fields still readable (or, for a ledger `attach` linked after it had completed, `requirements_path` resolved against this flow's worktree root, since the completed shape has dropped both fields). Falls back to a raw re-read of the ledger's completed `requirements_path` only for a state written before `resolved_reference` existed, or a stage `attach` linked without managing to compute one -- the same re-read this function always did, still exact for a ledger whose `working_directory` and `repository` never diverged.
-    The kept interview ledger's own current `status` is checked *before* the stored value is ever consulted, for the identical reason `_expected_execute_plan_reference` checks ralplan's own lifecycle first: `resolved_reference` is written the moment `attach` links interview, while the ledger is still `active`, not only once it completes, so a ralplan candidate started while interview is still open must not read as belonging either (the same rule one stage earlier, the phrase `a candidate never belongs` in state-schema.md's Stage association section). `None` when the kept ledger is missing, unreadable, or not yet `completed`."""
+    """The reference this flow's own `ralplan` stage has to match: the fsd input's own `reference` when `ralplan` is the entry stage -- carrying either a requirements path or a not-yet-approved plan path, `classify_input`'s two ways to reach `ralplan` directly -- or, when `interview` led here instead, `stages.interview.resolved_reference` -- the ledger's own `output_path`, already resolved absolute against the ledger's own `working_directory` at the moment `attach` linked it, while the ledger was still active and both fields still readable (or, for a ledger `attach` linked after it had completed, `requirements_path` resolved against this flow's worktree root, since the completed shape has dropped both). Falls back to a raw re-read of the ledger's completed `requirements_path` only for a state written before `resolved_reference` existed, or a stage `attach` linked without managing to compute one -- still exact for a ledger whose `working_directory` and `repository` never diverged.
+    The kept interview ledger's own current `status` is checked *before* the stored value is ever consulted: `resolved_reference` is written the moment `attach` links interview, while the ledger is still `active`, not only once it completes, so trusting it unconditionally would name a requirements path while interview is still open. `None` when the kept ledger is missing, unreadable, or not yet `completed`."""
     if state["entry"] == "ralplan":
         return state["input"].get("reference")
     if state["entry"] != "interview":
@@ -677,90 +636,8 @@ def _expected_ralplan_reference(state: Dict[str, Any]) -> Optional[str]:
     return payload.get("requirements_path") or None
 
 
-def _expected_ralplan_field(state: Dict[str, Any]) -> str:
-    """Which of a candidate ralplan run's own fields `_expected_ralplan_reference` has to be checked against: `plan.path` when this flow's own reference names a plan document -- `ralplan` is the entry stage and the fsd input's own `kind` is `plan`, `classify_input`'s other way to reach `ralplan` directly, over an unapproved plan rather than a requirements document -- and `input.reference` for every other case, since interview only ever hands `ralplan` a requirements path and `classify_input`'s other `ralplan` branch is a requirements document too. Comparing `plan.path` against a requirements path (or the reverse) would never match by construction -- they name two different documents entirely -- so which field is checked has to follow what kind of document `expected` actually names, not both fields against the one value."""
-    if state["entry"] == "ralplan" and state["input"].get("kind") == "plan":
-        return "plan"
-    return "input"
-
-
-def _ralplan_candidate_reference(state: Dict[str, Any], payload: Dict[str, Any]) -> Any:
-    field = _expected_ralplan_field(state)
-    if field == "plan":
-        return payload.get("plan", {}).get("path")
-    return payload.get("input", {}).get("reference")
-
-
-def _execute_candidate_reference(payload: Dict[str, Any]) -> Any:
-    """`input.reference` from a candidate's own payload, present, though possibly `null` for a `--kind brief` run's own copy, on both the shapes this is ever called with: a nonterminal run's own `NONTERMINAL_FIELDS` shape (`_execute_candidate_belongs`, which checks `lifecycle` first), and a completed run's own compact `COMPLETED_FIELDS` shape (`_candidate_terminal_but_matches`, which keeps `input` too -- unlike interview's and ralplan's own completed shapes, execute's never drops the field this needs). Never called with an *aborted* receipt: `ABORTED_FIELDS` drops `input` entirely, and both callers gate on `lifecycle` before ever reaching here. `None` when the field is absent either way, since neither an absent nor a `null` reference ever compares equal to a real one."""
-    input_field = payload.get("input")
-    return input_field.get("reference") if isinstance(input_field, dict) else None
-
-
-def _execute_candidate_root(payload: Dict[str, Any]) -> Optional[str]:
-    """The candidate's own idea of where it lives, read from `worktree.root` -- present on both shapes this is ever called with, the same nonterminal-or-completed split `_execute_candidate_reference` reads (`_execute_candidate_belongs` checks `lifecycle` first for the one, `_candidate_terminal_but_matches` for the other; a completed run's own `COMPLETED_FIELDS` still nests `root` under `worktree`, same as a nonterminal run's own `NONTERMINAL_FIELDS` does). The flat `worktree_root` field a *terminal aborted* receipt carries in its place is never read here: both callers gate on `lifecycle` before ever reaching this function with one."""
-    worktree = payload.get("worktree")
-    if isinstance(worktree, dict) and isinstance(worktree.get("root"), str):
-        return worktree["root"]
-    return None
-
-
-def _execute_candidate_matches(state: Dict[str, Any], payload: Dict[str, Any]) -> bool:
-    """Whether an already-loaded execute candidate's own `input.reference` matches this flow's own expected reference by resolved path, each side resolved against its own canonical root (`_same_plan_reference`) -- judged apart from whether the candidate is still live, which `_execute_candidate_belongs` checks separately before ever reaching here. Factored out so `attach`'s own refusal message can ask the identical reference question of a candidate it already knows has failed the liveness check, to tell "genuinely this flow's own run, just terminal" from "never this flow's run to begin with" (`_candidate_terminal_but_matches`). A `None` reference -- a `--kind brief` run, which this flow, always executing a plan, never starts as its own -- is a non-match, not merely unconfirmed evidence: refusing it is what keeps an operator's own unrelated execute run from ever being read as this flow's own."""
-    expected = _expected_execute_plan_reference(state)
-    if expected is None:
-        return False
-    return _same_plan_reference(_execute_candidate_reference(payload), _execute_candidate_root(payload), expected, Path(state["worktree"]))
-
-
-def _execute_candidate_belongs(state: Dict[str, Any], run_path: Path) -> bool:
-    """Strict, and the only belonging test ever applied to an `execute` candidate: it must be live -- nonterminal -- with its own `input.reference` known and matching this flow's own expected reference by resolved path (`_execute_candidate_matches`). A terminal receipt, completed or aborted, never belongs here, however faithfully its own surviving fields might still match: `post-bash` links a run at creation, while it is still live, so there is nothing left for a terminal reading to rescue."""
-    try:
-        payload = _load(run_path)
-    except Exception:
-        return False
-    if payload.get("lifecycle") not in _execute.NONTERMINAL_LIFECYCLES:
-        return False
-    return _execute_candidate_matches(state, payload)
-
-
-def _ralplan_candidate_root(payload: Dict[str, Any]) -> Optional[str]:
-    """`repository`, present on every nonterminal ralplan run -- the only shape `_ralplan_candidate_belongs` ever reads this from."""
-    repository = payload.get("repository")
-    return repository if isinstance(repository, str) else None
-
-
-def _ralplan_resolved_plan_reference(payload: Dict[str, Any]) -> Optional[Path]:
-    """The absolute path a nonterminal ralplan candidate's own `plan.path` names, resolved against its own `working_directory` -- present and required non-empty on every nonterminal run, the literal directory `ralplan start` actually ran from -- rather than against its canonicalized `repository`: the same reasoning `_same_plan_reference` already applies when comparing a relative reference on this same candidate, since a run started below the repository's own top level records `plan.path` relative to that subdirectory, not to the repository root. This is what a later `execute` stage compares against once this ralplan run is linked (`_resolved_reference_for_attach` stores it, at attach time, on `stages.ralplan.resolved_reference`), so it need never be re-derived from a completed receipt that has since dropped `working_directory` entirely. `None` when `working_directory` or `plan.path` is missing."""
-    plan = payload.get("plan")
-    plan_path = plan.get("path") if isinstance(plan, dict) else None
-    working_directory = payload.get("working_directory")
-    if not isinstance(working_directory, str) or not working_directory:
-        return None
-    return _resolve_reference_path(plan_path, Path(working_directory))
-
-
-def _ralplan_candidate_matches(state: Dict[str, Any], payload: Dict[str, Any]) -> bool:
-    """Whether an already-loaded ralplan candidate's own reference (whichever of its fields `_expected_ralplan_field` names) matches this flow's own expected reference by resolved path, judged apart from whether the candidate is still live -- `_ralplan_candidate_belongs` checks liveness separately before ever reaching here. Factored out for the identical reason `_execute_candidate_matches` is: so `attach`'s own refusal message can ask this same question of a candidate that has already failed the liveness check (`_candidate_terminal_but_matches`). Passes the candidate's own `working_directory` through to `_same_plan_reference` -- present on every nonterminal ralplan run, required non-empty by `validate_state`, but absent from a completed or aborted receipt -- so a relative candidate reference resolves against the literal directory `ralplan start` actually ran from rather than against that run's canonicalized repository root, a different directory once the run started below the repository's top level."""
-    expected = _expected_ralplan_reference(state)
-    if expected is None:
-        return False
-    return _same_plan_reference(_ralplan_candidate_reference(state, payload), _ralplan_candidate_root(payload), expected, Path(state["worktree"]), payload.get("working_directory"))
-
-
-def _ralplan_candidate_belongs(state: Dict[str, Any], run_path: Path) -> bool:
-    """Strict, and live -- nonterminal -- only, the same reasoning `_execute_candidate_belongs` applies. `ralplan`'s own completed and aborted receipts never belong here, whatever they still carry: `post-bash` links a ralplan run at creation, while it is still live, so there is nothing left for a terminal reading to rescue."""
-    try:
-        payload = _load(run_path)
-    except Exception:
-        return False
-    if payload.get("lifecycle") not in _ralplan.NONTERMINAL_LIFECYCLES:
-        return False
-    return _ralplan_candidate_matches(state, payload)
-
-
 def _interview_output_reference(ledger: Dict[str, str], candidate_root: Path) -> Optional[Path]:
-    """The absolute path `output_path` names, resolved -- when relative -- against the ledger's own `working_directory` (the literal directory the interview skill actually wrote it from) rather than against `candidate_root` (its `repository`, once canonicalized): the same reasoning `_same_plan_reference` applies to a ralplan candidate's own relative reference, since a ledger written from a subdirectory of the repository can record `output_path` relative to that subdirectory rather than to the repository's own top level, whatever the ledger template's own instruction to write it already resolved. Falls back to `candidate_root` when `working_directory` is missing or empty. `None` only when `output_path` itself is missing or empty -- `_resolve_reference_path` never returns `None` once given a non-empty value."""
+    """The absolute path `output_path` names, resolved -- when relative -- against the ledger's own `working_directory` (the literal directory the interview skill actually wrote it from) rather than against `candidate_root` (its `repository`, once canonicalized), since a ledger written from a subdirectory of the repository can record `output_path` relative to that subdirectory rather than to the repository's own top level, whatever the ledger template's own instruction to write it already resolved. Falls back to `candidate_root` when `working_directory` is missing or empty. `None` only when `output_path` itself is missing or empty -- `_resolve_reference_path` never returns `None` once given a non-empty value."""
     output_path = ledger.get("output_path")
     if not isinstance(output_path, str) or not output_path:
         return None
@@ -770,7 +647,7 @@ def _interview_output_reference(ledger: Dict[str, str], candidate_root: Path) ->
 
 
 def _interview_candidate_matches(state: Dict[str, Any], ledger: Dict[str, str]) -> bool:
-    """Whether an already-parsed interview ledger is genuinely this flow's own, factored apart from whether it is still `active` so `_interview_candidate_belongs` can check liveness first and short-circuit before ever reading these two fields: its own `repository` canonicalizing to this flow's canonical worktree (`_execute.canonical_worktree`, the same root check `_same_plan_reference` applies elsewhere, since a hand-authored `repository` line is not guaranteed to already be canonical), and its own `output_path` (`_interview_output_reference`, resolved against the ledger's own `working_directory`) resolving to a path inside that same worktree. Unlike `_execute_candidate_matches`, this is not also reused by `_candidate_terminal_but_matches`: a real `completed` ledger drops both `repository` and `output_path` entirely (`_parse_ledger`'s five-key active shape compacts to the three-key `{status, requirements_path, completed_at}` completed shape), so this function can never answer anything once a ledger has gone terminal -- `_candidate_terminal_but_matches` asks a different, cheaper question of a terminal candidate instead (`_terminal_candidate_document`, this file's own worktree-location and stored-reference check)."""
+    """Whether an already-parsed interview ledger is genuinely this flow's own, factored apart from whether it is still `active` so `_interview_candidate_belongs` can check liveness first and short-circuit before ever reading these two fields: its own `repository` canonicalizing to this flow's canonical worktree (`_execute.canonical_worktree`, since a hand-authored `repository` line is not guaranteed to already be canonical), and its own `output_path` (`_interview_output_reference`, resolved against the ledger's own `working_directory`) resolving to a path inside that same worktree. This is not also reused by `_candidate_terminal_but_matches`: a real `completed` ledger drops both `repository` and `output_path` entirely (`_parse_ledger`'s five-key active shape compacts to the three-key `{status, requirements_path, completed_at}` completed shape), so this function can never answer anything once a ledger has gone terminal -- `_candidate_terminal_but_matches` asks a different, cheaper question of a terminal candidate instead (`_terminal_candidate_document`, this file's own worktree-location and stored-reference check)."""
     repository = ledger.get("repository")
     if not isinstance(repository, str) or not repository or repository == "none":
         return False
@@ -792,7 +669,7 @@ def _interview_candidate_matches(state: Dict[str, Any], ledger: Dict[str, str]) 
 
 
 def _interview_candidate_belongs(state: Dict[str, Any], run_path: Path) -> bool:
-    """Interview carries fsd no reference of its own to check a candidate against -- an idea input, the only one that ever leads here, has a `null` `input.reference` -- so there is no expected value to match, only whether this ledger is genuinely this flow's own: `active` (live; a `completed` ledger is terminal and never belongs here, whatever `requirements_path` it still carries -- the same live-only rule execute's and ralplan's own candidates follow), and `_interview_candidate_matches`. The expected reference for an interview is simply "none yet", so the first ledger to clear both checks is accepted -- there is nothing further to rank candidates by."""
+    """Interview carries fsd no reference of its own to check a candidate against -- an idea input, the only one that ever leads here, has a `null` `input.reference` -- so there is no expected value to match, only whether this ledger is genuinely this flow's own: `active` (live; a `completed` ledger is terminal and never belongs here, whatever `requirements_path` it still carries), and `_interview_candidate_matches`. The expected reference for an interview is simply "none yet", so the first ledger to clear both checks is accepted -- there is nothing further to rank candidates by."""
     try:
         ledger = _parse_ledger(run_path.read_text())
     except (OSError, UnicodeError):
@@ -802,24 +679,8 @@ def _interview_candidate_belongs(state: Dict[str, Any], run_path: Path) -> bool:
     return _interview_candidate_matches(state, ledger)
 
 
-def _candidate_belongs(state: Dict[str, Any], stage: str, run_path: Path) -> bool:
-    """The strict belonging test: what `post-bash` checks before ever attaching a run it watched a Bash command create, and, through `_interview_candidate_belongs`, the first test `attach` applies to an interview ledger; `attach` for ralplan and execute no longer calls it. A candidate that fails it is not linked as a live run by the hook; `attach` for an interview ledger then has one narrower route, for a completed run of this flow's own that no hook linked (`_completed_candidate_link`)."""
-    if stage == "execute":
-        return _execute_candidate_belongs(state, run_path)
-    if stage == "ralplan":
-        return _ralplan_candidate_belongs(state, run_path)
-    return _interview_candidate_belongs(state, run_path)
-
-
-def _terminal_candidate_document(stage: str, run_path: Path) -> Optional[str]:
-    """The document a completed interview or ralplan candidate still names on its own surviving compact fields -- the ledger's own `requirements_path`, or the ralplan receipt's own `plan.path` -- read straight off `run_path` with no resolution against any root yet. Two callers resolve this raw value the identical way, against the flow's own worktree: `_candidate_terminal_but_matches`, to cross-check it against an already-pinned `resolved_reference`, and `_completed_candidate_link`, to check the document exists inside the worktree and pin it. Factored out once here so those two questions can never read the field two different ways. `None` on any read failure, or when the candidate's own compact shape does not actually carry the field -- `execute` never calls this: its own completed shape still keeps `worktree.root` and `input.reference`, the same fields the live test already reads, so `_execute_candidate_matches` alone answers both of this function's callers for that stage."""
-    if stage == "ralplan":
-        try:
-            payload = _load(run_path)
-        except Exception:
-            return None
-        plan = payload.get("plan")
-        return plan.get("path") if isinstance(plan, dict) else None
+def _terminal_candidate_document(run_path: Path) -> Optional[str]:
+    """The document a completed interview ledger still names on its own surviving compact fields -- its `requirements_path` -- read straight off `run_path` with no resolution against any root yet. Two callers resolve this raw value the identical way, against the flow's own worktree: `_candidate_terminal_but_matches`, to cross-check it against an already-pinned `resolved_reference`, and `_completed_candidate_link`, to check the document exists inside the worktree and pin it. Factored out once here so those two questions can never read the field two different ways. `None` on any read failure, or when the ledger does not carry the field."""
     try:
         ledger = _parse_ledger(run_path.read_text())
     except (OSError, UnicodeError):
@@ -828,33 +689,15 @@ def _terminal_candidate_document(stage: str, run_path: Path) -> Optional[str]:
 
 
 def _candidate_terminal_but_matches(state: Dict[str, Any], stage: str, run_path: Path) -> bool:
-    """Whether `run_path` fails `_candidate_belongs` solely because it has already gone terminal, judged by a test this function alone applies -- never `_candidate_belongs`, and never anything `post-bash` calls. It is the first condition `_completed_candidate_link` asks before `attach` links a completed run, and it also decides whether `attach`'s refusal appends the follow-up sentence (`_attach_refusal_follow_up`). For `interview` and `ralplan` the evidence it can ask is weaker than the live belonging test, since their completed shapes drop the fields that test needs: a completed lifecycle and the run's file inside this flow's worktree. So a link rests on the further conditions `_completed_candidate_link` adds (start time, the document produced, the expected reference), never on this alone; loosening this function loosens what may link.
-    `execute` keeps the strict field comparison unchanged: a completed execute receipt's own compact shape still carries `worktree.root` and `input.reference`, the identical fields the live test reads, so `_execute_candidate_matches` still answers this correctly once its own lifecycle is checked separately -- this is the one shape of the six that already reached the sentence correctly, and reusing the same field-exact test here is what keeps a genuinely foreign completed receipt sitting in the same worktree (a different real plan, still refused, still without the sentence) from ever being confused with this flow's own. Gated on `lifecycle == "completed"` explicitly, not on "not live": an aborted execute receipt happens to fail the reference comparison anyway, since `ABORTED_FIELDS` drops `input` entirely, but that was never this function's own gate doing the work, and stating it explicitly is what finding 1 asked for rather than leaving it to a coincidence of a different schema.
-    `interview` and `ralplan` cannot reuse their own live tests at all: `_interview_candidate_matches` needs `repository`, and `_ralplan_candidate_matches` needs `working_directory` alongside it, and both fields are dropped from every terminal shape either stage ever compacts to -- completed or aborted alike -- so the live test refuses every terminal interview or ralplan candidate a real flow could ever produce, sentence included, before it is ever asked whether the sentence belongs. That was finding 1's own blocking defect: gating on "not live" rather than on `status`/`lifecycle == "completed"` let an *aborted* ledger or receipt clear this function too -- a candidate this flow never finished, pointing the lead at a document that run never produced. Gating on completed explicitly closes that: `interview`'s own `status` and `ralplan`'s own `lifecycle` must read `"completed"`, not merely "anything other than active/nonterminal", before either stage's document is ever consulted.
-    Once a candidate has cleared that completed gate, this asks a second, cheaper question: is the candidate's own file (`run_path`'s own parent directory, read through `_execute.canonical_worktree` -- the same git-toplevel resolution every other root comparison in this file already applies, rather than a plain `relative_to`) genuinely inside this flow's own canonical worktree (`state["worktree"]`)? `relative_to` alone answers only "is this path textually nested under that one," which a nested repository's own toplevel -- a git repo at `<worktree>/vendor/nested` with its own completed ledger -- would also pass; canonicalizing the candidate's own directory is what tells that nested repository's own run apart from a run that is genuinely part of this flow's worktree, the same distinction `canonical_worktree` already draws for every other candidate's own root. On its own even that is too weak to ever call belonging -- any terminal run genuinely inside the worktree would pass it -- but it is exactly the evidence the incident itself left behind: an interview or ralplan stage this flow never linked at all carries no `resolved_reference` yet (`stages.<stage>.resolved_reference` is still `None`, since that field is only ever written alongside a kept `run`), so there is nothing sharper on record to ask, and the worktree test alone decides. Once a `resolved_reference` has actually been pinned -- an earlier attach genuinely linked a run here, while it was still live, before it went stale or a replacement candidate showed up -- a sharper question is available and this asks it too: the document this new terminal candidate itself names (`_terminal_candidate_document`: the ledger's own `requirements_path`, the ralplan receipt's own `plan.path`, read straight off the candidate's surviving compact fields, resolved against the flow's own worktree since neither the ledger's `working_directory` nor the receipt's own `working_directory` survives compaction) must resolve to that same stored path. A candidate that shares the worktree but names a different document than the one already on record is refused without the sentence.
-    `False` for every read failure, for a candidate that is not actually terminal -- `_candidate_belongs` already accepted a live match, so this is only ever asked about a refusal -- and for a still-live candidate refused for an unrelated reason (a ralplan run begun while its own interview is still active, say, or a stranger from another flow entirely): those candidates were never confirmed as this flow's own, and pointing a lead at "invoke the next stage" over one of them would send them chasing a stage that candidate never actually fed."""
-    if stage == "execute":
-        try:
-            payload = _load(run_path)
-        except Exception:
-            return False
-        if payload.get("lifecycle") != "completed":
-            return False
-        return _execute_candidate_matches(state, payload)
-    if stage == "ralplan":
-        try:
-            payload = _load(run_path)
-        except Exception:
-            return False
-        if payload.get("lifecycle") != "completed":
-            return False
-    else:
-        try:
-            ledger = _parse_ledger(run_path.read_text())
-        except (OSError, UnicodeError):
-            return False
-        if ledger.get("status") != "completed":
-            return False
+    """Whether `run_path` fails `_interview_candidate_belongs` solely because its ledger has already gone terminal, judged by a test this function alone applies -- never `_interview_candidate_belongs`, and never anything `post-bash` calls. It is the first condition `_completed_candidate_link` asks before `attach` links a completed ledger, and it also decides whether `attach`'s refusal appends the follow-up sentence (`_attach_refusal_follow_up`). The evidence it can ask is weaker than the live belonging test, since a completed ledger drops `repository` and `output_path`, the fields that test needs: a completed `status` and the ledger's file inside this flow's worktree. So a link rests on the further conditions `_completed_candidate_link` adds (start time, the document produced), never on this alone; loosening this function loosens what may link.
+    The ledger's `status` must read `completed`, not merely "anything other than active": an aborted ledger is a run this flow never finished, and pointing the lead at a document that run never produced would send them chasing a stage it never fed. Once a candidate has cleared that gate, this asks whether the ledger's own file (`run_path`'s own parent directory, read through `_execute.canonical_worktree` -- the same git-toplevel resolution every other root comparison in this file applies, rather than a plain `relative_to`, which a nested repository's own toplevel would also pass) is genuinely inside this flow's own canonical worktree (`state["worktree"]`). On its own that is too weak to ever call belonging -- any completed ledger inside the worktree would pass it -- but a stage this flow never linked carries no `resolved_reference` yet, so there is nothing sharper on record to ask, and the worktree test alone decides.
+    Once a `resolved_reference` has actually been pinned -- an earlier attach genuinely linked a ledger here, while it was still live -- a sharper question is available and this asks it too: the document this candidate itself names (`_terminal_candidate_document`, resolved against this flow's worktree) must resolve to that same stored path. A candidate that shares the worktree but names a different document than the one already on record is refused without the sentence. `False` for every read failure and for a candidate whose ledger is not completed."""
+    try:
+        ledger = _parse_ledger(run_path.read_text())
+    except (OSError, UnicodeError):
+        return False
+    if ledger.get("status") != "completed":
+        return False
     try:
         flow_root = Path(state["worktree"]).resolve()
     except Exception:
@@ -868,7 +711,7 @@ def _candidate_terminal_but_matches(state: Dict[str, Any], stage: str, run_path:
     stored = state["stages"][stage].get("resolved_reference")
     if not stored:
         return True
-    document = _terminal_candidate_document(stage, run_path)
+    document = _terminal_candidate_document(run_path)
     resolved_document = _resolve_reference_path(document, flow_root)
     resolved_stored = _resolve_reference_path(stored, flow_root)
     if resolved_document is None or resolved_stored is None:
@@ -882,60 +725,42 @@ def _run_started(run_id: str) -> Optional[datetime]:
 
 
 def _completed_candidate_link(state: Dict[str, Any], stage: str, run_path: Path) -> Tuple[bool, Optional[str]]:
-    """Whether `attach` may link a completed run the live-only belonging test refuses, and the `resolved_reference` to pin with it.
-    The belonging test is live-only because `post-bash` was meant to link every stage run at creation. It did not when a session moved into a worktree after launch, because the hook read the launch checkout's `CLAUDE_PROJECT_DIR` before the worktree it was in (the hook now tries the payload `cwd` first), and a link can still be missed for another reason, such as a start command written in a spelling `post-bash` does not read. An unlinked stage that completes then strands every stage after it, since each reads its expected reference from the one before. So `attach` accepts a completed run on narrower evidence than a live one, and only while the stage has no kept link:
-    it is `_candidate_terminal_but_matches` (completed, and its file inside this flow's worktree; for `execute`, its own worktree root and plan reference match this flow's exactly);
-    its run directory's own start is no earlier than this fsd run's, which is what keeps an earlier slice's run over the same requirements from linking to a later slice;
-    and, for `interview` and `ralplan`, the document it produced resolves to a file that exists inside this worktree, since that path becomes the `resolved_reference` the next stage is matched against. A `ralplan` run over a plan input must also name this flow's own plan.
-    A completed `ralplan` receipt keeps no `input`, so for a flow over requirements nothing ties the receipt to them beyond place and time; that residual is the price of not stranding the run."""
+    """Whether `attach` may link a completed interview ledger the live-only belonging test refuses, and the `resolved_reference` to pin with it.
+    The belonging test is live-only because `post-bash` was meant to link the ledger while it was still active. It did not when a session moved into a worktree after launch, because the hook read the launch checkout's `CLAUDE_PROJECT_DIR` before the worktree it was in (the hook now tries the payload `cwd` first), and a link can still be missed for another reason, such as a validate command written in a spelling `post-bash` does not read. An unlinked interview that completes then strands the stage after it, which reads its expected reference from it. So `attach` accepts a completed ledger on narrower evidence than a live one, and only while the stage has no kept link:
+    it is `_candidate_terminal_but_matches` (completed, and its file inside this flow's worktree);
+    its run directory's own start is no earlier than this fsd run's, which is what keeps an earlier slice's ledger over the same requirements from linking to a later slice;
+    and the document it produced resolves to a file that exists inside this worktree, since that path becomes the `resolved_reference` the next stage is matched against.
+    A completed ledger keeps no `repository`, so for a flow over an idea nothing ties it to this flow beyond place and time; that residual is the price of not stranding the run."""
     if not _candidate_terminal_but_matches(state, stage, run_path):
         return False, None
     run_start = _run_started(run_path.parent.name)
     flow_start = _run_started(state["run_id"])
     if run_start is None or flow_start is None or run_start < flow_start:
         return False, None
-    if stage == "execute":
-        return True, None
-    if stage == "ralplan" and _expected_ralplan_reference(state) is None:
-        # The stage feeding ralplan (interview) is not linked and completed yet, so there is nothing to compare this run against; an unknown expected reference is never a wildcard.
-        return False, None
     flow_root = Path(state["worktree"]).resolve()
-    document = _resolve_reference_path(_terminal_candidate_document(stage, run_path), flow_root)
+    document = _resolve_reference_path(_terminal_candidate_document(run_path), flow_root)
     if document is None or not document.is_file():
         return False, None
     try:
         document.resolve().relative_to(flow_root)
     except ValueError:
         return False, None
-    if stage == "ralplan" and _expected_ralplan_field(state) == "plan":
-        expected = _resolve_reference_path(_expected_ralplan_reference(state), flow_root)
-        if expected is None or expected.resolve() != document.resolve():
-            return False, None
     return True, str(document)
 
 
-def _resolved_reference_for_attach(stage: str, run_path: Path) -> Optional[str]:
-    """The absolute reference to pin alongside a newly kept link, computed once here -- at the moment a candidate has already passed the stage's own strict belonging test -- from that candidate's own recorded directory while it is still live and readable: interview's own `output_path`, or ralplan's own `plan.path`, each resolved against the literal directory that field was written relative to (`_interview_output_reference`, `_ralplan_resolved_plan_reference`). Stored now so `_expected_ralplan_reference` and `_expected_execute_plan_reference` never again have to re-derive it from a run that may since have compacted to a terminal shape and dropped the very field a relative reference needed to resolve against -- exactly what let a subdirectory-started stage's own chain break one stage later, before this existed. `None` for `execute`, which has no next stage of this flow's own left to compare against, and whenever the candidate's own file cannot actually furnish one -- a read failure, or a field genuinely absent -- in which case the field is committed `null` and a later reader falls back to its own live re-derivation exactly as it did before this existed."""
-    if stage == "ralplan":
-        try:
-            payload = _load(run_path)
-        except Exception:
-            return None
-        resolved = _ralplan_resolved_plan_reference(payload)
-        return str(resolved) if resolved is not None else None
-    if stage == "interview":
-        try:
-            ledger = _parse_ledger(run_path.read_text())
-        except (OSError, UnicodeError):
-            return None
-        repository = ledger.get("repository")
-        try:
-            candidate_root, _ = _execute.canonical_worktree(Path(repository))
-        except Exception:
-            return None
-        resolved = _interview_output_reference(ledger, candidate_root)
-        return str(resolved) if resolved is not None else None
-    return None
+def _resolved_reference_for_attach(run_path: Path) -> Optional[str]:
+    """The absolute reference to pin alongside a newly kept interview link, computed once here -- at the moment the ledger has already passed the interview's own strict belonging test -- from the ledger's own recorded directory while it is still live and readable: its `output_path`, resolved against the literal directory that field was written relative to (`_interview_output_reference`). Stored now so `_expected_ralplan_reference` never again has to re-derive it from a ledger that may since have compacted to a terminal shape and dropped the very field a relative reference needed to resolve against -- exactly what let a subdirectory-started interview's own chain break one stage later, before this existed. `None` whenever the ledger's own file cannot actually furnish one -- a read failure, or a field genuinely absent -- in which case the field is committed `null` and a later reader falls back to its own live re-derivation."""
+    try:
+        ledger = _parse_ledger(run_path.read_text())
+    except (OSError, UnicodeError):
+        return None
+    repository = ledger.get("repository")
+    try:
+        candidate_root, _ = _execute.canonical_worktree(Path(repository))
+    except Exception:
+        return None
+    resolved = _interview_output_reference(ledger, candidate_root)
+    return str(resolved) if resolved is not None else None
 
 
 def _execute_occupant(worktree_root: Path) -> Optional[Path]:
@@ -1231,22 +1056,18 @@ def closeout(destination: Path) -> bool:
     return True
 
 
-def _kept_link_still_live(stage: str, kept_path: Path) -> bool:
-    """Whether the run currently sitting behind a stage's own kept link is still live -- nonterminal -- which is what `attach` treats as the one thing worth protecting a kept link against being swapped out from under: a candidate genuinely competing with one this flow is still actively relying on. Read fresh, not from any cached belonging result, since this asks a different question than `_candidate_belongs` does -- not "does this run belong to this flow," which a kept link answers once and for all at the moment it is written, but "is the run this flow already trusts still going," which can only be answered by reading it again. `False` -- meaning nothing left here to protect -- once that run has compacted to a terminal shape (`ralplan`'s and `execute`'s own `lifecycle`, `interview`'s own ledger `status`) or cannot be read at all, the same "absence of evidence is not evidence of a problem" reading every other unreadable-file case here takes; this is what reopens the guard-recovery window (`_guard_action`) to a genuine replacement once the violating run has been aborted, and what lets an unreadable kept association (`GUARD_NO_ASSOCIATION`'s own case) be repaired with a plain `attach` rather than staying stuck forever pointing at a file nothing can read any more."""
+def _kept_link_still_live(kept_path: Path) -> bool:
+    """Whether the ledger currently sitting behind the interview's kept link is still live -- `active` -- which is what `attach` treats as the one thing worth protecting that link against being swapped out from under: a candidate genuinely competing with a ledger this flow is still actively relying on. Read fresh, not from any cached belonging result, since this asks a different question than `_interview_candidate_belongs` does -- not "does this ledger belong to this flow," which a kept link answers once and for all at the moment it is written, but "is the ledger this flow already trusts still going," which can only be answered by reading it again. `False` -- meaning nothing left here to protect -- once that ledger has compacted to a terminal shape or cannot be read at all, the same "absence of evidence is not evidence of a problem" reading every other unreadable-file case here takes."""
     try:
-        if stage == "interview":
-            return _parse_ledger(kept_path.read_text()).get("status") == "active"
-        payload = _load(kept_path)
-        nonterminal = _execute.NONTERMINAL_LIFECYCLES if stage == "execute" else _ralplan.NONTERMINAL_LIFECYCLES
-        return payload.get("lifecycle") in nonterminal
+        return _parse_ledger(kept_path.read_text()).get("status") == "active"
     except Exception:
         return False
 
 
 def _attach_refusal_follow_up(state: Dict[str, Any], stage: str, run_path: Path) -> str:
-    """The consequence-and-way-forward sentence appended to `attach`'s own refusal, and only when `_candidate_terminal_but_matches` says this candidate is genuinely this flow's own completed `stage` run. Every other refusal -- unreadable, a candidate whose own file lives outside this flow's canonical worktree, an aborted run, or (once a `resolved_reference` is on record) one whose own document does not resolve to it -- keeps the cause-only text: a candidate this flow could never confirm as its own gives a lead nothing to act on.
-    `_candidate_terminal_but_matches` can say yes here while `stage` already has a kept `run`, and does so routinely: a `resolved_reference` is never pinned without a kept `run` alongside it, so every candidate that clears the interview/ralplan branch is judged against a stage that is already linked, and the execute branch carries no such gate at all. Saying the stage goes unlinked in that shape is false -- the flow's own rows keep reading the kept link -- so with a kept `run` this says only that the stage stays linked to it and this candidate is not replacing it. Note that the kept run can itself be aborted or unreadable; the sentence then still names it, and closeout stays stranded until it is replaced by a live run.
-    With none, the run is refused for missing a condition `_completed_candidate_link` adds beyond being completed and in this worktree -- it started before this fsd run did, its document is gone or outside the worktree, it does not name this flow's own plan, or, for ralplan, interview is not yet linked and completed -- so this names the rule and the way forward without claiming which condition failed."""
+    """The consequence-and-way-forward sentence appended to `attach`'s own refusal of an interview ledger, and only when `_candidate_terminal_but_matches` says this candidate is genuinely this flow's own completed ledger. Every other refusal -- unreadable, a ledger whose own file lives outside this flow's canonical worktree, an aborted one, or (once a `resolved_reference` is on record) one whose own document does not resolve to it -- keeps the cause-only text: a candidate this flow could never confirm as its own gives a lead nothing to act on.
+    `_candidate_terminal_but_matches` can say yes here while `stage` already has a kept `run`, and does so routinely: a `resolved_reference` is never pinned without a kept `run` alongside it, so every candidate that clears it is judged against a stage that is already linked. Saying the stage goes unlinked in that shape is false -- the flow's own rows keep reading the kept link -- so with a kept `run` this says only that the stage stays linked to it and this candidate is not replacing it. Note that the kept run can itself be aborted or unreadable; the sentence then still names it, and closeout stays stranded until it is replaced by a live run.
+    With none, the ledger is refused for missing a condition `_completed_candidate_link` adds beyond being completed and in this worktree -- it started before this fsd run did, or its document is gone or outside the worktree -- so this names the rule and the way forward without claiming which condition failed."""
     kept = state["stages"][stage].get("run")
     if kept:
         return (
@@ -1254,26 +1075,15 @@ def _attach_refusal_follow_up(state: Dict[str, Any], stage: str, run_path: Path)
             "the rows that read its link keep firing from that kept run, not from this one. If that run is no longer live, "
             "a live run of this stage replaces it; a completed one does not."
         )
-    if stage == "ralplan" and _expected_ralplan_reference(state) is None:
-        return (
-            f" ralplan cannot link, live or completed, until this run's interview is linked and completed, because there is "
-            "nothing to match it against yet: attach the interview ledger first, then attach this ralplan run again."
-        )
-    if stage == "execute":
-        condition = "executes this run's own plan"
-    elif stage == "ralplan" and _expected_ralplan_field(state) == "plan":
-        condition = "names this run's own plan, as a file inside this worktree"
-    else:
-        condition = "names a document that exists inside this worktree"
     return (
-        f" A completed {stage} run links only when it started after this run did ({state['run_id']}) and {condition}; "
+        f" A completed {stage} run links only when it started after this run did ({state['run_id']}) and names a document that exists inside this worktree; "
         f"this one does not, so {stage} stays unlinked, and the stages after it cannot link either until it is. "
         f"Run {stage} again for this run and attach it while it is live, or attach this run's own completed {stage} run."
     )
 
 
 def attach(destination: Path, stage: str, run_path: Path) -> None:
-    """Pins a stage's run explicitly. `stages.<stage>.run` is written here and by the `post-bash` hook, which still pins a ralplan or execute run it has tested until the hook is trimmed; a ralplan or execute run never writes it for itself, since those join through the `flow` pointer their own `start` writes.
+    """Pins a stage's run explicitly. `stages.<stage>.run` is written here and, for the interview, by the `post-bash` hook, which pins a ledger it has tested; a ralplan or execute run never writes it for itself, since those join through the `flow` pointer their own `start` writes.
     For `ralplan` and `execute` this is a pin with no belonging test. The state must be nonterminal, the file must exist and load as an object whose `workflow` is the stage (a kind check: a ralplan state is refused under `execute`), and the stage must not be `skipped`; nothing else about the run is asked, whatever its lifecycle, which input it started over or where it lives. The pin is written absolute with `resolved_reference` null, so a pin that replaces an earlier one carries nothing the earlier one resolved, and `pending` moves to `entered`. A call naming the pin's own resolved path writes nothing, live or not, and a different path replaces an existing pin, a live one included: the explicit pin wins. Readers then take a pinned run whatever its lifecycle, except that a pin whose run is `aborted` yields to a newer child that names this flow (`_joined_child`).
     For `interview` it is unchanged: the candidate must be a live ledger passing the interview's own belonging test (`_interview_candidate_belongs`), or this flow's own completed one while the stage has no link (`_completed_candidate_link`); a kept link is never replaced while its own referent is live (`_kept_link_still_live`); and `resolved_reference` is pinned alongside `run` (`_resolved_reference_for_attach`). The refusal names the rule a candidate missed and the way forward (`_attach_refusal_follow_up`)."""
     if stage not in ("interview", "ralplan", "execute"):
@@ -1297,9 +1107,9 @@ def attach(destination: Path, stage: str, run_path: Path) -> None:
             return
     if stage == "interview":
         if _interview_candidate_belongs(state, run_path):
-            if kept and _kept_link_still_live(stage, Path(kept)):
+            if kept and _kept_link_still_live(Path(kept)):
                 raise ValueError(f"{stage} already has a kept link at {kept}, still live; a kept link is never replaced while it is still live")
-            resolved_reference = _resolved_reference_for_attach(stage, run_path)
+            resolved_reference = _resolved_reference_for_attach(run_path)
         else:
             linkable, resolved_reference = (False, None) if kept else _completed_candidate_link(state, stage, run_path)
             if not linkable:
@@ -1498,10 +1308,10 @@ def _stage_diagnosis(state: Dict[str, Any], stage: str, state_path: Optional[Pat
     return None
 
 
-def _gap_diagnosis(state: Dict[str, Any], state_path: Optional[Path] = None) -> Optional[Dict[str, str]]:
+def _gap_diagnosis(state: Dict[str, Any], state_path: Path) -> Optional[Dict[str, str]]:
     """What a no-gap `gap()` result adds beside its four existing fields, one text per stage: an entered `interview` whose association reads `none`, and an entered `ralplan` or `execute` for which `_stage_diagnosis` has something to say. `None` when no stage has anything, so a caller can tell "checked, found nothing" from "found one or more" with a single truthiness test.
     `status` carries the same text beside a stage whose association is `none` (`_none_association_reason`), so the two callers cannot drift onto two explanations of one fact. A stage that was never entered contributes nothing, and neither does `closeout`.
-    This is called from `gap`'s own `lifecycle != "active"` early return, which reaches it for `paused`, so it has to tolerate a malformed `stages` map: each read is wrapped, and a failure here reads as nothing to report rather than raising out of `gap`. `None` for the path reads pins alone and scans nothing, the reading `gap` has until its caller passes the path."""
+    This is called from `gap`'s own `lifecycle != "active"` early return, which reaches it for `paused`, so it has to tolerate a malformed `stages` map: each read is wrapped, and a failure here reads as nothing to report rather than raising out of `gap`."""
     diagnosis: Dict[str, str] = {}
     try:
         for stage in ("interview", "ralplan", "execute"):
@@ -1518,14 +1328,14 @@ def _gap_diagnosis(state: Dict[str, Any], state_path: Optional[Path] = None) -> 
     return diagnosis or None
 
 
-def gap(state: Dict[str, Any], state_path: Optional[Path] = None) -> Dict[str, Any]:
+def gap(state: Dict[str, Any], state_path: Path) -> Dict[str, Any]:
     """`{gap, completed, next, action, diagnosis}` -- a fixed key set on every return this function makes, though `diagnosis` carries content only on the two `gap: False` returns below and is `null` everywhere else. Rows are evaluated in the table's own order and the first satisfied row wins.
     A nonterminal fsd lifecycle is checked before any stage row, so a paused, completed, halted, or aborted run always reports no gap regardless of what the underlying stage evidence would otherwise read. `diagnosis` on that same early return is narrower still: only `paused`, the one nonterminal-but-inactive lifecycle a lead can still act on, ever carries one -- a `completed`, `halted`, or `aborted` run is terminal, and `attach` refuses a terminal state outright before its own belonging test is ever reached, so handing a terminal run's own lead a stage to go remediate would be advice pointed at a door already closed.
     Every row past the first reads a file this script did not just write -- an associated run's state or ledger, or the requirements document it names -- so each row's read is wrapped, and any failure (missing, unreadable, malformed) is treated the same as "an unfinished or unreadable stage gives no row": that row does not fire, and evaluation continues to the next one, rather than the whole check raising.
     Neither row that would otherwise say `invoke /kein:execute ...` -- the entry-stage row and the ralplan-completed row -- fires that action while a nonterminal execute run already occupies the worktree without belonging to this flow: invoking `/kein:execute` again would only be refused by execute's own per-worktree claim, which a single invocation of that action could never clear, so `_execute_occupant_block` names the occupant and the command that does clear it instead (`.agents/kein/requirements/260918-unattended-flow.md` Constraints).
     The execute-derived closeout row fires for a `completed` execute lifecycle, and for a `blocked` one with no task still writing whose parked tasks' questions are all unanswered, or which has no parked task and carries an unanswered whole-run question; it never fires for `aborted`. Leaving `aborted` out is a deliberate narrowing, not an oversight: once `guard`'s own recovery can abort a violating execute run and start its replacement (see `_guard_action`), an aborted receipt with nothing live yet to replace it is inherently ambiguous between "a restart is about to start" and "the lead has given up on execute altogether" -- both leave the exact same tasks-less aborted receipt behind, with nothing left in fsd's own recorded-at-creation state to tell them apart without reintroducing some form of inference. Rather than guess, `gap` simply does not treat an aborted execute, by itself, as evidence of a stage-to-stage gap; this is also what keeps the guard-recovery window (between the abort and the replacement's `start`) from ever producing a false closeout push, since the very same reading covers both cases uniformly. A genuine give-up still reaches a terminal outcome through the ordinary path: the lead (or fsd's own orchestrating skill, watching for it) invokes `ocs state fsd closeout <state>` on its own judgment once it decides execute will not be restarted; `close` then refuses correctly -- `_execute_side_done` requires a `completed` lifecycle, never `aborted` -- naming execute as aborted, not completed, and the lead calls `halt`.
     `diagnosis` (`_gap_diagnosis`) carries content only on the two `gap: False` returns below -- every `gap: True` return commits it as `null` -- and that split is deliberate rather than an oversight. Every `gap: True` row already carries its own actionable `action` naming exactly what to do next; a stage that is merely still running -- the ordinary case behind most of those rows -- has nothing wrong with it for `diagnosis` to report, and adding an unrelated second fact to a row that already has a clear next step would only invite a reader to chase the stage `diagnosis` names instead of the one `action` already points at. `gap` itself stays `False` for the case `diagnosis` exists to surface: a stage that is merely still running must never block a write or a stop through this same path, so an entered-but-unlinked stage is a diagnosis riding along on a no-gap answer, not a new row that would turn "still running" into a gap of its own. A no-gap result has no action of its own to protect from that confusion, and no-gap is exactly the reading issue 1a exposed as silent: `gap` answered "no gap" while `status`, read separately by hand, was the only place that still showed `association: none`. `status` merges this whole dict in (`result.update(gap(state, state_path))`), so `diagnosis` reaches it too, for free and without a second copy of this logic -- deliberate, since a lead reading `status` after a compaction wants the same summary `gap` would have given standing alone, not a narrower one. The key itself is fixed across every return this function makes, `gap: True` or `gap: False` alike, exactly like `completed`, `next`, and `action` already were: a caller can read `result["diagnosis"]` without first checking which row answered, the same convention every other field on this dict already keeps. This is a different fact than `status`'s own per-stage `association_reason`: that field describes the stage row it sits beside, read once per stage regardless of whether anything is wrong; `diagnosis` is advice, offered only for the stage `gap` itself judges worth flagging.
-    `state_path` is this fsd state's own path, which the reads of a stage's run need to scan beside it for the children that carry this flow's pointer; with `None` every row reads pins alone, which is what a caller that has no path gets until it passes one. The pointer-less runs and the false seam `diagnosis` names for `ralplan` and `execute` are `_stage_diagnosis`'s."""
+    `state_path` is this fsd state's own path, which the reads of a stage's run need to scan beside it for the children that carry this flow's pointer. The pointer-less runs and the false seam `diagnosis` names for `ralplan` and `execute` are `_stage_diagnosis`'s."""
     if state["lifecycle"] != "active":
         # `paused` is the only nonterminal-but-inactive lifecycle here; `completed`, `halted`, and `aborted` are all terminal, and `attach` refuses a terminal state outright before its own belonging test is ever reached (see `attach`'s own early return), so a diagnosis handed to a terminal run's lead would name remediation for a door already closed. `status`'s own per-stage `association_reason` is a different fact and is left exactly as it is: it describes the stage row it sits beside, read once per stage regardless of lifecycle, while `diagnosis` here is advice, offered only where the run is still live enough to act on it.
         diagnosis = _gap_diagnosis(state, state_path) if state["lifecycle"] == "paused" else None
@@ -1694,8 +1504,8 @@ def _guard_action(state: Dict[str, Any], execute_run: Path, state_path: Path) ->
         f"no replacement yet: ocs state execute abort {shlex.quote(str(execute_run))} --reason {shlex.quote(abort_reason)} && "
         "ocs state execute start --run-root <runs/execute> --slug <s> --kind plan --input "
         f"{plan_argument} --worktree {shlex.quote(state['worktree'])} --tasks <replacement-tasks-ledger.json, "
-        "without the offending task>. The post-bash hook attaches the replacement automatically once it "
-        "strictly belongs -- no attach step is needed. If the run cannot be restarted, close will keep "
+        "without the offending task>. The replacement joins this flow on its own when its run directory sits "
+        "beside this flow's fsd directory -- no attach step is needed. If the run cannot be restarted, close will keep "
         "refusing and the run ends halted"
     )
 

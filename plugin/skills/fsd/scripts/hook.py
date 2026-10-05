@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""fsd's stage-transition hooks -- modes `stop`, `pre-write`, `post-skill`, `post-bash` -- for the placement Gate G1 selected (`docs/skills/fsd/260919-hook-probe.md`): declared in `fsd`'s own SKILL.md frontmatter, not in `plugin/hooks/hooks.json`. The probe found frontmatter Stop and PreToolUse still fire after the model invokes a nested, model-invocable skill, and that a frontmatter `PostToolUse` `Skill` hook's input reliably carries the exact `skill` string the model wrote -- verbatim, in both the qualified (`kein:<stage>`) and bare (`<stage>`) forms it can take -- so `post-skill` below reads that field directly rather than requiring the lead to run `ocs state fsd enter <stage>` unconditionally. A probe on 2026-09-19 further confirmed a frontmatter `PostToolUse` `Bash` hook receives `tool_input.command` (the exact shell text run) and `tool_response.stdout` (its captured stdout), which is what `post-bash` reads below.
+"""fsd's stage-transition hooks -- modes `stop`, `pre-write`, `post-skill`, `post-bash` -- for the placement Gate G1 selected (`docs/skills/fsd/260919-hook-probe.md`): declared in `fsd`'s own SKILL.md frontmatter, not in `plugin/hooks/hooks.json`. The probe found frontmatter Stop and PreToolUse still fire after the model invokes a nested, model-invocable skill, and that a frontmatter `PostToolUse` `Skill` hook's input reliably carries the exact `skill` string the model wrote -- verbatim, in both the qualified (`kein:<stage>`) and bare (`<stage>`) forms it can take -- so `post-skill` below reads that field directly rather than requiring the lead to run `ocs state fsd enter <stage>` unconditionally. A probe on 2026-09-19 further confirmed a frontmatter `PostToolUse` `Bash` hook receives `tool_input.command` (the exact shell text run) and `tool_response.stdout` (its captured stdout); `post-bash` below reads `tool_input.command` and ignores `tool_response.stdout`.
 
 Every mode allows by default and only ever acts on positive evidence. `stop` and `pre-write` act on `fsd`'s own `gap()`, imported here read-only exactly as `fsd/scripts/state.py` itself imports `execute`'s and `ralplan`'s internals -- nothing here re-derives what counts as a gap. `stop` alone also blocks on one further condition `gap()` deliberately never raises a row for: an `active` run with no gap whose own `stages` map and `lifecycle` still show a genuinely running, non-`interview` stage (`_running_stage`, `_active_no_gap_reason`) -- derived here, in this file, from those two fields directly, since `gap()`'s own rows only ever fire for a stage that has not started yet or has already finished, never for one that is merely still going. `post-skill` and `post-bash` act on `fsd`'s own `enter`/`attach`, imported the same way -- nothing here re-derives what counts as a stage entry or a belonging association. Every path exits 0: `stop` blocks by printing `{"decision": "block", "reason": ...}`, `pre-write` denies by printing `hookSpecificOutput.permissionDecision: "deny"`, and every other outcome -- allow, an off-switch, no run, a corrupt or unreadable state, any exception -- is silent success. A block or deny reason that names `ocs state fsd closeout <state>` has `<state>` substituted with the resolved state.json path before it is printed, so the reason is a command the lead can run as-is rather than a template.
 
-`post-bash` is what records a stage's association the moment its run is created, instead of `fsd`'s own state machine inferring it afterward from a directory listing or a worktree claim (see `state.py`'s "Stage association" section comment). It watches every Bash call for three commands: `ocs state ralplan start ...` and `ocs state execute start ...`, whose own stdout on success is exactly the new run's state.json path (`fsd/scripts/state.py`'s own `start` command prints the identical shape for itself); and `ocs validate interview ledger <path>`, since interview has no `start` builder of its own -- its ledger is written directly by the interview skill -- and this validator is the one command `interview/SKILL.md`'s own `<Ledger>` section says always runs against it, both before relying on an active ledger and before accepting a terminal receipt, so its own `<path>` argument stands in for a printed destination. The command text is split on its own literal newlines first, with each heredoc body (`<<'EOF'`/`<<EOF` through its own terminator line) skipped outright rather than read as commands, and each remaining line is tokenized with a punctuation-aware `shlex.shlex` pass (`punctuation_chars=True`, `whitespace_split=True`) that splits `;`, `&&`, `||`, and `|` into their own tokens wherever they appear in the line -- including one glued straight onto the previous word (`cd x; ocs ...`), which a plain `shlex.split` pass leaves stuck to its neighbour instead of surfacing as its own token. A chained command (`abort ... && ... start ...`, `state.py`'s own `_guard_action`) is matched segment by segment against each command's own leading tokens, after a segment's own leading `VAR=value` assignments are stripped, rather than a substring search of the whole line; a quoted argument -- a ledger path holding a space -- comes back unquoted the way the shell itself would hand it to the underlying command; and every matching segment across the whole command is considered, in order, not only the first one found. A relative argument is resolved against the cwd that Bash call actually ran in, falling back to the project root only when that cwd is unusable; a shell-substituted argument (`$(...)`, a backtick, `$VAR`/`${VAR}`) names its value only at the shell's own hands, never in the literal command text, so it cannot be resolved at all and the command yields no candidate. Each candidate is checked with `fsd`'s own strict belonging test (`_candidate_belongs`) before ever being attached; a candidate that fails it -- an unrelated run, a `--kind brief` stranger, a ralplan or interview run for a different document entirely -- is left exactly as unassociated as if `post-bash` had never run at all. `post-bash` never blocks and never raises.
+`post-bash` is what records the interview stage's association the moment its ledger is first validated, instead of `fsd`'s own state machine inferring it afterward from a directory listing or a worktree claim (see `state.py`'s "Stage association" section comment). A `ralplan` or `execute` run is not read from here at all: it writes its own `flow` pointer when it starts and `fsd` finds it by that pointer, so no Bash command text is parsed for those two stages, and a `start` command fed to this mode leaves the fsd state exactly as it was. It watches every Bash call for one command, `ocs validate interview ledger <path>`, since interview has no `start` builder of its own -- its ledger is written directly by the interview skill -- and this validator is the one command `interview/SKILL.md`'s own `<Ledger>` section says always runs against it, both before relying on an active ledger and before accepting a terminal receipt, so its own `<path>` argument stands in for a printed destination. The command text is split on its own literal newlines first, with each heredoc body (`<<'EOF'`/`<<EOF` through its own terminator line) skipped outright rather than read as commands, and each remaining line is tokenized with a punctuation-aware `shlex.shlex` pass (`punctuation_chars=True`, `whitespace_split=True`) that splits `;`, `&&`, `||`, and `|` into their own tokens wherever they appear in the line -- including one glued straight onto the previous word (`cd x; ocs ...`), which a plain `shlex.split` pass leaves stuck to its neighbour instead of surfacing as its own token. A chained command (`cd x && ocs validate interview ledger <path>`) is matched segment by segment against the command's own leading tokens, after a segment's own leading `VAR=value` assignments are stripped, rather than a substring search of the whole line; a quoted argument -- a ledger path holding a space -- comes back unquoted the way the shell itself would hand it to the underlying command; and every matching segment across the whole command is considered, in order, not only the first one found. A relative argument is resolved against the cwd that Bash call actually ran in, falling back to the project root only when that cwd is unusable; a shell-substituted argument (`$(...)`, a backtick, `$VAR`/`${VAR}`) names its value only at the shell's own hands, never in the literal command text, so it cannot be resolved at all and the command yields no candidate. Each candidate is checked with `fsd`'s own strict interview belonging test (`_interview_candidate_belongs`) before ever being attached; a candidate that fails it -- a ledger that is not active, or one whose repository or output path is not this flow's -- is left exactly as unassociated as if `post-bash` had never run at all. `post-bash` never blocks and never raises.
 """
 from __future__ import annotations
 
@@ -25,11 +25,7 @@ for _stage in ("interview", "ralplan", "execute"):
     _STAGE_BY_SKILL_NAME[f"kein:{_stage}"] = _stage
     _STAGE_BY_SKILL_NAME[_stage] = _stage
 
-# The Bash commands `post-bash` watches, as token sequences rather than a substring match. `ralplan start` and `execute start` each print their own new state.json path as their one line of stdout on success; a failed `start` prints nothing to stdout at all (its error goes to stderr instead), so a blank or unparsable stdout already yields no candidate for those two, with nothing further to check. Interview has no `start` of its own; its candidate is read from this command's own trailing argument, not from stdout, since a validation call prints nothing on success.
-_START_TOKENS = {
-    "ralplan": ("ocs", "state", "ralplan", "start"),
-    "execute": ("ocs", "state", "execute", "start"),
-}
+# The one Bash command `post-bash` watches, as a token sequence rather than a substring match. Interview has no `start` of its own; its candidate is read from this command's own trailing argument, since a successful validation prints nothing to stdout.
 _INTERVIEW_LEDGER_TOKENS = ("ocs", "validate", "interview", "ledger")
 
 # A shell construct -- command substitution (`$(...)`, a backtick) or a variable expansion (`$VAR`, `${VAR}`) -- whose actual value is filled in by the shell that ran this command, never present in `tool_input.command`'s own literal text.
@@ -72,7 +68,7 @@ def _lines_without_heredoc_bodies(command: str):
 
 
 def _strip_leading_assignments(segment):
-    """`segment` with its own leading `VAR=value` tokens removed, so a segment such as `KEIN_STATE_ROOT=/tmp ocs state execute start ...` is still matched by its own actual command's leading tokens rather than by the assignment sitting in front of them."""
+    """`segment` with its own leading `VAR=value` tokens removed, so a segment such as `KEIN_STATE_ROOT=/tmp ocs validate interview ledger <path>` is still matched by its own actual command's leading tokens rather than by the assignment sitting in front of them."""
     index = 0
     while index < len(segment) and _VAR_ASSIGNMENT.match(segment[index]):
         index += 1
@@ -99,10 +95,7 @@ def _chain_segments(command: str):
 
 
 def _segment_candidate(segment):
-    """`(stage, ledger_path_token)` for a chain segment that names one of the three commands `post-bash` watches, matched by its own leading tokens rather than a substring search of the whole line -- `(None, None)` for every other segment. A `ralplan`/`execute` `start` segment's own candidate is read from `start`'s own stdout, never from here, so its own second element is always `None`; an interview-ledger segment's own candidate is its own trailing argument, since a successful validation prints nothing to stdout at all."""
-    for stage, prefix in _START_TOKENS.items():
-        if tuple(segment[: len(prefix)]) == prefix:
-            return stage, None
+    """`("interview", ledger_path_token)` for a chain segment that names `ocs validate interview ledger <path>`, matched by its own leading tokens rather than a substring search of the whole line -- `(None, None)` for every other segment, a `ralplan`/`execute` `start` included: those two runs join through the `flow` pointer their own `start` writes, never through this hook. The candidate is the segment's own trailing argument, since a successful validation prints nothing to stdout at all."""
     if (
         tuple(segment[: len(_INTERVIEW_LEDGER_TOKENS)]) == _INTERVIEW_LEDGER_TOKENS
         and len(segment) > len(_INTERVIEW_LEDGER_TOKENS)
@@ -112,32 +105,20 @@ def _segment_candidate(segment):
 
 
 def _matched_segments(command: str):
-    """`[(stage, ledger_path_token | None), ...]` for every chain segment of `command` that names one of the three commands `post-bash` watches, in the order those segments appear -- `[]` when none does. `mode_post_bash` tries each in turn rather than stopping at the first, since a command can genuinely carry more than one watched segment (two chained `ocs validate interview ledger` calls, say) and the first is not guaranteed to be the one that actually belongs."""
+    """`[(stage, ledger_path_token), ...]` for every chain segment of `command` that names `ocs validate interview ledger <path>`, in the order those segments appear -- `[]` when none does. `mode_post_bash` tries each in turn rather than stopping at the first, since a command can genuinely carry more than one such segment (two chained `ocs validate interview ledger` calls, say) and the first is not guaranteed to be the one that actually belongs."""
     return [(stage, ledger_token) for stage, ledger_token in (
         _segment_candidate(segment) for segment in _chain_segments(command)
     ) if stage is not None]
 
 
 def _resolve_relative_argument(text: str, execute_module, payload: Dict[str, Any]) -> Path:
-    """A relative argument named in the Bash command's own text or stdout -- the interview ledger path, or a `start` call's own printed destination when it too is relative -- resolved against the cwd that Bash call actually ran in (`payload["cwd"]`, the same directory its own relative shell arguments are relative to), falling back to the project root only when `cwd` itself is missing or unusable: a Bash call's own relative arguments are never relative to a git worktree root the lead never `cd`ed to."""
+    """A relative argument named in the Bash command's own text -- the interview ledger path -- resolved against the cwd that Bash call actually ran in (`payload["cwd"]`, the same directory its own relative shell arguments are relative to), falling back to the project root only when `cwd` itself is missing or unusable: a Bash call's own relative arguments are never relative to a git worktree root the lead never `cd`ed to."""
     candidate = Path(text)
     if candidate.is_absolute():
         return candidate
     cwd = payload.get("cwd")
     base = Path(cwd) if isinstance(cwd, str) and cwd else _canonical_worktree_root(execute_module, _resolution_pairs(payload)[0][1])
     return base / candidate
-
-
-def _stdout_state_json_line(stdout: Optional[str], execute_module, payload: Dict[str, Any]) -> Optional[Path]:
-    """The one line of a `start` call's own captured stdout that actually names an existing `state.json` file, scanned from the end -- not unconditionally the chain's last line, which a later command in the same chain (a chained recovery's own replacement `start`, or a lead's own `start && dispatch`) is not guaranteed to leave naming the run this call actually started. Scanning from the end, rather than the beginning, is what still picks the *replacement*'s own line over a chained recovery's own leading `abort` line -- an aborted run's own printed destination, which also still exists and also still ends in `state.json` at the moment `post-bash` reads it."""
-    for line in reversed((stdout or "").splitlines()):
-        line = line.strip()
-        if not line or _looks_shell_substituted(line):
-            continue
-        candidate = _resolve_relative_argument(line, execute_module, payload)
-        if candidate.name == "state.json" and candidate.is_file():
-            return candidate
-    return None
 
 
 def _import_sibling(relative: str, name: str):
@@ -247,7 +228,7 @@ def _find_active_state_path(fsd_module, execute_module, payload: Dict[str, Any])
 def _gap_action(fsd_module, state_path: Path, gap_result: Dict[str, Any]) -> Optional[str]:
     """The reason text a block or deny prints, with `<state>` -- the literal placeholder `fsd`'s own `gap()` writes into a closeout-row action -- replaced by the resolved state.json path, `shlex.quote`d so the printed reason still runs as one valid argument when the state.json path itself sits under a repository path holding a space, so the printed reason is a command the lead can run directly rather than a template they still have to fill in.
     The substitution runs only on the part of the action before its first `fsd_module.CHAIN_SUFFIX_SEPARATOR`: a chained state's ralplan-pending row appends a chain suffix after that separator, naming each remaining acceptance criterion's own text verbatim, and a criterion whose own text happens to contain the literal string `<state>` -- one describing the placeholder itself, say -- must reach the lead exactly as written rather than rewritten into a state path that criterion never named. `gap()`'s own fixed text -- the literal templates it writes for every row -- never itself contains the separator character; only the chained ralplan-pending row deliberately appends one, to mark where its own suffix begins. A free-text value `gap()` interpolates into some other row (an idea's own multi-line summary at the entry-pending row, say, or a corrupted occupant's raw `phase` field) could still happen to carry a newline of its own, coincidentally identical to the separator, and `partition` would split there the same way -- that is a property of matching one plain character, not a guarantee that only the chain suffix can ever produce one. An action with no such split at all has its whole text as the head `partition` returns, so every `<state>` in it is substituted.
-    `gap_result` is `fsd_module.gap(state)`'s own already-computed return value -- the caller's, not this function's, since `mode_stop` needs it for the gap-row check below and calling `gap()` a second time would re-read the linked run files off disk for no reason."""
+    `gap_result` is `fsd_module.gap(state, state_path)`'s own already-computed return value -- the caller's, not this function's, since `mode_stop` needs it for the gap-row check below and calling `gap()` a second time would re-read the linked run files off disk for no reason."""
     if gap_result.get("gap"):
         action = gap_result.get("action") or "advance the next stage"
         head, separator, tail = action.partition(fsd_module.CHAIN_SUFFIX_SEPARATOR)
@@ -327,7 +308,7 @@ def mode_stop(payload: Dict[str, Any]) -> None:
     if resolved is None:
         _allow()
     fsd_module, state_path, state = resolved
-    gap_result = fsd_module.gap(state)
+    gap_result = fsd_module.gap(state, state_path)
     action = _gap_action(fsd_module, state_path, gap_result)
     if action:
         _block_stop(action)
@@ -345,7 +326,7 @@ def mode_pre_write(payload: Dict[str, Any]) -> None:
     if resolved is None:
         _allow()
     fsd_module, state_path, state = resolved
-    action = _gap_action(fsd_module, state_path, fsd_module.gap(state))
+    action = _gap_action(fsd_module, state_path, fsd_module.gap(state, state_path))
     if action:
         _deny_pretool(action)
     _allow()
@@ -379,28 +360,20 @@ def mode_post_bash(payload: Dict[str, Any]) -> None:
     matches = _matched_segments(command)
     if not matches:
         _allow()
-    tool_response = payload.get("tool_response") or {}
-    stdout = tool_response.get("stdout")
-    stdout = stdout if isinstance(stdout, str) else None
     try:
         fsd_module, execute_module = _load_fsd_and_execute()
         # Every matching segment is tried, in order, until one actually attaches -- not only the first match found -- since a command can genuinely carry more than one watched segment and the first is not guaranteed to be the one that belongs.
         for stage, ledger_token in matches:
             try:
-                candidate_path: Optional[Path] = None
-                if ledger_token is not None:
-                    if not _looks_shell_substituted(ledger_token):
-                        candidate_path = _resolve_relative_argument(ledger_token, execute_module, payload)
-                else:
-                    candidate_path = _stdout_state_json_line(stdout, execute_module, payload)
-                if candidate_path is None:
+                if _looks_shell_substituted(ledger_token):
                     continue
+                candidate_path = _resolve_relative_argument(ledger_token, execute_module, payload)
                 state_path = _find_active_state_path(fsd_module, execute_module, payload)
                 if state_path is None:
                     continue
                 state = fsd_module._load(state_path)
-                # The strict belonging test runs here, before `attach` is ever called, so a non-belonging candidate -- an unrelated run, a `--kind brief` stranger, a ralplan or interview run for a different document -- is never attached; `attach` applies the identical test to a lead's own explicit call, with no looser fallback of its own to reach for either.
-                if candidate_path.is_file() and fsd_module._candidate_belongs(state, stage, candidate_path):
+                # The strict belonging test runs here, before `attach` is ever called, so a ledger that does not belong -- one that is not active, or whose repository or output path is not this flow's -- is never attached; `attach` applies the identical test to a lead's own explicit call, with one narrower route of its own for a completed ledger.
+                if candidate_path.is_file() and fsd_module._interview_candidate_belongs(state, candidate_path):
                     fsd_module.attach(state_path, stage, candidate_path)
                     break
             except Exception:
