@@ -797,11 +797,11 @@ def _read_child(run_path: Path) -> Optional[Dict[str, Any]]:
         return None
 
 
-def _scan_children(state: Dict[str, Any], stage: str, state_path: Optional[Path]) -> List[Tuple[Path, Dict[str, Any]]]:
+def _scan_children(state: Dict[str, Any], stage: str, state_path: Path) -> List[Tuple[Path, Dict[str, Any]]]:
     """Every run of `stage` in this flow's own run root whose `flow` pointer names this flow and this stage, oldest first by directory stamp then name, whatever its lifecycle.
-    A directory whose stamp does not parse or is earlier than this flow's is not opened. A state that is not a JSON object, has another `workflow`, or carries a `flow` that fails `validate_flow` is not a child. Nothing is scanned without the flow's own path, or when this flow's run id carries no stamp to bound the scan by."""
+    A directory whose stamp does not parse or is earlier than this flow's is not opened. A state that is not a JSON object, has another `workflow`, or carries a `flow` that fails `validate_flow` is not a child. Nothing is scanned when this flow's run id carries no stamp to bound the scan by."""
     flow_start = _run_started(state.get("run_id"))
-    if state_path is None or flow_start is None:
+    if flow_start is None:
         return []
     try:
         candidates = sorted(_stage_run_root(state_path, stage).glob("*/state.json"))
@@ -823,18 +823,16 @@ def _scan_children(state: Dict[str, Any], stage: str, state_path: Optional[Path]
     return children
 
 
-def _joined_child(state: Dict[str, Any], stage: str, state_path: Optional[Path]) -> Optional[Tuple[Path, str]]:
+def _joined_child(state: Dict[str, Any], stage: str, state_path: Path) -> Optional[Tuple[Path, str]]:
     """The one run a reader takes as this flow's `stage` run, with how it was found: `kept` for the pin `stages.<stage>.run` names, `flow` for a child whose own pointer names this flow, or `None`.
     The pin and the scan are read whatever the stage's status, and a `skipped` stage joins nothing. A pin whose referent is live or completed never yields, and neither does one that cannot be read. A pin whose referent is `aborted` yields to the newest child, of any lifecycle, that sorts after the pin's run directory, and stays when there is none.
-    With no pin, the newest nonterminal child, else the newest. `None` for the path reads the pin alone."""
+    With no pin, the newest nonterminal child, else the newest."""
     stage_state = state["stages"][stage]
     if stage_state.get("status") == "skipped":
         return None
     pin = stage_state.get("run")
     if pin:
         pin_path = Path(pin)
-        if state_path is None:
-            return pin_path, "kept"
         payload = _read_child(pin_path)
         if payload is not None and payload.get("lifecycle") == "aborted":
             after = [child for child in _scan_children(state, stage, state_path) if _child_sort_key(child[0]) > _child_sort_key(pin_path)]
@@ -851,7 +849,7 @@ def _joined_child(state: Dict[str, Any], stage: str, state_path: Optional[Path])
 
 def _flow_stage_run(state: Dict[str, Any], stage: str, state_path: Optional[Path] = None) -> Tuple[Optional[Path], str]:
     """The one resolver every reader of a stage's run goes through: `interview` reads the kept link `stages.interview.run` names, `ralplan` and `execute` read the run `_joined_child` finds.
-    Returns `(None, "not applicable")` for `closeout`, `(path, "kept")` for a pin, `(path, "flow")` for a run found by its pointer, `(None, "none")` for an entered stage with nothing joined, and `(None, "not entered")` for a stage that is `pending` or `skipped` with nothing joined. `None` for `state_path` reads the pin alone, the reading every caller had before the pointer."""
+    Returns `(None, "not applicable")` for `closeout`, `(path, "kept")` for a pin, `(path, "flow")` for a run found by its pointer, `(None, "none")` for an entered stage with nothing joined, and `(None, "not entered")` for a stage that is `pending` or `skipped` with nothing joined. The path is needed for `ralplan` and `execute`, whose children are found beside it, and ignored for `interview`, which is why it may be omitted there."""
     if stage == "closeout":
         return None, "not applicable"
     stage_state = state["stages"][stage]
@@ -873,11 +871,11 @@ def _resolve_association(state: Dict[str, Any], stage: str, state_path: Optional
     return path
 
 
-def _unflowed_children(state: Dict[str, Any], stage: str, state_path: Optional[Path]) -> List[Tuple[Path, Dict[str, Any]]]:
+def _unflowed_children(state: Dict[str, Any], stage: str, state_path: Path) -> List[Tuple[Path, Dict[str, Any]]]:
     """The runs of `stage` in this flow's own run root that carry no `flow` key, are stamped no earlier than this flow, and that fsd can place in this flow's worktree, oldest first.
     An execute run is placed by its `worktree.root` or `worktree_root`, a nonterminal ralplan run by its `repository` through `canonical_root`, the check `resolve_flow` makes. A terminal ralplan receipt names no worktree, so it is never one of these."""
     flow_start = _run_started(state.get("run_id"))
-    if state_path is None or flow_start is None:
+    if flow_start is None:
         return []
     root = Path(state["worktree"])
     try:
@@ -919,7 +917,7 @@ def _ralplan_output(state: Dict[str, Any], run_path: Path) -> Optional[str]:
     return value if isinstance(value, str) and os.path.isabs(value) else None
 
 
-def _plan_of_flow(state: Dict[str, Any], state_path: Optional[Path]) -> Optional[str]:
+def _plan_of_flow(state: Dict[str, Any], state_path: Path) -> Optional[str]:
     """The plan this flow executes: the fsd input's own `reference` when `execute` is the entry stage, else the output of the joined ralplan run once it is `completed`, else `None`."""
     if state["entry"] == "execute":
         return state["input"].get("reference")
@@ -932,7 +930,7 @@ def _plan_of_flow(state: Dict[str, Any], state_path: Optional[Path]) -> Optional
     return _ralplan_output(state, ralplan_run)
 
 
-def _stage_input_expected(state: Dict[str, Any], stage: str, state_path: Optional[Path]) -> Tuple[Optional[str], Optional[str]]:
+def _stage_input_expected(state: Dict[str, Any], stage: str, state_path: Path) -> Tuple[Optional[str], Optional[str]]:
     """What a joined stage run should have started over, as `(expected, None)`, or `(None, reason)` when that is not known, the reason carrying one of the phrases `status` prints.
     For `ralplan`, the completed interview ledger's output when interview led here, and the fsd input's own `reference` when ralplan is the entry over requirements; over a plan there is no requirements document to name. For `execute`, the plan this flow executes."""
     if stage == "ralplan":
@@ -950,7 +948,7 @@ def _stage_input_expected(state: Dict[str, Any], stage: str, state_path: Optiona
     return expected, None
 
 
-def _seam(state: Dict[str, Any], stage: str, state_path: Optional[Path]) -> Optional[Tuple[Any, Optional[str]]]:
+def _seam(state: Dict[str, Any], stage: str, state_path: Path) -> Optional[Tuple[Any, Optional[str]]]:
     """Whether the joined run of `stage` started over what the stage before it produced, as `(connected, reason)`: `True` with no reason, `False`, or the string `unverifiable`, the last two with the reason `status` prints. `None` when the stage joins no run.
     A side that is unknown never reads `True`: a run with no pointer, an expected value not known yet, and a run that records no input are each `unverifiable`, and `unverifiable` gates nothing. `False` needs both sides known and their resolved paths different, or a pinned run whose pointer names another fsd run. Observed is the run's own `flow.input`, which the child made absolute."""
     joined = _joined_child(state, stage, state_path)
@@ -1293,7 +1291,7 @@ def _false_seam_text(stage: str, reason: str, close_clause: str = "") -> str:
     )
 
 
-def _stage_diagnosis(state: Dict[str, Any], stage: str, state_path: Optional[Path]) -> Optional[str]:
+def _stage_diagnosis(state: Dict[str, Any], stage: str, state_path: Path) -> Optional[str]:
     """What `gap` adds for an entered `ralplan` or `execute` stage, or `None` when there is nothing to say. J is the run this flow reads for the stage and U the newest run in its own run root that carries no pointer but started after this flow in this worktree (`_unflowed_children`).
     With no J, the text is `_none_association_reason`: U's path and the `attach` that pins it, else how a run joins. With a J that U sorts after, U's text again, which covers a live run older than U and an aborted pin. Otherwise a J whose seam reads `false` gets its line naming the stage, the expected path and the observed one, with `attach` and `halt` as the two ways out."""
     joined = _joined_child(state, stage, state_path)
@@ -1318,7 +1316,7 @@ def _gap_diagnosis(state: Dict[str, Any], state_path: Path) -> Optional[Dict[str
             if stage == "interview":
                 _, detail = _flow_stage_run(state, stage)
                 if detail == "none":
-                    diagnosis[stage] = _none_association_reason(state, stage)
+                    diagnosis[stage] = _none_association_reason(state, stage, state_path)
             elif state["stages"][stage]["status"] == "entered":
                 text = _stage_diagnosis(state, stage, state_path)
                 if text is not None:
@@ -1417,7 +1415,7 @@ def gap(state: Dict[str, Any], state_path: Path) -> Dict[str, Any]:
     return {"gap": False, "completed": None, "next": None, "action": "no gap", "diagnosis": _gap_diagnosis(state, state_path)}
 
 
-def _none_association_reason(state: Dict[str, Any], stage: str, state_path: Optional[Path] = None) -> str:
+def _none_association_reason(state: Dict[str, Any], stage: str, state_path: Path) -> str:
     """What `status` reports beside a stage whose association is `"none"`: entered, with no run joined. A stage that is `pending` with nothing joined reads `"not entered"` instead and carries no reason, so a lead sees this text only once the stage has been entered. It is the text `gap` carries as its diagnosis for that stage, so the two cannot drift.
     For `interview` it is the command that links a ledger automatically and the `attach` that pins one. For `ralplan` and `execute` it is the newest run in this flow's own run root that started after this flow in this worktree and carries no pointer, with the `attach` that pins it, and failing that how a run joins: the pointer its own start writes, `--flow` to name the flow, and `attach` for a run that has none."""
     if stage == "interview":

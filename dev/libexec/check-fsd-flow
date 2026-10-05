@@ -1446,7 +1446,7 @@ def _section_flow_seam_spelling():
                      f"execute is not connected: execute run {child} belongs to fsd run 680101-000050-other-flow, not to this flow")
 
 
-# Section "flow-not-joined": a run that is not this flow's own is read as nothing. A run stamped before the flow, live or completed, is not opened by the scan though its pointer names the flow, and the flow's own second is not before it; a run started with `--no-flow` reads `none` beside an older pointer-carrying decoy of the same stage, which is the one joined; a brief execute run, a completed receipt that carries no pointer (the generic hint only, since a terminal ralplan receipt is never named) and a run whose pointer names another fsd run are each `none`; a run started outside the standard place, with and without `--flow`, reads `none` with the generic hint only and never names the run. Newer strangers never outrank the flow's own older child.
+# Section "flow-not-joined": a run that is not this flow's own is read as nothing. A run stamped before the flow, live or completed, is not opened by the scan though its pointer (given by `--flow`) names the flow; auto-detection gives such a child no pointer and prints why, for ralplan and for execute, while the flow's own second is not before it and joins; a run started with `--no-flow` reads `none` beside an older pointer-carrying decoy of the same stage, which is the one joined; a brief execute run, a completed receipt that carries no pointer (the generic hint only, since a terminal ralplan receipt is never named) and a run whose pointer names another fsd run are each `none`; a run started outside the standard place, with and without `--flow`, reads `none` with the generic hint only and never names the run. Newer strangers never outrank the flow's own older child.
 
 def expect_none(label, view):
     # Nothing joined: no run, `none`, and no seam to report.
@@ -1467,14 +1467,27 @@ def expect_generic_hint(label, view, stage, unnamed=()):
         failures.append(f"{label}: the hint named a pointer-less run where only the generic text was expected: {reason!r}")
 
 
+def expect_early_notice(label, result, child, flow_run):
+    # A child stamped strictly before the fsd run it would join is started and given no pointer, and stderr says why and what to do; nothing is printed on stdout but its path.
+    if "flow" in read_json(child):
+        failures.append(f"{label}: the child was given a pointer: {read_json(child)['flow']}")
+    for phrase in (f"no flow pointer written: {child.parent.name} is stamped before fsd run {flow_run}", "--flow", "attach"):
+        if phrase not in result.stderr:
+            failures.append(f"{label}: stderr did not contain {phrase!r}: {result.stderr.strip()!r}")
+    if "joined fsd run" in result.stderr:
+        failures.append(f"{label}: stderr also said the child joined a flow: {result.stderr.strip()!r}")
+    if result.stdout.strip() != str(child):
+        failures.append(f"{label}: stdout was not exactly the child's path: {result.stdout!r}")
+
+
 def _section_flow_not_joined():
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp).resolve()
 
-        # Runs stamped before the flow carry its pointer (auto-detection reads the fsd run, not the child's own stamp) and are not opened: a live one and a completed one, and `gap` offers nothing for the completed receipt.
+        # Runs stamped before the flow carry its pointer, which only `--flow` can give them (auto-detection writes none for a child stamped before the fsd run it would join), and are not opened by the scan: a live one and a completed one, and `gap` offers nothing for the completed receipt.
         work, fsd_state, requirements = ralplan_flow(base, "before-flow")
-        live, _ = new_ralplan_child(work, "260101-000000-before-live", requirements)
-        done, done_plan = new_ralplan_child(work, "260101-000001-before-done", requirements)
+        live, _ = new_ralplan_child(work, "260101-000000-before-live", requirements, extra=("--flow", str(fsd_state)))
+        done, done_plan = new_ralplan_child(work, "260101-000001-before-done", requirements, extra=("--flow", str(fsd_state)))
         complete_ralplan_child(work, done, done_plan)
         for child in (live, done):
             if read_json(child).get("flow", {}).get("run") != read_json(fsd_state)["run_id"]:
@@ -1485,17 +1498,34 @@ def _section_flow_not_joined():
         if flow_gap_action(work, fsd_state) != "no gap":
             failures.append(f"before the flow: gap acted on a completed receipt older than the flow: {flow_gap_action(work, fsd_state)!r}")
 
-        # The bound is the flow's own second, inclusive: with the flow's run id rewritten to 000005, a child stamped 000004 is not read and one stamped 000005 is.
+        # The bound is the flow's own second, inclusive, on both sides of the seam: with the flow's run id rewritten to 000005, a child stamped 000003 and given the pointer by `--flow` is not read; a child stamped 000004 started by auto-detection gets no pointer and the notice that says why, and is not read; one stamped 000005 started by auto-detection gets the pointer and is read.
         work, fsd_state, requirements = ralplan_flow(base, "boundary")
         payload = read_json(fsd_state)
         payload["run_id"] = "680101-000005-boundary-flow"
         write(fsd_state, payload)
-        early, _ = new_ralplan_child(work, "680101-000004-early", requirements)
+        flagged, _ = new_ralplan_child(work, "680101-000003-early-flagged", requirements, extra=("--flow", str(fsd_state)))
+        if read_json(flagged).get("flow", {}).get("run") != "680101-000005-boundary-flow":
+            failures.append("the --flow child stamped before the flow carries no pointer; the boundary case proves nothing")
+        expect_none("boundary: a --flow child stamped before the flow", stage_view(work, fsd_state, "ralplan"))
+        early_plan = work / "plan-early-auto.md"
+        write_plan(early_plan, "Draft", "first cut", "v0")
+        early = work / ".agents" / "kein" / "runs" / "ralplan" / "680101-000004-early-auto" / "state.json"
+        result = must("starting a ralplan child stamped before the flow by auto-detection", ralplan(work, "start", str(early), "--plan", str(early_plan), "--input", str(requirements), "--summary", "check", "--lanes", "architect@claude,critic@claude"))
+        expect_early_notice("boundary: an auto-detected child stamped one second before the flow", result, early, "680101-000005-boundary-flow")
         expect_none("boundary: a child stamped one second before the flow", stage_view(work, fsd_state, "ralplan"))
         same, _ = new_ralplan_child(work, "680101-000005-same-second", requirements)
         if read_json(same).get("flow", {}).get("run") != "680101-000005-boundary-flow":
             failures.append("the same-second child carries no pointer to the rewritten flow; the boundary case proves nothing")
         expect_run("boundary: a child stamped in the flow's own second", stage_view(work, fsd_state, "ralplan"), same, "flow")
+
+        # An execute child stamped before a flow minted now gets no pointer from auto-detection either, and says why on stderr.
+        work, fsd_state, plan_path = execute_flow(base, "early-execute")
+        tasks_path = base / "tasks-early-execute.json"
+        tasks_path.write_text(json.dumps([execute_task("task-001", ["README.md"])]))
+        early = work / ".agents" / "kein" / "runs" / "execute" / "260101-000000-early-execute" / "state.json"
+        result = must("starting an execute child stamped before the flow by auto-detection", execute(work, "start", str(early), "--kind", "plan", "--input", str(plan_path), "--worktree", str(work), "--tasks", str(tasks_path)))
+        expect_early_notice("early execute: an auto-detected child stamped before the flow", result, early, read_json(fsd_state)["run_id"])
+        expect_none("early execute: a child stamped before the flow", stage_view(work, fsd_state, "execute"))
 
         # A run started with `--no-flow`, beside a pointer-carrying decoy stamped earlier of the same stage: the decoy is the one joined, and the stranger, newer and live, is not.
         work, fsd_state, requirements = ralplan_flow(base, "no-flow")

@@ -400,6 +400,17 @@ def section_resolve_detect():
     put_fsd(template, runs, "260101-000009-recorded", dirname="260101-000000-dirname")
     expect("detect, a run whose directory name differs from its run_id", resolve("directory name differs from run_id", runs, destination=child_destination(runs, "ralplan"), root=repo), (pointer("260101-000009-recorded", "ralplan"), joined("260101-000009-recorded", "ralplan")))
 
+    # fsd's scan skips a child stamped earlier than the flow, so a child that would be skipped gets no pointer and a notice instead of one it could not use; the comparison is inclusive, as the scan's is.
+    runs = fresh()
+    flow_id = "260601-120000-flow"
+    put_fsd(template, runs, flow_id)
+    stamped_before = f"ocs: no flow pointer written: {{}} is stamped before fsd run {flow_id}, so fsd would not read it; join it with --flow <fsd state.json> and ocs state fsd attach"
+    for workflow in ("ralplan", "execute"):
+        expect(f"detect, a {workflow} child stamped one second before the fsd run", resolve(f"{workflow} child one second early", runs, workflow=workflow, destination=child_destination(runs, workflow, "260601-115959-early"), root=repo, input_path=work_input), (None, stamped_before.format("260601-115959-early")))
+    expect("detect, a child stamped an hour before the fsd run", resolve("child an hour early", runs, destination=child_destination(runs, "ralplan", "260601-110000-hour"), root=repo), (None, stamped_before.format("260601-110000-hour")))
+    expect("detect, a child stamped the same second as the fsd run", resolve("child in the same second", runs, destination=child_destination(runs, "ralplan", "260601-120000-same"), root=repo, input_path=work_input), (pointer(flow_id, "ralplan", work_input), joined(flow_id, "ralplan")))
+    expect("detect, a child stamped one second after the fsd run", resolve("child one second late", runs, workflow="execute", destination=child_destination(runs, "execute", "260601-120001-late"), root=repo), (pointer(flow_id, "execute"), joined(flow_id, "execute")))
+
     # A relative destination is made absolute against the working directory before its shape is tested; the one-segment form below only has the right shape once that has happened.
     runs = fresh()
     put_fsd(template, runs, STAMPED_FLOW)
