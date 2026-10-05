@@ -8,7 +8,7 @@ State lives at `<run-root>/<YYMMDD-HHMMSS>-<slug>/state.json`; `start` mints it 
   "input": {"kind": "idea | requirements | plan", "reference": "<path> | null", "summary": "<text>"},
   "agents_md": [{"span_started_at": "<time>", "sha256": "<hex> | null", "respan": {"from": "<ref>", "commit": "<sha>", "reason": "…"}}],
   "halt": null | {"reason": "<text>"},
-  "stages": {"interview|ralplan|execute|closeout": {"status": "skipped | pending | entered", "run": "<associated state/ledger path> | null", "resolved_reference": "<absolute path> | null"}},
+  "stages": {"interview|ralplan|execute|closeout": {"status": "skipped | pending | entered", "run": "<pinned state/ledger path> | null", "resolved_reference": "<absolute path> | null"}},
   "assumptions": [{"id": "A1", "stage": "…", "decision": "…", "chosen": "…", "alternatives": ["…"], "reversal_cost": "…", "where": "…"}],
   "questions":   [{"id": "Q1", "stage": "…", "question": "…", "options": ["…"], "recommended": "…", "why_irreversible": "…", "parks": "<task or story ids, or 'whole run'>", "answer": null | "<text>"}],
   "lessons":     [{"id": "L1", "line": "<proposed AGENTS.md line>", "why": "…"}],
@@ -19,7 +19,7 @@ State lives at `<run-root>/<YYMMDD-HHMMSS>-<slug>/state.json`; `start` mints it 
 
 `respan`, `chain` and `continued` are optional keys, written only by `respan` and `continue`.
 
-`stages.<stage>.run` is the kept link, null until `attach`, the `post-bash` hook or `enter` writes it. `resolved_reference` is the absolute path the next stage is matched against, pinned with the link for interview and ralplan; execute and closeout carry none.
+`stages.<stage>.run` is the pin, null until `attach` or, for the interview, the `post-bash` hook writes it; a ralplan or execute run leaves it null unless pinned. `resolved_reference` is the absolute path the next stage is matched against, pinned with the interview's link; a ralplan or execute pin made now leaves it null.
 
 ## Commands
 
@@ -48,31 +48,33 @@ ocs state fsd abort <state.json> --reason <text>
 
 `start` classifies `--input`: a valid requirements file enters `ralplan` when `Approved` and `interview` otherwise; a valid plan file enters `execute` when `Approved` and `ralplan` otherwise; anything else is an idea and enters `interview`. A relative `--input` joins onto the worktree root, not the cwd. `start` refuses while a nonterminal fsd run exists for this worktree.
 
-## Stage association
+## Joining a stage
 
-A stage's link is written by `attach`, by the `post-bash` hook (which calls `attach` when a stage's `start` or the interview ledger check creates a run) and by `enter execute`. It is written only for a live (nonterminal) run, never from a terminal receipt, except `attach`'s completed-run route below. Its reference must resolve to this flow's own: execute's `input.reference`; ralplan's `input.reference` or `plan.path`; for interview, an active ledger whose repository is this worktree and whose `output_path` lies inside it.
+A ralplan or execute `start` writes `flow` (`{run, stage, input}`): the fsd run it joined, its stage and its input as an absolute path or null. It joins the one active or paused fsd run that names its worktree in the `fsd` directory beside its run root; with none it writes nothing, with several it writes nothing and names `--flow <fsd state.json>` in a notice. `--flow` joins the run it names wherever the child sits, `--no-flow` joins none, and an execute run over a brief joins only through `--flow`.
 
-For `ralplan` led here by an interview and `execute` led here by a ralplan, the flow's own expected reference is not knowable until the feeding stage is linked and its kept run reads completed. Until then a candidate never belongs, whatever else is true of it, and an unknown expected reference is never a wildcard, so a feeding stage that completed unlinked strands the next stage's link. The refusal is the generic `attach` text, except that a completed `ralplan` one is told to attach the interview ledger first. Link the feeding stage first, with `attach` (live, or the completed-run route below), then the next stage.
+fsd scans `<runs>/<stage>/*/state.json` beside its own run root for states whose `flow` names this run and the stage, without opening a directory whose stamp is missing or earlier than this fsd run's. Without a stamped run directory in `<runs>/<stage>` beside `<runs>/fsd`, `start` joins nothing on its own, and a run started elsewhere is never scanned, so it needs both `--flow` (the seam) and `attach`.
 
-A kept link is never replaced while its run is live; once that run is terminal or unreadable, a live belonging run replaces it, which is how the guard restart gets its replacement linked. `status` shows `association` as `kept`, `none` (entered, nothing linked), `not entered`, or `not applicable` (closeout).
+The pin `stages.<stage>.run` is read whatever the stage's status and its run's lifecycle; a skipped stage joins nothing. For ralplan and execute only an `aborted` pin yields, to the newest pointer-carrying run, of any lifecycle, newer than the pin's; with none it stays. With no pin the newest nonterminal pointer-carrying run is read, else the newest.
 
-`none` is not a gap: `gap` stays false and `diagnosis` maps each entered, unlinked stage to its `association_reason`, and is null when there is none, when `gap` is true and on a terminal run.
+`status` shows `association` as `kept` (pin), `flow` (pointer), `none` (entered, nothing joined), `not entered` or `not applicable` (closeout). A joined ralplan or execute run adds `connected`: `true` when its `flow.input` and what the stage before produced name one path, `false` when both are known and differ or a pinned run's pointer names another fsd run, else the string `unverifiable` with a `connected_reason` containing `carries no pointer`, `records no input`, `has not completed` or `is a plan`. Only `false` refuses `close`'s completed outcome.
 
-`gap` names `closeout` when the linked `execute` run is completed, or is blocked with no task still writing and either every parked task's question unanswered or, with no parked task, a whole-run question unanswered. An aborted `execute` names nothing.
+`none` is not a gap: `gap` stays false, and `diagnosis` maps each entered stage with nothing joined, or a newer run with no pointer, to its `association_reason`, and a `false` seam to a line naming both paths. It is null when there is none, when `gap` is true and on a terminal run.
 
-`enter` is idempotent and leaves an existing link alone. `enter execute` is refused while a nonterminal run of another plan occupies the worktree; when the occupant is this flow's own and no link is kept yet, it is linked in the same commit.
+`gap` names `closeout` when the joined `execute` run is completed, or is blocked with no task still writing and either every parked task's question unanswered or, with no parked task, a whole-run question unanswered. An aborted `execute` names nothing.
 
-`attach <state> <stage> <path>` links a live belonging run, or, only while the stage has no link, a completed run of this flow's own that started no earlier than this fsd run and, for interview and ralplan, whose document exists inside the worktree.
+`enter` is idempotent and never writes a stage's `run`. `enter execute` is refused, leaving the stage `pending`, while a nonterminal execute run occupies the worktree that is neither the pin nor carries this flow's pointer.
+
+`attach <state> <stage> <path>` pins a run. For ralplan and execute it tests only that the file is a state of that workflow, writes the absolute path, and replaces any earlier pin, a live one included. For interview the run must be an active ledger whose repository is this worktree and whose `output_path` lies inside it, or, while the stage has no pin, this flow's own completed one that started no earlier than this fsd run.
 
 `checkpoint` promotes a hand-authored candidate. It refuses five things: a destination `start` has not created, a changed stage `run` or `resolved_reference`, a new `agents_md` span, a move into `paused`, and a changed `continued`.
 
 ## guard
 
-`guard` lists the execute tasks whose scope meets AGENTS.md, case-insensitively, the repository root included. It is clean when no execute run is linked, and exits nonzero on a violation or an unreadable linked run. Its `action` field is the whole recovery: withdraw offenders that are still pending or parked, except a task whose park left diverged paths, otherwise abort the run and start its replacement without the offending task in one Bash call. Fill in the `<...>` placeholders it leaves; the `post-bash` hook links the replacement. `close` refuses while `guard` is not clean, with `guard failed: task(s) <ids> scope AGENTS.md`, which carries no `action`, and `halt` accepts that refusal as its reason, so run `guard` and take its `action` before `halt`, which ends the run.
+`guard` lists the execute tasks whose scope meets AGENTS.md, case-insensitively, the repository root included. It reads the joined execute run whatever the stage's status, is clean when none is joined, and exits nonzero on a violation or a pinned run it cannot read. Its `action` field is the whole recovery: withdraw offenders that are still pending or parked, except a task whose park left diverged paths, otherwise abort the run and start its replacement without the offending task in one Bash call. `close` refuses while `guard` is not clean, with `guard failed: task(s) <ids> scope AGENTS.md`, which carries no `action`, and `halt` accepts that refusal as its reason, so run `guard` and take its `action` before `halt`, which ends the run.
 
 ## resume
 
-`resume` needs every question answered. It opens a span over AGENTS.md's current bytes, resets closeout to pending and re-pins a still-nonterminal `execute` run with its stage `pending`.
+`resume` needs every question answered. It opens a span over AGENTS.md's current bytes, resets closeout to pending and, when the joined `execute` run is still nonterminal, sets that stage `pending`. It writes no `run`; the joined run is still read after the demotion.
 
 ## respan
 

@@ -32,11 +32,13 @@ Active, blocked, and interrupted state uses exactly these top-level fields:
 }
 ```
 
-`primed`, `max_rounds` (set by the start flags) and `fixes` (written by `fix`) are present only when used.
+`primed`, `max_rounds` (set by the start flags), `fixes` (written by `fix`) and `flow` are present only when used.
 
-`start` records the current directory as `working_directory` and `repository` unless `--working-directory` or `--repository` is given; neither can change afterwards.
+`start` records the current directory as `working_directory` and `repository` unless `--working-directory` or `--repository` is given; neither can change afterwards. It stores `plan.path` absolute.
 
-`--input` names the file `reconcile` re-hashes on resume. Name a file that already held the requirements: one written for the run shows only that the lead's own text did not change, and no lane reviews the lead.
+`flow` is `{run, stage, input}`, written by `start` when a nonterminal fsd run for the worktree sits in the `fsd` directory beside the run root: its run id, `"ralplan"`, and `--input` as an absolute path or null. `--flow <fsd state.json>` names the run instead and `--no-flow` joins none. Every receipt keeps it.
+
+`--input` names the file `reconcile` re-hashes on resume and fsd's seam compares (without it, `records no input`). Name a file that already held the requirements: one written for the run shows only that the lead's own text did not change, and no lane reviews the lead.
 
 Each key of `verdicts` is a lane, `<role>@<vendor>`, with `:advisory` appended for a lane that reports without gating approval: `architect@claude`, `critic@codex:advisory`.
 
@@ -47,7 +49,7 @@ Allowed nonterminal phases are `initializing`, `drafting`, `drafted`, `reviewing
 ## Driving the run
 
 ```sh
-ocs state ralplan start   --run-root <run-root> --slug <slug> --plan <path> --summary <text> --lanes architect@claude,critic@claude [--input <path>] [--primed] [--max-rounds <n>]
+ocs state ralplan start   --run-root <run-root> --slug <slug> --plan <path> --summary <text> --lanes architect@claude,critic@claude [--input <path>] [--primed] [--max-rounds <n>] [--flow <fsd state.json> | --no-flow]
 ocs state ralplan open    <state.json> [--lanes <roster>] [--max-rounds <higher>] # the next official round; a blocking role may change vendor here
 ocs state ralplan block   <state.json> --findings <file>  # the round's consolidated findings
 ocs state ralplan revised <state.json> [--closure <file>] # Planner's revision landed; omitting --closure clears it

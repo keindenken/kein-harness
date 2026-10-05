@@ -14,7 +14,7 @@ Use:
 ocs state execute validate <state.json>
 ocs state execute reconcile <state.json>
 ocs state execute check-worktree <run-root> <worktree>
-ocs state execute start --run-root <runs/execute> --slug <slug> --kind plan --input <path> --worktree <path> --tasks <tasks.json> [--primed] [--max-rounds <n>]
+ocs state execute start --run-root <runs/execute> --slug <slug> --kind plan --input <path> --worktree <path> --tasks <tasks.json> [--primed] [--max-rounds <n>] [--flow <fsd state.json> | --no-flow]
 ocs state execute checkpoint <state.json> <candidate.json>
 ocs state execute amend <state.json> --reason <text> [--summary <text>]
 ocs state execute dispatch <state.json> <task-id>...
@@ -27,6 +27,8 @@ ocs state execute close <state.json>
 ```
 
 `start` writes a run's first checkpoint from its parts and prints the state path, which every later per-run command takes. A brief takes `--kind brief --summary <text>` in place of `--input`, `--declared-status <text>` records the plan's own status, and a `state.json` path may replace `--run-root` with `--slug`. Its `--tasks` file is a JSON array whose entries carry exactly `id`, `title`, `scope`, `completion_condition`, `verification_path` and `rationale`; the other five fields of a normalized task are a run's opening position and are filled in.
+
+A state may hold `flow`, `{run, stage, input}`, written by `start` over a plan when a nonterminal fsd run for the worktree sits in the `fsd` directory beside the run root: its run id, `"execute"`, and `--input` as an absolute path. `--flow <fsd state.json>` names the run instead, also for a brief (`input` null), and `--no-flow` joins none. Every receipt keeps it, and no transition changes it.
 
 `checkpoint` promotes a hand-authored candidate and is the only route for what no command writes: verdicts and findings (`reviewing -> accepted | correcting`), the `simplifying`, `regression_verifying` and `final_audit` phases, `blocked` and `interrupted`, appending a task, and the re-confirmation checkpoint after `amend`. A candidate is the whole state with its edits and `"revision": "auto"`. A BLOCK's findings go in the task's `unresolved_findings` with status `correcting`, `round` one higher, `latest_verification` `[]` and `acceptance` null; at run level the final-audit records go in `final_audit`, `unresolved_findings` and `latest_verification`, and `close` copies `unresolved_findings` into the receipt's `carried_findings`, a key no nonterminal state has. To leave `blocked` or `interrupted`, checkpoint `lifecycle` `active` and `phase` `task` before the next `dispatch` or `submit`: `dispatch` and `unpark` leave both alone, and `submit` is refused until then (`Blocked lifecycle requires blocked phase`).
 

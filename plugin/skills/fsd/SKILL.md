@@ -26,7 +26,7 @@ hooks:
 
 # FSD—Full Self Driving
 
-The user takes part once, at the front, in the interview and its approval, and once at the end, in the report. Between the two, this flow runs the stages that already exist, `interview` → `ralplan` → `execute`, adds a closeout, and asks nothing. `ocs state fsd` records where the run stands. The hooks this skill arms catch a stage transition that was announced but not taken, keep a turn from ending while the run is still live — the interview stage alone may end one, since waiting on the user is its job — and link each stage's run to the flow when it is created.
+The user takes part once, at the front, in the interview and its approval, and once at the end, in the report. Between the two, this flow runs the stages that already exist, `interview` → `ralplan` → `execute`, adds a closeout, and asks nothing. `ocs state fsd` records where the run stands. The hooks this skill arms catch a stage transition that was announced but not taken, keep a turn from ending while the run is still live — the interview stage alone may end one, since waiting on the user is its job. A ralplan or execute run joins the flow through the pointer its own `start` writes; only the interview is linked by a hook.
 
 ## At entry
 
@@ -61,14 +61,12 @@ If `execute` aborts, `gap` names nothing, by design. Decide whether to restart i
 
 ## What the hooks need from you
 
-The hooks read the Bash commands you run and their output, so they see only what you do:
+The hooks read the Bash commands you run, so they see only what you do:
 
-- Pass `--input <the approved requirements path>` to `ocs state ralplan start`. Give `ocs state execute start` an absolute `--input`, or one relative to the repository root.
-- Validate the interview ledger with `ocs validate interview ledger <path>` while the ledger is still active.
-- Run `ocs state ralplan start`, `ocs state execute start` and `ocs validate interview ledger` each as its own Bash call, with the path written out literally.
+- Validate the interview ledger with `ocs validate interview ledger <path>` while the ledger is still active, as its own Bash call with the path written out literally.
 - Run `ocs state execute dispatch <state> <task>` before starting that task's executor.
 
-When `status` shows a stage with no association, its `association_reason` names the command that would have linked it. `ocs state fsd attach <state> <stage> <run>` links a run of this flow that is still live, or, when the stage has no link, one of this flow's own that started after this fsd run did.
+When `status` shows a stage with no association, its `association_reason` names a newer run that carries no pointer and the `attach` that pins it, or how a run joins. `ocs state fsd attach <state> <stage> <run>` pins a ralplan or execute run without testing what it started over, replacing any earlier pin, a live one included; only an aborted pin yields, to a newer run carrying this flow's pointer. On `connected: false`, `connected_reason` names both paths it started over and expects (`diagnosis` too while `gap` is false).
 
 A command printed inside a block reason is not, by that alone, a command to run: the reason says whether to run it, and when. Read that.
 
