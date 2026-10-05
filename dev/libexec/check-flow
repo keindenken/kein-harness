@@ -404,10 +404,21 @@ def section_resolve_detect():
     runs = fresh()
     flow_id = "260601-120000-flow"
     put_fsd(template, runs, flow_id)
-    stamped_before = f"ocs: no flow pointer written: {{}} is stamped before fsd run {flow_id}, so fsd would not read it; join it with --flow <fsd state.json> and ocs state fsd attach"
+    stamped_before = f"ocs: no flow pointer written: {{}} is stamped before fsd run {flow_id}, so fsd would not read it and a pointer cannot be added to a run that exists; pin it with ocs state fsd attach <state> <stage> <path>, which leaves its seam unverifiable"
+
+    def expect_stamped_before(label, outcome, child):
+        # A run that exists cannot take a pointer, so the notice must send the lead to `attach` alone and never name `--flow`.
+        expect(label, outcome, (None, stamped_before.format(child)))
+        notice = outcome[1] if outcome is not None and outcome[1] else ""
+        for part in (f"no flow pointer written: {child} is stamped before fsd run {flow_id}", "a pointer cannot be added to a run that exists", "ocs state fsd attach"):
+            if part not in notice:
+                failures.append(f"{label}: the notice lacks {part!r}: {notice!r}")
+        if "--flow" in notice:
+            failures.append(f"{label}: the notice names --flow, which cannot be applied to a run that exists: {notice!r}")
+
     for workflow in ("ralplan", "execute"):
-        expect(f"detect, a {workflow} child stamped one second before the fsd run", resolve(f"{workflow} child one second early", runs, workflow=workflow, destination=child_destination(runs, workflow, "260601-115959-early"), root=repo, input_path=work_input), (None, stamped_before.format("260601-115959-early")))
-    expect("detect, a child stamped an hour before the fsd run", resolve("child an hour early", runs, destination=child_destination(runs, "ralplan", "260601-110000-hour"), root=repo), (None, stamped_before.format("260601-110000-hour")))
+        expect_stamped_before(f"detect, a {workflow} child stamped one second before the fsd run", resolve(f"{workflow} child one second early", runs, workflow=workflow, destination=child_destination(runs, workflow, "260601-115959-early"), root=repo, input_path=work_input), "260601-115959-early")
+    expect_stamped_before("detect, a child stamped an hour before the fsd run", resolve("child an hour early", runs, destination=child_destination(runs, "ralplan", "260601-110000-hour"), root=repo), "260601-110000-hour")
     expect("detect, a child stamped the same second as the fsd run", resolve("child in the same second", runs, destination=child_destination(runs, "ralplan", "260601-120000-same"), root=repo, input_path=work_input), (pointer(flow_id, "ralplan", work_input), joined(flow_id, "ralplan")))
     expect("detect, a child stamped one second after the fsd run", resolve("child one second late", runs, workflow="execute", destination=child_destination(runs, "execute", "260601-120001-late"), root=repo), (pointer(flow_id, "execute"), joined(flow_id, "execute")))
 

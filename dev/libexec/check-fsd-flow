@@ -1468,12 +1468,14 @@ def expect_generic_hint(label, view, stage, unnamed=()):
 
 
 def expect_early_notice(label, result, child, flow_run):
-    # A child stamped strictly before the fsd run it would join is started and given no pointer, and stderr says why and what to do; nothing is printed on stdout but its path.
+    # A child stamped strictly before the fsd run it would join is started and given no pointer, and stderr says why and what to do: a pointer cannot be added to a run that exists, so the way out is `attach`, never `--flow`; nothing is printed on stdout but its path.
     if "flow" in read_json(child):
         failures.append(f"{label}: the child was given a pointer: {read_json(child)['flow']}")
-    for phrase in (f"no flow pointer written: {child.parent.name} is stamped before fsd run {flow_run}", "--flow", "attach"):
+    for phrase in (f"no flow pointer written: {child.parent.name} is stamped before fsd run {flow_run}", "a pointer cannot be added to a run that exists", "ocs state fsd attach"):
         if phrase not in result.stderr:
             failures.append(f"{label}: stderr did not contain {phrase!r}: {result.stderr.strip()!r}")
+    if "--flow" in result.stderr:
+        failures.append(f"{label}: stderr named --flow, a remedy that cannot apply to a run that exists: {result.stderr.strip()!r}")
     if "joined fsd run" in result.stderr:
         failures.append(f"{label}: stderr also said the child joined a flow: {result.stderr.strip()!r}")
     if result.stdout.strip() != str(child):

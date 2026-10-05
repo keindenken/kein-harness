@@ -105,7 +105,7 @@ def _counts_for(state: Dict[str, Any], root: Path) -> bool:
 def resolve_flow(destination: Path, workflow: str, root: Optional[Path], explicit: Optional[str], suppress: bool, auto: bool, input_path: Optional[str]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """The pointer a child about to write `destination` should store, and the line to print on stderr, either of them `None`. Reads the fsd state and never writes it.
     `suppress` returns nothing. `explicit` is the `--flow` path: it must name a nonterminal fsd state or this raises `ValueError`, and it wins over the destination's place and the worktree; only a destination whose run directory has no stamp gets no pointer.
-    Without it, `auto` false returns nothing, and otherwise the destination must be `<runs>/<workflow>/<id>/state.json` with a stamped `<id>`, `<runs>/fsd` must be a directory and `root` the worktree's root. One nonterminal fsd run for that worktree is joined unless the destination's stamp is earlier than that run's, which fsd's scan would not read, so that writes no pointer and says so; none is silent; several write no pointer and say so.
+    Without it, `auto` false returns nothing, and otherwise the destination must be `<runs>/<workflow>/<id>/state.json` with a stamped `<id>`, `<runs>/fsd` must be a directory and `root` the worktree's root. One nonterminal fsd run for that worktree is joined unless the destination's stamp is earlier than that run's, which fsd's scan would not read, so that writes no pointer and says the run can only be pinned with `attach`; none is silent; several write no pointer and say so.
     `root` is what `canonical_root` returned for the child's worktree and `input_path` the child's own input, already absolute, or `None`."""
     if suppress:
         return None, None
@@ -144,5 +144,5 @@ def resolve_flow(destination: Path, workflow: str, root: Optional[Path], explici
         return None, f"ocs: {len(counting)} nonterminal fsd runs name this worktree, so no flow pointer was written; name one with --flow <fsd state.json>"
     # Both stamps are naive local times, compared inclusively as fsd's scan does: a child stamped the same second as the flow still joins.
     if run_started(run_name) < run_started(counting[0]):
-        return None, f"ocs: no flow pointer written: {run_name} is stamped before fsd run {counting[0]}, so fsd would not read it; join it with --flow <fsd state.json> and ocs state fsd attach"
+        return None, f"ocs: no flow pointer written: {run_name} is stamped before fsd run {counting[0]}, so fsd would not read it and a pointer cannot be added to a run that exists; pin it with ocs state fsd attach <state> <stage> <path>, which leaves its seam unverifiable"
     return {"run": counting[0], "stage": workflow, "input": input_path}, f"ocs: joined fsd run {counting[0]} as {workflow}"

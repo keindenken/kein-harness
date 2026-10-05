@@ -790,6 +790,12 @@ def _stage_run_root(state_path: Path, stage: str) -> Path:
     return Path(os.path.abspath(state_path)).parent.parent.parent / stage
 
 
+def _lifecycle_of(payload: Any) -> Optional[str]:
+    """A run's `lifecycle` when it is a string, else `None`: a corrupt value, a list or a number, is no lifecycle, and the membership tests against a lifecycle set that every reader makes never see an unhashable one."""
+    lifecycle = payload.get("lifecycle") if isinstance(payload, dict) else None
+    return lifecycle if isinstance(lifecycle, str) else None
+
+
 def _read_child(run_path: Path) -> Optional[Dict[str, Any]]:
     try:
         return _load(run_path)
@@ -831,19 +837,20 @@ def _joined_child(state: Dict[str, Any], stage: str, state_path: Path) -> Option
     if stage_state.get("status") == "skipped":
         return None
     pin = stage_state.get("run")
+    # A child whose lifecycle is not a string is corrupt and is not a candidate, so no membership test below ever sees an unhashable value.
+    children = [child for child in _scan_children(state, stage, state_path) if _lifecycle_of(child[1]) is not None]
     if pin:
         pin_path = Path(pin)
         payload = _read_child(pin_path)
         if payload is not None and payload.get("lifecycle") == "aborted":
-            after = [child for child in _scan_children(state, stage, state_path) if _child_sort_key(child[0]) > _child_sort_key(pin_path)]
+            after = [child for child in children if _child_sort_key(child[0]) > _child_sort_key(pin_path)]
             if after:
                 return after[-1][0], "flow"
         return pin_path, "kept"
-    children = _scan_children(state, stage, state_path)
     if not children:
         return None
     nonterminal_lifecycles = (_execute if stage == "execute" else _ralplan).NONTERMINAL_LIFECYCLES
-    nonterminal = [child for child in children if child[1].get("lifecycle") in nonterminal_lifecycles]
+    nonterminal = [child for child in children if _lifecycle_of(child[1]) in nonterminal_lifecycles]
     return (nonterminal or children)[-1][0], "flow"
 
 
@@ -888,12 +895,12 @@ def _unflowed_children(state: Dict[str, Any], stage: str, state_path: Path) -> L
         if started is None or started < flow_start:
             continue
         payload = _read_child(run_path)
-        if payload is None or payload.get("workflow") != stage or "flow" in payload:
+        if payload is None or payload.get("workflow") != stage or "flow" in payload or _lifecycle_of(payload) is None:
             continue
         if stage == "execute":
             worktree = payload.get("worktree")
             where = worktree.get("root") if isinstance(worktree, dict) else payload.get("worktree_root")
-        elif payload.get("lifecycle") in _ralplan.NONTERMINAL_LIFECYCLES and isinstance(payload.get("repository"), str):
+        elif payload["lifecycle"] in _ralplan.NONTERMINAL_LIFECYCLES and isinstance(payload.get("repository"), str):
             canonical = _flow.canonical_root(payload["repository"])
             where = str(canonical) if canonical is not None else None
         else:
@@ -956,7 +963,7 @@ def _seam(state: Dict[str, Any], stage: str, state_path: Path) -> Optional[Tuple
         return None
     run_path = joined[0]
     payload = _read_child(run_path)
-    if payload is None:
+    if payload is None or _lifecycle_of(payload) is None:
         return "unverifiable", f"{stage} run {run_path} could not be read, so it records no input fsd can see"
     pointer = payload.get("flow")
     if _flow.validate_flow(pointer):
@@ -993,7 +1000,7 @@ def _occupant_is_flows_own(state: Dict[str, Any], occupant: Path) -> bool:
 def _occupant_is_what_enter_once_adopted(state: Dict[str, Any], destination: Path, occupant: Path) -> bool:
     """Whether `occupant` is exactly the run the `enter` of before the pointer would have adopted: nonterminal, started over a plan, that plan the one this flow executes by resolved path, and in this flow's worktree."""
     payload = _read_child(occupant)
-    if payload is None or payload.get("lifecycle") not in _execute.NONTERMINAL_LIFECYCLES:
+    if payload is None or _lifecycle_of(payload) not in _execute.NONTERMINAL_LIFECYCLES:
         return False
     input_field = payload.get("input")
     worktree = payload.get("worktree")
@@ -1615,7 +1622,7 @@ def _execute_lifecycle_or_none(state: Dict[str, Any], state_path: Path) -> Optio
     if execute_run is None:
         return None
     try:
-        return _load(execute_run).get("lifecycle")
+        return _lifecycle_of(_load(execute_run))
     except Exception:
         return None
 
@@ -1624,7 +1631,7 @@ def _execute_not_done_message(state: Dict[str, Any], state_path: Path) -> str:
     """`close`'s and `halt`'s refusal text naming execute's current status, read through `_resolve_association` like every other reader: the run the stage's pin names, or the child whose own pointer names this flow."""
     read_run = _resolve_association(state, "execute", state_path)
     try:
-        status = (_load(read_run).get("lifecycle") if read_run is not None else None) or "not started"
+        status = (_lifecycle_of(_load(read_run)) if read_run is not None else None) or "not started"
     except Exception:
         status = "not started"
     return f"execute is {status}, not completed"
@@ -1760,7 +1767,7 @@ def resume(destination: Path, next_action: Optional[str]) -> None:
     root = Path(candidate["worktree"])
     execute_run = _resolve_association(state, "execute", destination)
     execute_payload = _load(execute_run) if execute_run is not None else None
-    execute_terminal_or_absent = execute_run is None or (execute_payload is not None and execute_payload.get("lifecycle") in _execute.TERMINAL_LIFECYCLES)
+    execute_terminal_or_absent = execute_run is None or (execute_payload is not None and _lifecycle_of(execute_payload) in _execute.TERMINAL_LIFECYCLES)
     if not execute_terminal_or_absent:
         candidate["stages"]["execute"]["status"] = "pending"
     candidate["stages"]["closeout"] = {"status": "pending", "run": None, "resolved_reference": None}

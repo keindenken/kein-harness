@@ -4374,6 +4374,24 @@ def _section_flow_select():
             failures.append(f"status did not survive a deeply nested sibling state.json: exit {status_result.returncode}: {status_result.stderr.strip()[-200:]}")
         expect_joined("a deeply nested sibling is ignored", view(), good, "flow")
 
+        # A child whose lifecycle is not a string (a list, an object, a number) is no candidate and never raises: the good child is older and terminal, so a corrupt one that counted would be the newest and win.
+        clear_children(execute_root)
+        good = clone_child(template, execute_root, "680101-000001-a", flow=mine, lifecycle="completed")
+        corrupt = [clone_child(template, execute_root, f"680101-00000{index}-corrupt", flow=mine, lifecycle=value) for index, value in ((2, []), (3, {}), (4, 7))]
+        for command in ("status", "gap"):
+            result = fsd(work, command, str(fsd_state))
+            if result.returncode != 0 or not isinstance(json.loads(result.stdout or "null"), dict):
+                failures.append(f"{command} did not survive pointer-carrying children with a corrupt lifecycle: exit {result.returncode}: {result.stderr.strip()[-200:]}")
+        expect_joined("children with a corrupt lifecycle are not joined beside a good one", view(), good, "flow")
+        # A pin that names such a run reads `unverifiable` with the phrase of a run that cannot be read, and status still answers.
+        pin_stage(fsd_state, "execute", corrupt[0])
+        result = fsd(work, "status", str(fsd_state))
+        if result.returncode != 0:
+            failures.append(f"status did not survive a pin naming a run with a corrupt lifecycle: exit {result.returncode}: {result.stderr.strip()[-200:]}")
+        else:
+            _expect_seam("a pinned run with a corrupt lifecycle", json.loads(result.stdout)["stages"]["execute"], "unverifiable", phrases=("could not be read", "records no input"))
+        edit_json(fsd_state, lambda state: state["stages"]["execute"].update({"run": None, "resolved_reference": None}))
+
         # A live pin and a completed pin each beat a newer child that carries the flow's pointer.
         for label, pin_lifecycle in (("a live pin", None), ("a completed pin", "completed")):
             clear_children(execute_root)
@@ -4748,6 +4766,19 @@ def _section_flow_diagnosis():
         if flow_view(work, fsd_state, "execute").get("connected") != "unverifiable" or text() is not None:
             failures.append(f"a child that records no input did not read unverifiable with an empty diagnosis: {flow_view(work, fsd_state, 'execute')}, {text()!r}")
 
+        # A pointer-less run whose lifecycle is not a string is neither named nor a reason for `gap` or `status` to raise, and the good pointer-less run beside it is still the one named.
+        clear_children(execute_root)
+        good = clone_child(template, execute_root, "680101-000001-u")
+        corrupt = [clone_child(template, execute_root, f"680101-00000{index}-corrupt", lifecycle=value) for index, value in ((2, []), (3, {}), (4, 7))]
+        for command in ("status", "gap"):
+            result = fsd(work, command, str(fsd_state))
+            if result.returncode != 0:
+                failures.append(f"{command} did not survive pointer-less children with a corrupt lifecycle: exit {result.returncode}: {result.stderr.strip()[-200:]}")
+        _expect_names_unflowed("a pointer-less run beside corrupt ones", text(), "execute", fsd_state, good, "active")
+        for path in corrupt:
+            if str(path) in (text() or ""):
+                failures.append(f"the diagnosis named a run whose lifecycle is corrupt: {text()!r}")
+
         # A false seam surfaces in `gap`, and still does once the run is paused.
         clear_children(execute_root)
         clone_child(template, execute_root, "680101-000001-j", flow=flow_pointer(run_id, "execute", other_plan))
@@ -4807,6 +4838,17 @@ def _section_flow_diagnosis():
         _expect_names_unflowed("a live pointer-less ralplan run", text_live, "ralplan", fsd_state, live, "active")
         if str(receipt) in (text_live or ""):
             failures.append(f"the diagnosis named a terminal ralplan receipt beside a live run: {text_live!r}")
+        # A newer live-looking pointer-less ralplan run whose lifecycle is not a string is not named and does not make `status` or `gap` raise.
+        corrupt = start_ralplan_child(work, "680101-000009-r", plan_path, requirements_path, extra=("--no-flow",))
+        edit_json(corrupt, lambda payload: payload.update({"lifecycle": []}))
+        for command in ("status", "gap"):
+            result = fsd(work, command, str(fsd_state))
+            if result.returncode != 0:
+                failures.append(f"{command} did not survive a ralplan run with a corrupt lifecycle: exit {result.returncode}: {result.stderr.strip()[-200:]}")
+        text_corrupt = _diagnosis_of(work, fsd_state, "ralplan")
+        _expect_names_unflowed("a live pointer-less ralplan run beside a corrupt one", text_corrupt, "ralplan", fsd_state, live, "active")
+        if str(corrupt) in (text_corrupt or ""):
+            failures.append(f"the diagnosis named a ralplan run whose lifecycle is corrupt: {text_corrupt!r}")
 
     # A ralplan run started with no --input and stamped before the flow is not joined: `status` says how a run joins and names the `attach` that pins one.
     with tempfile.TemporaryDirectory() as tmp:
