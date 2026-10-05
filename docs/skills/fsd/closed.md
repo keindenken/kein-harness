@@ -45,3 +45,18 @@ Third occurrence: 2026-09-29, a descvi run (`text-canvas-2-token-editor`, EnterW
 Still not decided: whether the hook should take the payload `cwd`'s git top level before `CLAUDE_PROJECT_DIR` (which matches where Bash's `ocs` writes), or search both; and whether `ocs-state-dir`, `prompt-layers.py`, `agent-layers.sh` and `ocs-doctor`, which also read `CLAUDE_PROJECT_DIR`, have the same split. Landing the resolution fix also turns the Stop guard on, mid-run, for any fsd run already live in a worktree, whose unlinked stages would then read as a gap on every turn end.
 
 **Reopen when** that fix is taken up; the probe is a scratch repository, a linked worktree, and a `--settings` file whose hooks append `$CLAUDE_PROJECT_DIR`, the payload `cwd` and `pwd` to a log.
+
+## `attach` linked a completed ralplan run over requirements on place and time alone
+
+Closed 2026-10-05: 4cbda04, stage 3 of the `ocs state` simplification — a ralplan run records its flow in a pointer at its own `start` and keeps it in the completed receipt, so fsd joins a completed run by that pointer, and `attach` pins the run it is given instead of choosing one by place and time. Moved verbatim from the accepted residual risks:
+
+- `attach` links a completed ralplan run over a requirements input on place and time alone: the completed receipt keeps no `input`, so two runs completed after the flow began cannot be told apart. Only one nonterminal fsd run exists per worktree, which bounds it.
+
+## Two accepted risks that stage 3 narrowed
+
+Narrowed 2026-10-05: 4cbda04 and 275c468, stage 3 of the `ocs state` simplification. The original bullets, kept verbatim; `open.md` keeps the part that still holds.
+
+- post-bash does not recognise backslash-continued commands, `$(...)` nesting, here-strings, `env`/`time` prefixes, or a start whose stdout is redirected.
+- The fsd state file has no lock; a concurrent write can drop a link.
+
+What closed the part that went: `post-bash` no longer parses a ralplan or execute start (the start branch and the stdout extraction are deleted), so only the interview ledger command is read from Bash text and a start whose stdout is redirected no longer matters. A ralplan or execute run no longer writes a link into the fsd file; `attach`, the interview segment and every other fsd write still do, so the missing lock still applies to them.
