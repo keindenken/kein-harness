@@ -61,12 +61,13 @@ If `execute` aborts, `gap` names nothing, by design. Decide whether to restart i
 
 ## What the hooks need from you
 
-The hooks read the Bash commands you run, so they see only what you do:
+The hooks read only the Bash commands you run:
 
+- Pass `--input <the requirements path>` to `ocs state ralplan start`, so the seam can check it.
 - Validate the interview ledger with `ocs validate interview ledger <path>` while the ledger is still active, as its own Bash call with the path written out literally.
 - Run `ocs state execute dispatch <state> <task>` before starting that task's executor.
 
-When `status` shows a stage with no association, its `association_reason` names a newer run that carries no pointer and the `attach` that pins it, or how a run joins. `ocs state fsd attach <state> <stage> <run>` pins a ralplan or execute run without testing what it started over, replacing any earlier pin, a live one included; only an aborted pin yields, to a newer run carrying this flow's pointer. On `connected: false`, `connected_reason` names both paths it started over and expects (`diagnosis` too while `gap` is false).
+When `status` shows a stage with no association, its `association_reason` names a newer run with no pointer and the `attach` that pins it, or how one joins. `ocs state fsd attach <state> <stage> <run>` pins a ralplan or execute run without testing what it started over, replacing any earlier pin, a live one included. On `connected: false`, `connected_reason` names what it started over and what the flow expects (`diagnosis` too while `gap` is false).
 
 A command printed inside a block reason is not, by that alone, a command to run: the reason says whether to run it, and when. Read that.
 

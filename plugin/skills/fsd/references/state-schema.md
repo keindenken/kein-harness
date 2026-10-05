@@ -58,7 +58,7 @@ The pin `stages.<stage>.run` is read whatever the stage's status and its run's l
 
 `status` shows `association` as `kept` (pin), `flow` (pointer), `none` (entered, nothing joined), `not entered` or `not applicable` (closeout). A joined ralplan or execute run adds `connected`: `true` when its `flow.input` and what the stage before produced name one path, `false` when both are known and differ or a pinned run's pointer names another fsd run, else the string `unverifiable` with a `connected_reason` containing `carries no pointer`, `records no input`, `has not completed` or `is a plan`. Only `false` refuses `close`'s completed outcome.
 
-`none` is not a gap: `gap` stays false, and `diagnosis` maps each entered stage with nothing joined, or a newer run with no pointer, to its `association_reason`, and a `false` seam to a line naming both paths. It is null when there is none, when `gap` is true and on a terminal run.
+`none` is not a gap: `gap` stays false, and `diagnosis` maps each entered stage with nothing joined to its `association_reason`, and a joined one to the text for a newer pointer-less run or a `false` seam's line. It is null when there is none, when `gap` is true and on a terminal run.
 
 `gap` names `closeout` when the joined `execute` run is completed, or is blocked with no task still writing and either every parked task's question unanswered or, with no parked task, a whole-run question unanswered. An aborted `execute` names nothing.
 
