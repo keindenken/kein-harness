@@ -837,16 +837,16 @@ def _joined_child(state: Dict[str, Any], stage: str, state_path: Path) -> Option
     if stage_state.get("status") == "skipped":
         return None
     pin = stage_state.get("run")
-    # A child whose lifecycle is not a string is corrupt and is not a candidate, so no membership test below ever sees an unhashable value.
-    children = [child for child in _scan_children(state, stage, state_path) if _lifecycle_of(child[1]) is not None]
     if pin:
         pin_path = Path(pin)
         payload = _read_child(pin_path)
         if payload is not None and payload.get("lifecycle") == "aborted":
-            after = [child for child in children if _child_sort_key(child[0]) > _child_sort_key(pin_path)]
+            # A child whose lifecycle is not a string is corrupt and is not a candidate, so no membership test below ever sees an unhashable value. The scan runs only where a yield needs it: a live, completed or unreadable pin never yields.
+            after = [child for child in _scan_children(state, stage, state_path) if _lifecycle_of(child[1]) is not None and _child_sort_key(child[0]) > _child_sort_key(pin_path)]
             if after:
                 return after[-1][0], "flow"
         return pin_path, "kept"
+    children = [child for child in _scan_children(state, stage, state_path) if _lifecycle_of(child[1]) is not None]
     if not children:
         return None
     nonterminal_lifecycles = (_execute if stage == "execute" else _ralplan).NONTERMINAL_LIFECYCLES
