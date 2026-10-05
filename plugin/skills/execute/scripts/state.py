@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,18 @@ import sys
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
+
+def _load_flow():
+    path = Path(__file__).resolve().parents[3] / "libexec" / "lib" / "flow.py"
+    spec = importlib.util.spec_from_file_location("_kein_execute_flow", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_flow = _load_flow()
 
 SCHEMA_VERSION = 1
 TASK_STATUSES = frozenset({"pending", "implementing", "verifying", "reviewing", "correcting", "accepted", "parked", "withdrawn"})
@@ -56,8 +69,9 @@ NONTERMINAL_FIELDS = frozenset({
 })
 # Present only when the run uses them, so a run that does not is shaped exactly as before.
 # `primed` and `max_rounds` are the invocation's flags, fixed at `start` and unchanged for the rest of the run -- there is no dedicated round-opening command here to raise `max_rounds` against, the way `ralplan open --max-rounds` can, and `amend` moves only the input, so a run that needs a higher bound is aborted and a new run started.
-NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds"})
-COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "withdrawn_tasks"})
+# `flow` is the pointer to the fsd run this run joined, written once at `start` and carried unchanged into every receipt.
+NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "flow"})
+COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "withdrawn_tasks", "flow"})
 COMPLETED_FIELDS = frozenset({
     "schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input",
     "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings",
@@ -65,6 +79,7 @@ COMPLETED_FIELDS = frozenset({
 ABORTED_FIELDS = frozenset({
     "schema_version", "revision", "workflow", "run_id", "lifecycle", "aborted_at", "worktree_root", "reason",
 })
+ABORTED_OPTIONAL = frozenset({"flow"})
 INPUT_FIELDS = frozenset({"kind", "reference", "summary", "sha256", "declared_status"})
 INPUT_OPTIONAL = frozenset({"amendments"})
 AMENDMENT_FIELDS = frozenset({"at", "reason", "from", "to"})
@@ -1012,6 +1027,8 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
             errors.append(_field_set_error("Nonterminal state must use the exact resumable field set", payload, NONTERMINAL_FIELDS, NONTERMINAL_OPTIONAL))
             return errors
         errors.extend(_validate_run_options(payload))
+        if "flow" in payload:
+            errors.extend(_flow.validate_flow(payload["flow"]))
         if payload.get("phase") not in PHASES:
             errors.append("Nonterminal phase is invalid")
         if lifecycle == "blocked" and payload.get("phase") != "blocked":
@@ -1110,6 +1127,8 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
             errors.append(_field_set_error("Completed receipt must use the exact compact field set", payload, COMPLETED_FIELDS, COMPLETED_OPTIONAL))
             return errors
         errors.extend(_validate_run_options(payload))
+        if "flow" in payload:
+            errors.extend(_flow.validate_flow(payload["flow"]))
         if not _valid_time(payload.get("completed_at")):
             errors.append("Completed receipt requires timezone-aware completed_at")
         compact_input = payload.get("input")
@@ -1191,9 +1210,11 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
             # A final-audit REVISE is held to the same coherence `_verdict_coherence` already gives an acceptance verdict, read here against the receipt's own run-level list rather than a task's: `PASS` stands only where none of that role's findings are in `carried_findings`, `REVISE` only where at least one is and none of them blocks. `BLOCK` can never pass this either way, because a blocking finding can never reach `carried_findings` in the first place -- `_blocking` above already refuses that.
             errors.extend(_verdict_coherence(final_audit, payload.get("carried_findings")))
     elif lifecycle == "aborted":
-        if set(payload) != ABORTED_FIELDS:
-            errors.append(_field_set_error("Aborted receipt must use the exact compact field set", payload, ABORTED_FIELDS))
+        if not ABORTED_FIELDS <= set(payload) <= ABORTED_FIELDS | ABORTED_OPTIONAL:
+            errors.append(_field_set_error("Aborted receipt must use the exact compact field set", payload, ABORTED_FIELDS, ABORTED_OPTIONAL))
             return errors
+        if "flow" in payload:
+            errors.extend(_flow.validate_flow(payload["flow"]))
         if not _valid_time(payload.get("aborted_at")):
             errors.append("Aborted receipt requires timezone-aware aborted_at")
         for key in ("worktree_root", "reason"):
@@ -1270,6 +1291,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
     if previous.get("lifecycle") in TERMINAL_LIFECYCLES:
         errors.append("Terminal state cannot transition")
         return errors
+    if previous.get("flow") != candidate.get("flow"):
+        errors.append("Transition cannot change flow")
     if candidate.get("lifecycle") in NONTERMINAL_LIFECYCLES:
         input_changed = previous.get("input") != candidate.get("input")
         if input_changed:
@@ -1973,7 +1996,8 @@ def _load_tasks(path: Path) -> List[Dict[str, Any]]:
 
 def start(destination: Path, kind: str, reference: Optional[Path], summary: Optional[str],
           declared_status: Optional[str], worktree: Path, tasks_path: Path,
-          next_action: Optional[str], primed: bool = False, max_rounds: Optional[int] = None) -> None:
+          next_action: Optional[str], primed: bool = False, max_rounds: Optional[int] = None,
+          flow: Optional[Dict[str, Any]] = None) -> None:
     if destination.exists():
         raise ValueError(f"{destination} already exists; a run is started once")
     root, common = canonical_worktree(worktree)
@@ -2016,6 +2040,8 @@ def start(destination: Path, kind: str, reference: Optional[Path], summary: Opti
         candidate["primed"] = True
     if max_rounds is not None:
         candidate["max_rounds"] = max_rounds
+    if flow is not None:
+        candidate["flow"] = flow
     _promote(destination, candidate)
 
 
@@ -2272,6 +2298,8 @@ def abort(destination: Path, reason: str) -> None:
         "worktree_root": (state.get("worktree") or {}).get("root"),
         "reason": reason.strip(),
     }
+    if "flow" in state:
+        candidate["flow"] = copy.deepcopy(state["flow"])
     _promote(destination, candidate)
 
 
@@ -2309,7 +2337,7 @@ def close(destination: Path) -> None:
         "final_audit": state.get("final_audit", []),
         "carried_findings": state.get("unresolved_findings", []),
     }
-    for key in ("primed", "max_rounds"):
+    for key in ("primed", "max_rounds", "flow"):
         if key in state:
             candidate[key] = state[key]
     withdrawn = [
@@ -2378,6 +2406,10 @@ def main() -> int:
                               help="after a BLOCK correction, the reviewer that raised it may check the fix and approve")
     start_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",
                               help="at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them")
+    flow_group = start_parser.add_mutually_exclusive_group()
+    flow_group.add_argument("--flow", type=str, default=None, metavar="FSD_STATE",
+                            help="join this fsd run (its state.json) instead of detecting one")
+    flow_group.add_argument("--no-flow", action="store_true", dest="no_flow", help="do not join an fsd run")
     start_parser.add_argument("--next", dest="next_action", default=None)
 
     amend_parser = commands.add_parser("amend", help="the input changed under the run: re-hash it and record why, in place")
@@ -2490,8 +2522,12 @@ def main() -> int:
             return 0
         if args.command == "start":
             destination = _resolve_start_destination(args)
+            input_path = os.path.abspath(args.reference) if args.reference is not None else None
+            pointer, notice = _flow.resolve_flow(destination, "execute", _flow.canonical_root(args.worktree), args.flow, args.no_flow, args.kind == "plan", input_path)
             start(destination, args.kind, args.reference, args.summary, args.declared_status,
-                  args.worktree, args.tasks_path, args.next_action, args.primed, args.max_rounds)
+                  args.worktree, args.tasks_path, args.next_action, args.primed, args.max_rounds, pointer)
+            if notice is not None:
+                print(notice, file=sys.stderr)
             print(destination)
             return 0
         checkpoint(args.destination, args.candidate)

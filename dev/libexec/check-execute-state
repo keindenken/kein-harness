@@ -9,7 +9,7 @@
 # Written because nothing else exercises this file. The one recorded execute run is a compacted
 # receipt, so no leftover candidate shows what a live loop actually costs.
 #
-# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, submit, revision-confirmation, primed-acceptance, max-rounds, future-time, role-normalization, and legacy-commands -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
+# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, submit, revision-confirmation, primed-acceptance, max-rounds, future-time, role-normalization, legacy-commands, flow-pointer, and flow-validation -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
 import concurrent.futures
 import hashlib
 import importlib.util
@@ -2744,7 +2744,7 @@ def _close_variants(tmp, refused):
 def _section_close(tmp):
     # Before `close`, ending a run that finished meant a lead hand-building the completed receipt and calling `checkpoint`, with `completed_at` typed in by whoever wrote it and every other field copied by hand from the state. `close` builds the receipt from the saved state alone, reads the time at the checkpoint, and takes no candidate file. The oracle is the receipt the completion sections build by hand (`_hand_receipt`), put through `checkpoint` over the same saved state: `close`'s receipt must equal it in everything but `completed_at`. The fixture is chosen so that every optional part of the receipt is present: `primed`, `max_rounds`, an amendment, a withdrawn task, a task carrying a finding, a task that fixed one, and a run-level finding.
     receipt_fields = {"schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input", "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings"}
-    receipt_optional = {"primed", "max_rounds", "withdrawn_tasks"}
+    receipt_optional = {"primed", "max_rounds", "withdrawn_tasks", "flow"}
     module = state_module()
     if set(module.COMPLETED_FIELDS) != receipt_fields or set(module.COMPLETED_OPTIONAL) != receipt_optional:
         failures.append(f"the completed receipt's field set changed: {sorted(module.COMPLETED_FIELDS)} + {sorted(module.COMPLETED_OPTIONAL)}")
@@ -2793,7 +2793,10 @@ def _section_close(tmp):
     ])
     state_path = run_dir / "state.json"
     candidate_path = run_dir / "candidate.json"
-    result = run(repo, "start", str(state_path), "--kind", "brief", "--summary", "close fixture", "--worktree", str(repo), "--tasks", str(tasks_path), "--primed", "--max-rounds", "3")
+    # The rich fixture joins an fsd run by `--flow`, so the receipt carries every optional part, `flow` included.
+    flow_state = Path(tmp) / "close-fsd.json"
+    write(flow_state, {"workflow": "fsd", "run_id": "260101-000000-close-flow", "lifecycle": "active", "worktree": str(repo)})
+    result = run(repo, "start", str(state_path), "--kind", "brief", "--summary", "close fixture", "--worktree", str(repo), "--tasks", str(tasks_path), "--primed", "--max-rounds", "3", "--flow", str(flow_state))
     if result.returncode != 0:
         failures.append(f"the close fixture did not start: {result.stderr.strip()}")
         return
@@ -2862,8 +2865,8 @@ def _section_close(tmp):
     must("a fresh independent lane re-confirms both accepted tasks against the amended input", both(_confirm_task("cl-fixed"), _confirm_task("cl-carry")))
     candidate_path.unlink(missing_ok=True)
     ready = current()
-    if ready["phase"] != "final_audit" or ready["lifecycle"] != "active" or [t["status"] for t in ready["tasks"]] != ["accepted", "accepted", "withdrawn"] or not ready["input"].get("amendments"):
-        failures.append("the close fixture did not reach final_audit with two accepted tasks, one withdrawn, and an amendment")
+    if ready["phase"] != "final_audit" or ready["lifecycle"] != "active" or [t["status"] for t in ready["tasks"]] != ["accepted", "accepted", "withdrawn"] or not ready["input"].get("amendments") or "flow" not in ready:
+        failures.append("the close fixture did not reach final_audit with two accepted tasks, one withdrawn, an amendment and a flow pointer")
         return
 
     # Rules that no command can leave broken are written straight over the saved state, each changing one thing.
@@ -2894,7 +2897,7 @@ def _section_close(tmp):
         {"id": "cl-carry", "title": "carry", "completion_condition": "carry works", "carried_findings": [carry_finding]},
     ]
     expected_withdrawn = [{"id": "cl-drop", "title": "drop", "reason": "no longer needed", "from": "pending"}]
-    write(candidate_path, _hand_receipt(ready, expected_accepted, expected_withdrawn, [run_finding], ready["input"]["amendments"], primed=True, max_rounds=3))
+    write(candidate_path, _hand_receipt(ready, expected_accepted, expected_withdrawn, [run_finding], ready["input"]["amendments"], primed=True, max_rounds=3, flow=ready["flow"]))
     result = run(repo, "checkpoint", str(state_path), str(candidate_path))
     candidate_path.unlink(missing_ok=True)
     if result.returncode != 0:
@@ -4091,6 +4094,393 @@ def _section_role_normalization(tmp):
         failures.append(f"abort over a predecessor holding a lead@claude finding was refused: {result.stderr.strip()}")
 
 
+FSD_STATE = ROOT / "skills" / "fsd" / "scripts" / "state.py"
+FLOW_ID = "260101-000000-flow"
+
+
+def _flow_expect(label, got, expected):
+    if got != expected:
+        failures.append(f"{label}: got {got!r}, expected {expected!r}")
+
+
+def _flow_repo(tmp, name):
+    """A seeded repository holding one live fsd run, made with the real fsd `start`, beside the directory its execute runs sit in, and the plan those runs execute; returns the repository, its runs directory and the fsd state, or `None` when the fsd run did not start."""
+    repo = _seeded_repo(tmp, name)
+    runs = repo / ".agents" / "kein" / "runs"
+    fsd_state = runs / "fsd" / FLOW_ID / "state.json"
+    result = subprocess.run([sys.executable, str(FSD_STATE), "start", str(fsd_state), "--input", "add a flag", "--worktree", str(repo)], cwd=repo, capture_output=True, text=True)
+    if result.returncode != 0:
+        failures.append(f"the {name} fixture's fsd run did not start: {result.stderr.strip()}")
+        return None
+    (runs / "execute").mkdir(parents=True, exist_ok=True)
+    (repo / "sub").mkdir()
+    (repo / "plan.md").write_text("# plan\n\nthe plan this run executes\n")
+    return repo, runs, fsd_state
+
+
+def _flow_start(runs, run_name, cwd, worktree, *args, destination=None):
+    """One execute `start` run from `cwd` into `runs/execute/<run_name>/state.json`, or into `destination`, over the fixture's one task and the arguments given; returns the result and the state path."""
+    state_path = destination if destination is not None else runs / "execute" / run_name / "state.json"
+    tasks_path = runs / "execute" / f"{run_name}-tasks.json"
+    write(tasks_path, [{"id": "fl-task", "title": "task", "scope": ["flow.txt"], "completion_condition": "flow works", "verification_path": ["true"], "rationale": "flow fixture"}])
+    return run(cwd, "start", str(state_path), "--worktree", str(worktree), "--tasks", str(tasks_path), *args), state_path
+
+
+def _flow_drive(cwd, repo, state_path, candidate_path, tmp, plan=None, observe=None):
+    """Take the fixture's one task from pending to a passing final audit, through `amend` (when `plan` is given), `park`, `unpark`, `dispatch`, `submit` and two hand-written checkpoints, every command run from `cwd`, calling `observe(step)` after each; returns the checkpoint helpers bound to the run, or `None` when a step failed."""
+    current, _, must, refuse = _checkpoint_helpers(cwd, state_path, candidate_path)
+    before = len(failures)
+
+    def step(label, result):
+        if result.returncode != 0:
+            failures.append(f"the flow fixture's {label} was refused: {result.stderr.strip()}")
+        elif observe is not None:
+            observe(label)
+
+    if plan is not None:
+        plan.write_text(plan.read_text() + "\nan amendment the run takes in\n")
+        step("amend", run(cwd, "amend", str(state_path), "--reason", "the flow fixture moved the plan"))
+    step("park", run(cwd, "park", str(state_path), "fl-task", "--question", "does the flow fixture go on?"))
+    step("unpark", run(cwd, "unpark", str(state_path), "fl-task"))
+    step("dispatch", run(cwd, "dispatch", str(state_path), "fl-task"))
+    (repo / "flow.txt").write_text("the task's work\n")
+    verification_path = Path(tmp) / f"{state_path.parent.name}-verification.json"
+    write(verification_path, [{"command": "true", "exit_code": 0}])
+    step("submit", run(cwd, "submit", str(state_path), "fl-task", "--verification", str(verification_path)))
+    must("accepting fl-task", set_round("fl-task", "accepted", 0, acceptance={"round": 0, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [split_verdict("fl-task", "PASS", 0)]}))
+    if observe is not None:
+        observe("accept")
+
+    def to_final_audit(state):
+        state["phase"] = "final_audit"
+        state["latest_verification"] = [{"command": "true", "exit_code": 0, "observed_at": STAMP, "round": state["current_round"], "worktree_fingerprint": "auto"}]
+        state["final_audit"] = [split_verdict("whole-change", "PASS", state["current_round"])]
+
+    must("entering final audit", to_final_audit)
+    if observe is not None:
+        observe("final audit")
+    candidate_path.unlink(missing_ok=True)
+    return (current, must, refuse) if len(failures) == before else None
+
+
+def _flow_summaries():
+    return [{"id": "fl-task", "title": "task", "completion_condition": "flow works", "carried_findings": []}]
+
+
+def _flow_aborted(state, with_flow):
+    """The aborted receipt a lead would type over `state`, with the pointer copied or left out."""
+    value = {"schema_version": 1, "revision": "auto", "workflow": "execute", "run_id": state["run_id"], "lifecycle": "aborted",
+             "aborted_at": STAMP, "worktree_root": state["worktree"]["root"], "reason": "the flow fixture stops"}
+    if with_flow:
+        value["flow"] = state.get("flow")
+    return value
+
+
+def _section_flow_pointer(tmp):
+    # A run that starts beside a live fsd run records which run it joined under `flow`, and every shape the state takes afterwards keeps it, so fsd can read the child without a hook.
+    # The fsd run is made with the real fsd `start`; each case has a repository of its own, because a worktree holds one live execute run at a time.
+    elsewhere = Path(tmp) / "flow-pointer-elsewhere"
+    elsewhere.mkdir()
+    receipt_fields = {"schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input", "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings"}
+    aborted_fields = {"schema_version", "revision", "workflow", "run_id", "lifecycle", "aborted_at", "worktree_root", "reason"}
+
+    # join: a plan run typed from a subdirectory with a relative `--input` records the pointer with the plan's absolute path, keeps `input.reference` as typed, says so on stderr and prints only its destination on stdout; the pointer then survives an amendment, a dispatch, a submit and two hand-written checkpoints, and `close` makes the hand-written receipt plus the key.
+    context = _flow_repo(tmp, "flow-join")
+    if context is not None:
+        repo, runs, fsd_state = context
+        sub = repo / "sub"
+        result, state_path = _flow_start(runs, "260101-000001-join", sub, repo, "--kind", "plan", "--input", "../plan.md")
+        pointer = {"run": FLOW_ID, "stage": "execute", "input": str(repo / "plan.md")}
+        if result.returncode != 0:
+            failures.append(f"flow-pointer: join: start was refused: {result.stderr.strip()}")
+        else:
+            _flow_expect("flow-pointer: join: stdout", result.stdout, f"{state_path}\n")
+            _flow_expect("flow-pointer: join: stderr", result.stderr, f"ocs: joined fsd run {FLOW_ID} as execute\n")
+            saved = _load_json(state_path)
+            _flow_expect("flow-pointer: join: flow", saved.get("flow"), pointer)
+            _flow_expect("flow-pointer: join: input.reference", saved["input"]["reference"], "../plan.md")
+            if run(sub, "validate", str(state_path)).returncode != 0:
+                failures.append("flow-pointer: join: the state with its pointer does not validate")
+
+            def observe(step):
+                _flow_expect(f"flow-pointer: join: flow after {step}", _load_json(state_path).get("flow"), pointer)
+
+            driven = _flow_drive(sub, repo, state_path, state_path.parent / "candidate.json", tmp, plan=repo / "plan.md", observe=observe)
+            if driven is not None:
+                current, _, _ = driven
+                ready = current()
+                saved_bytes = state_path.read_bytes()
+                write(state_path.parent / "candidate.json", _hand_receipt(ready, _flow_summaries(), amendments=ready["input"].get("amendments"), reference=ready["input"]["reference"], flow=ready.get("flow")))
+                result = run(sub, "checkpoint", str(state_path), str(state_path.parent / "candidate.json"))
+                (state_path.parent / "candidate.json").unlink(missing_ok=True)
+                if result.returncode != 0:
+                    failures.append(f"flow-pointer: join: the hand-built receipt, the oracle for close, was refused: {result.stderr.strip()}")
+                else:
+                    oracle = current()
+                    state_path.write_bytes(saved_bytes)
+                    result = run(elsewhere, "close", str(state_path))
+                    if result.returncode != 0:
+                        failures.append(f"flow-pointer: join: close was refused: {result.stderr.strip()}")
+                    else:
+                        receipt = current()
+                        _flow_expect("flow-pointer: join: the completed receipt's flow", receipt.get("flow"), pointer)
+                        _flow_expect("flow-pointer: join: the completed receipt's fields", set(receipt), receipt_fields | {"flow"})
+                        if {k: v for k, v in receipt.items() if k != "completed_at"} != {k: v for k, v in oracle.items() if k != "completed_at"}:
+                            differing = sorted(k for k in set(receipt) | set(oracle) if k != "completed_at" and receipt.get(k) != oracle.get(k))
+                            failures.append(f"flow-pointer: join: close's receipt differs from the hand-built one in {differing}")
+                        if run(sub, "validate", str(state_path)).returncode != 0:
+                            failures.append("flow-pointer: join: the completed receipt does not validate")
+
+    # abort: an aborted run started with `--input` carries the nonterminal pointer, `input` non-null included, into its receipt.
+    context = _flow_repo(tmp, "flow-abort")
+    if context is not None:
+        repo, runs, fsd_state = context
+        result, state_path = _flow_start(runs, "260101-000002-abort", repo, repo, "--kind", "plan", "--input", str(repo / "plan.md"))
+        pointer = {"run": FLOW_ID, "stage": "execute", "input": str(repo / "plan.md")}
+        if result.returncode != 0:
+            failures.append(f"flow-pointer: abort: start was refused: {result.stderr.strip()}")
+        else:
+            before = _load_json(state_path)
+            _flow_expect("flow-pointer: abort: the nonterminal flow", before.get("flow"), pointer)
+            result = run(elsewhere, "abort", str(state_path), "--reason", "the flow fixture stops")
+            if result.returncode != 0:
+                failures.append(f"flow-pointer: abort: abort was refused: {result.stderr.strip()}")
+            else:
+                receipt = _load_json(state_path)
+                _flow_expect("flow-pointer: abort: the aborted receipt's flow", receipt.get("flow"), before.get("flow"))
+                _flow_expect("flow-pointer: abort: the aborted receipt's fields", set(receipt), aborted_fields | {"flow"})
+                if run(repo, "validate", str(state_path)).returncode != 0:
+                    failures.append("flow-pointer: abort: the aborted receipt does not validate")
+
+    # root: the worktree is the one `--worktree` names, a subdirectory of it here, whatever directory the call is made in.
+    context = _flow_repo(tmp, "flow-root")
+    if context is not None:
+        repo, runs, fsd_state = context
+        result, state_path = _flow_start(runs, "260101-000003-root", elsewhere, repo / "sub", "--kind", "plan", "--input", str(repo / "plan.md"))
+        if result.returncode != 0:
+            failures.append(f"flow-pointer: root: start was refused: {result.stderr.strip()}")
+        else:
+            _flow_expect("flow-pointer: root: flow", _load_json(state_path).get("flow"), {"run": FLOW_ID, "stage": "execute", "input": str(repo / "plan.md")})
+
+    # symlink: a plan typed through a directory symlink keeps the typed spelling in the pointer's input, which `os.path.abspath` gives and a resolved path does not.
+    context = _flow_repo(tmp, "flow-symlink")
+    if context is not None:
+        repo, runs, fsd_state = context
+        (repo / "real-plans").mkdir()
+        (repo / "real-plans" / "plan.md").write_text("# plan\n\nthe plan behind a symlink\n")
+        os.symlink(repo / "real-plans", repo / "linked")
+        typed = str(repo / "linked" / "plan.md")
+        if os.path.realpath(typed) == typed:
+            failures.append("flow-pointer: symlink: the typed plan path is its own physical path, so this case proves nothing")
+        else:
+            result, state_path = _flow_start(runs, "260101-000013-symlink", repo, repo, "--kind", "plan", "--input", typed)
+            if result.returncode != 0:
+                failures.append(f"flow-pointer: symlink: start was refused: {result.stderr.strip()}")
+            else:
+                _flow_expect("flow-pointer: symlink: flow", _load_json(state_path).get("flow"), {"run": FLOW_ID, "stage": "execute", "input": typed})
+
+    # brief: a brief input joins nothing and says nothing; with `--flow` it joins, and its pointer's input is null.
+    context = _flow_repo(tmp, "flow-brief")
+    if context is not None:
+        repo, runs, fsd_state = context
+        result, state_path = _flow_start(runs, "260101-000004-brief", repo, repo, "--kind", "brief", "--summary", "a brief")
+        if result.returncode != 0:
+            failures.append(f"flow-pointer: brief: start was refused: {result.stderr.strip()}")
+        else:
+            _flow_expect("flow-pointer: brief: flow", _load_json(state_path).get("flow", "<absent>"), "<absent>")
+            _flow_expect("flow-pointer: brief: stderr", result.stderr, "")
+    context = _flow_repo(tmp, "flow-brief-explicit")
+    if context is not None:
+        repo, runs, fsd_state = context
+        result, state_path = _flow_start(runs, "260101-000005-brief", repo, repo, "--kind", "brief", "--summary", "a brief", "--flow", str(fsd_state))
+        if result.returncode != 0:
+            failures.append(f"flow-pointer: brief with --flow: start was refused: {result.stderr.strip()}")
+        else:
+            _flow_expect("flow-pointer: brief with --flow: flow", _load_json(state_path).get("flow", "<absent>"), {"run": FLOW_ID, "stage": "execute", "input": None})
+            _flow_expect("flow-pointer: brief with --flow: stderr", result.stderr, f"ocs: joined fsd run {FLOW_ID} as execute\n")
+
+    # no-flow: `--no-flow` beside a live fsd run writes no pointer and prints no notice.
+    context = _flow_repo(tmp, "flow-noflow")
+    if context is not None:
+        repo, runs, fsd_state = context
+        result, state_path = _flow_start(runs, "260101-000006-noflow", repo, repo, "--kind", "plan", "--input", str(repo / "plan.md"), "--no-flow")
+        if result.returncode != 0:
+            failures.append(f"flow-pointer: no-flow: start was refused: {result.stderr.strip()}")
+        else:
+            _flow_expect("flow-pointer: no-flow: flow", _load_json(state_path).get("flow", "<absent>"), "<absent>")
+            _flow_expect("flow-pointer: no-flow: stderr", result.stderr, "")
+
+    # none: with no fsd run beside it a plan run is shaped exactly as before and says nothing.
+    repo = _seeded_repo(tmp, "flow-none")
+    (repo / "plan.md").write_text("# plan\n")
+    runs = repo / ".agents" / "kein" / "runs"
+    (runs / "execute").mkdir(parents=True)
+    result, state_path = _flow_start(runs, "260101-000007-none", repo, repo, "--kind", "plan", "--input", str(repo / "plan.md"))
+    if result.returncode != 0:
+        failures.append(f"flow-pointer: none: start was refused: {result.stderr.strip()}")
+    else:
+        _flow_expect("flow-pointer: none: flow", _load_json(state_path).get("flow", "<absent>"), "<absent>")
+        _flow_expect("flow-pointer: none: stderr", result.stderr, "")
+
+    # explicit and out of place: `--flow` joins wherever the destination sits, with the plan's absolute path, and a terminal fsd run is refused with nothing written.
+    context = _flow_repo(tmp, "flow-explicit")
+    if context is not None:
+        repo, runs, fsd_state = context
+        outside = repo / "outside" / "260101-000008-explicit" / "state.json"
+        result, state_path = _flow_start(runs, "260101-000008-explicit", repo, repo, "--kind", "plan", "--input", str(repo / "plan.md"), destination=outside)
+        if result.returncode != 0 or _load_json(outside).get("flow", "<absent>") != "<absent>":
+            failures.append(f"flow-pointer: explicit: a run outside the standard place joined without `--flow`, or was refused: {result.returncode} {result.stderr.strip()}")
+        else:
+            outside.unlink()
+            result, state_path = _flow_start(runs, "260101-000008-explicit", repo, repo, "--kind", "plan", "--input", str(repo / "plan.md"), "--flow", str(fsd_state), destination=outside)
+            if result.returncode != 0:
+                failures.append(f"flow-pointer: explicit: start was refused: {result.stderr.strip()}")
+            else:
+                _flow_expect("flow-pointer: explicit: flow", _load_json(outside).get("flow"), {"run": FLOW_ID, "stage": "execute", "input": str(repo / "plan.md")})
+        done = _load_json(fsd_state)
+        done["lifecycle"] = "completed"
+        done_state = Path(tmp) / "flow-explicit-fsd-done.json"
+        write(done_state, done)
+        refused_path = repo / "outside" / "260101-000009-done" / "state.json"
+        result, _ = _flow_start(runs, "260101-000009-done", repo, repo, "--kind", "plan", "--input", str(repo / "plan.md"), "--flow", str(done_state), destination=refused_path)
+        if result.returncode != 1 or refused_path.exists() or "not a nonterminal fsd run" not in result.stderr:
+            failures.append(f"flow-pointer: explicit: --flow over a terminal fsd run exited {result.returncode}, left {refused_path.exists()} and said: {result.stderr.strip()}")
+
+    # both: `--flow` with `--no-flow` is refused by the parser, naming the conflict, with nothing written.
+    context = _flow_repo(tmp, "flow-both")
+    if context is not None:
+        repo, runs, fsd_state = context
+        result, state_path = _flow_start(runs, "260101-000010-both", repo, repo, "--kind", "plan", "--input", str(repo / "plan.md"), "--flow", str(fsd_state), "--no-flow")
+        if result.returncode == 0 or state_path.exists() or "not allowed with" not in result.stderr:
+            failures.append(f"flow-pointer: both: --flow with --no-flow exited {result.returncode}, left {state_path.exists()} and said: {result.stderr.strip()}")
+
+    # refused: a start refused after the pointer is resolved prints no joined notice, since nothing was joined, and leaves no state.
+    context = _flow_repo(tmp, "flow-refused")
+    if context is not None:
+        repo, runs, fsd_state = context
+        result, state_path = _flow_start(runs, "260101-000011-refused", repo, repo, "--kind", "plan", "--input", str(repo / "absent.md"))
+        if result.returncode == 0 or state_path.exists() or "joined" in result.stderr:
+            failures.append(f"flow-pointer: refused: a start over a missing plan exited {result.returncode}, left {state_path.exists()} and said: {result.stderr.strip()}")
+        result, state_path = _flow_start(runs, "260101-000012-refused", repo, repo, "--kind", "plan", "--summary", "not a plan input", "--input", str(repo / "plan.md"))
+        if result.returncode == 0 or state_path.exists() or "joined" in result.stderr:
+            failures.append(f"flow-pointer: refused: a plan start carrying a summary exited {result.returncode}, left {state_path.exists()} and said: {result.stderr.strip()}")
+
+
+def _flow_malformed_refusals(label, repo, base_path, tmp):
+    """`base_path`'s state, which carries a pointer, validates; the same state with each malformed pointer is refused by validate_flow's own message."""
+    base = _load_json(base_path)
+    if "flow" not in base:
+        failures.append(f"flow-validation: the {label} state carries no pointer, so no malformed one can be put in its place")
+        return
+    if run(repo, "validate", str(base_path)).returncode != 0:
+        failures.append(f"flow-validation: the {label} state with its own pointer was refused")
+        return
+    flow = base["flow"]
+    variants = [
+        ("an extra key", {**flow, "extra": 1}, "flow has unknown keys extra"),
+        ("a missing key", {key: value for key, value in flow.items() if key != "run"}, "flow is missing run"),
+        ("an empty run", {**flow, "run": ""}, "flow.run must be a non-empty string"),
+        ("a relative input", {**flow, "input": "rel/plan.md"}, "flow.input must be null or an absolute path"),
+        ("a value that is not an object", "fsd", "flow must be an object"),
+    ]
+    for what, value, reason in variants:
+        bad = Path(tmp) / f"flow-bad-{label}.json"
+        write(bad, {**base, "flow": value})
+        result = run(repo, "validate", str(bad))
+        if result.returncode == 0:
+            failures.append(f"flow-validation: a {label} state with {what} was accepted")
+        elif reason not in result.stderr:
+            failures.append(f"flow-validation: a {label} state with {what} was refused for the wrong reason: {result.stderr.strip()}")
+
+
+def _section_flow_validation(tmp):
+    # The pointer is checked wherever a state is read, and a transition may neither drop it, add it nor change it.
+    # Each case has a repository of its own with a live fsd run made by the real fsd `start`.
+    reason = "Transition cannot change flow"
+
+    # nonterminal and completed: a state with its pointer validates and malformed pointers are refused in each shape; a checkpoint that drops or changes the pointer is refused; a hand-written completion that drops it is refused and its twin that copies it is accepted.
+    context = _flow_repo(tmp, "flowv-complete")
+    if context is not None:
+        repo, runs, fsd_state = context
+        result, state_path = _flow_start(runs, "260101-000020-complete", repo, repo, "--kind", "plan", "--input", str(repo / "plan.md"))
+        if result.returncode != 0:
+            failures.append(f"flow-validation: start was refused: {result.stderr.strip()}")
+        else:
+            candidate_path = state_path.parent / "candidate.json"
+            _flow_malformed_refusals("nonterminal", repo, state_path, tmp)
+            _, _, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
+            refuse("a checkpoint dropping the pointer from a nonterminal state", lambda state: state.pop("flow", None), reason)
+            refuse("a checkpoint changing the pointer's run", lambda state: (state.get("flow") or {}).update({"run": "260101-999999-other"}), reason)
+            refuse("a checkpoint changing the pointer's input", lambda state: (state.get("flow") or {}).update({"input": None}), reason)
+            candidate_path.unlink(missing_ok=True)
+            driven = _flow_drive(repo, repo, state_path, candidate_path, tmp)
+            if driven is not None:
+                current, _, _ = driven
+                ready = current()
+                dropped = _hand_receipt(ready, _flow_summaries(), reference=ready["input"]["reference"])
+                write(candidate_path, dropped)
+                result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+                if result.returncode == 0 or reason not in result.stderr:
+                    failures.append(f"flow-validation: a hand-written completion dropping the pointer exited {result.returncode} and said: {result.stderr.strip()}")
+                write(candidate_path, _hand_receipt(ready, _flow_summaries(), reference=ready["input"]["reference"], flow=ready.get("flow")))
+                result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+                candidate_path.unlink(missing_ok=True)
+                if result.returncode != 0:
+                    failures.append(f"flow-validation: the twin of that completion, copying the pointer, was refused: {result.stderr.strip()}")
+                else:
+                    _flow_malformed_refusals("completed", repo, state_path, tmp)
+
+    # aborted: the same for an abort, which drops the pointer in one candidate and copies it in its twin.
+    context = _flow_repo(tmp, "flowv-abort")
+    if context is not None:
+        repo, runs, fsd_state = context
+        result, state_path = _flow_start(runs, "260101-000021-abort", repo, repo, "--kind", "plan", "--input", str(repo / "plan.md"), "--flow", str(fsd_state))
+        if result.returncode != 0:
+            failures.append(f"flow-validation: the abort fixture was refused: {result.stderr.strip()}")
+        else:
+            candidate_path = state_path.parent / "candidate.json"
+            current = _load_json(state_path)
+            write(candidate_path, _flow_aborted(current, False))
+            result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+            if result.returncode == 0 or reason not in result.stderr:
+                failures.append(f"flow-validation: a hand-written abort dropping the pointer exited {result.returncode} and said: {result.stderr.strip()}")
+            write(candidate_path, _flow_aborted(current, True))
+            result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+            candidate_path.unlink(missing_ok=True)
+            if result.returncode != 0:
+                failures.append(f"flow-validation: the twin of that abort, copying the pointer, was refused: {result.stderr.strip()}")
+            else:
+                _flow_malformed_refusals("aborted", repo, state_path, tmp)
+
+    # none: a state written before the pointer existed has no key, and `--no-flow` writes exactly that shape; it validates and reconciles, a checkpoint adding the pointer is refused, and it closes to a receipt with no key.
+    context = _flow_repo(tmp, "flowv-none")
+    if context is not None:
+        repo, runs, fsd_state = context
+        result, state_path = _flow_start(runs, "260101-000022-none", repo, repo, "--kind", "plan", "--input", str(repo / "plan.md"), "--no-flow")
+        if result.returncode != 0:
+            failures.append(f"flow-validation: the pre-pointer fixture was refused: {result.stderr.strip()}")
+        else:
+            candidate_path = state_path.parent / "candidate.json"
+            _flow_expect("flow-validation: a pre-pointer state's key", _load_json(state_path).get("flow", "<absent>"), "<absent>")
+            _, _, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
+            refuse("a checkpoint adding a pointer to a state that has none", lambda state: state.update({"flow": {"run": FLOW_ID, "stage": "execute", "input": None}}), reason)
+            candidate_path.unlink(missing_ok=True)
+            driven = _flow_drive(repo, repo, state_path, candidate_path, tmp)
+            if driven is not None:
+                current, _, _ = driven
+                if run(repo, "validate", str(state_path)).returncode != 0:
+                    failures.append("flow-validation: a state with no pointer does not validate")
+                reconciled = run(repo, "reconcile", str(state_path))
+                if reconciled.returncode != 0 or not json.loads(reconciled.stdout or "{}").get("valid"):
+                    failures.append(f"flow-validation: a state with no pointer does not reconcile: {reconciled.stdout.strip()} {reconciled.stderr.strip()}")
+                result = run(repo, "close", str(state_path))
+                if result.returncode != 0:
+                    failures.append(f"flow-validation: a state with no pointer was not closed: {result.stderr.strip()}")
+                else:
+                    receipt = current()
+                    _flow_expect("flow-validation: a pre-pointer receipt's key", receipt.get("flow", "<absent>"), "<absent>")
+
+
 # What `state.py --help` says of each remaining command, in the order the lead reads them: the text of its row in the command list (`None` for a command with no `help`, which has no row), the tail of its own usage line, and the help text of each of its arguments.
 # It is compared as words, never as a layout: `_help` collapses every run of whitespace to one space, so argparse's wrapping, columns and heading wording, which differ between Python versions, are not what is held.
 EXECUTE_HELP = {
@@ -4098,7 +4488,7 @@ EXECUTE_HELP = {
     "reconcile": (None, "[-h] state", []),
     "check-worktree": (None, "[-h] run_root worktree", []),
     "start": ("first checkpoint of a run; builds the state from its parts",
-              "[-h] [--run-root RUN_ROOT] [--slug SLUG] --kind {plan,brief} [--input REFERENCE] [--summary SUMMARY] [--declared-status DECLARED_STATUS] --worktree WORKTREE --tasks TASKS_PATH [--primed] [--max-rounds MAX_ROUNDS] [--next NEXT_ACTION] [destination]",
+              "[-h] [--run-root RUN_ROOT] [--slug SLUG] --kind {plan,brief} [--input REFERENCE] [--summary SUMMARY] [--declared-status DECLARED_STATUS] --worktree WORKTREE --tasks TASKS_PATH [--primed] [--max-rounds MAX_ROUNDS] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]",
               ["state.json path; omit and pass --run-root with --slug to have one named for you",
                "mint <run-root>/<YYMMDD-HHMMSS>-<slug>/state.json instead of naming it",
                "run slug, used with --run-root",
@@ -4108,7 +4498,9 @@ EXECUTE_HELP = {
                "any path inside the canonical worktree",
                "JSON array of tasks, each with id, title, scope, completion_condition, verification_path, rationale",
                "after a BLOCK correction, the reviewer that raised it may check the fix and approve",
-               "at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them"]),
+               "at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them",
+               "join this fsd run (its state.json) instead of detecting one",
+               "do not join an fsd run"]),
     "amend": ("the input changed under the run: re-hash it and record why, in place",
               "[-h] --reason REASON [--summary SUMMARY] [--next NEXT_ACTION] destination",
               ["what changed and who ruled it",
@@ -4291,6 +4683,8 @@ SECTIONS = [
     ("future-time", (), _section_future_time),
     ("role-normalization", (), _section_role_normalization),
     ("legacy-commands", (), _section_legacy_commands),
+    ("flow-pointer", (), _section_flow_pointer),
+    ("flow-validation", (), _section_flow_validation),
 ]
 SECTION_NAMES = [name for name, _, _ in SECTIONS]
 SECTION_DEPS = {name: deps for name, deps, _ in SECTIONS}

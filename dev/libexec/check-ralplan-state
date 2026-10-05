@@ -250,7 +250,7 @@ done <<'EOF'
 validate-plan||[-h] path
 reconcile||[-h] path
 checkpoint|promote a hand-authored candidate; the escape hatch for a state no transition names|[-h] destination candidate
-start|first checkpoint of a run|[-h] [--run-root RUN_ROOT] [--slug SLUG] --plan PLAN --summary SUMMARY --lanes LANES [--input REFERENCE] [--working-directory WORKING_DIRECTORY] [--repository REPOSITORY] [--primed] [--max-rounds MAX_ROUNDS] [--next NEXT_ACTION] [destination]
+start|first checkpoint of a run|[-h] [--run-root RUN_ROOT] [--slug SLUG] --plan PLAN --summary SUMMARY --lanes LANES [--input REFERENCE] [--working-directory WORKING_DIRECTORY] [--repository REPOSITORY] [--primed] [--max-rounds MAX_ROUNDS] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]
 open|open the next official round|[-h] [--lanes LANES] [--max-rounds MAX_ROUNDS] [--next NEXT_ACTION] destination
 block|record the round's consolidated findings and return to Planner|[-h] --findings FINDINGS [--next NEXT_ACTION] destination
 revised|Planner's revision has landed; clears the findings|[-h] [--closure CLOSURE] [--next NEXT_ACTION] destination
@@ -273,6 +273,8 @@ start|comma-separated roster, e.g. architect@claude,critic@claude
 start|requirements path; omit to hash the summary instead
 start|after a BLOCK correction, the reviewer that raised it may check the fix and approve
 start|stop unapproved when a BLOCK still stands at this round
+start|join this fsd run (its state.json) instead of detecting one
+start|do not join an fsd run
 open|a new roster for this round; a blocking role may change vendor here and may not leave
 open|raise the run's round bound, to continue past it
 block|JSON array of findings
@@ -281,6 +283,264 @@ approve|JSON array of the findings the approved plan stands over
 approve|override one lane; repeatable. Blocking lanes are otherwise derived from --findings; advisory lanes stay unset unless named here
 fix|JSON array of the approved findings the correction answered, exactly as approval recorded them
 EOF
+
+# --- flow pointer ---
+
+# A run that starts beside a live fsd run records which run it joined under `flow`, and every shape the state takes afterwards keeps it, so fsd can read the child without a hook.
+# The fsd run is made with the real fsd `start` in a throwaway repository, and the runs sit beside its `fsd` directory the way `ocs state-dir` places them.
+# Every path is typed physical, because `mktemp` paths are unresolved on macOS and the process reports its physical cwd, so a stored absolute path is comparable to what was typed.
+PHYS=$(cd "$WORK" && pwd -P)
+FPD=$PHYS/flow-repo
+FRUNS=$PHYS/flow-runs
+FLOW_ID=260101-000000-flow
+FSD_ST=$FRUNS/fsd/$FLOW_ID/state.json
+mkdir -p "$FPD/sub"
+git -C "$FPD" init -q
+printf '# AGENTS\n' > "$FPD/AGENTS.md"
+printf '# Requirements\n' > "$FPD/req.md"
+PLAN=$FPD/plan.md
+if ! python3 "$KEIN_ROOT/skills/fsd/scripts/state.py" start "$FSD_ST" --input "add a flag" --worktree "$FPD" >/dev/null 2>"$WORK/err"; then
+  fail "flow-pointer: the real fsd start did not run, so no case below can join it: $(cat "$WORK/err")"
+fi
+# The value at a dotted path in a state file, printed as sorted JSON, or <absent> for a missing key and <unreadable> for a file that does not load.
+jval() {
+  python3 -c 'import json, sys
+try:
+    value = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    print("<unreadable>")
+    raise SystemExit
+for key in sys.argv[2].split("."):
+    if not isinstance(value, dict) or key not in value:
+        print("<absent>")
+        raise SystemExit
+    value = value[key]
+print(json.dumps(value, sort_keys=True))' "$1" "$2"
+}
+# The state at $1 copied to $2 with `flow` removed, or set to the JSON in $3.
+jflow() {
+  python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+if len(sys.argv) > 3:
+    state["flow"] = json.loads(sys.argv[3])
+else:
+    state.pop("flow", None)
+json.dump(state, open(sys.argv[2], "w"))' "$@"
+}
+# One call run from the directory $1, its status, stdout and stderr left in $status, $WORK/out and $WORK/err.
+fcapture() { dir=$1; shift; status=0; (cd "$dir" && $CMD "$@") >"$WORK/out" 2>"$WORK/err" || status=$?; }
+# A start from $1 into $2 over the shared plan, with the flags after them.
+fstart() { dir=$1; dest=$2; shift 2; fcapture "$dir" start "$dest" --plan "$FPD/plan.md" --summary "Flow task" --lanes architect@claude,critic@claude "$@"; }
+# What a case holds: the value at path $3 of the state $2 is $4.
+want_json() {
+  got=$(jval "$2" "$3")
+  [ "$got" = "$4" ] || fail "flow-pointer: $1: $3 of $(basename "$(dirname "$2")") is $got, expected $4"
+}
+want_ok() { [ "$status" -eq 0 ] || fail "flow-pointer: $1: exited $status: $(cat "$WORK/err")"; }
+want_pointer() { printf '{"input": %s, "run": "%s", "stage": "ralplan"}' "$1" "$FLOW_ID"; }
+quoted() { printf '"%s"' "$1"; }
+
+# join: a run started beside the live fsd run records the pointer, says so on stderr, and prints only its destination on stdout.
+JOIN=$FRUNS/ralplan/260101-000001-join/state.json
+header Draft "Drafted." "flow body v0"
+fstart "$FPD" "$JOIN" --input "$FPD/req.md"
+want_ok "join"
+[ "$(cat "$WORK/out")" = "$JOIN" ] || fail "flow-pointer: join: stdout held '$(cat "$WORK/out")', expected only the destination"
+[ "$(cat "$WORK/err")" = "ocs: joined fsd run $FLOW_ID as ralplan" ] || fail "flow-pointer: join: stderr held '$(cat "$WORK/err")', expected the joined notice"
+POINTER=$(want_pointer "$(quoted "$FPD/req.md")")
+want_json join "$JOIN" flow "$POINTER"
+
+# receipts: the pointer survives every transition into the completed receipt, and a second run's abort into an aborted receipt.
+header "In Review" "" "flow body v0"
+must open "$JOIN"
+want_json "receipts (after open)" "$JOIN" flow "$POINTER"
+must block "$JOIN" --findings "$WORK/f.json"
+want_json "receipts (after block)" "$JOIN" flow "$POINTER"
+header "In Review" "" "flow body v1"
+must revised "$JOIN"
+want_json "receipts (after revised)" "$JOIN" flow "$POINTER"
+header "In Review" "" "flow body v1"
+must open "$JOIN"
+header Approved "Approved at round 2." "flow body v1"
+must approve "$JOIN"
+want_json "receipts (after approve)" "$JOIN" flow "$POINTER"
+must close "$JOIN"
+want_json "receipts (completed receipt)" "$JOIN" lifecycle '"completed"'
+want_json "receipts (completed receipt)" "$JOIN" flow "$POINTER"
+ABORT=$FRUNS/ralplan/260101-000002-abort/state.json
+header Draft "Drafted." "flow abort body"
+fstart "$FPD" "$ABORT" --input "$FPD/req.md"
+want_ok "receipts (second run)"
+want_json "receipts (second run)" "$ABORT" flow "$POINTER"
+must abort "$ABORT" --reason "flow check"
+want_json "receipts (aborted receipt)" "$ABORT" lifecycle '"aborted"'
+want_json "receipts (aborted receipt)" "$ABORT" flow "$POINTER"
+
+# none: with no fsd run beside it a run is shaped exactly as before, in every shape, and says nothing.
+NONE=$PHYS/flow-none/ralplan/260101-000003-none/state.json
+header Draft "Drafted." "flow body v0"
+fstart "$FPD" "$NONE"
+want_ok "none"
+[ ! -s "$WORK/err" ] || fail "flow-pointer: none: start printed on stderr: $(cat "$WORK/err")"
+want_json "none (nonterminal)" "$NONE" flow '<absent>'
+header "In Review" "" "flow body v0"
+must open "$NONE"
+want_json "none (after open)" "$NONE" flow '<absent>'
+header Approved "Approved at round 1." "flow body v0"
+must approve "$NONE"
+must close "$NONE"
+want_json "none (completed receipt)" "$NONE" flow '<absent>'
+NONE2=$PHYS/flow-none/ralplan/260101-000004-none/state.json
+header Draft "Drafted." "flow abort body"
+fstart "$FPD" "$NONE2"
+must abort "$NONE2" --reason "flow check"
+want_json "none (aborted receipt)" "$NONE2" flow '<absent>'
+
+# no-flow: --no-flow beside a live fsd run writes no pointer and prints no notice.
+NOFLOW=$FRUNS/ralplan/260101-000005-noflow/state.json
+header Draft "Drafted." "flow body v0"
+fstart "$FPD" "$NOFLOW" --no-flow
+want_ok "no-flow"
+want_json "no-flow" "$NOFLOW" flow '<absent>'
+[ ! -s "$WORK/err" ] || fail "flow-pointer: no-flow: start printed on stderr: $(cat "$WORK/err")"
+
+# explicit: --flow names the run to join wherever the destination sits, and with --no-flow it is refused before anything is written.
+EXPLICIT=$PHYS/flow-elsewhere/260101-000006-explicit/state.json
+fstart "$FPD" "$EXPLICIT" --flow "$FSD_ST"
+want_ok "explicit"
+want_json "explicit" "$EXPLICIT" flow "$(want_pointer null)"
+BOTH=$PHYS/flow-elsewhere/260101-000007-both/state.json
+fstart "$FPD" "$BOTH" --flow "$FSD_ST" --no-flow
+{ [ "$status" -ne 0 ] && [ ! -e "$BOTH" ] && grep -q 'not allowed with' "$WORK/err"; } || fail "flow-pointer: explicit: --flow with --no-flow exited $status, left '$(ls "$BOTH" 2>&1)' and said: $(cat "$WORK/err")"
+
+# terminal-refused: --flow naming a terminal fsd run is refused with nothing written.
+sed 's/"lifecycle": "active"/"lifecycle": "completed"/' "$FSD_ST" > "$PHYS/fsd-done.json"
+grep -q '"lifecycle": "completed"' "$PHYS/fsd-done.json" || fail "flow-pointer: terminal-refused: the terminal fsd fixture was not made"
+DONE=$PHYS/flow-elsewhere/260101-000008-done/state.json
+fstart "$FPD" "$DONE" --flow "$PHYS/fsd-done.json"
+[ "$status" -eq 1 ] && [ ! -e "$DONE" ] || fail "flow-pointer: terminal-refused: --flow over a terminal fsd run exited $status and left the state: $(ls "$DONE" 2>&1)"
+grep -q 'not a nonterminal fsd run' "$WORK/err" || fail "flow-pointer: terminal-refused: the refusal did not say why: $(cat "$WORK/err")"
+
+# no-input: a run with no --input joins with `input: null`, never its own plan path.
+NOINPUT=$FRUNS/ralplan/260101-000009-noinput/state.json
+header Draft "Drafted." "flow body v0"
+fstart "$FPD" "$NOINPUT"
+want_ok "no-input"
+want_json "no-input" "$NOINPUT" flow "$(want_pointer null)"
+want_json "no-input" "$NOINPUT" input.reference null
+
+# immutable: a hand-written checkpoint that drops the pointer, and one that adds it, are each refused.
+jflow "$NOINPUT" "$WORK/cand-drop.json"
+fcapture "$PHYS" checkpoint "$NOINPUT" "$WORK/cand-drop.json"
+{ [ "$status" -ne 0 ] && grep -q 'Transition cannot change flow' "$WORK/err"; } || fail "flow-pointer: immutable: a checkpoint dropping flow exited $status and said: $(cat "$WORK/err")"
+want_json "immutable (after the refused drop)" "$NOINPUT" flow "$(want_pointer null)"
+jflow "$NOFLOW" "$WORK/cand-add.json" "$(want_pointer null)"
+fcapture "$PHYS" checkpoint "$NOFLOW" "$WORK/cand-add.json"
+{ [ "$status" -ne 0 ] && grep -q 'Transition cannot change flow' "$WORK/err"; } || fail "flow-pointer: immutable: a checkpoint adding flow exited $status and said: $(cat "$WORK/err")"
+want_json "immutable (after the refused add)" "$NOFLOW" flow '<absent>'
+
+# absolute-reference: a relative --plan typed from a subdirectory is stored absolute, so a reconcile from another directory still finds the plan.
+ABSOLUTE=$FRUNS/ralplan/260101-000010-absolute/state.json
+header Draft "Drafted." "flow body v0"
+fcapture "$FPD/sub" start "$ABSOLUTE" --plan ../plan.md --summary "Flow task" --lanes architect@claude,critic@claude
+want_ok "absolute-reference"
+want_json "absolute-reference" "$ABSOLUTE" plan.path "$(quoted "$(cd "$FPD/sub" && cd .. && pwd -P)/plan.md")"
+fcapture "$PHYS" reconcile "$ABSOLUTE"
+{ [ "$status" -eq 0 ] && grep -q '"plan_hash_matches": true' "$WORK/out"; } || fail "flow-pointer: absolute-reference: reconcile from another directory exited $status and said: $(cat "$WORK/out")"
+
+# reference-as-typed: a relative --input stays as typed in input.reference, while the pointer's input is absolute.
+TYPED=$FRUNS/ralplan/260101-000011-typed/state.json
+fcapture "$FPD/sub" start "$TYPED" --plan "$FPD/plan.md" --summary "Flow task" --lanes architect@claude,critic@claude --input ../req.md
+want_ok "reference-as-typed"
+want_json "reference-as-typed" "$TYPED" input.reference '"../req.md"'
+want_json "reference-as-typed" "$TYPED" flow.input "$(quoted "$FPD/req.md")"
+
+# symlink-spelling: a --plan typed through a symlinked directory is stored as typed, not resolved, so it differs from the physical path.
+ln -s "$FPD" "$PHYS/flow-link"
+[ "$(cd "$PHYS/flow-link" && pwd -P)" != "$PHYS/flow-link" ] || fail "flow-pointer: symlink-spelling: the symlink fixture resolves to itself, so this case proves nothing"
+SYMLINK=$FRUNS/ralplan/260101-000012-symlink/state.json
+header Draft "Drafted." "flow body v0"
+fcapture "$FPD" start "$SYMLINK" --plan "$PHYS/flow-link/plan.md" --summary "Flow task" --lanes architect@claude,critic@claude
+want_ok "symlink-spelling"
+want_json "symlink-spelling" "$SYMLINK" plan.path "$(quoted "$PHYS/flow-link/plan.md")"
+
+# repository-flag: --repository names the worktree the run joins from, whatever directory the call is made in.
+REPOFLAG=$FRUNS/ralplan/260101-000013-repoflag/state.json
+header Draft "Drafted." "flow body v0"
+fcapture "$PHYS" start "$REPOFLAG" --plan "$FPD/plan.md" --summary "Flow task" --lanes architect@claude,critic@claude --repository "$FPD"
+want_ok "repository-flag"
+want_json "repository-flag" "$REPOFLAG" flow "$(want_pointer null)"
+
+# refused-start: a start that is refused after the pointer is resolved prints no joined notice, since nothing was joined.
+fstart "$FPD" "$JOIN"
+{ [ "$status" -ne 0 ] && ! grep -q 'joined' "$WORK/err"; } || fail "flow-pointer: refused-start: a start over an existing destination exited $status and said: $(cat "$WORK/err")"
+NOPLAN=$FRUNS/ralplan/260101-000014-noplan/state.json
+fcapture "$FPD" start "$NOPLAN" --plan "$FPD/absent.md" --summary "Flow task" --lanes architect@claude,critic@claude
+{ [ "$status" -ne 0 ] && [ ! -e "$NOPLAN" ] && ! grep -q 'joined' "$WORK/err"; } || fail "flow-pointer: refused-start: a start over a missing plan exited $status, left '$(ls "$NOPLAN" 2>&1)' and said: $(cat "$WORK/err")"
+
+# validation: a flow with an extra key, a missing key or a relative input is refused by message in each of the three shapes a state takes.
+for pair in "nonterminal:$NOINPUT" "completed:$JOIN" "aborted:$ABORT"; do
+  kind=${pair%%:*}
+  base=${pair#*:}
+  capture validate-state "$base"
+  [ "$status" -eq 0 ] || fail "flow-pointer: validation: the $kind state with its own pointer was refused: $(cat "$WORK/err")"
+  while IFS='|' read -r shape json want; do
+    jflow "$base" "$WORK/bad-flow.json" "$json"
+    capture validate-state "$WORK/bad-flow.json"
+    { [ "$status" -ne 0 ] && grep -qF "$want" "$WORK/err"; } || fail "flow-pointer: validation: a $kind state with $shape exited $status and said: $(cat "$WORK/err")"
+  done <<'EOF'
+an extra key|{"extra": 1, "input": null, "run": "260101-000000-flow", "stage": "ralplan"}|flow has unknown keys extra
+a missing key|{"input": null, "stage": "ralplan"}|flow is missing run
+a relative input|{"input": "rel/req.md", "run": "260101-000000-flow", "stage": "ralplan"}|flow.input must be null or an absolute path
+EOF
+done
+
+# hand-receipts: a hand-written completed or aborted receipt that drops the pointer is refused, and its twin that carries it is accepted.
+HAND=$FRUNS/ralplan/260101-000015-hand/state.json
+header Draft "Drafted." "flow hand body"
+fstart "$FPD" "$HAND" --input "$FPD/req.md"
+header "In Review" "" "flow hand body"
+must open "$HAND"
+header Approved "Approved at round 1." "flow hand body"
+must approve "$HAND"
+cp "$HAND" "$WORK/hand-approved.json"
+must close "$HAND"
+cp "$HAND" "$WORK/hand-completed.json"
+cp "$WORK/hand-approved.json" "$HAND"
+jflow "$WORK/hand-completed.json" "$WORK/hand-completed-noflow.json"
+fcapture "$PHYS" checkpoint "$HAND" "$WORK/hand-completed-noflow.json"
+{ [ "$status" -ne 0 ] && grep -q 'Transition cannot change flow' "$WORK/err"; } || fail "flow-pointer: hand-receipts: a completed receipt dropping flow exited $status and said: $(cat "$WORK/err")"
+fcapture "$PHYS" checkpoint "$HAND" "$WORK/hand-completed.json"
+want_ok "hand-receipts (the completed twin)"
+want_json "hand-receipts (the completed twin)" "$HAND" lifecycle '"completed"'
+HAND2=$FRUNS/ralplan/260101-000016-hand/state.json
+header Draft "Drafted." "flow hand abort body"
+fstart "$FPD" "$HAND2" --input "$FPD/req.md"
+cp "$HAND2" "$WORK/hand2-active.json"
+must abort "$HAND2" --reason "flow check"
+cp "$HAND2" "$WORK/hand-aborted.json"
+cp "$WORK/hand2-active.json" "$HAND2"
+jflow "$WORK/hand-aborted.json" "$WORK/hand-aborted-noflow.json"
+fcapture "$PHYS" checkpoint "$HAND2" "$WORK/hand-aborted-noflow.json"
+{ [ "$status" -ne 0 ] && grep -q 'Transition cannot change flow' "$WORK/err"; } || fail "flow-pointer: hand-receipts: an aborted receipt dropping flow exited $status and said: $(cat "$WORK/err")"
+fcapture "$PHYS" checkpoint "$HAND2" "$WORK/hand-aborted.json"
+want_ok "hand-receipts (the aborted twin)"
+want_json "hand-receipts (the aborted twin)" "$HAND2" lifecycle '"aborted"'
+
+# fix: an approval fixed after the lanes read it, then closed, keeps the pointer through both transitions.
+FIXED=$FRUNS/ralplan/260101-000017-fix/state.json
+header Draft "Drafted." "flow fix body v0"
+fstart "$FPD" "$FIXED" --input "$FPD/req.md"
+header "In Review" "" "flow fix body v0"
+must open "$FIXED"
+header Approved "Two lanes, one REVISE carried." "flow fix body v0"
+must approve "$FIXED" --findings "$WORK/fx-both.json"
+header Approved "Two lanes, one REVISE carried." "flow fix body v1, the REVISE item corrected"
+must fix "$FIXED" --findings "$WORK/fx-revise.json"
+want_json "fix (after fix)" "$FIXED" flow "$POINTER"
+must close "$FIXED"
+want_json "fix (completed receipt)" "$FIXED" lifecycle '"completed"'
+want_json "fix (completed receipt)" "$FIXED" flow "$POINTER"
 
 if [ "$failures" -ne 0 ]; then
   printf 'check-ralplan-state: %d check(s) failed\n' "$failures" >&2

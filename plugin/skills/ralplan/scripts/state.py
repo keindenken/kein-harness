@@ -5,6 +5,7 @@ import argparse
 import copy
 from datetime import datetime
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,18 @@ import sys
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
+
+def _load_flow():
+    path = Path(__file__).resolve().parents[3] / "libexec" / "lib" / "flow.py"
+    spec = importlib.util.spec_from_file_location("_kein_ralplan_flow", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_flow = _load_flow()
 
 SCHEMA_VERSION = 1
 PLAN_STATUSES = frozenset({"Draft", "In Review", "Approved"})
@@ -67,8 +80,9 @@ COMPLETED_FIELDS = frozenset({
 })
 # Present only when the run uses them, so a run that does not is shaped exactly as before.
 # `primed` and `max_rounds` are the invocation's flags, fixed at `start` (`max_rounds` may only be raised, at a round open); `fixes` is what a fix-it approval changed after the lanes read the plan.
-NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "fixes"})
-COMPLETED_OPTIONAL = frozenset({"primed", "fixes", "round"})
+# `flow` is the pointer to the fsd run this run joined, written once at `start` and carried unchanged into every receipt.
+NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "fixes", "flow"})
+COMPLETED_OPTIONAL = frozenset({"primed", "fixes", "round", "flow"})
 FIX_FIELDS = frozenset({"from", "to", "findings"})
 ABORTED_FIELDS = frozenset({
     "schema_version",
@@ -78,6 +92,7 @@ ABORTED_FIELDS = frozenset({
     "aborted_at",
     "reason",
 })
+ABORTED_OPTIONAL = frozenset({"flow"})
 PLAN_FIELDS = frozenset({"path", "artifact_sha256", "review_sha256", "status"})
 COMPLETED_PLAN_FIELDS = frozenset({"path", "artifact_sha256", "review_sha256"})
 VERDICT_FIELDS = frozenset({"lane", "verdict", "plan_sha256", "reviewed_at"})
@@ -469,6 +484,8 @@ def validate_state(payload: Any) -> List[str]:
             errors.append("Nonterminal state must use the exact resumable field set")
             return errors
         errors.extend(_validate_run_options(payload))
+        if "flow" in payload:
+            errors.extend(_flow.validate_flow(payload["flow"]))
         for key in ("working_directory", "repository", "next_action"):
             if not isinstance(payload.get(key), str) or not payload[key]:
                 errors.append(f"Nonterminal state requires non-empty {key}")
@@ -513,6 +530,8 @@ def validate_state(payload: Any) -> List[str]:
             errors.append("Completed receipts must use the exact compact field set")
             return errors
         errors.extend(_validate_run_options(payload))
+        if "flow" in payload:
+            errors.extend(_flow.validate_flow(payload["flow"]))
         if "round" in payload and (type(payload["round"]) is not int or payload["round"] < 1):
             errors.append("A completed receipt's round is the positive round it was approved at")
         if not _valid_timestamp(payload.get("completed_at")):
@@ -533,9 +552,11 @@ def validate_state(payload: Any) -> List[str]:
             errors.append("Completed receipt cannot retain a blocking finding without a deferral")
         errors.extend(_verdict_coherence(approvals, _reviewed_findings(payload)))
     elif lifecycle == "aborted":
-        if set(payload) != ABORTED_FIELDS:
+        if not ABORTED_FIELDS <= set(payload) <= ABORTED_FIELDS | ABORTED_OPTIONAL:
             errors.append("Aborted receipts must use the exact compact field set")
             return errors
+        if "flow" in payload:
+            errors.extend(_flow.validate_flow(payload["flow"]))
         if not _valid_timestamp(payload.get("aborted_at")):
             errors.append("Aborted receipt requires timezone-aware aborted_at")
         if not isinstance(payload.get("reason"), str) or not payload["reason"]:
@@ -570,6 +591,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
     if previous.get("lifecycle") in TERMINAL_LIFECYCLES:
         errors.append("Terminal state cannot transition")
         return errors
+    if previous.get("flow") != candidate.get("flow"):
+        errors.append("Transition cannot change flow")
     if candidate.get("lifecycle") in NONTERMINAL_LIFECYCLES:
         if previous.get("working_directory") != candidate.get("working_directory"):
             errors.append("Transition cannot change working_directory")
@@ -876,7 +899,8 @@ def _advance(destination: Path, mutate, next_action: Optional[str], default_acti
 
 def start(destination: Path, plan: Path, summary: str, lanes: List[str],
           reference: Optional[Path], working_directory: Path, repository: Path,
-          next_action: Optional[str], primed: bool = False, max_rounds: Optional[int] = None) -> None:
+          next_action: Optional[str], primed: bool = False, max_rounds: Optional[int] = None,
+          flow: Optional[Dict[str, Any]] = None) -> None:
     if destination.exists():
         raise ValueError(f"{destination} already exists; a run is started once")
     digest = sha256_file(reference) if reference is not None else hashlib.sha256(summary.encode("utf-8")).hexdigest()
@@ -892,7 +916,7 @@ def start(destination: Path, plan: Path, summary: str, lanes: List[str],
             "summary": summary,
             "sha256": digest,
         },
-        "plan": {"path": str(plan), "status": "", "artifact_sha256": "", "review_sha256": ""},
+        "plan": {"path": os.path.abspath(plan), "status": "", "artifact_sha256": "", "review_sha256": ""},
         "phase": "drafted",
         "round": 0,
         "verdicts": {lane: None for lane in lanes},
@@ -904,6 +928,8 @@ def start(destination: Path, plan: Path, summary: str, lanes: List[str],
         candidate["primed"] = True
     if max_rounds is not None:
         candidate["max_rounds"] = max_rounds
+    if flow is not None:
+        candidate["flow"] = flow
     _refresh(candidate)
     _commit(destination, candidate)
 
@@ -1057,14 +1083,17 @@ def complete(destination: Path) -> None:
 
 def abort(destination: Path, reason: str) -> None:
     state = _load_json(destination)
-    _commit(destination, {
+    receipt = {
         "schema_version": SCHEMA_VERSION,
         "workflow": "ralplan",
         "run_id": state.get("run_id"),
         "lifecycle": "aborted",
         "aborted_at": _now(),
         "reason": reason,
-    })
+    }
+    if "flow" in state:
+        receipt["flow"] = copy.deepcopy(state["flow"])
+    _commit(destination, receipt)
 
 
 def _load_findings(path: Path, key: str = "findings") -> List[Dict[str, Any]]:
@@ -1134,6 +1163,10 @@ def main() -> int:
                               help="after a BLOCK correction, the reviewer that raised it may check the fix and approve")
     start_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",
                               help="stop unapproved when a BLOCK still stands at this round")
+    flow_group = start_parser.add_mutually_exclusive_group()
+    flow_group.add_argument("--flow", type=str, default=None, metavar="FSD_STATE",
+                            help="join this fsd run (its state.json) instead of detecting one")
+    flow_group.add_argument("--no-flow", action="store_true", dest="no_flow", help="do not join an fsd run")
     start_parser.add_argument("--next", dest="next_action", default=None)
 
     open_parser = subparsers.add_parser("open", help="open the next official round")
@@ -1187,10 +1220,15 @@ def main() -> int:
             if args.command == "start":
                 here = Path.cwd()
                 destination = _resolve_start_destination(args)
+                repository = args.repository or here
+                input_path = os.path.abspath(args.reference) if args.reference is not None else None
+                pointer, notice = _flow.resolve_flow(destination, "ralplan", _flow.canonical_root(repository), args.flow, args.no_flow, True, input_path)
                 start(destination, args.plan, args.summary,
                       [lane.strip() for lane in args.lanes.split(",") if lane.strip()],
-                      args.reference, args.working_directory or here, args.repository or here,
-                      args.next_action, args.primed, args.max_rounds)
+                      args.reference, args.working_directory or here, repository,
+                      args.next_action, args.primed, args.max_rounds, pointer)
+                if notice is not None:
+                    print(notice, file=sys.stderr)
                 print(destination)
             elif args.command == "open":
                 open_round(args.destination, args.lanes.split(",") if args.lanes else None, args.next_action, args.max_rounds)

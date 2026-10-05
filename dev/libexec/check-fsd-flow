@@ -1,0 +1,1303 @@
+#!/usr/bin/env python3
+#: Drive fsd's close, halt, resume, guard, attach and enter over ralplan and execute runs that joined the flow by their own pointer or were pinned by hand, with no child attach and no hook unless a case is about the pin, and fail if any stops reading the joined child; --list prints its sections and --only <name>[,<name>...] runs just those.
+#
+# A ralplan or execute run writes a pointer to its fsd flow when it starts, and fsd finds it by scanning its own run root for that pointer, so these sections build every fixture with the real `fsd`, `ralplan` and `execute` commands and never call `attach` unless a case is about the pin.
+# Nothing here weakens a case to make it pass; a failure here means `state.py` is wrong, not the fixture. Every section is an independent function with its own repository, registered in `SECTIONS` near the end of this file, so `--only` never needs a dependency to name.
+# A child that must sort after the flow is named `680101-00000N-<name>`, which parses as 2068; the guard-restart section starts its children with the real mint instead, because the printed recovery mints them, and names the slugs in the order they must sort.
+#
+# Invariants the deleted fsd scenarios kept true, and what proves each now.
+#
+# | Deleted | Invariant | Proven by |
+# | --- | --- | --- |
+# | 6d | a plan spelled relative and absolute is one plan | ralplan's `absolute-reference`; `flow-seam-spelling` |
+# | 6e | an unknown expected reference is never a wildcard | `flow-seam-core` (`unverifiable`, `connected` is not `true`); accepted loss 3 |
+# | 6f | a symlinked spelling of the worktree is the same file | `flow-seam-spelling`; `check-flow` symlinked-worktree case |
+# | 19 | a run that predates the flow is not adopted | `flow-not-joined` |
+# | 19b | a run over other requirements is not associated | a pointer-carrying mismatched child is joined and reads `false`: `flow-seam-core`, `flow-close-seam` (`close` refuses); a pointer-less foreign run pinned by hand reads `unverifiable`: `flow-pin` (accepted loss 9); changed, accepted loss 1 |
+# | 23, 23b | an unrelated or brief run is not adopted | `flow-not-joined`; the execute child's brief case; `flow-close-seam` (an unpinned pointer-less stranger's terminal receipt leaves `close` refusing `execute is not started`: the old last assertion); `flow-pin` (a hand-pinned foreign run reads `unverifiable`, named so; accepted loss 9) |
+# | 24, 24b, 28 | a terminal receipt is not adopted by its content | `flow-not-joined` (no pointer, unjoined); `flow-completed-stays-joined` (pointer, joined: incident 2); `flow-pin` (a ralplan child pinned against a mismatched `resolved_reference` is accepted and the stale value cleared; accepted loss 9) |
+# | 25, 26 | another repository's run is not joined | `check-flow` (other worktree sharing the run directory); `flow-not-joined` (pointer naming another fsd run); `flow-pin` (accepted loss 9) |
+# | 27 | a ralplan with no `--input` is not silently linked; `status` names `ralplan start` and `attach` | `flow-seam-core` (`records no input`); `flow-diagnosis` (the generic text names `ocs state ralplan start` and `attach`: the old second assertion); accepted losses 5 and 9 |
+# | 31, 34, 35 | a subdirectory-started ralplan resolves and feeds execute | ralplan's `absolute-reference`; `flow-seam-spelling`; `flow-completed-stays-joined` |
+# | 36 | `enter` links a belonging occupant | accepted loss 4; `enter-occupant`; `flow-join-full-drive` |
+# | 39, 40 | a stage is refused while its upstream is live | accepted losses 6 and 9; `flow-seam-core` (`has not completed`); `flow-pin` |
+# | `attach`, `attach-completed` (ralplan, execute) | follow-up sentences, completed-run route, no replacing a live link | accepted losses 2 and 7; `flow-pin` |
+# | hooks `postbash-ordinary-path-associates-without-attach`, `postbash-same-relative-name-second-repository-not-attached` | the ordinary drive links; a stray repository's run is not attached | `postbash-ordinary-path-joins-by-pointer`; `check-flow` |
+# | (the incidents the work is for) a child started from a linked git worktree with no hook | the three worktree incidents | `worktree-session-hooks-see-the-run` rewritten; `check-flow` linked-worktree case |
+#
+# The owner's five named invariants: the aborted-and-replaced execute run through the guard restart, `flow-guard-restart` (including the replacement completing and `close` still reading it) and hooks `guard-recovery-chain-runs-and-joins`; a flow resumed from another session, `flow-resume-from-another-session` (including a hookless resume that demoted execute); a ralplan leading execute by plan path, `flow-seam-core`, `flow-seam-spelling` and `flow-completed-stays-joined`; a stranger run already live, `occupant`, `enter-occupant` and hooks `unrelated-occupant-execute-entry-no-false-instruction`; an execute run started with `--run-root` outside the destination, `check-flow` (none), `flow-not-joined` (reads `none`, generic hint only) and, after `attach`, `close` completing (`flow-pin`).
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(os.environ["KEIN_ROOT"])
+FSD = ROOT / "skills" / "fsd" / "scripts" / "state.py"
+EXECUTE = ROOT / "skills" / "execute" / "scripts" / "state.py"
+RALPLAN = ROOT / "skills" / "ralplan" / "scripts" / "state.py"
+failures = []
+STAMP = "2026-01-01T00:00:00+09:00"
+
+REQUIREMENTS_HEADINGS = (
+    "## Context", "## Desired outcome", "## Scope", "### In scope", "### Out of scope",
+    "## Requirements", "## Constraints", "## Decision boundaries", "## Acceptance criteria",
+    "## Decisions and rationale", "## Relevant system evidence", "## Assumptions and risks", "## Deferred items",
+)
+
+
+def _run(script, work, *args):
+    return subprocess.run([sys.executable, str(script), *args], cwd=str(work), capture_output=True, text=True)
+
+
+def fsd(work, *args):
+    return _run(FSD, work, *args)
+
+
+def execute(work, *args):
+    return _run(EXECUTE, work, *args)
+
+
+def ralplan(work, *args):
+    return _run(RALPLAN, work, *args)
+
+
+def git(work, *args):
+    subprocess.run(["git", *args], cwd=str(work), check=True, capture_output=True)
+
+
+def read_json(path):
+    return json.loads(Path(path).read_text())
+
+
+def write(path, payload):
+    Path(path).write_text(json.dumps(payload))
+
+
+def must(label, result):
+    if result.returncode != 0:
+        failures.append(f"{label} was refused and should not be: {result.stderr.strip()}")
+    return result
+
+
+def refused_with(label, result, *phrases):
+    # A refusal exits non-zero, prints no success line, and says each of `phrases`: the text a lead reads is what is asserted, not only the exit code.
+    if result.returncode == 0:
+        failures.append(f"{label} was accepted and must not be")
+        return result
+    if result.stdout.strip():
+        failures.append(f"{label} printed a success line on a refusal: {result.stdout!r}")
+    for phrase in phrases:
+        if phrase not in result.stderr:
+            failures.append(f"{label}: the refusal did not contain {phrase!r}: {result.stderr.strip()!r}")
+    return result
+
+
+def require_path(result):
+    # A setup call a section depends on is expected to print exactly one absolute path; `Path("")` would resolve to the cwd, so a failure here stops the whole check after printing every failure so far.
+    text = result.stdout.strip()
+    if result.returncode != 0 or not text:
+        for failure in failures:
+            print(f"check-fsd-flow: {failure}", file=sys.stderr)
+        print(f"check-fsd-flow: a setup call did not print a path ({result.stderr.strip()}); stopping before any fixture path could resolve relative to the process's cwd", file=sys.stderr)
+        raise SystemExit(1)
+    return Path(text)
+
+
+def init_repo(work):
+    work.mkdir(parents=True, exist_ok=True)
+    git(work, "init", "-q")
+    git(work, "config", "user.email", "check@example.invalid")
+    git(work, "config", "user.name", "check")
+    (work / "AGENTS.md").write_text("# AGENTS\n")
+    (work / "README.md").write_text("hello\n")
+    git(work, "add", "-A")
+    git(work, "commit", "-qm", "first")
+
+
+def write_plan(path, status, reason="reason", body="body"):
+    line = status if status == "In Review" else f"{status} — {reason}"
+    Path(path).write_text(f"# Check plan\n\nStatus: {line}\n\n---\n\n{body}\n")
+
+
+def write_requirements(path, status, criteria=()):
+    lines = ["# Check requirements", "", f"Status: {status}", "Date: 2026-01-01", ""]
+    for heading in REQUIREMENTS_HEADINGS:
+        lines += [heading, ""]
+        if heading == "## Acceptance criteria" and criteria:
+            lines += [f"- [ ] {item}" for item in criteria]
+        else:
+            lines.append("- item")
+        lines.append("")
+    Path(path).write_text("\n".join(lines) + "\n")
+
+
+def execute_task(task_id, scope):
+    return {"id": task_id, "title": task_id, "scope": scope, "completion_condition": f"{task_id} done",
+            "verification_path": ["true"], "rationale": "fixture"}
+
+
+def appended_task(task_id, scope):
+    # A task a hand-written checkpoint appends to a live run: the authored fields plus the ones `start` fills in.
+    return {**execute_task(task_id, scope), "status": "pending", "round": 0, "latest_verification": [],
+            "unresolved_findings": [], "acceptance": None, "scope_fingerprint": "auto"}
+
+
+def by_id(state, task_id):
+    return next(t for t in state["tasks"] if t["id"] == task_id)
+
+
+def verdict(role, word, task_id, round_number):
+    return {"reviewer_role": role, "verdict": word, "task_id": task_id, "round": round_number,
+            "worktree_fingerprint": "auto", "reviewed_at": STAMP, "fresh": True, "independent": True}
+
+
+def verification(command, round_number):
+    return {"command": command, "exit_code": 0, "observed_at": STAMP, "round": round_number, "worktree_fingerprint": "auto"}
+
+
+def execute_checkpoint(work, state_path, mutate):
+    state = read_json(state_path)
+    state["revision"] = "auto"
+    state["worktree"]["observed"] = "auto"
+    mutate(state)
+    candidate_path = Path(tempfile.mkdtemp(dir=str(work.parent))) / "candidate.json"
+    write(candidate_path, state)
+    return execute(work, "checkpoint", str(state_path), str(candidate_path))
+
+
+def drive_task_to_acceptance(work, state_path, task_id):
+    must(f"dispatching {task_id}", execute(work, "dispatch", str(state_path), task_id))
+    must(f"verifying {task_id}", execute_checkpoint(work, state_path, lambda s: by_id(s, task_id).update(
+        {"status": "verifying", "round": 0, "latest_verification": [verification("true", 0)]})))
+    must(f"reviewing {task_id}", execute_checkpoint(work, state_path, lambda s: by_id(s, task_id).update({"status": "reviewing"})))
+    must(f"accepting {task_id}", execute_checkpoint(work, state_path, lambda s: by_id(s, task_id).update(
+        {"status": "accepted", "acceptance": {"round": 0, "worktree_fingerprint": "auto", "reviewers": [verdict("code-reviewer", "PASS", task_id, 0)]}})))
+
+
+def execute_to_final_audit(work, state_path):
+    def mutate(state):
+        state["phase"] = "final_audit"
+        state["latest_verification"] = [verification("true", state["current_round"])]
+        state["final_audit"] = [verdict("code-reviewer", "PASS", "whole-change", state["current_round"])]
+    return execute_checkpoint(work, state_path, mutate)
+
+
+def complete_execute_child(work, state_path, task_id="task-001"):
+    # Acceptance, the final audit and `execute close`, which builds the completed receipt from the saved state, flow pointer included.
+    drive_task_to_acceptance(work, state_path, task_id)
+    must("entering final_audit", execute_to_final_audit(work, state_path))
+    must("closing the execute run", execute(work, "close", str(state_path)))
+
+
+def start_flow(work, slug, input_text):
+    fsd_root = work / ".agents" / "kein" / "runs" / "fsd"
+    result = must(f"starting the {slug} fsd run", fsd(work, "start", "--run-root", str(fsd_root), "--slug", slug, "--input", input_text, "--worktree", str(work)))
+    return require_path(result)
+
+
+def start_execute_child(work, name, plan_path, tasks=None, extra=(), kind_args=None):
+    # A real execute run in the standard place under `name`, which joins the flow by its own pointer when one is to be found.
+    tasks_path = work.parent / f"tasks-{name}.json"
+    tasks_path.write_text(json.dumps(tasks or [execute_task("task-001", ["README.md"])]))
+    destination = work / ".agents" / "kein" / "runs" / "execute" / name / "state.json"
+    input_args = kind_args if kind_args is not None else ["--kind", "plan", "--input", str(plan_path)]
+    must(f"starting execute child {name}", execute(work, "start", str(destination), *input_args, "--worktree", str(work), "--tasks", str(tasks_path), *extra))
+    return destination
+
+
+def start_ralplan_child(work, name, plan_path, requirements_path, extra=()):
+    destination = work / ".agents" / "kein" / "runs" / "ralplan" / name / "state.json"
+    must(f"starting ralplan child {name}", ralplan(work, "start", str(destination), "--plan", str(plan_path), "--input", str(requirements_path),
+                                                  "--summary", "check", "--lanes", "architect@claude,critic@claude", *extra))
+    return destination
+
+
+def complete_ralplan_child(work, destination, plan_path):
+    must("opening the ralplan child", ralplan(work, "open", str(destination)))
+    write_plan(plan_path, "Approved", "good", "v0")
+    must("approving the ralplan child", ralplan(work, "approve", str(destination)))
+    must("completing the ralplan child", ralplan(work, "close", str(destination)))
+
+
+def stage_view(work, fsd_state, stage):
+    result = fsd(work, "status", str(fsd_state))
+    if result.returncode != 0:
+        failures.append(f"status was refused: {result.stderr.strip()}")
+        return {}
+    return json.loads(result.stdout)["stages"][stage]
+
+
+def expect_view(label, view, run, association, connected):
+    # The stage's run, how it was found, and whether it connects to the stage before it, as `status` prints them.
+    if view.get("run") != (str(run) if run is not None else None) or view.get("association") != association:
+        failures.append(f"{label}: wanted run {run} read as {association!r}, got {view}")
+    if view.get("connected") != connected:
+        failures.append(f"{label}: wanted connected {connected!r}, got {view}")
+
+
+def expect_links_null(label, fsd_state):
+    # A run that joined by its pointer is never written into the fsd file: both link fields stay null in every checkpoint.
+    state = read_json(fsd_state)
+    for stage in ("ralplan", "execute"):
+        entry = state["stages"][stage]
+        if entry["run"] is not None or entry["resolved_reference"] is not None:
+            failures.append(f"{label}: stages.{stage} carries a link, but nothing was attached or pinned: {entry}")
+
+
+def durable_retro(state):
+    slug = state["run_id"].split("-", 2)[2]
+    today = datetime.now().astimezone().strftime("%y%m%d")
+    return Path(state["worktree"]) / ".agents" / "kein" / "retros" / f"{today}-{slug}.md"
+
+
+def ocs_shim(directory):
+    # A one-file `ocs` that maps `ocs state execute ...` onto this tree's own execute `state.py`, so a printed command runs under a real shell exactly as printed, quoting included. Any other `ocs` call is refused with status 99. Returns the directory to put at the front of PATH.
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    shim = directory / "ocs"
+    shim.write_text(f'#!/bin/sh\n[ "$1 $2" = "state execute" ] || exit 99\nshift 2\nexec {shlex.quote(sys.executable)} {shlex.quote(str(EXECUTE))} "$@"\n')
+    shim.chmod(0o755)
+    return str(directory)
+
+
+def run_printed(work, command, shim_dir):
+    return subprocess.run(command, shell=True, cwd=str(work), capture_output=True, text=True, timeout=120,
+                          env=dict(os.environ, PATH=f"{shim_dir}{os.pathsep}{os.environ['PATH']}"))
+
+
+# Section "flow-close-seam": `close` refuses a flow whose execute run started over another plan than the flow's, and `halt` still ends it. The refusal names the stage, both paths, `attach` and `halt` and leaves the state, the retrospective and the retros directory as they were; `halt` accepts the same flow, so no state can be ended neither way; the `paused` outcome and `continue` are not gated and an `unverifiable` seam gates nothing; a newer correct child makes `close` complete, and so does pinning the flow's own run with `attach`; and an unpinned stranger's terminal receipt leaves `close` refusing `execute is not started, not completed`; a ralplan child over other requirements is refused as `ralplan is not connected`, and halt is refused while a question is unanswered; an unreadable pin makes guard and close say so and leaves halt open. The continued flow's successor shows the chain readers finding each slice's children by that slice's own run id and path.
+
+def _false_seam_flow(base, tag):
+    # An execute-entry flow over `plan-<tag>.md` whose one execute child, over another plan, ran to completion in the standard place and joined by its pointer, so its seam reads false.
+    work = base / f"repo-{tag}"
+    init_repo(work)
+    plan_path = work / f"plan-{tag}.md"
+    write_plan(plan_path, "Approved")
+    other_plan = work / f"plan-{tag}-elsewhere.md"
+    write_plan(other_plan, "Approved", "a different plan entirely")
+    fsd_state = start_flow(work, f"seam-{tag}", str(plan_path))
+    must(f"entering execute for {tag}", fsd(work, "enter", str(fsd_state), "execute"))
+    wrong = start_execute_child(work, f"680101-000001-wrong-{tag}", other_plan)
+    complete_execute_child(work, wrong)
+    view = stage_view(work, fsd_state, "execute")
+    expect_view(f"{tag}: the completed child over another plan", view, wrong, "flow", False)
+    return work, fsd_state, plan_path, other_plan, wrong
+
+
+def _expect_refused_untouched(label, work, fsd_state, retro, phrases):
+    before = Path(fsd_state).read_bytes()
+    state = read_json(fsd_state)
+    result = refused_with(label, fsd(work, "close", str(fsd_state), "--retro", str(retro)), *phrases)
+    if Path(fsd_state).read_bytes() != before:
+        failures.append(f"{label}: the state file changed on a refusal that should have left it alone")
+    if not Path(retro).is_file():
+        failures.append(f"{label}: the retrospective was moved by a refused close")
+    if durable_retro(state).exists():
+        failures.append(f"{label}: a refused close left a retrospective at its durable path")
+    return result
+
+
+def _section_flow_close_seam():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+
+        # A false seam refuses `close` with the reason and both remedies, and `halt` ends the same flow.
+        work, fsd_state, plan_path, other_plan, wrong = _false_seam_flow(base, "false")
+        retro = fsd_state.parent / "retro.md"
+        retro.write_text("# Retrospective\n")
+        _expect_refused_untouched("close over a false seam", work, fsd_state, retro, (
+            f"execute is not connected: execute run {wrong} started over {other_plan}, but this flow expects {plan_path}",
+            "ocs state fsd attach <state> execute <state.json of this flow's own execute run>",
+            "ocs state fsd halt <state> --reason <text>",
+        ))
+        must("halting a flow close refuses over a false seam", fsd(work, "halt", str(fsd_state), "--reason", "the wrong plan ran"))
+        halted = read_json(fsd_state)
+        if halted["lifecycle"] != "halted" or halted["halt"] != {"reason": "the wrong plan ran"}:
+            failures.append(f"halt did not end a flow whose seam is false: {halted['lifecycle']} {halted.get('halt')}")
+
+        # The `paused` outcome is checked first and is not gated.
+        work, fsd_state, plan_path, other_plan, wrong = _false_seam_flow(base, "paused")
+        question_id = must("recording a question", fsd(work, "question", str(fsd_state), "--stage", "execute", "--question", "which format?", "--options", "json,csv",
+                                                       "--recommended", "json", "--why-irreversible", "a persisted format", "--parks", "whole run")).stdout.strip()
+        retro = fsd_state.parent / "retro-paused.md"
+        retro.write_text(f"# Retrospective\n\n{question_id}: open.\n")
+        # With a question unanswered `close` would pause, so `halt` is refused whatever the seam reads.
+        refused_with("halt while a question is unanswered over a false seam", fsd(work, "halt", str(fsd_state), "--reason", "ending it"), "halt is refused: close would succeed")
+        if read_json(fsd_state)["lifecycle"] != "active":
+            failures.append(f"a refused halt changed the lifecycle: {read_json(fsd_state)['lifecycle']}")
+        must("closing over a false seam with a question unanswered", fsd(work, "close", str(fsd_state), "--retro", str(retro)))
+        if read_json(fsd_state)["lifecycle"] != "paused":
+            failures.append(f"close over a false seam and an unanswered question did not pause the run: {read_json(fsd_state)['lifecycle']}")
+
+        # An unknown side never gates: a child that records no input reads `unverifiable`, and `close` completes.
+        work = base / "repo-unverifiable"
+        init_repo(work)
+        plan_path = work / "plan-unverifiable.md"
+        write_plan(plan_path, "Approved")
+        fsd_state = start_flow(work, "seam-unverifiable", str(plan_path))
+        must("entering execute for unverifiable", fsd(work, "enter", str(fsd_state), "execute"))
+        brief = start_execute_child(work, "680101-000001-brief-unverifiable", None, extra=("--flow", str(fsd_state)), kind_args=["--kind", "brief", "--summary", "a brief joined by name"])
+        complete_execute_child(work, brief)
+        view = stage_view(work, fsd_state, "execute")
+        expect_view("unverifiable: a completed child that records no input", view, brief, "flow", "unverifiable")
+        if "records no input" not in view.get("connected_reason", ""):
+            failures.append(f"unverifiable: the reason did not say the child records no input: {view}")
+        retro = fsd_state.parent / "retro.md"
+        retro.write_text("# Retrospective\n")
+        must("closing over an unverifiable seam", fsd(work, "close", str(fsd_state), "--retro", str(retro)))
+        if read_json(fsd_state)["lifecycle"] != "completed":
+            failures.append(f"close over an unverifiable seam did not complete the flow: {read_json(fsd_state)['lifecycle']}")
+
+        # A newer child over the flow's own plan is the one `close` reads: refused while it runs, completed once it has.
+        work, fsd_state, plan_path, other_plan, wrong = _false_seam_flow(base, "newer")
+        retro = fsd_state.parent / "retro.md"
+        retro.write_text("# Retrospective\n")
+        _expect_refused_untouched("close before the correct child exists", work, fsd_state, retro, ("is not connected",))
+        right = start_execute_child(work, "680101-000002-right-newer", plan_path)
+        expect_view("newer: the correct child while it runs", stage_view(work, fsd_state, "execute"), right, "flow", True)
+        _expect_refused_untouched("close while the correct child runs", work, fsd_state, retro, (f"execute is {read_json(right)['lifecycle']}, not completed",))
+        complete_execute_child(work, right)
+        must("closing over the newer, correct child", fsd(work, "close", str(fsd_state), "--retro", str(retro)))
+        closed = read_json(fsd_state)
+        if closed["lifecycle"] != "completed" or not durable_retro(closed).is_file():
+            failures.append(f"close did not complete over the newer correct child: {closed['lifecycle']}")
+        if read_json(wrong)["lifecycle"] != "completed":
+            failures.append("the older wrong child was changed by the close")
+        expect_links_null("newer", fsd_state)
+
+        # Pinning the flow's own run, which started with no pointer, clears the refusal: a live pin is read ahead of the child that names this flow, and a pin carries no pointer to compare.
+        work, fsd_state, plan_path, other_plan, wrong = _false_seam_flow(base, "pin")
+        own = start_execute_child(work, "680101-000002-own-pin", plan_path, extra=("--no-flow",))
+        if "flow" in read_json(own):
+            failures.append("a child started with --no-flow carries a pointer; the pin case proves nothing")
+        retro = fsd_state.parent / "retro.md"
+        retro.write_text("# Retrospective\n")
+        must("pinning the flow's own run", fsd(work, "attach", str(fsd_state), "execute", str(own)))  # pin: the flow's own run started with no pointer, so only a pin can name it
+        view = stage_view(work, fsd_state, "execute")
+        expect_view("pin: the flow's own run pinned", view, own, "kept", "unverifiable")
+        if "carries no pointer" not in view.get("connected_reason", ""):
+            failures.append(f"pin: the reason did not say the pinned run carries no pointer: {view}")
+        complete_execute_child(work, own)
+        must("closing over the pinned run", fsd(work, "close", str(fsd_state), "--retro", str(retro)))
+        if read_json(fsd_state)["lifecycle"] != "completed":
+            failures.append(f"close did not complete over the pinned run: {read_json(fsd_state)['lifecycle']}")
+
+        # An unpinned stranger's terminal receipt is read as nothing: `close` refuses as if execute had never started.
+        work = base / "repo-stranger"
+        init_repo(work)
+        plan_path = work / "plan-stranger.md"
+        write_plan(plan_path, "Approved")
+        fsd_state = start_flow(work, "seam-stranger", str(plan_path))
+        must("entering execute for the stranger", fsd(work, "enter", str(fsd_state), "execute"))
+        stranger = start_execute_child(work, "680101-000001-stranger", plan_path, extra=("--no-flow",))
+        complete_execute_child(work, stranger)
+        retro = fsd_state.parent / "retro.md"
+        retro.write_text("# Retrospective\n")
+        _expect_refused_untouched("close over a pointer-less stranger's receipt", work, fsd_state, retro, ("execute is not started, not completed",))
+
+        # A ralplan child started over other requirements reads false as well, and the refusal names the ralplan stage while execute's own seam is true; `halt` accepts the flow.
+        work = base / "repo-ralplan-false"
+        init_repo(work)
+        requirements = work / "req-ralplan-false.md"
+        write_requirements(requirements, "Approved")
+        other_requirements = work / "req-ralplan-false-elsewhere.md"
+        write_requirements(other_requirements, "Approved")
+        plan_path = work / "plan-ralplan-false.md"
+        write_plan(plan_path, "Draft", "first cut", "v0")
+        fsd_state = start_flow(work, "seam-ralplan-false", str(requirements))
+        must("entering ralplan for the ralplan false seam", fsd(work, "enter", str(fsd_state), "ralplan"))
+        ralplan_child = start_ralplan_child(work, "680101-000001-r-false", plan_path, other_requirements)
+        complete_ralplan_child(work, ralplan_child, plan_path)
+        must("entering execute for the ralplan false seam", fsd(work, "enter", str(fsd_state), "execute"))
+        execute_child = start_execute_child(work, "680101-000001-e-ralplan-false", plan_path)
+        complete_execute_child(work, execute_child)
+        expect_view("ralplan false: the ralplan child over other requirements", stage_view(work, fsd_state, "ralplan"), ralplan_child, "flow", False)
+        expect_view("ralplan false: the execute child over the plan it produced", stage_view(work, fsd_state, "execute"), execute_child, "flow", True)
+        retro = fsd_state.parent / "retro.md"
+        retro.write_text("# Retrospective\n")
+        _expect_refused_untouched("close over a ralplan child started over other requirements", work, fsd_state, retro, (
+            f"ralplan is not connected: ralplan run {ralplan_child} started over {other_requirements}, but this flow expects {requirements}",
+            "ocs state fsd attach <state> ralplan <state.json of this flow's own ralplan run>",
+            "ocs state fsd halt <state> --reason <text>",
+        ))
+        must("halting a flow close refuses over a ralplan false seam", fsd(work, "halt", str(fsd_state), "--reason", "the wrong requirements were planned"))
+        if read_json(fsd_state)["lifecycle"] != "halted":
+            failures.append(f"halt did not end a flow whose ralplan seam is false: {read_json(fsd_state)['lifecycle']}")
+
+        # An unreadable pin is a check that could not run: `guard` says so, `close` refuses with that text, and `halt` still ends the flow.
+        work = base / "repo-unreadable-pin"
+        init_repo(work)
+        plan_path = work / "plan-unreadable-pin.md"
+        write_plan(plan_path, "Approved")
+        fsd_state = start_flow(work, "seam-unreadable-pin", str(plan_path))
+        must("entering execute for the unreadable pin", fsd(work, "enter", str(fsd_state), "execute"))
+        pinned = start_execute_child(work, "680101-000001-pinned-unreadable", plan_path, extra=("--no-flow",))
+        must("pinning the live run", fsd(work, "attach", str(fsd_state), "execute", str(pinned)))  # pin: the run started with no pointer, so only a pin can name it
+        pinned.write_text("{not json")
+        guard_result = fsd(work, "guard", str(fsd_state))
+        unreadable = (f"pinned to {pinned}", "could not be read", "ocs state fsd attach")
+        guard_body = json.loads(guard_result.stdout) if guard_result.stdout.strip() else {}
+        if guard_result.returncode == 0 or guard_body.get("clean") is not False:
+            failures.append(f"guard was not unclean over a pinned run it cannot read: exit={guard_result.returncode} {guard_result.stdout!r}")
+        for phrase in unreadable:
+            if phrase not in guard_body.get("reason", ""):
+                failures.append(f"guard's reason over an unreadable pin did not contain {phrase!r}: {guard_body}")
+        retro = fsd_state.parent / "retro.md"
+        retro.write_text("# Retrospective\n")
+        _expect_refused_untouched("close over an unreadable pin", work, fsd_state, retro, unreadable)
+        must("halting a flow whose pinned run cannot be read", fsd(work, "halt", str(fsd_state), "--reason", "the pinned run is gone"))
+        if read_json(fsd_state)["lifecycle"] != "halted":
+            failures.append(f"halt did not end a flow whose pinned run cannot be read: {read_json(fsd_state)['lifecycle']}")
+
+    # `continue` is not gated: a chained flow whose execute child started over another plan than ralplan produced still continues.
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        work = base / "repo-continue"
+        init_repo(work)
+        requirements = work / "req-continue.md"
+        write_requirements(requirements, "Approved", criteria=("first criterion", "second criterion"))
+        plan_path = work / "plan-continue.md"
+        write_plan(plan_path, "Draft", "first cut", "v0")
+        other_plan = work / "plan-continue-elsewhere.md"
+        write_plan(other_plan, "Approved", "a different plan entirely")
+        fsd_state = start_flow(work, "seam-continue", str(requirements))
+        must("entering ralplan for continue", fsd(work, "enter", str(fsd_state), "ralplan"))
+        ralplan_child = start_ralplan_child(work, "680101-000001-r-continue", plan_path, requirements)
+        complete_ralplan_child(work, ralplan_child, plan_path)
+        must("entering execute for continue", fsd(work, "enter", str(fsd_state), "execute"))
+        wrong = start_execute_child(work, "680101-000001-wrong-continue", other_plan)
+        complete_execute_child(work, wrong)
+        expect_view("continue: the execute child over another plan", stage_view(work, fsd_state, "execute"), wrong, "flow", False)
+        reason = "the second criterion needs its own slice"
+        next_state = require_path(must("continuing over a false seam", fsd(work, "continue", str(fsd_state), "--covered", "AC1", "--reason", reason)))
+        if not next_state.is_file() or read_json(fsd_state).get("continued", {}).get("next") != str(next_state):
+            failures.append(f"continue did not close the flow and name its successor: {read_json(fsd_state).get('continued')}")
+        expect_links_null("the closed predecessor after continue", fsd_state)
+
+        # The successor's report and status read the earlier slice's children by that slice's own run id and path, and its own children by its own: none of them is pinned.
+        earlier_line = f"- slice 1: plan {plan_path}, ralplan receipt {ralplan_child}, execute receipt {wrong}, covered AC1, continued because: {reason}"
+        if earlier_line not in fsd(work, "report", str(next_state)).stdout.splitlines():
+            failures.append(f"the successor's report did not name the earlier slice's children found by its pointer: {fsd(work, 'report', str(next_state)).stdout!r}")
+        earlier = json.loads(fsd(work, "status", str(next_state)).stdout)["chain"]["earlier_slices"]
+        if [(e["plan"], e["ralplan"], e["execute"]) for e in earlier] != [(str(plan_path), str(ralplan_child), str(wrong))]:
+            failures.append(f"the successor's status did not name the earlier slice's plan and children: {earlier}")
+        second_plan = work / "plan-continue-second.md"
+        write_plan(second_plan, "Draft", "first cut", "v0")
+        second_ralplan = start_ralplan_child(work, "680101-000002-r-continue", second_plan, requirements)
+        complete_ralplan_child(work, second_ralplan, second_plan)
+        current_line = f"- slice 2 (this state): plan {second_plan}, ralplan receipt {second_ralplan}, execute receipt none linked"
+        if current_line not in fsd(work, "report", str(next_state)).stdout.splitlines():
+            failures.append(f"the successor's report did not name its own child and plan: {fsd(work, 'report', str(next_state)).stdout!r}")
+
+
+# Section "flow-resume-from-another-session": a flow paused, answered and resumed from a session with no hook armed and another working directory keeps both children joined by their pointers. `resume` writes no link, so a fresh process reads the same ralplan and execute children as before the pause; where it demoted a live execute run to `pending`, `guard` and `close` still read that child. A pause is refused for a retrospective outside the runs directory while that child runs, and a resume over a completed execute child leaves the stage and the links as they were.
+
+def _section_flow_resume_from_another_session():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        work = base / "repo-resume"
+        init_repo(work)
+        elsewhere = base / "another-session"
+        elsewhere.mkdir()
+        requirements = work / "req-resume.md"
+        write_requirements(requirements, "Approved")
+        plan_path = work / "plan-resume.md"
+        write_plan(plan_path, "Draft", "first cut", "v0")
+        fsd_state = start_flow(work, "resumeflow", str(requirements))
+        must("entering ralplan", fsd(work, "enter", str(fsd_state), "ralplan"))
+        ralplan_child = start_ralplan_child(work, "680101-000001-r-resume", plan_path, requirements)
+        complete_ralplan_child(work, ralplan_child, plan_path)
+        must("entering execute", fsd(work, "enter", str(fsd_state), "execute"))
+        execute_child = start_execute_child(work, "680101-000001-e-resume", plan_path)
+        expect_view("before the pause: ralplan", stage_view(work, fsd_state, "ralplan"), ralplan_child, "flow", True)
+        expect_view("before the pause: execute", stage_view(work, fsd_state, "execute"), execute_child, "flow", True)
+        expect_links_null("before the pause", fsd_state)
+
+        question_id = must("recording a question", fsd(work, "question", str(fsd_state), "--stage", "execute", "--question", "which format?", "--options", "json,csv",
+                                                       "--recommended", "json", "--why-irreversible", "a persisted format", "--parks", "whole run")).stdout.strip()
+        outside_retro = base / "retro-outside-runs.md"
+        outside_retro.write_text(f"# Retrospective\n\n{question_id}: open.\n")
+        refused_with("pausing with a retrospective outside the runs directory while the execute child runs", fsd(work, "close", str(fsd_state), "--retro", str(outside_retro)),
+                     f"while execute is still {read_json(execute_child)['lifecycle']}, --retro must be a path under")
+        if read_json(fsd_state)["lifecycle"] != "active":
+            failures.append(f"a refused pause changed the lifecycle: {read_json(fsd_state)['lifecycle']}")
+        paused_retro = fsd_state.parent / "retro-paused.md"
+        paused_retro.write_text(f"# Retrospective\n\n{question_id}: open.\n")
+        must("pausing with the execute child live", fsd(work, "close", str(fsd_state), "--retro", str(paused_retro)))
+        if read_json(fsd_state)["lifecycle"] != "paused":
+            failures.append(f"close with a question unanswered did not pause: {read_json(fsd_state)['lifecycle']}")
+        expect_links_null("after the pause", fsd_state)
+        must("answering the question", fsd(work, "answer", str(fsd_state), question_id, "--text", "json"))
+
+        # Another session: no hook, another working directory.
+        must("resuming from another session", fsd(elsewhere, "resume", str(fsd_state)))
+        resumed = read_json(fsd_state)
+        if resumed["lifecycle"] != "active" or resumed["stages"]["execute"]["status"] != "pending":
+            failures.append(f"resume did not leave an active run with execute demoted to pending: {resumed['lifecycle']} {resumed['stages']['execute']}")
+        expect_links_null("after resume", fsd_state)
+        before = Path(fsd_state).read_bytes()
+        expect_view("after resume: ralplan, from another session", stage_view(elsewhere, fsd_state, "ralplan"), ralplan_child, "flow", True)
+        expect_view("after resume: execute, from another session", stage_view(elsewhere, fsd_state, "execute"), execute_child, "flow", True)
+        guard_clean = fsd(elsewhere, "guard", str(fsd_state))
+        if guard_clean.returncode != 0 or json.loads(guard_clean.stdout)["clean"] is not True:
+            failures.append(f"guard over the demoted stage's own child was not clean: {guard_clean.stdout!r} {guard_clean.stderr!r}")
+        if Path(fsd_state).read_bytes() != before:
+            failures.append("reading status and guard from another session changed the state file")
+
+        # A task the live child gains after the resume is seen through the demoted stage by `guard` and by `close`.
+        must("appending a task whose scope meets AGENTS.md", execute_checkpoint(work, execute_child, lambda s: s["tasks"].append(appended_task("task-late", ["AGENTS.md"]))))
+        guard_result = fsd(elsewhere, "guard", str(fsd_state))
+        violations = json.loads(guard_result.stdout).get("violations", []) if guard_result.stdout.strip() else []
+        if guard_result.returncode == 0 or [v.get("task") for v in violations] != ["task-late"]:
+            failures.append(f"guard did not read the demoted stage's child and flag task-late: exit={guard_result.returncode} {guard_result.stdout!r}")
+        final_retro = fsd_state.parent / "retro-final.md"
+        final_retro.write_text(f"# Retrospective\n\n{question_id}: json.\n")
+        refused_with("close over a violation in the demoted stage's child", fsd(elsewhere, "close", str(fsd_state), "--retro", str(final_retro)), "guard failed: task(s) task-late scope AGENTS.md")
+        must("withdrawing the late task", execute(work, "withdraw", str(execute_child), "task-late", "--reason", "it would edit AGENTS.md"))
+        refused_with("close while the demoted stage's child runs", fsd(elsewhere, "close", str(fsd_state), "--retro", str(final_retro)),
+                     f"execute is {read_json(execute_child)['lifecycle']}, not completed")
+        complete_execute_child(work, execute_child)
+        must("closing over the demoted stage's completed child", fsd(elsewhere, "close", str(fsd_state), "--retro", str(final_retro)))
+        closed = read_json(fsd_state)
+        if closed["lifecycle"] != "completed" or not durable_retro(closed).is_file():
+            failures.append(f"close from another session did not complete over the joined child: {closed['lifecycle']}")
+        expect_links_null("after close", fsd_state)
+
+    # A flow paused over a completed execute child resumes with the stage left as it was and no link written: the child is terminal, so there is nothing to demote and nothing to pin.
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        work = base / "repo-resume-done"
+        init_repo(work)
+        plan_path = work / "plan-resume-done.md"
+        write_plan(plan_path, "Approved")
+        fsd_state = start_flow(work, "resumedone", str(plan_path))
+        must("entering execute", fsd(work, "enter", str(fsd_state), "execute"))
+        child = start_execute_child(work, "680101-000001-e-resume-done", plan_path)
+        complete_execute_child(work, child)
+        question_id = must("recording a question", fsd(work, "question", str(fsd_state), "--stage", "execute", "--question", "which format?", "--options", "json,csv",
+                                                       "--recommended", "json", "--why-irreversible", "a persisted format", "--parks", "whole run")).stdout.strip()
+        retro = fsd_state.parent / "retro-paused.md"
+        retro.write_text(f"# Retrospective\n\n{question_id}: open.\n")
+        must("pausing over a completed execute child", fsd(work, "close", str(fsd_state), "--retro", str(retro)))
+        must("answering the question", fsd(work, "answer", str(fsd_state), question_id, "--text", "json"))
+        must("resuming over a completed execute child", fsd(work, "resume", str(fsd_state)))
+        resumed = read_json(fsd_state)
+        if resumed["lifecycle"] != "active" or resumed["stages"]["execute"]["status"] != "entered":
+            failures.append(f"resume over a completed execute child changed the stage: {resumed['lifecycle']} {resumed['stages']['execute']}")
+        expect_links_null("after resume over a completed child", fsd_state)
+        expect_view("after resume: the completed execute child", stage_view(work, fsd_state, "execute"), child, "flow", True)
+
+
+# Section "flow-guard-restart": the recovery `guard` prints when an execute task meets AGENTS.md is one shell call, an abort of the run and the start of its replacement. It is cut here by its structure, at the first `&&`, never by the sentence that follows it, and run as printed. The replacement carries the pointer and joins with no `attach`; the aborted run stays on disk; `guard` reads the replacement, and the next recovery's abort names it; and once a replacement completes, `close` still reads it. A flow led by a ralplan run prints that run's plan.
+
+def _printed_recovery(label, action_text, execute_run):
+    # The abort half and the start half of the recovery, cut by structure and never by the prose around them: the abort runs from the first `ocs state execute abort` to the first `&&` after it (an earlier `&&` in the prose does not count), and the start runs from there to the end of its `--tasks <...>` placeholder, whatever the sentence after it says. Returns `(abort_half, start_half)` or None.
+    abort_at = action_text.find("ocs state execute abort")
+    joint = action_text.find(" && ", abort_at) if abort_at != -1 else -1
+    start_match = re.match(r"ocs state execute start .*? --tasks <[^>]*>", action_text[joint + len(" && "):]) if joint != -1 else None
+    if start_match is None:
+        failures.append(f"{label}: could not find an abort joined by `&&` to a start: {action_text!r}")
+        return None
+    abort_half, start_half = action_text[abort_at:joint], start_match.group(0)
+    if "&&" in abort_half or "&&" in start_half:
+        failures.append(f"{label}: the recovery held more than the one `&&` between its two commands: {abort_half!r} {start_half!r}")
+    tokens = shlex.split(abort_half)
+    if len(tokens) != 7 or tokens[:4] != ["ocs", "state", "execute", "abort"] or tokens[4] != str(execute_run) or tokens[5] != "--reason" or not tokens[6].strip():
+        failures.append(f"{label}: the abort was not exactly `ocs state execute abort {execute_run} --reason <one argument>`: {tokens!r}")
+    return abort_half, start_half
+
+
+def _run_recovery(label, work, base, action_text, execute_run, slug, tasks):
+    # Runs the printed recovery as one shell call with its three placeholders filled in, and returns the replacement's state path or None.
+    halves = _printed_recovery(label, action_text, execute_run)
+    if halves is None:
+        return None
+    abort_half, start_half = halves
+    tasks_path = base / f"tasks-{slug}.json"
+    tasks_path.write_text(json.dumps(tasks))
+    runs = work / ".agents" / "kein" / "runs" / "execute"
+    filled_start = (start_half.replace("<runs/execute>", shlex.quote(str(runs))).replace("<s>", slug)
+                    .replace("--tasks <replacement-tasks-ledger.json, without the offending task>", f"--tasks {shlex.quote(str(tasks_path))}"))
+    if "<" in filled_start:
+        failures.append(f"{label}: a placeholder other than the three the lead fills in is left in the start: {filled_start!r}")
+        return None
+    ran = run_printed(work, f"{abort_half} && {filled_start}", ocs_shim(base / "bin"))
+    if ran.returncode != 0 or not ran.stdout.strip():
+        failures.append(f"{label}: the recovery did not run as one Bash call: exit={ran.returncode} stdout={ran.stdout!r} stderr={ran.stderr!r}")
+        return None
+    return Path(ran.stdout.strip().splitlines()[-1])
+
+
+def _section_flow_guard_restart():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        work = base / "repo-restart"
+        init_repo(work)
+        plan_path = work / "plan-restart.md"
+        write_plan(plan_path, "Approved")
+        fsd_state = start_flow(work, "restartflow", str(plan_path))
+        run_id = read_json(fsd_state)["run_id"]
+        must("entering execute", fsd(work, "enter", str(fsd_state), "execute"))
+        runs = work / ".agents" / "kein" / "runs" / "execute"
+
+        def start_real(slug, tasks):
+            # The real mint, as the printed recovery uses; slugs ascend so same-second stamps still sort in start order.
+            tasks_path = base / f"tasks-{slug}.json"
+            tasks_path.write_text(json.dumps(tasks))
+            return require_path(must(f"starting {slug}", execute(work, "start", "--run-root", str(runs), "--slug", slug, "--kind", "plan", "--input", str(plan_path),
+                                                                 "--worktree", str(work), "--tasks", str(tasks_path))))
+
+        first = start_real("restart-1", [execute_task("task-good", ["README.md"]), execute_task("task-bad", ["AGENTS.md"])])
+        must("dispatching task-bad", execute(work, "dispatch", str(first), "task-bad"))
+        expect_view("the first run", stage_view(work, fsd_state, "execute"), first, "flow", True)
+        guard_first = fsd(work, "guard", str(fsd_state))
+        action = json.loads(guard_first.stdout).get("action", "") if guard_first.stdout.strip() else ""
+        if guard_first.returncode == 0 or str(plan_path) not in action:
+            failures.append(f"guard did not flag the first run and print the plan this flow executes: exit={guard_first.returncode} {guard_first.stdout!r}")
+
+        # The first recovery restarts with a ledger that still holds a violating task, so a guard that read the aborted run instead of its replacement would read clean.
+        second = _run_recovery("first recovery", work, base, action, first, "restart-2", [execute_task("task-good", ["README.md"]), execute_task("task-bad-again", ["AGENTS.md"])])
+        if second is None:
+            return
+        if read_json(first)["lifecycle"] != "aborted":
+            failures.append(f"the recovery did not abort the violating run: {read_json(first)['lifecycle']}")
+        if read_json(second).get("flow") != {"run": run_id, "stage": "execute", "input": str(plan_path)}:
+            failures.append(f"the replacement did not carry the pointer to this flow over the plan: {read_json(second).get('flow')}")
+        expect_view("the replacement, with no attach", stage_view(work, fsd_state, "execute"), second, "flow", True)
+        expect_links_null("after the first recovery", fsd_state)
+        guard_second = fsd(work, "guard", str(fsd_state))
+        guard_second_body = json.loads(guard_second.stdout) if guard_second.stdout.strip() else {}
+        if guard_second.returncode == 0 or [v.get("task") for v in guard_second_body.get("violations", [])] != ["task-bad-again"]:
+            failures.append(f"guard did not read the replacement and flag task-bad-again: exit={guard_second.returncode} {guard_second.stdout!r}")
+
+        # The next recovery aborts the replacement, not the run before it, and restarts clean.
+        third = _run_recovery("second recovery", work, base, guard_second_body.get("action", ""), second, "restart-3", [execute_task("task-good", ["README.md"])])
+        if third is None:
+            return
+        if read_json(second)["lifecycle"] != "aborted" or read_json(first)["lifecycle"] != "aborted":
+            failures.append(f"an earlier run did not stay aborted: {read_json(first)['lifecycle']}, {read_json(second)['lifecycle']}")
+        guard_third = fsd(work, "guard", str(fsd_state))
+        if guard_third.returncode != 0 or json.loads(guard_third.stdout)["clean"] is not True:
+            failures.append(f"guard did not read clean over the clean replacement: {guard_third.stdout!r}")
+        expect_view("the second replacement, newest of three", stage_view(work, fsd_state, "execute"), third, "flow", True)
+
+        # Once the replacement completes it is still the child `close` reads, newer than the two aborted ones.
+        complete_execute_child(work, third, "task-good")
+        expect_view("the completed replacement", stage_view(work, fsd_state, "execute"), third, "flow", True)
+        retro = fsd_state.parent / "retro.md"
+        retro.write_text("# Retrospective\n")
+        must("closing over the completed replacement", fsd(work, "close", str(fsd_state), "--retro", str(retro)))
+        closed = read_json(fsd_state)
+        if closed["lifecycle"] != "completed" or not durable_retro(closed).is_file():
+            failures.append(f"close did not complete over the completed replacement: {closed['lifecycle']}")
+        expect_links_null("after close", fsd_state)
+
+    # A flow led by a ralplan run: the recovery's `--input` is the plan that run produced, not the fsd input, which here is the requirements.
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        work = base / "repo-restart-ralplan"
+        init_repo(work)
+        requirements = work / "req-restart-ralplan.md"
+        write_requirements(requirements, "Approved")
+        produced = work / "plan-produced-by-ralplan.md"
+        write_plan(produced, "Draft", "first cut", "v0")
+        fsd_state = start_flow(work, "restartralplan", str(requirements))
+        must("entering ralplan", fsd(work, "enter", str(fsd_state), "ralplan"))
+        ralplan_child = start_ralplan_child(work, "680101-000001-r-restart", produced, requirements)
+        complete_ralplan_child(work, ralplan_child, produced)
+        must("entering execute", fsd(work, "enter", str(fsd_state), "execute"))
+        child = start_execute_child(work, "680101-000001-e-restart", produced, tasks=[execute_task("task-good", ["README.md"]), execute_task("task-bad", ["AGENTS.md"])])
+        guard_result = fsd(work, "guard", str(fsd_state))
+        action = json.loads(guard_result.stdout).get("action", "") if guard_result.stdout.strip() else ""
+        halves = _printed_recovery("ralplan-led recovery", action, child)
+        if halves is not None and f"--kind plan --input {shlex.quote(str(produced))} --worktree" not in halves[1]:
+            failures.append(f"the recovery's start did not name the plan the ralplan run produced: {halves[1]!r}")
+
+
+# Section "flow-pin": `attach` of a ralplan or execute run is a pin with no belonging test, and the pin and the pointer meet by the rules the reader keeps. A pointer-less run over another plan, and one from another repository, are pinned and read `unverifiable` with `carries no pointer`; the pin is written absolute whatever spelling was typed, and its own path again, in any spelling and after the run went terminal, writes nothing; a ralplan state under `execute`, an unreadable file, a skipped stage, a missing file and a terminal fsd state are each refused with their own text and leave the state as it was; a completed receipt at a different path replaces a live pin and its `connected` is read; a newer pin replaces a live one and clears the `resolved_reference` an old-shape pin carried, so the plan `gap` names is the new run's; a live pin and a completed pin are read ahead of a newer child that names this flow, and an aborted pin yields to the newest child after it and stays when none is; a child started with `--flow` outside the standard place is joined only after `attach`, and then `close` completes; `attach` onto a `pending` stage enters it, and the pin's own path over an old-shape `resolved_reference` writes nothing.
+
+def expect_run(label, view, run, association):
+    # The run a stage reads and how it was found, whatever the seam says.
+    if view.get("run") != (str(run) if run is not None else None) or view.get("association") != association:
+        failures.append(f"{label}: wanted run {run} read as {association!r}, got {view}")
+
+
+def execute_flow(base, tag, enter_execute=True, directory=None):
+    # An execute-entry flow over `plan-<tag>.md` in a repository of its own, named `directory` when given; ralplan is skipped for it.
+    work = base / (directory or f"repo-{tag}")
+    init_repo(work)
+    plan_path = work / f"plan-{tag}.md"
+    write_plan(plan_path, "Approved")
+    fsd_state = start_flow(work, tag, str(plan_path))
+    if enter_execute:
+        must(f"entering execute for {tag}", fsd(work, "enter", str(fsd_state), "execute"))
+    return work, fsd_state, plan_path
+
+
+def ralplan_flow(base, tag):
+    # A ralplan-entry flow over `req-<tag>.md` in a repository of its own, ralplan entered; execute stays pending.
+    work = base / f"repo-{tag}"
+    init_repo(work)
+    requirements = work / f"req-{tag}.md"
+    write_requirements(requirements, "Approved")
+    fsd_state = start_flow(work, tag, str(requirements))
+    must(f"entering ralplan for {tag}", fsd(work, "enter", str(fsd_state), "ralplan"))
+    return work, fsd_state, requirements
+
+
+def new_ralplan_child(work, name, requirements, extra=()):
+    # A live ralplan child under `name` over its own Draft plan, `plan-<name>.md`; returns its state and plan paths.
+    plan_path = work / f"plan-{name}.md"
+    write_plan(plan_path, "Draft", "first cut", "v0")
+    return start_ralplan_child(work, name, plan_path, requirements, extra=extra), plan_path
+
+
+def abort_child(work, script_runner, destination):
+    must(f"aborting {destination.parent.name}", script_runner(work, "abort", str(destination), "--reason", "the case is done with this run"))
+
+
+def hand_pin(fsd_state, stage, run_path, resolved_reference=None, status=None):
+    # A pin written straight into the fsd state as the old `attach` or `enter` wrote one: the shape a flow resumed by the old code carries, and the one way to hold a pin while the stage is `pending`.
+    def mutate(state):
+        state["stages"][stage]["run"] = str(run_path)
+        state["stages"][stage]["resolved_reference"] = resolved_reference
+        if status is not None:
+            state["stages"][stage]["status"] = status
+    payload = read_json(fsd_state)
+    mutate(payload)
+    write(fsd_state, payload)
+
+
+def file_identity(path):
+    # What a write would change even when the bytes come out the same: the inode and the modification time.
+    info = os.stat(path)
+    return (info.st_ino, info.st_mtime_ns, Path(path).read_bytes())
+
+
+def expect_untouched(label, path, before):
+    if file_identity(path) != before:
+        failures.append(f"{label}: the state file was written on a call that must leave it alone")
+
+
+def _section_flow_pin():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+
+        # A run over another plan, started with no pointer, is pinned and accepted: the pin tests no plan. Typed relative from a subdirectory it is stored absolute, and the seam reads `unverifiable` because the run carries no pointer.
+        work, fsd_state, plan_path = execute_flow(base, "pin-wrong")
+        other_plan = work / "plan-pin-wrong-elsewhere.md"
+        write_plan(other_plan, "Approved", "a different plan entirely")
+        wrong = start_execute_child(work, "680101-000001-wrong-pin", other_plan, extra=("--no-flow",))
+        if "flow" in read_json(wrong):
+            failures.append("a child started with --no-flow carries a pointer; the wrong-plan pin case proves nothing")
+        expect_run("wrong plan: before the pin", stage_view(work, fsd_state, "execute"), None, "none")
+        subdirectory = work / "sub"
+        subdirectory.mkdir()
+        must("pinning a pointer-less run over another plan from a subdirectory", fsd(subdirectory, "attach", str(fsd_state), "execute", os.path.relpath(wrong, subdirectory)))  # pin: a pin tests no plan, and the run carries no pointer to be joined by
+        if read_json(fsd_state)["stages"]["execute"] != {"status": "entered", "run": str(wrong), "resolved_reference": None}:
+            failures.append(f"attach did not write the pin absolute with resolved_reference null: {read_json(fsd_state)['stages']['execute']}")
+        view = stage_view(work, fsd_state, "execute")
+        expect_view("wrong plan: the pinned run", view, wrong, "kept", "unverifiable")
+        if "carries no pointer" not in view.get("connected_reason", ""):
+            failures.append(f"wrong plan: the reason did not say the pinned run carries no pointer: {view}")
+
+        # The pin's own path is a no-op in any spelling, live or after the run went terminal; a path that only resolves to it counts.
+        before = file_identity(fsd_state)
+        spelled = wrong.parent / ".." / wrong.parent.name / "state.json"
+        must("re-pinning the kept path in another spelling while it is live", fsd(work, "attach", str(fsd_state), "execute", str(spelled)))  # pin: the same-path no-op
+        expect_untouched("the kept path in another spelling, live", fsd_state, before)
+        complete_execute_child(work, wrong)
+        must("re-pinning the kept path after its run went terminal", fsd(work, "attach", str(fsd_state), "execute", str(wrong)))  # pin: the same-path no-op over a terminal run
+        expect_untouched("the kept path after its run went terminal", fsd_state, before)
+
+        # A completed receipt at a path other than the kept one is pinned in its place, and the seam is read from that receipt: it carries a pointer over another plan, so it reads `false`.
+        work, fsd_state, plan_path = execute_flow(base, "pin-receipt")
+        other_plan = work / "plan-pin-receipt-elsewhere.md"
+        write_plan(other_plan, "Approved", "a different plan entirely")
+        receipt = start_execute_child(work, "680101-000001-receipt", other_plan)
+        complete_execute_child(work, receipt)
+        live = start_execute_child(work, "680101-000002-live", plan_path, extra=("--no-flow",))
+        must("pinning the live run first", fsd(work, "attach", str(fsd_state), "execute", str(live)))  # pin: the live run carries no pointer
+        expect_view("receipt: the live pin", stage_view(work, fsd_state, "execute"), live, "kept", "unverifiable")
+        runs_before = (Path(live).read_bytes(), Path(receipt).read_bytes())
+        must("pinning a completed receipt over the kept live run", fsd(work, "attach", str(fsd_state), "execute", str(receipt)))  # pin: a completed receipt at a different path replaces the live pin
+        expect_view("receipt: the completed receipt pinned over a live pin", stage_view(work, fsd_state, "execute"), receipt, "kept", False)
+        if (Path(live).read_bytes(), Path(receipt).read_bytes()) != runs_before:
+            failures.append("pinning a receipt changed one of the runs")
+
+        # A run from another repository is pinned too, and reads `unverifiable`: nothing about where it lives is asked.
+        work, fsd_state, plan_path = execute_flow(base, "pin-foreign")
+        foreign_work = base / "repo-pin-foreign-elsewhere"
+        init_repo(foreign_work)
+        foreign_plan = foreign_work / "plan-foreign.md"
+        write_plan(foreign_plan, "Approved", "another repository's plan")
+        foreign = start_execute_child(foreign_work, "680101-000001-foreign", foreign_plan, extra=("--no-flow",))
+        must("pinning another repository's execute run", fsd(work, "attach", str(fsd_state), "execute", str(foreign)))  # pin: a pin tests neither the plan nor the repository
+        view = stage_view(work, fsd_state, "execute")
+        expect_view("foreign: the pinned run of another repository", view, foreign, "kept", "unverifiable")
+        if "carries no pointer" not in view.get("connected_reason", ""):
+            failures.append(f"foreign: the reason did not say the pinned run carries no pointer: {view}")
+
+        # The kind check and the existence check: a ralplan state under `execute`, an execute state under `ralplan`, a file that is not JSON, and a path that is no file are each refused with their own text and write nothing.
+        work, fsd_state, plan_path = execute_flow(base, "pin-refusals")
+        ralplan_requirements = work / "req-pin-refusals.md"
+        write_requirements(ralplan_requirements, "Approved")
+        ralplan_child, _ = new_ralplan_child(work, "680101-000001-kind", ralplan_requirements, extra=("--no-flow",))
+        execute_child = start_execute_child(work, "680101-000001-kind-execute", plan_path, extra=("--no-flow",))
+        not_json = work / "not-json.json"
+        not_json.write_text("{not json")
+        before = file_identity(fsd_state)
+        refused_with("pinning a ralplan state under execute", fsd(work, "attach", str(fsd_state), "execute", str(ralplan_child)), "is not an execute run: its workflow is 'ralplan'")  # pin: the kind check
+        refused_with("pinning a file that is not JSON under execute", fsd(work, "attach", str(fsd_state), "execute", str(not_json)), "cannot be read as an execute run")  # pin: the kind check
+        refused_with("pinning a path that is no file under execute", fsd(work, "attach", str(fsd_state), "execute", str(work / "no-such-run" / "state.json")), "does not exist")  # pin: existence
+        refused_with("pinning an execute state under ralplan", fsd(work, "attach", str(fsd_state), "ralplan", str(execute_child)), "ralplan is skipped for this run")  # pin: a skipped stage is refused before the kind is read
+        expect_untouched("the refused pins", fsd_state, before)
+
+        # A kind check on a stage that is not skipped: a ralplan-entry flow refuses an execute state under `ralplan`.
+        ralplan_work, ralplan_state, requirements = ralplan_flow(base, "pin-kind-ralplan")
+        stray_plan = ralplan_work / "plan-pin-kind-ralplan.md"
+        write_plan(stray_plan, "Approved")
+        stray = start_execute_child(ralplan_work, "680101-000001-stray-execute", stray_plan, extra=("--no-flow",))
+        before = file_identity(ralplan_state)
+        refused_with("pinning an execute state under ralplan", fsd(ralplan_work, "attach", str(ralplan_state), "ralplan", str(stray)), "is not a ralplan run: its workflow is 'execute'")  # pin: the kind check
+        expect_untouched("the refused execute-under-ralplan pin", ralplan_state, before)
+
+        # A terminal fsd state refuses a pin.
+        work, fsd_state, plan_path = execute_flow(base, "pin-terminal")
+        child = start_execute_child(work, "680101-000001-terminal", plan_path, extra=("--no-flow",))
+        must("aborting the fsd run", fsd(work, "abort", str(fsd_state), "--reason", "ended before the pin"))
+        before = file_identity(fsd_state)
+        refused_with("pinning a run to a terminal fsd state", fsd(work, "attach", str(fsd_state), "execute", str(child)), "Terminal state cannot transition")  # pin: a terminal fsd state refuses it
+        expect_untouched("the pin refused over a terminal fsd state", fsd_state, before)
+
+        # A newer pin replaces a live one and clears the `resolved_reference` the old-shape pin carried: the plan `gap` names once ralplan completed is the new run's, not the stale one.
+        for tag, first_completed in (("pin-stale-live", False), ("pin-stale-done", True)):
+            work, fsd_state, requirements = ralplan_flow(base, tag)
+            first, first_plan = new_ralplan_child(work, "680101-000001-first", requirements, extra=("--no-flow",))
+            stale_plan = work / f"plan-{tag}-stale.md"
+            write_plan(stale_plan, "Approved", "the plan an old-shape pin named")
+            if first_completed:
+                complete_ralplan_child(work, first, first_plan)
+            hand_pin(fsd_state, "ralplan", first, resolved_reference=str(stale_plan))
+            second, second_plan = new_ralplan_child(work, "680101-000002-second", requirements, extra=("--no-flow",))
+            if first_completed:
+                complete_ralplan_child(work, second, second_plan)
+                before_gap = flow_gap_action(work, fsd_state)
+                if before_gap != f"invoke /kein:execute {shlex.quote(str(stale_plan))}":
+                    failures.append(f"{tag}: the old-shape pin did not make gap name the plan it recorded: {before_gap!r}")
+            first_before = Path(first).read_bytes()
+            must(f"pinning the newer ralplan run over the old-shape pin ({tag})", fsd(work, "attach", str(fsd_state), "ralplan", str(second)))  # pin: the explicit pin replaces the old one, a live one included
+            pinned = read_json(fsd_state)["stages"]["ralplan"]
+            if pinned != {"status": "entered", "run": str(second), "resolved_reference": None}:
+                failures.append(f"{tag}: the new pin kept something of the old one: {pinned}")
+            if not first_completed:
+                complete_ralplan_child(work, second, second_plan)
+            after_gap = flow_gap_action(work, fsd_state)
+            if after_gap != f"invoke /kein:execute {shlex.quote(str(second_plan))}":
+                failures.append(f"{tag}: gap did not name the plan the newly pinned ralplan run produced: {after_gap!r}")
+            if Path(first).read_bytes() != first_before:
+                failures.append(f"{tag}: pinning the newer run changed the older one")
+
+        # A live pin and a completed pin are read ahead of a newer child that names this flow; an aborted pin yields to the newest child after it, and stays when none is.
+        work, fsd_state, requirements = ralplan_flow(base, "pin-order")
+        pinned_run, pinned_plan = new_ralplan_child(work, "680101-000001-pinned", requirements, extra=("--no-flow",))
+        newest, newest_plan = new_ralplan_child(work, "680101-000003-newest", requirements)
+        if read_json(newest).get("flow", {}).get("run") != read_json(fsd_state)["run_id"]:
+            failures.append("the newest ralplan child carries no pointer to the flow; the pin-order case proves nothing")
+        expect_run("order: no pin, the newest child that names this flow", stage_view(work, fsd_state, "ralplan"), newest, "flow")
+        must("pinning the older live run", fsd(work, "attach", str(fsd_state), "ralplan", str(pinned_run)))  # pin: a live pin is read ahead of a newer child
+        expect_run("order: a live pin beats a newer child", stage_view(work, fsd_state, "ralplan"), pinned_run, "kept")
+        complete_ralplan_child(work, pinned_run, pinned_plan)
+        expect_run("order: a completed pin beats a newer child", stage_view(work, fsd_state, "ralplan"), pinned_run, "kept")
+        aborted, _ = new_ralplan_child(work, "680101-000002-aborted", requirements, extra=("--no-flow",))
+        abort_child(work, ralplan, aborted)
+        must("pinning an aborted run over the completed pin", fsd(work, "attach", str(fsd_state), "ralplan", str(aborted)))  # pin: an aborted run is pinned like any other
+        expect_run("order: an aborted pin yields to the newest child after it", stage_view(work, fsd_state, "ralplan"), newest, "flow")
+        late, _ = new_ralplan_child(work, "680101-000004-late", requirements, extra=("--no-flow",))
+        abort_child(work, ralplan, late)
+        must("pinning a later aborted run", fsd(work, "attach", str(fsd_state), "ralplan", str(late)))  # pin: nothing sorts after this aborted pin
+        expect_run("order: an aborted pin stays when no child sorts after it", stage_view(work, fsd_state, "ralplan"), late, "kept")
+
+        # A child started with --flow outside the standard place carries the pointer and is joined by nothing until it is pinned; then it is the run `close` reads, and `close` completes.
+        work, fsd_state, plan_path = execute_flow(base, "pin-out-of-place")
+        out_root = base / "elsewhere-runs"
+        tasks_path = base / "tasks-out-of-place.json"
+        tasks_path.write_text(json.dumps([execute_task("task-001", ["README.md"])]))
+        outside = require_path(must("starting an execute run outside the standard place", execute(work, "start", "--run-root", str(out_root), "--slug", "out-of-place", "--kind", "plan", "--input", str(plan_path),
+                                                                                              "--worktree", str(work), "--tasks", str(tasks_path), "--flow", str(fsd_state))))
+        if read_json(outside).get("flow", {}).get("run") != read_json(fsd_state)["run_id"]:
+            failures.append(f"the out-of-place child carries no pointer to the flow; the case proves nothing: {read_json(outside).get('flow')}")
+        expect_run("out of place: before the pin", stage_view(work, fsd_state, "execute"), None, "none")
+        must("pinning the out-of-place child", fsd(work, "attach", str(fsd_state), "execute", str(outside)))  # pin: a run outside the standard place is read only once pinned
+        expect_view("out of place: after the pin", stage_view(work, fsd_state, "execute"), outside, "kept", True)
+        complete_execute_child(work, outside)
+        retro = fsd_state.parent / "retro.md"
+        retro.write_text("# Retrospective\n")
+        must("closing over the pinned out-of-place child", fsd(work, "close", str(fsd_state), "--retro", str(retro)))
+        if read_json(fsd_state)["lifecycle"] != "completed":
+            failures.append(f"close did not complete over the pinned out-of-place child: {read_json(fsd_state)['lifecycle']}")
+
+        # `attach` onto a `pending` stage enters it: the pin is what the stage has, and nothing else enters it.
+        work, fsd_state, plan_path = execute_flow(base, "pin-pending", enter_execute=False)
+        child = start_execute_child(work, "680101-000001-pending", plan_path, extra=("--no-flow",))
+        if read_json(fsd_state)["stages"]["execute"]["status"] != "pending":
+            failures.append("the execute stage was not pending before the pin; the pending case proves nothing")
+        must("pinning a run onto a pending stage", fsd(work, "attach", str(fsd_state), "execute", str(child)))  # pin: a pin onto a pending stage enters it
+        if read_json(fsd_state)["stages"]["execute"] != {"status": "entered", "run": str(child), "resolved_reference": None}:
+            failures.append(f"attach did not move a pending stage to entered with the pin: {read_json(fsd_state)['stages']['execute']}")
+
+        # The pin's own path over an old-shape pin that carries a `resolved_reference` writes nothing, so the value is not cleared by a call that changes no pin.
+        work, fsd_state, requirements = ralplan_flow(base, "pin-same-path-old-shape")
+        first, first_plan = new_ralplan_child(work, "680101-000001-first", requirements, extra=("--no-flow",))
+        hand_pin(fsd_state, "ralplan", first, resolved_reference=str(first_plan))
+        before = file_identity(fsd_state)
+        must("re-pinning the kept path over an old-shape resolved_reference", fsd(work, "attach", str(fsd_state), "ralplan", str(first)))  # pin: the same-path no-op leaves an old-shape resolved_reference alone
+        expect_untouched("the same-path pin over an old-shape resolved_reference", fsd_state, before)
+
+
+# Section "enter-occupant": `enter execute` over a run that already holds the worktree. A run that carries no pointer to this flow refuses the entry with the occupant and the `attach` that pins it, whatever it ran over, and the sentence naming what the old `enter` did is added only for the run the old `enter` would have adopted; the refusal writes nothing, prints no success line and, run in-process as the hook runs it, prints nothing. A run that names this flow, and the run the pin names, enter without anything written. At `gap`, with ralplan completed and execute still `pending`, a live run that names this flow and a pinned one each leave `invoke /kein:execute <plan>` with no occupant block, so the flow's own live run is never offered for abort; a run that does not is offered for abort, with the pin sentence only when its directory is stamped no earlier than the flow (one stamped in the flow's own second gets it, an unstamped one does not) and with the occupant quoted in both the `attach` hint and the sentence when the repository path holds a space. The pin answers only for the run it names, through any spelling of its path; a pointer that carries this flow's slug under another stamp, or fails `validate_flow`, is no pointer to this flow. In a ralplan-led flow the `legacy:` sentence compares with the plan ralplan produced. `enter` keeps its terminal, skipped and already-entered checks, and only `execute` looks at the occupant.
+
+LEGACY_SENTENCE = "legacy: enter no longer adopts an occupant run by its plan; a run joins through the pointer its start writes, or through attach"
+PIN_SENTENCE = "It started after this flow did and carries no pointer to this flow. If it is this flow's own run, run ocs state fsd attach <state> execute {path} to pin it, and do not abort it."
+
+
+def load_fsd():
+    # The fsd script loaded as a module, to call what the hook calls in-process.
+    spec = importlib.util.spec_from_file_location("_kein_check_fsd_flow_fsd", str(FSD))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def call_quietly(function, *args):
+    # Returns `(result, error, printed)`: what the call returned, the `ValueError` it raised, and everything it wrote to stdout or stderr.
+    printed = io.StringIO()
+    result = error = None
+    with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
+        try:
+            result = function(*args)
+        except ValueError as raised:
+            error = raised
+    return result, error, printed.getvalue()
+
+
+def flow_gap_action(work, fsd_state):
+    result = fsd(work, "gap", str(fsd_state))
+    if result.returncode != 0:
+        failures.append(f"gap was refused: {result.stderr.strip()}")
+        return ""
+    return json.loads(result.stdout).get("action", "")
+
+
+def gap_flow(base, tag):
+    # A ralplan-entry flow whose one ralplan child completed over `plan-<tag>.md` with no attach, so `gap` is on the row that says `invoke /kein:execute <plan>`. Returns the repository, the fsd state and that plan.
+    work, fsd_state, requirements = ralplan_flow(base, tag)
+    child, plan_path = new_ralplan_child(work, "680101-000001-planner", requirements)
+    complete_ralplan_child(work, child, plan_path)
+    return work, fsd_state, plan_path
+
+
+def expect_invoke_row(label, work, fsd_state, plan_path):
+    result = fsd(work, "gap", str(fsd_state))
+    payload = json.loads(result.stdout) if result.returncode == 0 else {}
+    action = payload.get("action", "")
+    if payload.get("gap") is not True or payload.get("next") != "execute" or payload.get("completed") != "ralplan":
+        failures.append(f"{label}: gap was not on the row after a completed ralplan: {payload or result.stderr!r}")
+    if action != f"invoke /kein:execute {shlex.quote(str(plan_path))}":
+        failures.append(f"{label}: gap did not offer to invoke execute over the plan: {action!r}")
+    if "occupies the worktree" in action or "ocs state execute abort" in action:
+        failures.append(f"{label}: gap offered the flow's own live run for abort: {action!r}")
+
+
+def expect_occupant_block(label, work, fsd_state, occupant, pin_sentence):
+    action = flow_gap_action(work, fsd_state)
+    if f"a nonterminal execute run already occupies the worktree at {occupant}" not in action or f"ocs state execute abort {shlex.quote(str(occupant))}" not in action:
+        failures.append(f"{label}: gap did not name the occupant and its abort: {action!r}")
+        return
+    sentence = PIN_SENTENCE.replace("{path}", shlex.quote(str(occupant)))
+    closeout_at = action.find("then run ocs state fsd closeout <state>.")
+    abort_at = action.find("To abort it instead, run this single Bash command")
+    if pin_sentence:
+        if sentence not in action or not (0 <= closeout_at < action.find(sentence) < abort_at):
+            failures.append(f"{label}: the pin sentence was not between the closeout step and the abort offer: {action!r}")
+    elif "carries no pointer to this flow" in action or "to pin it" in action:
+        failures.append(f"{label}: the pin sentence was printed for a run that started before the flow: {action!r}")
+
+
+def _section_enter_occupant():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        fsd_module = load_fsd()
+
+        # A pointer-less occupant over this flow's own plan is exactly what the old `enter` adopted: the refusal names it, the `attach` that pins it and the legacy sentence, and writes nothing. In-process, as the hook calls it, the refusal prints nothing.
+        work, fsd_state, plan_path = execute_flow(base, "occ-match", enter_execute=False)
+        occupant = start_execute_child(work, "680101-000001-occupant-match", plan_path, extra=("--no-flow",))
+        attach_hint = f"ocs state fsd attach <state> execute {shlex.quote(str(occupant))}"
+        before = file_identity(fsd_state)
+        refused_with("enter over a pointer-less occupant of this flow's own plan", fsd(work, "enter", str(fsd_state), "execute"),
+                     f"a nonterminal execute run already occupies the worktree at {occupant}", "carries no pointer to this flow", attach_hint, LEGACY_SENTENCE)
+        expect_untouched("the refused enter", fsd_state, before)
+        _, error, printed = call_quietly(fsd_module.enter, fsd_state, "execute")
+        if error is None or printed:
+            failures.append(f"the in-process enter over a stranger occupant did not refuse silently: error={error!r} printed={printed!r}")
+        if read_json(fsd_state)["stages"]["execute"] != {"status": "pending", "run": None, "resolved_reference": None}:
+            failures.append(f"a refused enter changed the execute stage: {read_json(fsd_state)['stages']['execute']}")
+        if read_json(occupant)["lifecycle"] in ("aborted", "completed"):
+            failures.append("a refused enter ended the occupant")
+
+        # The same refusal for the occupants the old `enter` would not have adopted: another plan, a brief, and one whose pointer names another flow over another plan. None gets the legacy sentence, and each still names the attach.
+        other_plan = work / "plan-occ-match-elsewhere.md"
+        write_plan(other_plan, "Approved", "a different plan entirely")
+        decoys = (
+            ("another plan", dict(plan_path=other_plan, extra=("--no-flow",)), None),
+            ("a brief", dict(plan_path=None, extra=("--no-flow",), kind_args=["--kind", "brief", "--summary", "a brief occupant"]), None),
+            ("a pointer naming another flow, over another plan", dict(plan_path=other_plan, extra=("--no-flow",)), lambda run_id: {"run": "680101-000099-someone-elses-flow", "stage": "execute", "input": str(other_plan)}),
+            ("a pointer carrying this flow's slug under another stamp, over another plan", dict(plan_path=other_plan, extra=("--no-flow",)), lambda run_id: {"run": f"680101-000077-{run_id.split('-', 2)[2]}", "stage": "execute", "input": str(other_plan)}),
+            ("a pointer-like value that fails validate_flow, over another plan", dict(plan_path=other_plan, extra=("--no-flow",)), lambda run_id: {"run": run_id}),
+        )
+        for index, (label, arguments, make_flow) in enumerate(decoys, start=2):
+            abort_child(work, execute, occupant)
+            occupant = start_execute_child(work, f"680101-00000{index}-occupant-decoy", arguments["plan_path"], extra=arguments["extra"], kind_args=arguments.get("kind_args"))
+            if make_flow is not None:
+                payload = read_json(occupant)
+                payload["flow"] = make_flow(read_json(fsd_state)["run_id"])
+                write(occupant, payload)
+            before = file_identity(fsd_state)
+            result = refused_with(f"enter over an occupant that is {label}", fsd(work, "enter", str(fsd_state), "execute"),
+                                  f"a nonterminal execute run already occupies the worktree at {occupant}", "carries no pointer to this flow",
+                                  f"ocs state fsd attach <state> execute {shlex.quote(str(occupant))}")
+            if "legacy:" in result.stderr:
+                failures.append(f"enter over an occupant that is {label} carried the legacy sentence: {result.stderr!r}")
+            expect_untouched(f"the refused enter over an occupant that is {label}", fsd_state, before)
+            if make_flow is not None:
+                # An invalid pointer would make the next `execute abort` refuse the run, so each decoy gives its pointer back before it is aborted.
+                payload = read_json(occupant)
+                payload.pop("flow")
+                write(occupant, payload)
+
+        # The legacy sentence also names an occupant over this flow's plan whose pointer names another flow: the old `enter` read neither.
+        abort_child(work, execute, occupant)
+        occupant = start_execute_child(work, "680101-000009-occupant-foreign-pointer", plan_path, extra=("--no-flow",))
+        payload = read_json(occupant)
+        payload["flow"] = {"run": "680101-000099-someone-elses-flow", "stage": "execute", "input": str(plan_path)}
+        write(occupant, payload)
+        refused_with("enter over an occupant of this plan whose pointer names another flow", fsd(work, "enter", str(fsd_state), "execute"),
+                     "carries no pointer to this flow", f"ocs state fsd attach <state> execute {shlex.quote(str(occupant))}", LEGACY_SENTENCE)
+
+        # An occupant that names this flow enters, in-process and silently, and nothing is written but the status: `run` stays null.
+        work, fsd_state, plan_path = execute_flow(base, "occ-pointer", enter_execute=False)
+        occupant = start_execute_child(work, "680101-000001-occupant-pointer", plan_path)
+        if read_json(occupant).get("flow", {}).get("run") != read_json(fsd_state)["run_id"]:
+            failures.append("the occupant carries no pointer to the flow; the pointer case proves nothing")
+        wrote, error, printed = call_quietly(fsd_module.enter, fsd_state, "execute")
+        if wrote is not True or error is not None or printed:
+            failures.append(f"the in-process enter over an occupant that names this flow did not enter silently: wrote={wrote!r} error={error!r} printed={printed!r}")
+        if read_json(fsd_state)["stages"]["execute"] != {"status": "entered", "run": None, "resolved_reference": None}:
+            failures.append(f"enter wrote more than the status over an occupant that names this flow: {read_json(fsd_state)['stages']['execute']}")
+        expect_view("pointer occupant: after enter", stage_view(work, fsd_state, "execute"), occupant, "flow", True)
+
+        # The occupant the pin names enters too, with the pin left as it was and nothing adopted: the shape a flow resumed by the old code leaves, execute `pending` with a pin.
+        work, fsd_state, plan_path = execute_flow(base, "occ-pin", enter_execute=False)
+        occupant = start_execute_child(work, "680101-000001-occupant-pin", plan_path, extra=("--no-flow",))
+        hand_pin(fsd_state, "execute", occupant)
+        must("enter over the occupant the pin names", fsd(work, "enter", str(fsd_state), "execute"))
+        if read_json(fsd_state)["stages"]["execute"] != {"status": "entered", "run": str(occupant), "resolved_reference": None}:
+            failures.append(f"enter over the pinned occupant changed more than the status: {read_json(fsd_state)['stages']['execute']}")
+
+        # Without a pin the same pointer-less occupant refuses, so the pin is what let the case above through.
+        work, fsd_state, plan_path = execute_flow(base, "occ-unpinned", enter_execute=False)
+        occupant = start_execute_child(work, "680101-000001-occupant-unpinned", plan_path, extra=("--no-flow",))
+        refused_with("enter over the same occupant with no pin", fsd(work, "enter", str(fsd_state), "execute"), "carries no pointer to this flow")
+
+        # At `gap`, a live run that names this flow, started with no attach, never reads as an occupant: the row stays on the invoke action.
+        work, fsd_state, plan_path = gap_flow(base, "occ-gap-pointer")
+        occupant = start_execute_child(work, "680101-000002-live-pointer", plan_path)
+        if read_json(occupant).get("flow", {}).get("run") != read_json(fsd_state)["run_id"] or read_json(fsd_state)["stages"]["execute"]["run"] is not None:
+            failures.append("the gap-level pointer fixture is not a live run that names the flow with no pin; the case proves nothing")
+        expect_invoke_row("gap over a live run that names this flow", work, fsd_state, plan_path)
+
+        # The same for the run the pin names while execute is still `pending`.
+        work, fsd_state, plan_path = gap_flow(base, "occ-gap-pin")
+        occupant = start_execute_child(work, "680101-000002-live-pinned", plan_path, extra=("--no-flow",))
+        hand_pin(fsd_state, "execute", occupant)
+        expect_invoke_row("gap over the live run the pin names", work, fsd_state, plan_path)
+
+        # A run that is neither is offered for abort, with the pin sentence when it started no earlier than the flow and none when it started before; a pointer that names another flow is no better than none.
+        work, fsd_state, plan_path = gap_flow(base, "occ-gap-stranger")
+        occupant = start_execute_child(work, "680101-000002-live-stranger", plan_path, extra=("--no-flow",))
+        expect_occupant_block("gap over a pointer-less run that started after the flow", work, fsd_state, occupant, True)
+        abort_child(work, execute, occupant)
+        occupant = start_execute_child(work, "260101-000000-older-stranger", plan_path, extra=("--no-flow",))
+        expect_occupant_block("gap over a pointer-less run that started before the flow", work, fsd_state, occupant, False)
+        abort_child(work, execute, occupant)
+        occupant = start_execute_child(work, "680101-000003-live-foreign-pointer", plan_path, extra=("--no-flow",))
+        payload = read_json(occupant)
+        payload["flow"] = {"run": "680101-000099-someone-elses-flow", "stage": "execute", "input": str(plan_path)}
+        write(occupant, payload)
+        expect_occupant_block("gap over a run whose pointer names another flow", work, fsd_state, occupant, True)
+
+        # A repository path holding a space: the refusal's attach hint and the pin sentence both quote the occupant's path.
+        work, fsd_state, plan_path = execute_flow(base, "occ-space", enter_execute=False, directory="repo occ space")
+        occupant = start_execute_child(work, "680101-000001-occupant-space", plan_path, extra=("--no-flow",))
+        if shlex.quote(str(occupant)) == str(occupant):
+            failures.append("the occupant's path needs no quoting; the space case proves nothing")
+        refused_with("enter over a pointer-less occupant in a repository path holding a space", fsd(work, "enter", str(fsd_state), "execute"),
+                     f"ocs state fsd attach <state> execute {shlex.quote(str(occupant))}")
+        expect_occupant_block("gap over a pointer-less occupant in a repository path holding a space", work, fsd_state, occupant, True)
+
+        # The pin sentence's stamp gate: a directory with no stamp gets none, and one stamped in the flow's own second gets it (the fsd run id is rewritten to share the occupant's second).
+        work, fsd_state, plan_path = execute_flow(base, "occ-stamp", enter_execute=False)
+        occupant = start_execute_child(work, "occupant-without-a-stamp", plan_path, extra=("--no-flow",))
+        expect_occupant_block("gap over an occupant whose directory carries no stamp", work, fsd_state, occupant, False)
+        abort_child(work, execute, occupant)
+        payload = read_json(fsd_state)
+        payload["run_id"] = "680101-000005-boundary-flow"
+        write(fsd_state, payload)
+        occupant = start_execute_child(work, "680101-000005-boundary-occupant", plan_path, extra=("--no-flow",))
+        expect_occupant_block("gap over an occupant stamped in the flow's own second", work, fsd_state, occupant, True)
+
+        # A pin on another run does not excuse a pointer-less stranger that holds the worktree: the entry is refused and the pin is left alone.
+        work, fsd_state, plan_path = execute_flow(base, "occ-pin-elsewhere", enter_execute=False)
+        pinned_old = start_execute_child(work, "680101-000001-pinned-old", plan_path, extra=("--no-flow",))
+        abort_child(work, execute, pinned_old)
+        hand_pin(fsd_state, "execute", pinned_old)
+        stranger = start_execute_child(work, "680101-000002-stranger", plan_path, extra=("--no-flow",))
+        before = file_identity(fsd_state)
+        refused_with("enter with the pin on another run and a pointer-less stranger holding the worktree", fsd(work, "enter", str(fsd_state), "execute"),
+                     "carries no pointer to this flow", f"ocs state fsd attach <state> execute {shlex.quote(str(stranger))}")
+        expect_untouched("the refused enter beside a pin on another run", fsd_state, before)
+
+        # The pin answers for the run it names through any spelling of its path: a pin typed through a symlink to the repository still names the occupant.
+        work, fsd_state, plan_path = execute_flow(base, "occ-pin-symlink", enter_execute=False)
+        occupant = start_execute_child(work, "680101-000001-occupant-link", plan_path, extra=("--no-flow",))
+        link = base / "link-occ-pin-symlink"
+        os.symlink(work, link)
+        hand_pin(fsd_state, "execute", link / ".agents" / "kein" / "runs" / "execute" / "680101-000001-occupant-link" / "state.json")
+        must("enter over the occupant the pin names through a symlinked spelling", fsd(work, "enter", str(fsd_state), "execute"))
+        if read_json(fsd_state)["stages"]["execute"]["status"] != "entered":
+            failures.append(f"enter over the occupant a symlinked pin names did not enter the stage: {read_json(fsd_state)['stages']['execute']}")
+
+        # In a ralplan-led flow the legacy sentence compares with the plan ralplan produced, not with the fsd input, which is the requirements.
+        work, fsd_state, plan_path = gap_flow(base, "occ-legacy-ralplan")
+        occupant = start_execute_child(work, "680101-000002-occupant-planned", plan_path, extra=("--no-flow",))
+        refused_with("enter over a pointer-less occupant of the plan the ralplan child produced", fsd(work, "enter", str(fsd_state), "execute"),
+                     "carries no pointer to this flow", LEGACY_SENTENCE)
+
+        # `enter` keeps its terminal check ahead of the occupant test: over a terminal fsd state beside a stranger it says the state is terminal.
+        work, fsd_state, plan_path = execute_flow(base, "enter-terminal", enter_execute=False)
+        start_execute_child(work, "680101-000001-occupant-terminal", plan_path, extra=("--no-flow",))
+        must("aborting the fsd run", fsd(work, "abort", str(fsd_state), "--reason", "ended before the entry"))
+        result = refused_with("enter over a terminal fsd state beside a stranger occupant", fsd(work, "enter", str(fsd_state), "execute"), "Terminal state cannot transition")
+        if "occupies the worktree" in result.stderr:
+            failures.append(f"enter over a terminal fsd state named the occupant instead of the terminal state: {result.stderr!r}")
+
+        # Its skipped check: a skipped stage is refused by name and nothing is written.
+        work, fsd_state, plan_path = execute_flow(base, "enter-skipped")
+        before = file_identity(fsd_state)
+        refused_with("enter over a skipped stage", fsd(work, "enter", str(fsd_state), "ralplan"), "ralplan is skipped for this run")
+        expect_untouched("the refused enter over a skipped stage", fsd_state, before)
+
+        # Its already-entered check: entering an entered stage writes nothing, with no occupant and ahead of the occupant test with a stranger holding the worktree.
+        work, fsd_state, plan_path = execute_flow(base, "enter-entered")
+        before = file_identity(fsd_state)
+        must("entering an entered stage", fsd(work, "enter", str(fsd_state), "execute"))
+        expect_untouched("the enter over an entered stage", fsd_state, before)
+        start_execute_child(work, "680101-000001-occupant-entered", plan_path, extra=("--no-flow",))
+        must("entering an entered stage beside a stranger occupant", fsd(work, "enter", str(fsd_state), "execute"))
+        expect_untouched("the enter over an entered stage beside a stranger occupant", fsd_state, before)
+
+        # Only `execute` looks at the occupant: `ralplan` enters beside a stranger execute run.
+        work = base / "repo-enter-ralplan"
+        init_repo(work)
+        requirements = work / "req-enter-ralplan.md"
+        write_requirements(requirements, "Approved")
+        fsd_state = start_flow(work, "enter-ralplan", str(requirements))
+        stranger_plan = work / "plan-enter-ralplan.md"
+        write_plan(stranger_plan, "Approved")
+        start_execute_child(work, "680101-000001-occupant-ralplan", stranger_plan, extra=("--no-flow",))
+        must("entering ralplan beside a stranger execute occupant", fsd(work, "enter", str(fsd_state), "ralplan"))
+        if read_json(fsd_state)["stages"]["ralplan"]["status"] != "entered":
+            failures.append(f"enter ralplan beside a stranger execute occupant did not enter the stage: {read_json(fsd_state)['stages']['ralplan']}")
+
+
+SECTIONS = [
+    ("flow-close-seam", (), _section_flow_close_seam),
+    ("flow-resume-from-another-session", (), _section_flow_resume_from_another_session),
+    ("flow-guard-restart", (), _section_flow_guard_restart),
+    ("flow-pin", (), _section_flow_pin),
+    ("enter-occupant", (), _section_enter_occupant),
+]
+SECTION_NAMES = [name for name, _, _ in SECTIONS]
+SECTION_DEPS = {name: deps for name, deps, _ in SECTIONS}
+SECTION_FUNCS = {name: func for name, _, func in SECTIONS}
+SCRIPT_NAME = "check-fsd-flow"
+
+
+def _section_closure(requested):
+    # A dependency always appears earlier in `SECTIONS` than whatever names it, so filtering `SECTION_NAMES` down to the requested sections plus their dependencies keeps a valid run order on its own.
+    needed = set()
+    stack = list(requested)
+    while stack:
+        name = stack.pop()
+        if name in needed:
+            continue
+        needed.add(name)
+        stack.extend(SECTION_DEPS[name])
+    return [name for name in SECTION_NAMES if name in needed]
+
+
+def _parse_argv(argv):
+    if not argv:
+        return None, None
+    if argv == ["--list"]:
+        return "list", None
+    if len(argv) == 2 and argv[0] == "--only":
+        return "only", [n.strip() for n in argv[1].split(",") if n.strip()]
+    print(f"{SCRIPT_NAME}: usage: {SCRIPT_NAME} [--list | --only <name>[,<name>...]]", file=sys.stderr)
+    raise SystemExit(2)
+
+
+def main():
+    mode, names = _parse_argv(sys.argv[1:])
+
+    if mode == "list":
+        for name in SECTION_NAMES:
+            print(name)
+        return
+
+    if mode == "only":
+        unknown = [n for n in names if n not in SECTION_DEPS]
+        if not names or unknown:
+            if unknown:
+                print(f"{SCRIPT_NAME}: unknown section(s): {', '.join(unknown)}", file=sys.stderr)
+            else:
+                print(f"{SCRIPT_NAME}: --only needs at least one section name", file=sys.stderr)
+            print(f"{SCRIPT_NAME}: valid sections: {', '.join(SECTION_NAMES)}", file=sys.stderr)
+            raise SystemExit(1)
+        run_order = _section_closure(names)
+    else:
+        run_order = list(SECTION_NAMES)
+
+    for name in run_order:
+        SECTION_FUNCS[name]()
+
+    if failures:
+        for failure in failures:
+            print(f"{SCRIPT_NAME}: {failure}", file=sys.stderr)
+        raise SystemExit(1)
+    if mode == "only":
+        print(f"{SCRIPT_NAME}: ran {', '.join(run_order)}")
+    else:
+        print("check-fsd-flow: close refusing a false seam while halt still ends the flow, a resumed flow keeping both children joined by their pointers, the guard restart's replacement joining, being read by guard and by close, attach pinning a run with no belonging test, and enter refusing a stranger occupant while accepting the flow's own -- all hold")
+
+
+if __name__ == "__main__":
+    main()

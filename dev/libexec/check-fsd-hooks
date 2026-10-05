@@ -256,6 +256,8 @@ def execute_complete(work, state_path, task_ids):
         "final_verification": state["latest_verification"], "final_audit": state["final_audit"],
         "carried_findings": [],
     }
+    if "flow" in state:
+        receipt["flow"] = state["flow"]
     candidate_path = _scratch_dir(work) / "receipt.json"
     write(candidate_path, receipt)
     return execute(work, "checkpoint", str(state_path), str(candidate_path))
@@ -505,7 +507,7 @@ def _section_ralplan_completed():
         must("starting the ralplan run for row3", ralplan(work, "start", str(ralplan_dest), "--input", str(requirements_path), "--plan", str(plan_path),
              "--summary", "check", "--lanes", "architect@claude,critic@claude"))
         # Pinned explicitly while still nonterminal: ralplan's own completed receipt drops `input` entirely, so nothing would otherwise confirm this same run belongs once it completes.
-        must("attaching the ralplan run for row3 while still nonterminal", fsd(work, "attach", str(state_path), "ralplan", str(ralplan_dest)))
+        must("attaching the ralplan run for row3 while still nonterminal", fsd(work, "attach", str(state_path), "ralplan", str(ralplan_dest)))  # pin: this section reads the run through the pin
         must("opening ralplan round 1 for row3", ralplan(work, "open", str(ralplan_dest)))
         write_plan(plan_path, "Approved", "good", "v0")
         must("approving ralplan round 1 for row3", ralplan(work, "approve", str(ralplan_dest)))
@@ -549,7 +551,7 @@ def _section_execute_blocked_parked():
 
         execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
         execute_state = execute_start(work, execute_run_root, "row5", [execute_task("task-001", ["README.md"])], plan_path=approved_plan)
-        must("attaching the execute run for row5 while still nonterminal", fsd(work, "attach", str(state_path), "execute", str(execute_state)))
+        must("attaching the execute run for row5 while still nonterminal", fsd(work, "attach", str(state_path), "execute", str(execute_state)))  # pin: this section reads the run through the pin
         must("dispatching task-001 for row5", execute(work, "dispatch", str(execute_state), "task-001"))
         q = must("recording the irreversible question for row5",
                  fsd(work, "question", str(state_path), "--stage", "execute", "--question", "which persisted format?",
@@ -988,7 +990,7 @@ def _section_closeout_path_end_to_end():
         execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
         execute_state = execute_start(work, execute_run_root, "closeout-path", [execute_task("task-001", ["README.md"])], plan_path=approved_plan)
         # Attached explicitly while the run is still nonterminal -- the completed receipt this drives toward next is free to leave `input.reference` null, so nothing would otherwise confirm this same run belongs afterward.
-        must("attaching closeout-path's execute run while still nonterminal", fsd(work, "attach", str(state_path), "execute", str(execute_state)))
+        must("attaching closeout-path's execute run while still nonterminal", fsd(work, "attach", str(state_path), "execute", str(execute_state)))  # pin: this section reads the run through the pin
         drive_task_to_acceptance(work, execute_state, "task-001")
         must("entering final_audit for closeout-path", execute_to_final_audit(work, execute_state))
         must("completing execute for closeout-path", execute_complete(work, execute_state, ["task-001"]))
@@ -1161,9 +1163,12 @@ def _section_postbash_unrelated_run_never_attached():
                                 f"ocs state execute start --run-root {execute_run_root} --slug postbash-unrelated-plan "
                                 f"--kind plan --input {other_plan} --worktree {work} --tasks {tasks_path_plan}",
                                 stdout=plan_result.stdout)
+        # Edited in place (the reader joins by pointer): the hook still writes no pin, so the saved state's own `run` stays null, while `status` reads the stranger through the pointer its own start wrote and shows it not connected.
         after_plan = json.loads(fsd(work, "status", str(state_path)).stdout)
-        if after_plan["stages"]["execute"]["association"] != "none" or after_plan["stages"]["execute"]["run"] is not None:
-            failures.append(f"post-bash attached an unrelated plan-kind run for a different plan: {after_plan['stages']['execute']}")
+        if read_json(state_path)["stages"]["execute"]["run"] is not None:
+            failures.append(f"post-bash attached an unrelated plan-kind run for a different plan: {read_json(state_path)['stages']['execute']}")
+        if after_plan["stages"]["execute"].get("connected") is not False:
+            failures.append(f"status did not show the unrelated plan-kind run as not connected: {after_plan['stages']['execute']}")
 
         # The plan-kind run above still holds execute's own per-worktree claim; abort it (execute's own escape hatch, `checkpoint`) so the brief-kind run below can start in the same worktree at all.
         plan_dest = Path(plan_result.stdout.strip())
@@ -1173,6 +1178,8 @@ def _section_postbash_unrelated_run_never_attached():
             "lifecycle": "aborted", "aborted_at": "2026-01-01T00:00:00+09:00",
             "worktree_root": plan_source["worktree"]["root"], "reason": "freeing the worktree claim for the next fixture run",
         }
+        if "flow" in plan_source:
+            plan_aborted["flow"] = plan_source["flow"]
         plan_aborted_path = Path(tmp) / "postbash-unrelated-plan-aborted.json"
         write(plan_aborted_path, plan_aborted)
         must("aborting the unrelated plan-kind run to free the worktree claim", execute(work, "checkpoint", str(plan_dest), str(plan_aborted_path)))
@@ -1186,44 +1193,9 @@ def _section_postbash_unrelated_run_never_attached():
                                 f"ocs state execute start --run-root {execute_run_root} --slug postbash-unrelated-brief "
                                 f"--kind brief --summary an-unrelated-brief --worktree {work} --tasks {tasks_path_brief}",
                                 stdout=brief_result.stdout)
-        after_brief = json.loads(fsd(work, "status", str(state_path)).stdout)
-        if after_brief["stages"]["execute"]["association"] != "none" or after_brief["stages"]["execute"]["run"] is not None:
-            failures.append(f"post-bash attached an unrelated brief-kind run with no reference at all: {after_brief['stages']['execute']}")
-
-# ---------------------------------------------------------------------------
-# Case: `_same_plan_reference` resolves each side against its own root, not both against the flow's own worktree -- a ralplan run started in a second repository, against a plan with the identical *relative* filename this flow's own plan happens to have, fed to post-bash from this flow's own session (`CLAUDE_PROJECT_DIR` pinned to the first repository, exactly as a stray or misdirected Bash call would hand it over), must not be attached purely because the filenames coincide.
-
-def _section_postbash_same_relative_name_second_repository_not_attached():
-    with tempfile.TemporaryDirectory() as tmp:
-        work = (Path(tmp) / "repo").resolve()
-        init_repo(work)
-        other = (Path(tmp) / "other-repo").resolve()
-        init_repo(other)
-        run_root = work / ".agents" / "kein" / "runs" / "fsd"
-
-        write_plan(work / "plan-samename.md", "Draft", "first cut", "v0")
-        state_path = fsd_start(work, run_root, "postbash-samename", str(work / "plan-samename.md"))
-        if read_json(state_path)["entry"] != "ralplan" or read_json(state_path)["input"]["kind"] != "plan":
-            failures.append("postbash-samename: fixture did not enter ralplan over a plan-kind input; this case proves nothing")
-        must("entering ralplan for postbash-samename", fsd(work, "enter", str(state_path), "ralplan"))
-
-        # A different repository, holding a *different* file that happens to share the same relative filename.
-        write_plan(other / "plan-samename.md", "Draft", "an unrelated plan in a different repository", "v0")
-        ralplan_run_root = other / ".agents" / "kein" / "runs" / "ralplan"
-        ralplan_result = must("starting a ralplan run in the second repository with the same relative plan filename",
-                              ralplan(other, "start", "--run-root", str(ralplan_run_root), "--slug", "postbash-samename",
-                                      "--plan", "plan-samename.md", "--summary", "check", "--lanes", "architect@claude,critic@claude"))
-        ralplan_dest = Path(ralplan_result.stdout.strip())
-        if read_json(ralplan_dest)["plan"]["path"] != "plan-samename.md":
-            failures.append("postbash-samename: the second repository's own fixture did not store an unresolved relative plan.path; this case proves nothing")
-
-        assert_postbash_silent("postbash-samename: ocs state ralplan start (second repository, identical relative filename)", work,
-                                f"ocs state ralplan start --run-root {ralplan_run_root} --slug postbash-samename "
-                                f"--plan plan-samename.md --summary check --lanes architect@claude,critic@claude",
-                                stdout=ralplan_result.stdout)
-        after = json.loads(fsd(work, "status", str(state_path)).stdout)
-        if after["stages"]["ralplan"]["association"] != "none" or after["stages"]["ralplan"]["run"] is not None:
-            failures.append(f"post-bash attached a second repository's own run purely on an identical relative plan filename: {after['stages']['ralplan']}")
+        # Edited in place for the same reason: the saved pin is what the hook could have written, and `status` still reads the earlier plan-kind run's pointer, which the brief run (no pointer, `auto` false for a brief) does not replace.
+        if read_json(state_path)["stages"]["execute"]["run"] is not None:
+            failures.append(f"post-bash attached an unrelated brief-kind run with no reference at all: {read_json(state_path)['stages']['execute']}")
 
 # ---------------------------------------------------------------------------
 # Case: post-bash does nothing for a Bash command that is none of the three it watches -- state.json is left byte-for-byte as it read it, not merely "does not block" (which a no-op and a silently-broken match would both satisfy).
@@ -1326,7 +1298,7 @@ def _section_guard_recovery_chain_runs_and_attaches():
         state_path = fsd_start(work, run_root, "guardrecovery", str(plan_path))
         old_run = execute_start(work, execute_run_root, "guardrecovery-1", [execute_task("task-good", ["README.md"]), execute_task("task-bad", ["AGENTS.md"])], plan_path=plan_path)
         must("entering execute for guard-recovery", fsd(work, "enter", str(state_path), "execute"))
-        must("attaching the violating execute run for guard-recovery", fsd(work, "attach", str(state_path), "execute", str(old_run)))
+        must("attaching the violating execute run for guard-recovery", fsd(work, "attach", str(state_path), "execute", str(old_run)))  # pin: this section reads the run through the pin
         must("dispatching task-bad for guard-recovery", execute(work, "dispatch", str(old_run), "task-bad"))
 
         guard_result = fsd(work, "guard", str(state_path))
@@ -1637,7 +1609,7 @@ def _section_active_no_gap_block():
 
         execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
         execute_state = execute_start(work, execute_run_root, "pause-exit", [execute_task("task-001", ["README.md"])], plan_path=approved_plan)
-        must("attaching the execute run for pause-exit", fsd(work, "attach", str(state_path), "execute", str(execute_state)))
+        must("attaching the execute run for pause-exit", fsd(work, "attach", str(state_path), "execute", str(execute_state)))  # pin: this section reads the run through the pin
         must("dispatching task-001 for pause-exit", execute(work, "dispatch", str(execute_state), "task-001"))
 
         assert_stop_blocks("pause-exit: active run, execute running and linked, no gap -- the block fires before its own pause exit is followed", work,
@@ -1677,7 +1649,7 @@ def _section_active_no_gap_block():
         execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
         execute_state = execute_start(work, execute_run_root, "active-no-gap-running-linked",
                                        [execute_task("task-001", ["README.md"])], plan_path=approved_plan)
-        must("attaching the running stage's own live execute run", fsd(work, "attach", str(state_path), "execute", str(execute_state)))
+        must("attaching the running stage's own live execute run", fsd(work, "attach", str(state_path), "execute", str(execute_state)))  # pin: this section reads the run through the pin
 
         status_after = json.loads(fsd(work, "status", str(state_path)).stdout)
         if status_after["stages"]["interview"]["association"] != "none":
@@ -1725,7 +1697,7 @@ def _section_active_no_gap_block():
 
         execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
         execute_state = execute_start(work, execute_run_root, "halt-guard", [execute_task("task-001", ["AGENTS.md"])], plan_path=approved_plan)
-        must("attaching halt-guard's execute run", fsd(work, "attach", str(state_path), "execute", str(execute_state)))
+        must("attaching halt-guard's execute run", fsd(work, "attach", str(state_path), "execute", str(execute_state)))  # pin: this section reads the run through the pin
 
         q = must("recording the whole-run question for halt-guard",
                  fsd(work, "question", str(state_path), "--stage", "execute", "--question", "does this change the release date?",
@@ -1756,7 +1728,7 @@ def _section_active_no_gap_block():
 
         execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
         execute_state = execute_start(work, execute_run_root, "halt-fixable", [execute_task("task-001", ["README.md"])], plan_path=approved_plan)
-        must("attaching halt-fixable's execute run", fsd(work, "attach", str(state_path), "execute", str(execute_state)))
+        must("attaching halt-fixable's execute run", fsd(work, "attach", str(state_path), "execute", str(execute_state)))  # pin: this section reads the run through the pin
 
         q = must("recording the whole-run question for halt-fixable",
                  fsd(work, "question", str(state_path), "--stage", "execute", "--question", "does this change the release date?",
@@ -1790,7 +1762,7 @@ def _section_active_no_gap_block():
 
         execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
         execute_state = execute_start(work, execute_run_root, "halt-end", [execute_task("task-001", ["README.md"])], plan_path=approved_plan)
-        must("attaching halt-end's execute run", fsd(work, "attach", str(state_path), "execute", str(execute_state)))
+        must("attaching halt-end's execute run", fsd(work, "attach", str(state_path), "execute", str(execute_state)))  # pin: this section reads the run through the pin
 
         must("entering closeout for halt-end", fsd(work, "closeout", str(state_path)))
         retro = state_path.parent / "retro.md"
@@ -2179,7 +2151,6 @@ SECTIONS = [
     ("postbash-ordinary-path-associates-without-attach", (), _section_postbash_ordinary_path_associates_without_attach),
     ("postbash-interview-completed-never-linked", (), _section_postbash_interview_completed_never_linked),
     ("postbash-unrelated-run-never-attached", (), _section_postbash_unrelated_run_never_attached),
-    ("postbash-same-relative-name-second-repository-not-attached", (), _section_postbash_same_relative_name_second_repository_not_attached),
     ("postbash-non-start-command-noop", (), _section_postbash_non_start_command_noop),
     ("postbash-ledger-path-with-space-attaches", (), _section_postbash_ledger_path_with_space_attaches),
     ("postbash-chained-start-then-dispatch-attaches", (), _section_postbash_chained_start_then_dispatch_attaches),

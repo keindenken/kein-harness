@@ -1,0 +1,661 @@
+#!/usr/bin/env python3
+#: Prove the flow-pointer helper a ralplan or execute run uses to join its fsd run validates, locates a worktree, parses a stamp and joins zero, one or several runs as specified; --list prints its sections and --only <name>[,<name>...] runs just those.
+#
+# `plugin/libexec/lib/flow.py` is loaded by path from `$KEIN_ROOT/libexec/lib/flow.py`, so a copy of the plugin with that file changed is what a mutation run points `KEIN_ROOT` at.
+# It is stdlib only and must import and run under the oldest interpreter the harness supports, so the file runs directly as `KEIN_ROOT="$PWD/plugin" /usr/bin/python3 dev/libexec/check-flow` as well as through `dev/kein-dev`.
+# The fsd states the helper reads are real: one is made with the real fsd `start` in a throwaway repository and the rest are hand-edited copies of it (a renamed run id, a lifecycle of `paused`, another worktree), because `fsd start` refuses a second nonterminal run.
+# Every section is self-contained, with its own throwaway repository under one temporary directory that is removed at the end, so `--only` never needs a dependency to name.
+# The resolve cases also assert that nothing under the run directory changed, since the helper reads the fsd state and never writes it.
+import ast
+import importlib.util
+import inspect
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import typing
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(os.environ["KEIN_ROOT"])
+FLOW_PY = ROOT / "libexec" / "lib" / "flow.py"
+FSD = ROOT / "skills" / "fsd" / "scripts" / "state.py"
+SCRIPT_NAME = "check-flow"
+failures = []
+# Made by `main` once the arguments are read, so a usage error leaves nothing behind.
+TMP = None
+
+spec = importlib.util.spec_from_file_location("_kein_flow_under_check", FLOW_PY)
+flow = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(flow)
+
+STAMPED_FLOW = "260101-000000-flow"
+CHILD = "680101-000000-child"
+
+
+def expect(label, got, want):
+    if got != want:
+        failures.append(f"{label}: got {got!r}, wanted {want!r}")
+
+
+def git(work, *args):
+    subprocess.run(["git", *args], cwd=str(work), check=True, capture_output=True)
+
+
+def init_repo(work):
+    work.mkdir(parents=True, exist_ok=True)
+    git(work, "init", "-q")
+    git(work, "config", "user.email", "check@example.invalid")
+    git(work, "config", "user.name", "check")
+    (work / "README.md").write_text("hello\n")
+    (work / "AGENTS.md").write_text("# AGENTS\n")
+    git(work, "add", "-A")
+    git(work, "commit", "-qm", "first")
+    return work.resolve()
+
+
+def linked_worktree(repo, path):
+    git(repo, "worktree", "add", "-q", "-b", "linked-" + path.name, str(path))
+    return path.resolve()
+
+
+def fsd_start(repo, runs, run_id):
+    destination = runs / "fsd" / run_id / "state.json"
+    result = subprocess.run([sys.executable, str(FSD), "start", str(destination), "--input", "add a --verbose flag", "--worktree", str(repo)], capture_output=True, text=True)
+    if result.returncode != 0:
+        print(f"{SCRIPT_NAME}: the real fsd start did not run, so no fixture can be built: {result.stderr.strip()}", file=sys.stderr)
+        raise SystemExit(1)
+    return destination
+
+
+def put_fsd(template, runs, run_id, lifecycle=None, worktree=None, workflow=None, dirname=None, drop=()):
+    """A copy of one real fsd state under `runs/fsd/<run_id>/` (or `<dirname>`), with the fields a case changes and the keys in `drop` removed."""
+    state = json.loads(template.read_text())
+    state["run_id"] = run_id
+    if lifecycle is not None:
+        state["lifecycle"] = lifecycle
+    if worktree is not None:
+        state["worktree"] = str(worktree)
+    if workflow is not None:
+        state["workflow"] = workflow
+    for key in drop:
+        del state[key]
+    destination = runs / "fsd" / (dirname or run_id) / "state.json"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(json.dumps(state))
+    return destination
+
+
+def snapshot(watch):
+    tree = {}
+    for path in sorted(watch.rglob("*")):
+        tree[str(path.relative_to(watch))] = path.read_bytes() if path.is_file() else None
+    return tree
+
+
+def resolve(label, watch, **kwargs):
+    """`flow.resolve_flow` with the defaults a child's `start` passes, failing the case when it raises or changes a file under `watch`."""
+    arguments = {"workflow": "ralplan", "root": None, "explicit": None, "suppress": False, "auto": True, "input_path": None}
+    arguments.update(kwargs)
+    before = snapshot(watch)
+    try:
+        outcome = flow.resolve_flow(**arguments)
+    except Exception as error:
+        failures.append(f"{label}: raised {type(error).__name__}: {error}")
+        return None
+    if snapshot(watch) != before:
+        failures.append(f"{label}: wrote a file under {watch}")
+    return outcome
+
+
+def refused(label, watch, **kwargs):
+    arguments = {"workflow": "ralplan", "root": None, "explicit": None, "suppress": False, "auto": True, "input_path": None}
+    arguments.update(kwargs)
+    before = snapshot(watch)
+    try:
+        outcome = flow.resolve_flow(**arguments)
+    except ValueError:
+        outcome = "refused"
+    except Exception as error:
+        failures.append(f"{label}: raised {type(error).__name__} where ValueError was wanted: {error}")
+        return
+    if outcome != "refused":
+        failures.append(f"{label}: was accepted ({outcome!r}) and must be refused with ValueError")
+    if snapshot(watch) != before:
+        failures.append(f"{label}: wrote a file under {watch}")
+
+
+def child_destination(runs, workflow, name=CHILD):
+    return runs / workflow / name / "state.json"
+
+
+def joined(run_id, workflow):
+    return f"ocs: joined fsd run {run_id} as {workflow}"
+
+
+def several(count):
+    return f"ocs: {count} nonterminal fsd runs name this worktree, so no flow pointer was written; name one with --flow <fsd state.json>"
+
+
+def pointer(run_id, workflow, input_path=None):
+    return {"run": run_id, "stage": workflow, "input": input_path}
+
+
+# --- validate-flow ---
+
+
+def section_validate_flow():
+    valid = {"run": "260101-000000-flow", "stage": "ralplan", "input": "/work/requirements.md"}
+    expect("validate-flow: a pointer with an absolute input", flow.validate_flow(valid), [])
+    expect("validate-flow: a pointer with a null input", flow.validate_flow({**valid, "input": None}), [])
+    expect("validate-flow: a stage name the helper does not know", flow.validate_flow({**valid, "stage": "anything"}), [])
+    expect("validate-flow: the field set", flow.FLOW_FIELDS, frozenset({"run", "stage", "input"}))
+    without_input = {key: value for key, value in valid.items() if key != "input"}
+    without_run = {key: value for key, value in valid.items() if key != "run"}
+    without_stage = {key: value for key, value in valid.items() if key != "stage"}
+    refusals = {
+        "a list": [valid],
+        "None": None,
+        "a string": "run",
+        "a missing input": without_input,
+        "a missing run": without_run,
+        "a missing stage": without_stage,
+        "an extra key": {**valid, "extra": 1},
+        "an empty run": {**valid, "run": ""},
+        "a non-string run": {**valid, "run": 7},
+        "an empty stage": {**valid, "stage": ""},
+        "a non-string stage": {**valid, "stage": 3},
+        "a relative input": {**valid, "input": "docs/requirements.md"},
+        "an empty input": {**valid, "input": ""},
+        "a non-string input": {**valid, "input": 5},
+        "a list input": {**valid, "input": ["/work/requirements.md"]},
+        "a dict input": {**valid, "input": {"path": "/work/requirements.md"}},
+    }
+    for label, value in refusals.items():
+        errors = flow.validate_flow(value)
+        if not errors or not all(isinstance(text, str) and text for text in errors):
+            failures.append(f"validate-flow: {label} must give a list of reasons, got {errors!r}")
+
+
+# --- canonical-root ---
+
+
+def expect_root(label, path, want):
+    """`flow.canonical_root` compared with `want`, failing the case with the exception when it raises instead of answering."""
+    try:
+        got = flow.canonical_root(path)
+    except Exception as error:
+        failures.append(f"canonical-root: {label}: raised {type(error).__name__}: {error}")
+        return
+    expect(f"canonical-root: {label}", got, want)
+
+
+def section_canonical_root():
+    base = TMP / "canonical-root"
+    repo = init_repo(base / "repo")
+    (repo / "sub" / "deeper").mkdir(parents=True)
+    expect_root("the repository root", repo, repo)
+    expect_root("a subdirectory", repo / "sub" / "deeper", repo)
+    expect_root("a path typed as a string", str(repo / "sub"), repo)
+    link = base / "link-to-sub"
+    os.symlink(repo / "sub", link)
+    expect_root("a symlink to a subdirectory answers the real root", link, repo)
+    linked = linked_worktree(repo, base / "linked")
+    (linked / "inside").mkdir()
+    expect_root("a linked worktree answers its own root", linked, linked)
+    expect_root("a subdirectory of a linked worktree", linked / "inside", linked)
+    if linked == repo:
+        failures.append("canonical-root: the fixture's linked worktree is the main checkout")
+    expect_root("the main checkout after a worktree was added", repo, repo)
+    nowhere = base / "no-repository"
+    nowhere.mkdir()
+    # A ceiling at the case directory keeps git from finding a repository that happens to enclose the temporary directory.
+    saved_ceiling = os.environ.get("GIT_CEILING_DIRECTORIES")
+    os.environ["GIT_CEILING_DIRECTORIES"] = str(base)
+    try:
+        expect_root("a directory in no repository", nowhere, None)
+    finally:
+        if saved_ceiling is None:
+            del os.environ["GIT_CEILING_DIRECTORIES"]
+        else:
+            os.environ["GIT_CEILING_DIRECTORIES"] = saved_ceiling
+    expect_root("a directory that does not exist", base / "missing", None)
+    # With no git on PATH the subprocess call raises OSError; the helper answers `None` instead of letting it out.
+    no_git = base / "no-git-here"
+    no_git.mkdir()
+    saved_path = os.environ.get("PATH")
+    os.environ["PATH"] = str(no_git)
+    try:
+        expect_root("PATH without git", repo, None)
+    finally:
+        if saved_path is None:
+            del os.environ["PATH"]
+        else:
+            os.environ["PATH"] = saved_path
+
+
+# --- run-started ---
+
+
+def section_run_started():
+    expect("run-started: a stamped name", flow.run_started("260105-123456-slug"), datetime(2026, 1, 5, 12, 34, 56))
+    expect("run-started: a stamped name with dashes in the slug", flow.run_started("261231-235959-a-b-c"), datetime(2026, 12, 31, 23, 59, 59))
+    stamp = flow.run_started("680101-000000-x")
+    expect("run-started: 680101 reads as 2068", stamp.year if stamp is not None else None, 2068)
+    for name in ("slug", "", "child", "26010-123456-x", "2601051-123456-x", "260105-12345-x", "260105-123456", "260105_123456-x", "261305-123456-x", "260105-256000-x", "x-260105-123456-y"):
+        expect(f"run-started: {name!r} carries no stamp", flow.run_started(name), None)
+    for value in (None, 5, ["260105-123456-x"]):
+        expect(f"run-started: {value!r} is not a string", flow.run_started(value), None)
+
+
+# --- resolve-detect ---
+
+
+def section_resolve_detect():
+    base = TMP / "detect"
+    repo = init_repo(base / "repo")
+    other = init_repo(base / "other")
+    linked = linked_worktree(repo, base / "linked")
+    template = fsd_start(repo, base / "template-runs", STAMPED_FLOW)
+    counter = [0]
+
+    def fresh():
+        counter[0] += 1
+        runs = base / f"runs-{counter[0]}"
+        runs.mkdir()
+        return runs
+
+    work_input = "/work/requirements.md"
+
+    runs = fresh()
+    expect("detect, zero runs: no fsd directory", resolve("zero runs, no fsd directory", runs, destination=child_destination(runs, "ralplan"), root=repo), (None, None))
+    (runs / "fsd").mkdir()
+    expect("detect, zero runs: an empty fsd directory", resolve("zero runs, empty fsd directory", runs, destination=child_destination(runs, "ralplan"), root=repo), (None, None))
+
+    runs = fresh()
+    put_fsd(template, runs, STAMPED_FLOW)
+    expect("detect, one active run: ralplan with an input", resolve("one active run, ralplan", runs, destination=child_destination(runs, "ralplan"), root=repo, input_path=work_input), (pointer(STAMPED_FLOW, "ralplan", work_input), joined(STAMPED_FLOW, "ralplan")))
+    expect("detect, one active run: execute with no input", resolve("one active run, execute", runs, workflow="execute", destination=child_destination(runs, "execute"), root=repo), (pointer(STAMPED_FLOW, "execute", None), joined(STAMPED_FLOW, "execute")))
+    expect("detect, one active run: a nonexistent child run directory is not created", (runs / "ralplan").exists(), False)
+
+    runs = fresh()
+    put_fsd(template, runs, "260101-000000-flow-a")
+    put_fsd(template, runs, "260101-000001-flow-b")
+    expect("detect, two active runs", resolve("two active runs", runs, destination=child_destination(runs, "ralplan"), root=repo, input_path=work_input), (None, several(2)))
+    runs = fresh()
+    put_fsd(template, runs, "260101-000000-flow-a")
+    put_fsd(template, runs, "260101-000001-flow-b", lifecycle="paused")
+    expect("detect, an active run and a paused one", resolve("an active run and a paused one", runs, destination=child_destination(runs, "ralplan"), root=repo), (None, several(2)))
+
+    runs = fresh()
+    put_fsd(template, runs, STAMPED_FLOW, lifecycle="paused")
+    expect("detect, one paused run", resolve("one paused run", runs, destination=child_destination(runs, "ralplan"), root=repo), (pointer(STAMPED_FLOW, "ralplan"), joined(STAMPED_FLOW, "ralplan")))
+
+    for lifecycle in ("completed", "halted", "aborted"):
+        runs = fresh()
+        put_fsd(template, runs, STAMPED_FLOW, lifecycle=lifecycle)
+        expect(f"detect, one {lifecycle} run", resolve(f"one {lifecycle} run", runs, destination=child_destination(runs, "ralplan"), root=repo), (None, None))
+    runs = fresh()
+    put_fsd(template, runs, "260101-000000-old", lifecycle="completed")
+    put_fsd(template, runs, "260101-000001-live")
+    expect("detect, a terminal run beside an active one", resolve("a terminal run beside an active one", runs, destination=child_destination(runs, "ralplan"), root=repo), (pointer("260101-000001-live", "ralplan"), joined("260101-000001-live", "ralplan")))
+
+    runs = fresh()
+    put_fsd(template, runs, STAMPED_FLOW, worktree=other)
+    expect("detect, a run of another worktree", resolve("a run of another worktree", runs, destination=child_destination(runs, "ralplan"), root=repo), (None, None))
+    put_fsd(template, runs, "260101-000001-mine")
+    expect("detect, a run of another worktree beside one of this worktree", resolve("another worktree's run beside this one's", runs, destination=child_destination(runs, "ralplan"), root=repo), (pointer("260101-000001-mine", "ralplan"), joined("260101-000001-mine", "ralplan")))
+
+    runs = fresh()
+    put_fsd(template, runs, "260101-000000-in-main", worktree=repo)
+    put_fsd(template, runs, "260101-000001-in-linked", worktree=linked)
+    expect("detect, the main checkout sharing a run directory with a linked worktree", resolve("shared run directory, main checkout", runs, destination=child_destination(runs, "ralplan"), root=repo), (pointer("260101-000000-in-main", "ralplan"), joined("260101-000000-in-main", "ralplan")))
+    expect("detect, a linked worktree sharing a run directory with the main checkout", resolve("shared run directory, linked worktree", runs, workflow="execute", destination=child_destination(runs, "execute"), root=linked), (pointer("260101-000001-in-linked", "execute"), joined("260101-000001-in-linked", "execute")))
+
+    runs = fresh()
+    put_fsd(template, runs, STAMPED_FLOW)
+    expect("detect, a middle directory that is not the workflow", resolve("middle directory not the workflow", runs, destination=runs / "other" / CHILD / "state.json", root=repo), (None, None))
+    expect("detect, execute's directory under ralplan's workflow", resolve("execute directory, ralplan workflow", runs, destination=child_destination(runs, "execute"), root=repo), (None, None))
+    expect("detect, an unstamped child directory name", resolve("unstamped child directory", runs, destination=child_destination(runs, "ralplan", "child"), root=repo), (None, None))
+    expect("detect, a half-stamped child directory name", resolve("half-stamped child directory", runs, destination=child_destination(runs, "ralplan", "680101-slug"), root=repo), (None, None))
+    expect("detect, no root", resolve("no root", runs, destination=child_destination(runs, "ralplan"), root=None), (None, None))
+    expect("detect, auto false", resolve("auto false", runs, destination=child_destination(runs, "ralplan"), root=repo, auto=False), (None, None))
+    expect("detect, suppress", resolve("suppress", runs, destination=child_destination(runs, "ralplan"), root=repo, suppress=True), (None, None))
+    expect("detect, suppress beats an explicit flow", resolve("suppress with an explicit flow", runs, destination=child_destination(runs, "ralplan"), root=repo, suppress=True, explicit=str(runs / "fsd" / STAMPED_FLOW / "state.json")), (None, None))
+    expect("detect, the control: the same fixture joins with the ordinary arguments", resolve("control", runs, destination=child_destination(runs, "ralplan"), root=repo), (pointer(STAMPED_FLOW, "ralplan"), joined(STAMPED_FLOW, "ralplan")))
+
+    # A destination outside the standard place is refused by its shape even with a live fsd run in the directory its path would point at, so an empty glob cannot stand in for the test.
+    outside = base / "outside"
+    put_fsd(template, outside, STAMPED_FLOW)
+    expect("detect, a run root outside the standard place", resolve("run root outside the standard place", outside, destination=outside / "custom-root" / CHILD / "state.json", root=repo), (None, None))
+    put_fsd(template, base, STAMPED_FLOW)
+    expect("detect, a destination with no workflow directory", resolve("destination with no workflow directory", base / "fsd", destination=outside / CHILD / "state.json", root=repo), (None, None))
+    expect("detect, the control: the same live fsd directory joins from its standard place", resolve("outside control", outside, destination=child_destination(outside, "ralplan"), root=repo), (pointer(STAMPED_FLOW, "ralplan"), joined(STAMPED_FLOW, "ralplan")))
+
+    runs = fresh()
+    put_fsd(template, runs, "flow-without-a-stamp")
+    expect("detect, an fsd run id with no stamp", resolve("an fsd run id with no stamp", runs, destination=child_destination(runs, "ralplan"), root=repo), (None, None))
+    put_fsd(template, runs, STAMPED_FLOW)
+    expect("detect, an unstamped fsd run id beside a stamped one", resolve("an unstamped fsd run id beside a stamped one", runs, destination=child_destination(runs, "ralplan"), root=repo), (pointer(STAMPED_FLOW, "ralplan"), joined(STAMPED_FLOW, "ralplan")))
+
+    runs = fresh()
+    put_fsd(template, runs, "260101-000000-not-fsd", workflow="ralplan")
+    (runs / "fsd" / "260101-000001-broken").mkdir()
+    (runs / "fsd" / "260101-000001-broken" / "state.json").write_text("not json {")
+    (runs / "fsd" / "260101-000002-list").mkdir()
+    (runs / "fsd" / "260101-000002-list" / "state.json").write_text("[1]")
+    expect("detect, states that are not fsd runs or not readable are skipped", resolve("unreadable and foreign states", runs, destination=child_destination(runs, "ralplan"), root=repo), (None, None))
+    put_fsd(template, runs, STAMPED_FLOW)
+    expect("detect, an unreadable state beside a good one", resolve("unreadable states beside a good one", runs, destination=child_destination(runs, "ralplan"), root=repo), (pointer(STAMPED_FLOW, "ralplan"), joined(STAMPED_FLOW, "ralplan")))
+
+    # One damaged sibling state must never crash a child's start or be counted: each of these sits beside a good run, which must join alone.
+    for index, bad in enumerate(("", None, "bogus", ["active"], {"active": True}, 7)):
+        runs = fresh()
+        put_fsd(template, runs, STAMPED_FLOW)
+        put_fsd(template, runs, f"260101-00010{index}-damaged", lifecycle=bad, drop=("lifecycle",) if bad is None else ())
+        expect(f"detect, a sibling whose lifecycle is {bad!r}" if bad is not None else "detect, a sibling with no lifecycle", resolve(f"sibling lifecycle {bad!r}", runs, destination=child_destination(runs, "ralplan"), root=repo), (pointer(STAMPED_FLOW, "ralplan"), joined(STAMPED_FLOW, "ralplan")))
+    runs = fresh()
+    put_fsd(template, runs, "260101-000100-nul", worktree="/work/with\0nul")
+    put_fsd(template, runs, "260101-000101-list")
+    list_state = runs / "fsd" / "260101-000101-list" / "state.json"
+    list_state.write_text(json.dumps({**json.loads(list_state.read_text()), "worktree": [str(repo)]}))
+    put_fsd(template, runs, "260101-000102-null", drop=("worktree",))
+    put_fsd(template, runs, STAMPED_FLOW)
+    expect("detect, siblings whose worktree is a NUL string, a list or absent", resolve("damaged worktree siblings", runs, destination=child_destination(runs, "ralplan"), root=repo), (pointer(STAMPED_FLOW, "ralplan"), joined(STAMPED_FLOW, "ralplan")))
+    expect("same_worktree: a path with a NUL", flow.same_worktree("/work/with\0nul", repo), False)
+
+    # A sibling nested too deeply for the JSON reader is skipped like any other unreadable state.
+    runs = fresh()
+    deep = runs / "fsd" / "260101-000103-deep" / "state.json"
+    deep.parent.mkdir(parents=True)
+    deep.write_text("[" * 100000)
+    put_fsd(template, runs, STAMPED_FLOW)
+    expect("detect, a sibling nested too deeply to read", resolve("deeply nested sibling", runs, destination=child_destination(runs, "ralplan"), root=repo), (pointer(STAMPED_FLOW, "ralplan"), joined(STAMPED_FLOW, "ralplan")))
+
+    # A linked worktree nested inside the repository is another worktree, not the repository: matching by ancestry would join both.
+    nested = linked_worktree(repo, repo / ".claude" / "worktrees" / "x")
+    runs = fresh()
+    put_fsd(template, runs, "260101-000000-in-repo", worktree=repo)
+    put_fsd(template, runs, "260101-000001-in-nested", worktree=nested)
+    expect("detect, the repository beside a worktree nested inside it", resolve("repository beside a nested worktree", runs, destination=child_destination(runs, "ralplan"), root=repo), (pointer("260101-000000-in-repo", "ralplan"), joined("260101-000000-in-repo", "ralplan")))
+    expect("detect, the nested worktree beside its enclosing repository", resolve("nested worktree beside the repository", runs, destination=child_destination(runs, "ralplan"), root=nested), (pointer("260101-000001-in-nested", "ralplan"), joined("260101-000001-in-nested", "ralplan")))
+    expect("same_worktree: a nested worktree against the repository enclosing it", flow.same_worktree(str(nested), repo), False)
+    expect("same_worktree: the repository against a worktree nested in it", flow.same_worktree(str(repo), nested), False)
+
+    # Only `fsd/<id>/state.json` is a run: a deeper state.json and another file in the run directory are not.
+    runs = fresh()
+    good = put_fsd(template, runs, STAMPED_FLOW)
+    deeper = put_fsd(template, runs, "260101-000001-deeper")
+    (good.parent / "old").mkdir()
+    deeper.rename(good.parent / "old" / "state.json")
+    deeper.parent.rmdir()
+    put_fsd(template, runs, "260101-000002-other-name").rename(good.parent / "other.json")
+    (runs / "fsd" / "260101-000002-other-name").rmdir()
+    expect("detect, a nested state.json and another file beside the run's own", resolve("nested and other files", runs, destination=child_destination(runs, "ralplan"), root=repo), (pointer(STAMPED_FLOW, "ralplan"), joined(STAMPED_FLOW, "ralplan")))
+
+    # The pointer names the state's own `run_id`, not the directory it sits in.
+    runs = fresh()
+    put_fsd(template, runs, "260101-000009-recorded", dirname="260101-000000-dirname")
+    expect("detect, a run whose directory name differs from its run_id", resolve("directory name differs from run_id", runs, destination=child_destination(runs, "ralplan"), root=repo), (pointer("260101-000009-recorded", "ralplan"), joined("260101-000009-recorded", "ralplan")))
+
+    # A relative destination is made absolute against the working directory before its shape is tested; the one-segment form below only has the right shape once that has happened.
+    runs = fresh()
+    put_fsd(template, runs, STAMPED_FLOW)
+    (runs / "ralplan").mkdir()
+    previous = os.getcwd()
+    os.chdir(runs / "ralplan")
+    try:
+        expect("detect, a relative destination", resolve("relative destination", runs, destination=Path(CHILD) / "state.json", root=repo), (pointer(STAMPED_FLOW, "ralplan"), joined(STAMPED_FLOW, "ralplan")))
+        expect("detect, a relative destination that climbs out", resolve("relative destination with ..", runs, workflow="execute", destination=Path("..") / "execute" / CHILD / "state.json", root=repo), (pointer(STAMPED_FLOW, "execute"), joined(STAMPED_FLOW, "execute")))
+    finally:
+        os.chdir(previous)
+
+    # The one-run join from inside a linked worktree, for both workflows: the fsd run names the worktree's own root and the child finds it through `canonical_root`.
+    linked_runs = linked / ".agents" / "kein" / "runs"
+    linked_flow = fsd_start(linked, linked_runs, STAMPED_FLOW)
+    (linked / "inside").mkdir()
+    linked_root = flow.canonical_root(linked / "inside")
+    for workflow in ("ralplan", "execute"):
+        expect(f"detect, {workflow} joining from inside a linked worktree", resolve(f"linked worktree, {workflow}", linked_runs, workflow=workflow, destination=child_destination(linked_runs, workflow), root=linked_root, input_path=work_input), (pointer(STAMPED_FLOW, workflow, work_input), joined(STAMPED_FLOW, workflow)))
+    expect("detect, the main checkout does not join a linked worktree's run", resolve("main checkout over a linked worktree's run", linked_runs, destination=child_destination(linked_runs, "ralplan"), root=flow.canonical_root(repo)), (None, None))
+    if json.loads(linked_flow.read_text())["worktree"] != str(linked):
+        failures.append("detect: the linked worktree's fsd state does not record the worktree's own root")
+
+    # The child's root arrives through a symlink to the worktree while the fsd state records the real path, so the two only match once both are resolved.
+    link = base / "link-to-repo"
+    os.symlink(repo, link)
+    link_runs = repo / ".agents" / "kein" / "runs-link"
+    link_runs.mkdir(parents=True)
+    put_fsd(template, link_runs, STAMPED_FLOW)
+    through_link = link / ".agents" / "kein" / "runs-link"
+    expect("detect, a root and a destination given through a symlink", resolve("root through a symlink", link_runs, destination=child_destination(through_link, "ralplan"), root=link), (pointer(STAMPED_FLOW, "ralplan"), joined(STAMPED_FLOW, "ralplan")))
+    expect("same_worktree: the real path against a symlink root", flow.same_worktree(str(repo), link), True)
+    expect("same_worktree: a symlink path against the real root", flow.same_worktree(str(link), repo), True)
+    expect("same_worktree: another repository", flow.same_worktree(str(other), repo), False)
+    expect("same_worktree: a linked worktree against the main checkout", flow.same_worktree(str(linked), repo), False)
+    expect("same_worktree: None", flow.same_worktree(None, repo), False)
+    expect("same_worktree: a number", flow.same_worktree(5, repo), False)
+    expect("same_worktree: a Path is not a string", flow.same_worktree(repo, repo), False)
+    expect("same_worktree: a path that does not exist", flow.same_worktree(str(base / "missing"), repo), False)
+    previous_cwd = os.getcwd()
+    os.chdir(repo)
+    try:
+        expect("same_worktree: an empty path is not the working directory", flow.same_worktree("", repo), False)
+        expect("same_worktree: a relative path is not resolved against the working directory", flow.same_worktree(".", repo), False)
+    finally:
+        os.chdir(previous_cwd)
+
+
+# --- resolve-explicit ---
+
+
+def section_resolve_explicit():
+    base = TMP / "explicit"
+    repo = init_repo(base / "repo")
+    other = init_repo(base / "other")
+    template = fsd_start(repo, base / "template-runs", STAMPED_FLOW)
+    runs = base / "runs"
+    runs.mkdir()
+    active = put_fsd(template, runs, "260101-000000-active")
+    paused = put_fsd(template, runs, "260101-000001-paused", lifecycle="paused")
+    other_tree = put_fsd(template, runs, "260101-000002-other-tree", worktree=other)
+    work_input = "/work/plan.md"
+
+    expect("explicit, an active run", resolve("explicit active", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(active), input_path=work_input), (pointer("260101-000000-active", "ralplan", work_input), joined("260101-000000-active", "ralplan")))
+    expect("explicit, a paused run", resolve("explicit paused", runs, workflow="execute", destination=child_destination(runs, "execute"), root=repo, explicit=str(paused)), (pointer("260101-000001-paused", "execute"), joined("260101-000001-paused", "execute")))
+    expect("explicit, with auto false", resolve("explicit with auto false", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(active), auto=False), (pointer("260101-000000-active", "ralplan"), joined("260101-000000-active", "ralplan")))
+    expect("explicit, with no root", resolve("explicit with no root", runs, destination=child_destination(runs, "ralplan"), root=None, explicit=str(active)), (pointer("260101-000000-active", "ralplan"), joined("260101-000000-active", "ralplan")))
+    expect("explicit, a run of another worktree", resolve("explicit run of another worktree", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(other_tree)), (pointer("260101-000002-other-tree", "ralplan"), joined("260101-000002-other-tree", "ralplan")))
+    expect("explicit, a destination outside the standard place still joins", resolve("explicit, out of place", runs, destination=base / "elsewhere" / CHILD / "state.json", root=repo, explicit=str(active)), (pointer("260101-000000-active", "ralplan"), joined("260101-000000-active", "ralplan")))
+    expect("explicit, two live runs beside it do not matter", resolve("explicit beside several", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(paused)), (pointer("260101-000001-paused", "ralplan"), joined("260101-000001-paused", "ralplan")))
+
+    expect("explicit, an unstamped destination", resolve("explicit, unstamped destination", runs, destination=child_destination(runs, "ralplan", "child"), root=repo, explicit=str(active)), (None, "ocs: no flow pointer written: child carries no YYMMDD-HHMMSS stamp"))
+    expect("explicit, an unstamped destination outside the standard place", resolve("explicit, unstamped and out of place", runs, destination=base / "elsewhere" / "child" / "state.json", root=repo, explicit=str(active)), (None, "ocs: no flow pointer written: child carries no YYMMDD-HHMMSS stamp"))
+
+    renamed = put_fsd(template, runs, "260101-000009-recorded", dirname="260101-000009-dirname")
+    expect("explicit, a run whose directory name differs from its run_id", resolve("explicit, directory name differs", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(renamed)), (pointer("260101-000009-recorded", "ralplan"), joined("260101-000009-recorded", "ralplan")))
+    # A relative destination is made absolute for the explicit path too: its run directory is the working directory here.
+    stamped_cwd = runs / "ralplan" / CHILD
+    stamped_cwd.mkdir(parents=True)
+    unstamped_cwd = runs / "ralplan" / "plain"
+    unstamped_cwd.mkdir()
+    previous = os.getcwd()
+    try:
+        os.chdir(stamped_cwd)
+        expect("explicit, a relative destination in a stamped working directory", resolve("explicit, relative destination", runs, destination=Path("state.json"), root=repo, explicit=str(active)), (pointer("260101-000000-active", "ralplan"), joined("260101-000000-active", "ralplan")))
+        os.chdir(unstamped_cwd)
+        expect("explicit, a relative destination in an unstamped working directory", resolve("explicit, relative destination, no stamp", runs, destination=Path("state.json"), root=repo, explicit=str(active)), (None, "ocs: no flow pointer written: plain carries no YYMMDD-HHMMSS stamp"))
+    finally:
+        os.chdir(previous)
+
+    for index, lifecycle in enumerate(("completed", "halted", "aborted")):
+        terminal = put_fsd(template, runs, f"260101-00010{index}-{lifecycle}", lifecycle=lifecycle)
+        refused(f"explicit, a {lifecycle} run", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(terminal))
+    no_lifecycle = put_fsd(template, runs, "260101-000200-no-lifecycle", lifecycle="")
+    refused("explicit, a run with an empty lifecycle", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(no_lifecycle))
+    no_run_id = put_fsd(template, runs, "260101-000202-no-run-id", drop=("run_id",))
+    refused("explicit, a state with no run_id", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(no_run_id))
+    for index, bad in enumerate((["active"], {"active": True}, 7)):
+        malformed = put_fsd(template, runs, f"260101-00021{index}-malformed", lifecycle=bad)
+        refused(f"explicit, a state whose lifecycle is {bad!r}", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(malformed))
+    for index, bad in enumerate((7, ["260101-000230-list"], {"id": 1})):
+        odd = put_fsd(template, runs, bad, dirname=f"260101-00023{index}-odd-run-id")
+        refused(f"explicit, a state whose run_id is {bad!r}", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(odd))
+    deep_state = runs / "deep.json"
+    deep_state.write_text("[" * 100000)
+    refused("explicit, a state nested too deeply to read", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(deep_state))
+    nul_path = put_fsd(template, runs, "260101-000220-path-with-nul")
+    refused("explicit, a path with a NUL", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(nul_path) + "\0")
+    foreign = put_fsd(template, runs, "260101-000201-not-fsd", workflow="ralplan")
+    refused("explicit, a state of another workflow", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(foreign))
+    broken = base / "broken.json"
+    broken.write_text("not json {")
+    refused("explicit, a file that is not JSON", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(broken))
+    listed = base / "list.json"
+    listed.write_text("[1, 2]")
+    refused("explicit, a JSON array", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(listed))
+    scalar = base / "scalar.json"
+    scalar.write_text('"fsd"')
+    refused("explicit, a JSON string", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(scalar))
+    refused("explicit, a path that does not exist", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(base / "missing.json"))
+    refused("explicit, a directory", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(runs))
+    refused("explicit, a refusal beats an unstamped destination", runs, destination=child_destination(runs, "ralplan", "child"), root=repo, explicit=str(broken))
+    expect("explicit, suppress still wins", resolve("explicit with suppress", runs, destination=child_destination(runs, "ralplan"), root=repo, explicit=str(broken), suppress=True), (None, None))
+
+
+# --- annotations ---
+
+
+# The standard library as the oldest supported interpreter knows it, for the interpreters that have no `sys.stdlib_module_names`.
+_STDLIB_FALLBACK = frozenset({
+    "__future__", "abc", "argparse", "ast", "asyncio", "base64", "bisect", "collections", "contextlib", "copy", "csv", "dataclasses", "datetime", "decimal", "difflib", "enum", "errno", "fcntl", "fnmatch", "functools", "glob", "hashlib", "heapq", "importlib", "inspect", "io", "itertools", "json", "logging", "math", "operator", "os", "pathlib", "platform", "pwd", "re", "shlex", "shutil", "signal", "stat", "string", "subprocess", "sys", "tempfile", "textwrap", "threading", "time", "traceback", "types", "typing", "unicodedata", "urllib", "uuid", "warnings", "weakref",
+})
+
+
+def _stdlib_names():
+    return getattr(sys, "stdlib_module_names", _STDLIB_FALLBACK)
+
+
+def _is_literal(node):
+    """Whether an expression builds a constant with nothing called: a literal, or `frozenset` over one."""
+    if isinstance(node, ast.Call):
+        return isinstance(node.func, ast.Name) and node.func.id == "frozenset" and not node.keywords and all(_is_literal(arg) for arg in node.args)
+    try:
+        ast.literal_eval(node)
+    except ValueError:
+        return False
+    return True
+
+
+def section_annotations():
+    # A `X | Y` annotation parses and imports on every interpreter because `from __future__ import annotations` keeps it a string, and only resolving it fails, on the 3.9 the harness still supports; resolving every function's hints is the one test that sees it.
+    functions = [(name, value) for name, value in vars(flow).items() if inspect.isfunction(value) and value.__module__ == flow.__name__]
+    if not functions:
+        failures.append("annotations: no function found in flow.py")
+    for name, function in functions:
+        try:
+            typing.get_type_hints(function)
+        except Exception as error:
+            failures.append(f"annotations: {name} has an annotation this interpreter cannot resolve: {type(error).__name__}: {error}")
+    public = sorted(name for name, _ in functions if not name.startswith("_"))
+    expect("annotations: the public functions are exactly the API", public, sorted(["validate_flow", "canonical_root", "run_started", "same_worktree", "resolve_flow"]))
+    # Nothing runs at import but definitions: the module body is the docstring, imports, functions and constants built from literals, and nothing a function header evaluates (decorators, defaults) calls anything.
+    tree = ast.parse(FLOW_PY.read_text())
+    first = tree.body[0] if tree.body else None
+    for node in tree.body:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            continue
+        if isinstance(node, ast.FunctionDef):
+            defaults = list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]
+            if node.decorator_list or not all(_is_literal(d) for d in defaults):
+                failures.append(f"annotations: {node.name} at line {node.lineno} evaluates a decorator or a non-literal default on import")
+            continue
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            if node.value is None or not _is_literal(node.value):
+                failures.append(f"annotations: flow.py builds a value that is not a literal at line {node.lineno} on import")
+            continue
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str) and node is first:
+            continue
+        failures.append(f"annotations: flow.py runs a {type(node).__name__} at line {node.lineno} on import")
+    futures = [node for node in tree.body if isinstance(node, ast.ImportFrom) and node.module == "__future__"]
+    if not any(alias.name == "annotations" for node in futures for alias in node.names):
+        failures.append("annotations: flow.py does not start from `from __future__ import annotations`")
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            modules = [node.module or ""] if node.level == 0 else [""]
+        else:
+            continue
+        for module in modules:
+            if module.split(".")[0] not in _stdlib_names():
+                failures.append(f"annotations: flow.py imports {module or 'a relative module'}, which is not in the standard library")
+    if sys.version_info[:2] < (3, 9):
+        failures.append("annotations: this check needs Python 3.9 or newer")
+
+
+SECTIONS = [
+    ("validate-flow", section_validate_flow),
+    ("canonical-root", section_canonical_root),
+    ("run-started", section_run_started),
+    ("resolve-detect", section_resolve_detect),
+    ("resolve-explicit", section_resolve_explicit),
+    ("annotations", section_annotations),
+]
+SECTION_NAMES = [name for name, _ in SECTIONS]
+SECTION_FUNCS = dict(SECTIONS)
+
+
+def _parse_argv(argv):
+    if not argv:
+        return None, None
+    if argv == ["--list"]:
+        return "list", None
+    if len(argv) == 2 and argv[0] == "--only":
+        return "only", [n.strip() for n in argv[1].split(",") if n.strip()]
+    print(f"{SCRIPT_NAME}: usage: {SCRIPT_NAME} [--list | --only <name>[,<name>...]]", file=sys.stderr)
+    raise SystemExit(2)
+
+
+def main():
+    mode, names = _parse_argv(sys.argv[1:])
+    if mode == "list":
+        for name in SECTION_NAMES:
+            print(name)
+        return
+    if mode == "only":
+        unknown = [n for n in names if n not in SECTION_FUNCS]
+        if not names or unknown:
+            if unknown:
+                print(f"{SCRIPT_NAME}: unknown section(s): {', '.join(unknown)}", file=sys.stderr)
+            else:
+                print(f"{SCRIPT_NAME}: --only needs at least one section name", file=sys.stderr)
+            print(f"{SCRIPT_NAME}: valid sections: {', '.join(SECTION_NAMES)}", file=sys.stderr)
+            raise SystemExit(1)
+        run_order = [name for name in SECTION_NAMES if name in names]
+    else:
+        run_order = list(SECTION_NAMES)
+
+    global TMP
+    try:
+        TMP = Path(tempfile.mkdtemp(prefix="check-flow-")).resolve()
+        for name in run_order:
+            SECTION_FUNCS[name]()
+    finally:
+        if TMP is not None:
+            shutil.rmtree(TMP, ignore_errors=True)
+
+    if failures:
+        for failure in failures:
+            print(f"{SCRIPT_NAME}: {failure}", file=sys.stderr)
+        raise SystemExit(1)
+    if mode == "only":
+        print(f"{SCRIPT_NAME}: ran {', '.join(run_order)}")
+    else:
+        print(f"{SCRIPT_NAME}: the flow pointer's validator, worktree root, run stamp and join of zero, one or several fsd runs, and every annotation it resolves on this interpreter, all hold")
+
+
+if __name__ == "__main__":
+    main()

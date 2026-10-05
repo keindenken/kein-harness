@@ -84,6 +84,8 @@ def _import_sibling(relative: str, name: str):
 _execute = _import_sibling("execute/scripts/state.py", "_kein_fsd_execute_state")
 _ralplan = _import_sibling("ralplan/scripts/state.py", "_kein_fsd_ralplan_state")
 _interview_validate = _import_sibling("interview/scripts/validate_artifacts.py", "_kein_fsd_interview_validate")
+# The pointer helper the ralplan and execute children write their `flow` key with; fsd only reads through it, and `libexec/lib` sits beside `skills`.
+_flow = _import_sibling("../libexec/lib/flow.py", "_kein_fsd_flow")
 
 
 def _now() -> str:
@@ -557,7 +559,7 @@ def _stage_link_fields(payload: Dict[str, Any], stage: str) -> Tuple[Any, Any]:
 
 
 def checkpoint(destination: Path, candidate_path: Path) -> None:
-    """Promotes a hand-authored candidate -- the escape hatch -- except over a stage's own kept link: `run` and its companion `resolved_reference` change only through `attach`, the `post-bash` hook (which calls `attach` once it has already run the identical strict belonging test), or `enter` (which links a belonging occupant in the same commit that marks execute entered), never through a candidate this function's own caller wrote by hand. Those three builders each commit straight through `_commit`, never through this function, so refusing a link change here does not touch them at all -- there is no exemption to thread through, only a door this function itself never opens. Refusing it here, rather than as a general rule every commit obeys, is what keeps the checkpoint escape hatch from being the one path that could otherwise promote a candidate whose `run` was simply copied from somewhere else, bypassing the belonging test the other three builders always run first.
+    """Promotes a hand-authored candidate -- the escape hatch -- except over a stage's own kept link: `run` and its companion `resolved_reference` change only through `attach` and the `post-bash` hook (which calls `attach` once it has run `_candidate_belongs` on a run it watched start), never through a candidate this function's own caller wrote by hand. Those two builders each commit straight through `_commit`, never through this function, so refusing a link change here does not touch them at all -- there is no exemption to thread through, only a door this function itself never opens. Refusing it here, rather than as a general rule every commit obeys, is what keeps the checkpoint escape hatch from being the one path that could otherwise promote a candidate whose `run` was simply copied from somewhere else, bypassing the checks the other two builders always run first.
     That guard only has a previous state to compare against once `destination` already exists, so `checkpoint` refuses outright, before ever loading the candidate for anything but this check, when it does not: a first checkpoint to a brand-new destination has no `previous` for the per-stage `run`/`resolved_reference` comparison to run against, and would otherwise commit a hand-authored candidate's own `run`, `resolved_reference`, and `agents_md` (whose own initial-checkpoint rule in `validate_transition` only checks the span count, not where its `sha256` came from) exactly as given -- the same bypass this function exists to close, just reached by never having a destination for `_stage_link_fields` to read instead of by changing one. `start` is the one builder of a new fsd run; a checkpoint naming a destination `start` has not already created is refused by name, pointing at `start`.
     Five things are refused in all, each message naming the builder to use: a destination `start` has not created, a change to a stage's `run` or `resolved_reference`, a new `agents_md` span, a move into `paused`, and a change to `continued`."""
     if not destination.exists():
@@ -571,7 +573,7 @@ def checkpoint(destination: Path, candidate_path: Path) -> None:
         if _stage_link_fields(previous, stage) != _stage_link_fields(candidate, stage):
             raise ValueError(
                 f"checkpoint cannot change stage {stage}'s run or resolved_reference; a kept link changes "
-                "only through attach, the post-bash hook, or enter, never through a hand-authored checkpoint candidate"
+                "only through attach or the post-bash hook, never through a hand-authored checkpoint candidate"
             )
     if len(candidate.get("agents_md") or []) > len(previous.get("agents_md") or []):
         # A span is trusted because a builder read its hash from AGENTS.md: `resume` on paused -> active, `respan` after checking the change against git. A candidate's span was written by hand, so its hash is unverified whatever transition carries it.
@@ -596,7 +598,7 @@ def checkpoint(destination: Path, candidate_path: Path) -> None:
 # Stage association: recorded when a stage's run is created, not inferred afterward.
 #
 # Earlier drafts of this file tried to decide which pre-existing run belongs to a stage after the fact -- a snapshot diff against the stage's run root, execute's own per-worktree claim read as a resume signal, a repository scan for `ralplan`/`interview`, a restart marker file for the window `guard`'s own recovery opens, and, in `attach` alone, a looser worktree-sharing fallback for a run the automatic path could not verify and a willingness to match a candidate that had already compacted to a terminal shape. Review kept finding another hole in each exception: a strict-only reading over a terminal receipt lost the flow's own completed `ralplan` in one pass and admitted a stranger in the next, and the loose fallback traded a confirmed mismatch for an unconfirmed guess by worktree alone.
-# This round removes every exception rather than patching another one in. `stages.<stage>.run` -- the "kept link" -- is written only by `attach` (explicit, from the lead) or by the `post-bash` hook (automatic, from the very `ocs state ralplan start` / `ocs state execute start` / `ocs validate interview ledger` command that creates or first validates the run, read in `hook.py`), and only once that candidate has already passed the stage's own strict belonging test (`_candidate_belongs`) while it was still live -- nonterminal -- to check, or, through `attach` alone, the narrower completed-run test (`_completed_candidate_link`). Both callers apply the identical test; `attach` alone has one narrower route left when it refuses, for a completed run of this flow's own that no hook linked (`_completed_candidate_link`). Once written, a kept link is trusted outright and never re-verified or overridden -- not by a later read of the run's own current shape, not by whichever run currently holds execute's own worktree claim -- so every reader (`enter`, `gap`, `guard`, `close`, `status`, `resume`) sees the same association regardless of what has happened to the run's own file since, including its own compaction to a terminal receipt. A stage that never had a strictly-verified live candidate pinned to it simply has no association: `gap` and `guard` then treat it exactly as an unresolved stage, allowing by default, the same policy they already apply to any other missing evidence.
+# This round removes every exception rather than patching another one in. `stages.<stage>.run` -- the "kept link" -- is written only by `attach` (explicit, from the lead) or by the `post-bash` hook (automatic, from the very `ocs state ralplan start` / `ocs state execute start` / `ocs validate interview ledger` command that creates or first validates the run, read in `hook.py`), and, for the interview, only once that candidate has passed the stage's own strict belonging test (`_interview_candidate_belongs`) while it was still live -- nonterminal -- to check, or, through `attach` alone, the narrower completed-run test (`_completed_candidate_link`). The `post-bash` hook still runs `_candidate_belongs` on a ralplan or execute run it watched start until the hook is trimmed, whereas `attach` for those two stages is a pin that tests existence, workflow kind, a nonterminal fsd state and a stage that is not skipped. Once written, a kept link is trusted outright and never re-verified or overridden -- not by a later read of the run's own current shape, not by whichever run currently holds execute's own worktree claim -- so every reader (`enter`, `gap`, `guard`, `close`, `status`, `resume`) sees the same association regardless of what has happened to the run's own file since, including its own compaction to a terminal receipt. A stage that never had a strictly-verified live candidate pinned to it simply has no association: `gap` and `guard` then treat it exactly as an unresolved stage, allowing by default, the same policy they already apply to any other missing evidence.
 
 
 def _same_plan_reference(candidate_reference: Any, candidate_root: Any, expected_reference: Any, flow_worktree_root: Path, candidate_working_directory: Any = None) -> bool:
@@ -801,7 +803,7 @@ def _interview_candidate_belongs(state: Dict[str, Any], run_path: Path) -> bool:
 
 
 def _candidate_belongs(state: Dict[str, Any], stage: str, run_path: Path) -> bool:
-    """The strict belonging test: what `post-bash` checks before ever attaching a run it watched a Bash command create, and the first test `attach` applies. A candidate that fails it is not linked as a live run, whoever is asking; `attach` alone then has one narrower route, for a completed run of this flow's own that no hook linked (`_completed_candidate_link`)."""
+    """The strict belonging test: what `post-bash` checks before ever attaching a run it watched a Bash command create, and, through `_interview_candidate_belongs`, the first test `attach` applies to an interview ledger; `attach` for ralplan and execute no longer calls it. A candidate that fails it is not linked as a live run by the hook; `attach` for an interview ledger then has one narrower route, for a completed run of this flow's own that no hook linked (`_completed_candidate_link`)."""
     if stage == "execute":
         return _execute_candidate_belongs(state, run_path)
     if stage == "ralplan":
@@ -875,14 +877,8 @@ def _candidate_terminal_but_matches(state: Dict[str, Any], stage: str, run_path:
 
 
 def _run_started(run_id: str) -> Optional[datetime]:
-    """The start a run id's own `YYMMDD-HHMMSS` prefix encodes, naive local time, or `None` when it does not parse."""
-    match = re.match(r"^(\d{6}-\d{6})-", run_id or "")
-    if match is None:
-        return None
-    try:
-        return datetime.strptime(match.group(1), "%y%m%d-%H%M%S")
-    except ValueError:
-        return None
+    """The start a run id's own `YYMMDD-HHMMSS` prefix encodes, naive local time, or `None` when it does not parse; the parse the children's `start` shares (`flow.run_started`)."""
+    return _flow.run_started(run_id)
 
 
 def _completed_candidate_link(state: Dict[str, Any], stage: str, run_path: Path) -> Tuple[bool, Optional[str]]:
@@ -943,7 +939,7 @@ def _resolved_reference_for_attach(stage: str, run_path: Path) -> Optional[str]:
 
 
 def _execute_occupant(worktree_root: Path) -> Optional[Path]:
-    """Whichever nonterminal execute run currently holds this worktree's own per-worktree claim, regardless of which flow started it or whether it belongs to this one. Used only to word the entry-stage gap message when an occupant is in the way of `/kein:execute` (`_execute_occupant_block`, below) -- never to establish or override an association; `_flow_stage_run` reads only the kept link. A read failure reads as no occupant, the same as everywhere else here that treats an unreadable file as no evidence rather than raising."""
+    """Whichever nonterminal execute run currently holds this worktree's own per-worktree claim, regardless of which flow started it or whether it belongs to this one. Used only to word the entry-stage gap message when an occupant is in the way of `/kein:execute` (`_execute_occupant_block`, below) -- never to establish or override an association, which `_flow_stage_run` reads from the pin or from the child's own pointer. A read failure reads as no occupant, the same as everywhere else here that treats an unreadable file as no evidence rather than raising."""
     runs_dir = worktree_root / ".agents" / "kein" / "runs"
     try:
         return _execute.find_occupying_run(runs_dir, worktree_root)
@@ -951,40 +947,257 @@ def _execute_occupant(worktree_root: Path) -> Optional[Path]:
         return None
 
 
-def _flow_stage_run(state: Dict[str, Any], stage: str) -> Tuple[Optional[Path], str]:
-    """The one resolver every reader of a stage's run goes through -- `enter`, `gap`, `guard`, `close`, `status`, and `resume` -- and it reads exactly one thing: the kept link `stages.<stage>.run` names, written only by `attach` or by the `post-bash` hook, each only once a candidate has already passed the stage's own strict belonging test while it was still live (see the section comment above). Nothing here re-derives or re-verifies that association from the run's own current content, and nothing here ever substitutes a different, currently-live run in its place -- not a snapshot of the stage's run root, not whichever run currently holds `execute`'s own worktree claim. A kept link is trusted outright for exactly the same reason a completed receipt with no `input` field left to check is still trusted once pinned: the belonging test that mattered already ran, while the evidence for it still existed.
-    Returns `(None, "not entered")` before the stage has any run at all to speak of, `(None, "not applicable")` for `closeout`, `(None, "none")` once the stage is entered but has no kept link yet, or `(path, "kept")` naming the kept link."""
+def _same_path(left: Any, right: Any) -> bool:
+    try:
+        return Path(left).resolve() == Path(right).resolve()
+    except Exception:
+        return str(left) == str(right)
+
+
+def _child_sort_key(run_path: Path) -> Tuple[datetime, str]:
+    """Where a run's directory sorts among its siblings: its stamp, then its name, with a name that carries no parseable stamp first."""
+    name = run_path.parent.name
+    return (_run_started(name) or datetime.min, name)
+
+
+def _stage_run_root(state_path: Path, stage: str) -> Path:
+    """The directory holding this flow's own `stage` run directories: three levels above the fsd state is `<runs>`, the root every state script mints its runs under by default."""
+    return Path(os.path.abspath(state_path)).parent.parent.parent / stage
+
+
+def _read_child(run_path: Path) -> Optional[Dict[str, Any]]:
+    try:
+        return _load(run_path)
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def _scan_children(state: Dict[str, Any], stage: str, state_path: Optional[Path]) -> List[Tuple[Path, Dict[str, Any]]]:
+    """Every run of `stage` in this flow's own run root whose `flow` pointer names this flow and this stage, oldest first by directory stamp then name, whatever its lifecycle.
+    A directory whose stamp does not parse or is earlier than this flow's is not opened. A state that is not a JSON object, has another `workflow`, or carries a `flow` that fails `validate_flow` is not a child. Nothing is scanned without the flow's own path, or when this flow's run id carries no stamp to bound the scan by."""
+    flow_start = _run_started(state.get("run_id"))
+    if state_path is None or flow_start is None:
+        return []
+    try:
+        candidates = sorted(_stage_run_root(state_path, stage).glob("*/state.json"))
+    except OSError:
+        return []
+    children: List[Tuple[Path, Dict[str, Any]]] = []
+    for run_path in candidates:
+        started = _run_started(run_path.parent.name)
+        if started is None or started < flow_start:
+            continue
+        payload = _read_child(run_path)
+        if payload is None or payload.get("workflow") != stage:
+            continue
+        pointer = payload.get("flow")
+        if _flow.validate_flow(pointer) or pointer["run"] != state.get("run_id") or pointer["stage"] != stage:
+            continue
+        children.append((run_path, payload))
+    children.sort(key=lambda child: _child_sort_key(child[0]))
+    return children
+
+
+def _joined_child(state: Dict[str, Any], stage: str, state_path: Optional[Path]) -> Optional[Tuple[Path, str]]:
+    """The one run a reader takes as this flow's `stage` run, with how it was found: `kept` for the pin `stages.<stage>.run` names, `flow` for a child whose own pointer names this flow, or `None`.
+    The pin and the scan are read whatever the stage's status, and a `skipped` stage joins nothing. A pin whose referent is live or completed never yields, and neither does one that cannot be read. A pin whose referent is `aborted` yields to the newest child, of any lifecycle, that sorts after the pin's run directory, and stays when there is none.
+    With no pin, the newest nonterminal child, else the newest. `None` for the path reads the pin alone."""
+    stage_state = state["stages"][stage]
+    if stage_state.get("status") == "skipped":
+        return None
+    pin = stage_state.get("run")
+    if pin:
+        pin_path = Path(pin)
+        if state_path is None:
+            return pin_path, "kept"
+        payload = _read_child(pin_path)
+        if payload is not None and payload.get("lifecycle") == "aborted":
+            after = [child for child in _scan_children(state, stage, state_path) if _child_sort_key(child[0]) > _child_sort_key(pin_path)]
+            if after:
+                return after[-1][0], "flow"
+        return pin_path, "kept"
+    children = _scan_children(state, stage, state_path)
+    if not children:
+        return None
+    nonterminal_lifecycles = (_execute if stage == "execute" else _ralplan).NONTERMINAL_LIFECYCLES
+    nonterminal = [child for child in children if child[1].get("lifecycle") in nonterminal_lifecycles]
+    return (nonterminal or children)[-1][0], "flow"
+
+
+def _flow_stage_run(state: Dict[str, Any], stage: str, state_path: Optional[Path] = None) -> Tuple[Optional[Path], str]:
+    """The one resolver every reader of a stage's run goes through: `interview` reads the kept link `stages.interview.run` names, `ralplan` and `execute` read the run `_joined_child` finds.
+    Returns `(None, "not applicable")` for `closeout`, `(path, "kept")` for a pin, `(path, "flow")` for a run found by its pointer, `(None, "none")` for an entered stage with nothing joined, and `(None, "not entered")` for a stage that is `pending` or `skipped` with nothing joined. `None` for `state_path` reads the pin alone, the reading every caller had before the pointer."""
     if stage == "closeout":
         return None, "not applicable"
     stage_state = state["stages"][stage]
-    kept = stage_state.get("run")
-    if kept:
-        return Path(kept), "kept"
+    if stage == "interview":
+        kept = stage_state.get("run")
+        if kept:
+            return Path(kept), "kept"
+    else:
+        joined = _joined_child(state, stage, state_path)
+        if joined is not None:
+            return joined
     if stage_state.get("status") == "entered":
         return None, "none"
     return None, "not entered"
 
 
-def _resolve_association(state: Dict[str, Any], stage: str) -> Optional[Path]:
-    path, _ = _flow_stage_run(state, stage)
+def _resolve_association(state: Dict[str, Any], stage: str, state_path: Optional[Path] = None) -> Optional[Path]:
+    path, _ = _flow_stage_run(state, stage, state_path)
     return path
 
 
-def _occupant_is_kept_link(state: Dict[str, Any], occupant: Path) -> bool:
-    """Whether `occupant` -- whichever nonterminal execute run currently holds the worktree's own per-worktree claim -- is the very run `stages.execute.run` already keeps. A resumed run's own kept association is trusted outright wherever this is asked, the same as everywhere else a kept link is read, without ever re-running the strict belonging test on it: a paused-then-resumed run's own still-live occupant must never read as a stranger merely because that test happens to be momentarily unable to confirm it (a transient read failure, or evidence the run's own file no longer carries)."""
-    kept = state["stages"]["execute"].get("run")
-    if not kept:
-        return False
+def _unflowed_children(state: Dict[str, Any], stage: str, state_path: Optional[Path]) -> List[Tuple[Path, Dict[str, Any]]]:
+    """The runs of `stage` in this flow's own run root that carry no `flow` key, are stamped no earlier than this flow, and that fsd can place in this flow's worktree, oldest first.
+    An execute run is placed by its `worktree.root` or `worktree_root`, a nonterminal ralplan run by its `repository` through `canonical_root`, the check `resolve_flow` makes. A terminal ralplan receipt names no worktree, so it is never one of these."""
+    flow_start = _run_started(state.get("run_id"))
+    if state_path is None or flow_start is None:
+        return []
+    root = Path(state["worktree"])
     try:
-        return Path(kept).resolve() == occupant.resolve()
-    except Exception:
+        candidates = sorted(_stage_run_root(state_path, stage).glob("*/state.json"))
+    except OSError:
+        return []
+    found: List[Tuple[Path, Dict[str, Any]]] = []
+    for run_path in candidates:
+        started = _run_started(run_path.parent.name)
+        if started is None or started < flow_start:
+            continue
+        payload = _read_child(run_path)
+        if payload is None or payload.get("workflow") != stage or "flow" in payload:
+            continue
+        if stage == "execute":
+            worktree = payload.get("worktree")
+            where = worktree.get("root") if isinstance(worktree, dict) else payload.get("worktree_root")
+        elif payload.get("lifecycle") in _ralplan.NONTERMINAL_LIFECYCLES and isinstance(payload.get("repository"), str):
+            canonical = _flow.canonical_root(payload["repository"])
+            where = str(canonical) if canonical is not None else None
+        else:
+            where = None
+        if _flow.same_worktree(where, root):
+            found.append((run_path, payload))
+    found.sort(key=lambda child: _child_sort_key(child[0]))
+    return found
+
+
+def _ralplan_output(state: Dict[str, Any], run_path: Path) -> Optional[str]:
+    """The plan a ralplan run produced, as an absolute path: the pin's non-null `resolved_reference` when `run_path` is the pin, else the run's own `plan.path`, which `start` stores absolute.
+    `None` when the run cannot be read or the value is not absolute: a receipt from before `start` stored `plan.path` absolute names a path relative to a directory it no longer records, and joining it onto this flow's worktree would be a guess."""
+    ralplan_stage = state["stages"]["ralplan"]
+    stored = ralplan_stage.get("resolved_reference")
+    if stored and ralplan_stage.get("run") and _same_path(ralplan_stage["run"], run_path):
+        return stored if os.path.isabs(stored) else None
+    payload = _read_child(run_path)
+    plan = payload.get("plan") if payload is not None else None
+    value = plan.get("path") if isinstance(plan, dict) else None
+    return value if isinstance(value, str) and os.path.isabs(value) else None
+
+
+def _plan_of_flow(state: Dict[str, Any], state_path: Optional[Path]) -> Optional[str]:
+    """The plan this flow executes: the fsd input's own `reference` when `execute` is the entry stage, else the output of the joined ralplan run once it is `completed`, else `None`."""
+    if state["entry"] == "execute":
+        return state["input"].get("reference")
+    ralplan_run = _resolve_association(state, "ralplan", state_path)
+    if ralplan_run is None:
+        return None
+    payload = _read_child(ralplan_run)
+    if payload is None or payload.get("lifecycle") != "completed":
+        return None
+    return _ralplan_output(state, ralplan_run)
+
+
+def _stage_input_expected(state: Dict[str, Any], stage: str, state_path: Optional[Path]) -> Tuple[Optional[str], Optional[str]]:
+    """What a joined stage run should have started over, as `(expected, None)`, or `(None, reason)` when that is not known, the reason carrying one of the phrases `status` prints.
+    For `ralplan`, the completed interview ledger's output when interview led here, and the fsd input's own `reference` when ralplan is the entry over requirements; over a plan there is no requirements document to name. For `execute`, the plan this flow executes."""
+    if stage == "ralplan":
+        if state["entry"] == "ralplan":
+            if state["input"].get("kind") == "requirements":
+                return state["input"].get("reference"), None
+            return None, "this flow's input is a plan, so there is no requirements document for the pointer to name"
+        expected = _expected_ralplan_reference(state)
+        if expected is None:
+            return None, "interview has not completed, so there is no requirements document to compare against yet"
+        return expected, None
+    expected = _plan_of_flow(state, state_path)
+    if expected is None:
+        return None, "ralplan has not completed with a plan path fsd can read, so there is no plan to compare against yet"
+    return expected, None
+
+
+def _seam(state: Dict[str, Any], stage: str, state_path: Optional[Path]) -> Optional[Tuple[Any, Optional[str]]]:
+    """Whether the joined run of `stage` started over what the stage before it produced, as `(connected, reason)`: `True` with no reason, `False`, or the string `unverifiable`, the last two with the reason `status` prints. `None` when the stage joins no run.
+    A side that is unknown never reads `True`: a run with no pointer, an expected value not known yet, and a run that records no input are each `unverifiable`, and `unverifiable` gates nothing. `False` needs both sides known and their resolved paths different, or a pinned run whose pointer names another fsd run. Observed is the run's own `flow.input`, which the child made absolute."""
+    joined = _joined_child(state, stage, state_path)
+    if joined is None:
+        return None
+    run_path = joined[0]
+    payload = _read_child(run_path)
+    if payload is None:
+        return "unverifiable", f"{stage} run {run_path} could not be read, so it records no input fsd can see"
+    pointer = payload.get("flow")
+    if _flow.validate_flow(pointer):
+        return "unverifiable", f"{stage} run {run_path} carries no pointer to a flow, so what it started over is not recorded"
+    if pointer["run"] != state["run_id"]:
+        return False, f"{stage} run {run_path} belongs to fsd run {pointer['run']}, not to this flow ({state['run_id']})"
+    expected, why_unknown = _stage_input_expected(state, stage, state_path)
+    if expected is None:
+        return "unverifiable", why_unknown
+    observed = pointer["input"]
+    if observed is None:
+        return "unverifiable", f"{stage} run {run_path} records no input, so it cannot be compared with {expected}"
+    root = Path(state["worktree"])
+    if _resolve_reference_path(expected, root) == _resolve_reference_path(observed, root):
+        return True, None
+    return False, f"{stage} run {run_path} started over {observed}, but this flow expects {expected}"
+
+
+def _occupant_is_flows_own(state: Dict[str, Any], occupant: Path) -> bool:
+    """Whether `occupant` -- whichever nonterminal execute run holds the worktree's own per-worktree claim -- is this flow's own run: the run `stages.execute.run` pins, or a run whose own `flow` pointer names this flow's run id.
+    The pin is trusted outright, by resolved path, with nothing re-read from the run, so a paused-then-resumed flow's own still-live run never reads as a stranger because its file is momentarily unreadable. The pointer is the run's own record, written at its `start`; a `flow` that fails `validate_flow` is not one."""
+    kept = state["stages"]["execute"].get("run")
+    if kept:
+        try:
+            if Path(kept).resolve() == occupant.resolve():
+                return True
+        except Exception:
+            pass
+    payload = _read_child(occupant)
+    pointer = payload.get("flow") if payload is not None else None
+    return payload is not None and not _flow.validate_flow(pointer) and pointer["run"] == state.get("run_id")
+
+
+def _occupant_is_what_enter_once_adopted(state: Dict[str, Any], destination: Path, occupant: Path) -> bool:
+    """Whether `occupant` is exactly the run the `enter` of before the pointer would have adopted: nonterminal, started over a plan, that plan the one this flow executes by resolved path, and in this flow's worktree."""
+    payload = _read_child(occupant)
+    if payload is None or payload.get("lifecycle") not in _execute.NONTERMINAL_LIFECYCLES:
         return False
+    input_field = payload.get("input")
+    worktree = payload.get("worktree")
+    root = worktree.get("root") if isinstance(worktree, dict) else None
+    if not isinstance(input_field, dict) or input_field.get("kind") != "plan" or not isinstance(root, str) or not root:
+        return False
+    flow_root = Path(state["worktree"])
+    if not _flow.same_worktree(root, flow_root):
+        return False
+    expected = _resolve_reference_path(_plan_of_flow(state, destination), flow_root)
+    observed = _resolve_reference_path(input_field.get("reference"), Path(root))
+    return expected is not None and observed is not None and expected == observed
+
+
+def _enter_occupant_refusal(state: Dict[str, Any], destination: Path, occupant: Path) -> str:
+    message = (
+        f"a nonterminal execute run already occupies the worktree at {occupant} and carries no pointer to this flow, so it is not read as this flow's own. "
+        f"If it is this flow's own run, pin it with ocs state fsd attach <state> execute {shlex.quote(str(occupant))}; otherwise finish or abort it before entering execute"
+    )
+    if _occupant_is_what_enter_once_adopted(state, destination, occupant):
+        message += ". legacy: enter no longer adopts an occupant run by its plan; a run joins through the pointer its start writes, or through attach"
+    return message
 
 
 def enter(destination: Path, stage: str) -> bool:
-    """Marks `stage` entered. Idempotent once entered -- a second call changes nothing.
-    `enter` no longer discovers or adopts a pre-existing run of its own: under the recorded-at-creation design, a stage's association is written only by `attach` (explicit, from the lead) or by the `post-bash` hook (automatic, watching the very `ocs state ralplan start` / `ocs state execute start` / `ocs validate interview ledger` command that creates or first validates the run), never inferred afterward from what the stage's run root or the worktree's own claim happen to hold at the moment of entry. Any existing association -- kept by a prior `resume`, or by an `attach`/`post-bash` call that landed before this call -- is left exactly as it is; there is nothing here to adopt, snapshot, or associate.
-    `execute` alone still checks one thing before marking itself entered: whether a nonterminal execute run already occupies the worktree and does not belong to this flow. An occupant equal to the kept link belongs without re-running the strict test at all -- a resumed run's own kept association is trusted outright here exactly as everywhere else a kept link is read, which is what keeps a paused-then-resumed run's own still-live occupant from ever being read as a stranger merely because the strict test happens to be momentarily unable to confirm it. Failing that shortcut, the strict test (`_execute_candidate_belongs`) still runs; when it passes and there is no kept link yet (`stages.execute.run` is still `None`), this now pins that occupant as the kept link in the very same commit that marks execute entered, exactly as `attach` would -- so the ordinary path (the lead's own `execute start`, seen by `post-bash`) and the resumed-occupant path (a worktree the lead never `start`ed against in this session, because a prior session's own `execute start` already claimed it) both leave `execute` linked without ever needing a separate `attach` call, and `post-bash` has nothing left to do here since there was no `start` command in this session for it to have watched. When it passes and a kept link is already present, that existing link is left exactly as it is -- there is nothing to link, only to leave alone. When the strict test fails outright (an occupant that does not belong), `execute` is not marked entered at all: `run` is never touched either way in that branch, and `stages.execute.status` stays at `pending`, which is what keeps `gap`'s own occupant-aware message (`_execute_occupant_block`) reachable at all -- that message only ever fires from the entry-stage row, which requires `pending`. Marking `execute` entered over a non-belonging occupant would silently retire that row -- and the binding single-invocation-clears-it requirement with it -- the moment `post-skill` calls `enter` for a model-invoked `kein:execute`, regardless of whether the occupant ever gets cleared. No occupant at all does not block entry either, and links nothing since there is nothing to link; `ralplan` and `interview` carry no worktree claim of their own and so have nothing to check here.
+    """Marks `stage` entered. Idempotent once entered -- a second call changes nothing -- and it never writes a stage's `run`: a run joins this flow through the pointer its own `start` writes, or through `attach`.
+    `execute` alone checks one thing first: whether a nonterminal execute run already occupies the worktree and is not this flow's own (`_occupant_is_flows_own`: the pin, or a run whose pointer names this flow). A stranger occupant refuses the entry, naming the occupant and the `attach` that pins it if it is this flow's own run after all, and leaves `stages.execute.status` at `pending`, which keeps `gap`'s occupant row (`_execute_occupant_block`) reachable: marking execute entered over a stranger would retire that row the moment `post-skill` calls this for a model-invoked `kein:execute`. An occupant that is exactly what this once adopted by its plan gets one more sentence saying so (`_occupant_is_what_enter_once_adopted`). No occupant does not block entry; `ralplan` and `interview` carry no worktree claim and check nothing.
     Returns whether it wrote anything."""
     if stage not in ("interview", "ralplan", "execute"):
         raise ValueError("enter names interview, ralplan, or execute; use `closeout` for the closeout stage")
@@ -996,21 +1209,12 @@ def enter(destination: Path, stage: str) -> bool:
         raise ValueError(f"{stage} is skipped for this run")
     if stage_state["status"] == "entered":
         return False
-    link_occupant: Optional[Path] = None
     if stage == "execute":
         occupant = _execute_occupant(Path(state["worktree"]))
-        if occupant is not None and not _occupant_is_kept_link(state, occupant):
-            if not _execute_candidate_belongs(state, occupant):
-                raise ValueError(
-                    f"a nonterminal execute run already occupies the worktree at {occupant} and does not "
-                    "execute this flow's own plan; finish or abort it before entering execute"
-                )
-            if not stage_state.get("run"):
-                link_occupant = occupant
+        if occupant is not None and not _occupant_is_flows_own(state, occupant):
+            raise ValueError(_enter_occupant_refusal(state, destination, occupant))
     candidate = copy.deepcopy(state)
     candidate["stages"][stage]["status"] = "entered"
-    if link_occupant is not None:
-        candidate["stages"][stage]["run"] = str(link_occupant)
     _commit(destination, candidate)
     return True
 
@@ -1069,10 +1273,9 @@ def _attach_refusal_follow_up(state: Dict[str, Any], stage: str, run_path: Path)
 
 
 def attach(destination: Path, stage: str, run_path: Path) -> None:
-    """Pins a stage's association explicitly. This is the only writer of a kept link besides the `post-bash` hook, which calls this same function once it has already run the identical strict check on its own (see `hook.py`); the lead uses it directly whenever no bash command the hook watches produced the run.
-    Applies the strict belonging test `post-bash` applies (`_candidate_belongs`): the candidate must be live -- nonterminal -- its own identifying field known, and it must match this flow's own expected reference by resolved path, each side resolved against its own canonical worktree. When it fails that and the stage has no kept link, `_completed_candidate_link` gives a completed run of this flow's own one more chance: `post-bash` can still miss a stage run, for example one whose start command is written in a spelling it does not read, and an unlinked stage that completes would otherwise strand every stage after it. A candidate that fails both is refused outright, by name. When it is otherwise this flow's own run, the refusal also says which rule it missed and the way forward (`_attach_refusal_follow_up`): with a kept link on record, that the stage stays linked to it and this candidate is not replacing it; with none, to run the stage again for this run and attach it while it is live, or attach this run's own completed run. Every other refusal -- unreadable, or a reference that never matched -- keeps the cause-only text, since pointing at a way forward would send the lead chasing a stage this candidate never fed.
-    A kept link is never replaced while its own referent is still live: once `stages.<stage>.run` is set, a call naming a different path is refused as long as the run currently sitting there is still nonterminal (`_kept_link_still_live`) -- protecting a kept link the flow is still actively relying on from being silently swapped out, which is exactly what a same-repository second interview ledger, still active, would otherwise do. A call naming the exact same path -- resolved, so an equivalent relative and absolute spelling both count -- is always a no-op that writes nothing, live or not: that same-path check runs before `_candidate_belongs` is ever asked about the candidate, which is what actually makes it "whether or not that run is live" true rather than aspirational -- `_candidate_belongs` itself refuses a terminal candidate outright, so checking it first would turn re-attaching an already-kept run that has since gone terminal into a refusal instead of the no-op the kept link's own presence already answers. Once the currently kept run has itself gone terminal (or can no longer be read at all), a call naming a different, live, correctly-belonging path is accepted, moving the kept link there instead: this is what lets `guard`'s own abort-then-restart recovery -- which necessarily starts its replacement at a new path, since `execute start` refuses to reuse an existing one -- reach the replacement at all, and what lets an unreadable kept association (`GUARD_NO_ASSOCIATION`) be repaired with a plain `attach` rather than staying stuck forever.
-    Alongside `run`, an interview or ralplan candidate's own `resolved_reference` is pinned in the same commit (`_resolved_reference_for_attach`) -- the ledger's `output_path`, or the ralplan run's own `plan.path`, each resolved absolute against the candidate's own recorded directory while that directory is still readable. This is what lets `_expected_ralplan_reference` and `_expected_execute_plan_reference` compare against the right file even after the candidate itself has compacted to a terminal shape that drops the very directory a relative reference needed: computing it now, against evidence that still exists, is the only chance there ever is. `execute` carries no `resolved_reference` of its own -- nothing downstream of it in this flow ever needs one -- so `_resolved_reference_for_attach` always returns `None` for it, and the field commits `null`."""
+    """Pins a stage's run explicitly. `stages.<stage>.run` is written here and by the `post-bash` hook, which still pins a ralplan or execute run it has tested until the hook is trimmed; a ralplan or execute run never writes it for itself, since those join through the `flow` pointer their own `start` writes.
+    For `ralplan` and `execute` this is a pin with no belonging test. The state must be nonterminal, the file must exist and load as an object whose `workflow` is the stage (a kind check: a ralplan state is refused under `execute`), and the stage must not be `skipped`; nothing else about the run is asked, whatever its lifecycle, which input it started over or where it lives. The pin is written absolute with `resolved_reference` null, so a pin that replaces an earlier one carries nothing the earlier one resolved, and `pending` moves to `entered`. A call naming the pin's own resolved path writes nothing, live or not, and a different path replaces an existing pin, a live one included: the explicit pin wins. Readers then take a pinned run whatever its lifecycle, except that a pin whose run is `aborted` yields to a newer child that names this flow (`_joined_child`).
+    For `interview` it is unchanged: the candidate must be a live ledger passing the interview's own belonging test (`_interview_candidate_belongs`), or this flow's own completed one while the stage has no link (`_completed_candidate_link`); a kept link is never replaced while its own referent is live (`_kept_link_still_live`); and `resolved_reference` is pinned alongside `run` (`_resolved_reference_for_attach`). The refusal names the rule a candidate missed and the way forward (`_attach_refusal_follow_up`)."""
     if stage not in ("interview", "ralplan", "execute"):
         raise ValueError("attach names interview, ralplan, or execute")
     state = _load(destination)
@@ -1082,7 +1285,7 @@ def attach(destination: Path, stage: str, run_path: Path) -> None:
         raise ValueError(f"{run_path} does not exist")
     stage_state = state["stages"][stage]
     if stage_state["status"] == "skipped":
-        # Checked before the belonging test ever runs, not after: a skipped stage never carries a `run` (`validate_state` forbids it), so this can never pre-empt the `kept`-path no-op just below, but it does pre-empt `_candidate_terminal_but_matches` -- a completed candidate genuinely inside this flow's worktree, with no `resolved_reference` pinned yet because the stage was never linked at all, reads as a match to that function regardless of the stage's own status, and would otherwise earn the terminal-candidate follow-up sentence ("stays unlinked for the rest of this run ... invoke the next stage directly") over a stage the flow deliberately skipped, burying the accurate "is skipped for this run" refusal three lines below where nothing ever reaches it (finding 3).
+        # Checked before any candidate test: a skipped stage never carries a `run` (`validate_state` forbids it), so this cannot pre-empt the same-path no-op below, but it does pre-empt the interview's completed-run route, which reads a completed ledger inside this flow's worktree as a match whatever the stage's own status.
         raise ValueError(f"{stage} is skipped for this run")
     kept = stage_state.get("run")
     if kept:
@@ -1092,24 +1295,36 @@ def attach(destination: Path, stage: str, run_path: Path) -> None:
             same_path = kept == str(run_path)
         if same_path:
             return
-    if _candidate_belongs(state, stage, run_path):
-        if kept and _kept_link_still_live(stage, Path(kept)):
-            raise ValueError(f"{stage} already has a kept link at {kept}, still live; a kept link is never replaced while it is still live")
-        resolved_reference = _resolved_reference_for_attach(stage, run_path)
+    if stage == "interview":
+        if _interview_candidate_belongs(state, run_path):
+            if kept and _kept_link_still_live(stage, Path(kept)):
+                raise ValueError(f"{stage} already has a kept link at {kept}, still live; a kept link is never replaced while it is still live")
+            resolved_reference = _resolved_reference_for_attach(stage, run_path)
+        else:
+            linkable, resolved_reference = (False, None) if kept else _completed_candidate_link(state, stage, run_path)
+            if not linkable:
+                message = (
+                    f"{run_path} does not belong to this flow's {stage} stage: it must be a live run of this flow "
+                    "whose own reference matches this flow's by resolved path, in this flow's own canonical worktree, "
+                    "or this run's own completed one while the stage has no link."
+                )
+                if _candidate_terminal_but_matches(state, stage, run_path):
+                    message += _attach_refusal_follow_up(state, stage, run_path)
+                raise ValueError(message)
+        pinned = str(run_path)
     else:
-        linkable, resolved_reference = (False, None) if kept else _completed_candidate_link(state, stage, run_path)
-        if not linkable:
-            message = (
-                f"{run_path} does not belong to this flow's {stage} stage: it must be a live run of this flow "
-                "whose own reference matches this flow's by resolved path, in this flow's own canonical worktree, "
-                "or this run's own completed one while the stage has no link."
-            )
-            if _candidate_terminal_but_matches(state, stage, run_path):
-                message += _attach_refusal_follow_up(state, stage, run_path)
-            raise ValueError(message)
+        article = "an" if stage[0] in "aeiou" else "a"
+        try:
+            payload = _load(run_path)
+        except (OSError, UnicodeError, ValueError) as error:
+            raise ValueError(f"{run_path} cannot be read as {article} {stage} run: {error}")
+        if payload.get("workflow") != stage:
+            raise ValueError(f"{run_path} is not {article} {stage} run: its workflow is {payload.get('workflow')!r}")
+        resolved_reference = None
+        pinned = os.path.abspath(run_path)
     candidate = copy.deepcopy(state)
     candidate_stage = candidate["stages"][stage]
-    candidate_stage["run"] = str(run_path)
+    candidate_stage["run"] = pinned
     candidate_stage["resolved_reference"] = resolved_reference
     if candidate_stage["status"] == "pending":
         candidate_stage["status"] = "entered"
@@ -1211,14 +1426,22 @@ def _execute_occupant_facts(occupant: Path) -> str:
 
 
 def _execute_occupant_block(state: Dict[str, Any]) -> Optional[str]:
-    """The reason a `gap` row that would otherwise say `invoke /kein:execute ...` must say instead, when a nonterminal execute run already occupies the worktree and does not execute this flow's own plan: invoking `/kein:execute` again would only be refused a second time by execute's own per-worktree claim, and a binding requirement (`.agents/kein/requirements/260918-unattended-flow.md` Constraints: "A block's reason names an action whose single invocation clears the condition") rules out naming an action whose one invocation cannot clear what is actually blocking. Whether to finish or abort the occupant is the lead's own judgment call, not this flow's own automated one, so this names the facts the lead's occupying-execute-run rule (`decision-policy.md`) judges that call on -- run id, start, last checkpoint, phase, and task statuses (`_execute_occupant_facts`) -- rather than leaving the lead to tell "mine, stale" from "someone else's, live" with nothing but the occupant's path and lifecycle on hand: those two facts alone are exactly what the incident this message exists to fix showed to be not enough, and phase alone still cannot settle the rule's own "tasks accepted" half -- task statuses is the fact that closes that gap. None of the five facts speaks to the rule's other two conjuncts, "branch pushed" and "nothing live behind it": right after the fact list this now says so in as many words -- that these facts identify the run and say how far it got, not whether its work is safe to discard -- and names `git log` and `git status` as where that reads from, the identical pointer `decision-policy.md`'s own occupying-execute-run rule carries; this message is the only text guaranteed in front of the lead at the moment the row fires, so the pointer has to live here too, not only in the reference the lead may or may not have open. Aborting is the one option this names an actual command for, since it is the one that clears this row (it releases the claim `/kein:execute` needs, after which the ordinary row resolves again on its own), and that command is the single Bash call `_execute_occupant_abort_command` builds, runnable as printed even while `pre-write` is denying every Write-tool call over this same row (see that function's own docstring for why a separate Write step would deadlock here) -- it stays last, after every fact, so the facts are read before the command that acts on them. The branch that does not abort names `decision-policy.md`'s own next step, `ocs state fsd closeout <state>`, in full, rather than stopping at the parked question -- stopping there would leave the run active with no closeout, exactly the gap `decision-policy.md`'s own continuation exists to close. `None` when no occupant is in the way, or the occupant already belongs to this flow -- an occupant equal to the kept link belongs without re-running the strict test at all, the identical shortcut `enter` takes (`_occupant_is_kept_link`), which is what keeps a resumed, pending, still-live kept run from reading as a stranger to abort merely because the strict test happens to be momentarily unable to confirm it -- the ordinary case, where naming `/kein:execute` is exactly the action that clears the row. Only `execute` ever needs this: neither `ralplan` nor `interview` refuses to start on an occupied worktree, so their own pending-entry rows never open the gap this closes. This is the one place `_execute_occupant` is read for anything other than association -- purely to word this message, never to attach or substitute a run."""
+    """The reason a `gap` row that would otherwise say `invoke /kein:execute ...` must say instead, when a nonterminal execute run already occupies the worktree and is not this flow's own run: invoking `/kein:execute` again would only be refused a second time by execute's own per-worktree claim, and a binding requirement (`.agents/kein/requirements/260918-unattended-flow.md` Constraints: "A block's reason names an action whose single invocation clears the condition") rules out naming an action whose one invocation cannot clear what is actually blocking. Whether to finish or abort the occupant is the lead's own judgment call, not this flow's own automated one, so this names the facts the lead's occupying-execute-run rule (`decision-policy.md`) judges that call on -- run id, start, last checkpoint, phase, and task statuses (`_execute_occupant_facts`) -- rather than leaving the lead to tell "mine, stale" from "someone else's, live" with nothing but the occupant's path and lifecycle on hand: those two facts alone are exactly what the incident this message exists to fix showed to be not enough, and phase alone still cannot settle the rule's own "tasks accepted" half -- task statuses is the fact that closes that gap. None of the five facts speaks to the rule's other two conjuncts, "branch pushed" and "nothing live behind it": right after the fact list this now says so in as many words -- that these facts identify the run and say how far it got, not whether its work is safe to discard -- and names `git log` and `git status` as where that reads from, the identical pointer `decision-policy.md`'s own occupying-execute-run rule carries; this message is the only text guaranteed in front of the lead at the moment the row fires, so the pointer has to live here too, not only in the reference the lead may or may not have open. Aborting is the one option this names an actual command for, since it is the one that clears this row (it releases the claim `/kein:execute` needs, after which the ordinary row resolves again on its own), and that command is the single Bash call `_execute_occupant_abort_command` builds, runnable as printed even while `pre-write` is denying every Write-tool call over this same row (see that function's own docstring for why a separate Write step would deadlock here) -- it stays last, after every fact, so the facts are read before the command that acts on them. The branch that does not abort names `decision-policy.md`'s own next step, `ocs state fsd closeout <state>`, in full, rather than stopping at the parked question -- stopping there would leave the run active with no closeout, exactly the gap `decision-policy.md`'s own continuation exists to close. `None` when no occupant is in the way, or the occupant is this flow's own (`_occupant_is_flows_own`, the identical test `enter` applies: the pin, or a run whose own pointer names this flow), which is what keeps a resumed, pending, still-live run, and one started from a worktree whose hooks never ran, from reading as a stranger to abort -- the ordinary case, where naming `/kein:execute` is exactly the action that clears the row. An occupant that carries no pointer to this flow but whose run directory is stamped no earlier than this flow's own may be this flow's run started with no pointer, so the block then adds one sentence naming the `attach` that pins it and saying not to abort it. Only `execute` ever needs this: neither `ralplan` nor `interview` refuses to start on an occupied worktree, so their own pending-entry rows never open the gap this closes. This is the one place `_execute_occupant` is read for anything other than association -- purely to word this message, never to attach or substitute a run."""
     occupant = _execute_occupant(Path(state["worktree"]))
-    if occupant is None or _occupant_is_kept_link(state, occupant) or _execute_candidate_belongs(state, occupant):
+    if occupant is None or _occupant_is_flows_own(state, occupant):
         return None
     try:
         lifecycle = _load(occupant).get("lifecycle", "?")
     except Exception:
         lifecycle = "?"
+    occupant_started = _run_started(occupant.parent.name)
+    flow_started = _run_started(state["run_id"])
+    pin_sentence = ""
+    if occupant_started is not None and flow_started is not None and occupant_started >= flow_started:
+        pin_sentence = (
+            "It started after this flow did and carries no pointer to this flow. If it is this flow's own run, run "
+            f"ocs state fsd attach <state> execute {shlex.quote(str(occupant))} to pin it, and do not abort it. "
+        )
     return (
         f"a nonterminal execute run already occupies the worktree at {occupant} ({lifecycle}), {_execute_occupant_facts(occupant)}; "
         "these facts identify the run and say how far it got -- they do not say whether its work is safe to discard. "
@@ -1228,35 +1451,84 @@ def _execute_occupant_block(state: Dict[str, Any]) -> Optional[str]:
         "already holds -- its tasks accepted, its branch pushed, nothing live behind it -- is this worktree's own stale "
         "occupant and may be aborted, with the evidence recorded as an assumption; anything these facts do not settle is "
         "someone's live work, so do not run the abort below -- it destroys work Git does not hold -- and record a question "
-        "with --parks 'whole run', then run ocs state fsd closeout <state>. To abort it instead, run this single Bash "
+        f"with --parks 'whole run', then run ocs state fsd closeout <state>. {pin_sentence}To abort it instead, run this single Bash "
         f"command, which aborts the occupant from its own saved state in one call: {_execute_occupant_abort_command(occupant)}"
     )
 
 
-def _gap_diagnosis(state: Dict[str, Any]) -> Optional[Dict[str, str]]:
-    """What a no-gap `gap()` result adds beside its four existing fields: every entered stage whose association still reads `"none"` from `_flow_stage_run` -- entered, but with no run linked yet -- mapped to the identical text `status` already shows beside it (`_none_association_reason`, called here rather than re-derived, so the two callers can never drift onto two different explanations of the same fact). A stage that was never entered reads `"not entered"`, not `"none"`, from that same resolver, so it is not this case and contributes nothing here -- the distinction `_none_association_reason`'s own docstring draws. `closeout` is left out of the scan entirely: it always reads `"not applicable"`, never `"none"`. `None` when no entered stage has this problem, so a caller can tell "checked, found nothing" from "found one or more" with a single truthiness test, the same convention every other optional field on this dict already uses.
-    This is called from `gap`'s own `lifecycle != "active"` early return, which reaches it for `paused`, so it has to tolerate a malformed `stages` map the same way `gap`'s own docstring already promises for every row past the first: each read is wrapped, and a failure here reads as "nothing to report" rather than raising out of `gap` itself. `state["stages"][stage]` and everything downstream of it (`_flow_stage_run`, `_none_association_reason`) all assume the shape `validate_state` enforces on a freshly loaded state, which a `paused` checkpoint on disk may not actually have if it was hand-edited or corrupted after the fact; `None` on any such read failure, the same reading `_flow_stage_run`'s own sibling readers give an unreadable evidence file elsewhere in this module."""
+def _how_a_run_joins(stage: str) -> str:
+    article = "an" if stage[0] in "aeiou" else "a"
+    return (
+        f"{article} {stage} run joins this flow through the pointer its own start writes: run ocs state {stage} start with this flow's fsd run the only nonterminal one for the worktree and the run directory beside this flow's own, "
+        f"or add --flow <fsd state.json> to name it when several runs name the worktree. A run started anywhere else is read only after attach, whatever --flow says, and a run already started without the pointer is pinned by hand: ocs state fsd attach <state> {stage} <path>"
+    )
+
+
+def _unflowed_reason(state: Dict[str, Any], stage: str, run_path: Path, payload: Dict[str, Any], joined: Optional[Path]) -> str:
+    """The diagnosis for a run of `stage` that started after this flow in this worktree but carries no pointer to it: its path and lifecycle, that it is not read, and the `attach` that pins it. `joined` is the run this flow reads for the stage instead, or `None` when there is none."""
+    lifecycle = payload.get("lifecycle", "?")
+    lead = "no run linked yet; " if joined is None else f"{stage} is read from {joined}, but "
+    return (
+        f"{lead}{run_path} ({lifecycle}) started after this flow in this worktree and carries no pointer to this flow, so it is not read. "
+        f"If it is this flow's own {stage} run, pin it: ocs state fsd attach <state> {stage} {shlex.quote(str(run_path))}"
+    )
+
+
+def _false_seam_text(stage: str, reason: str, close_clause: str = "") -> str:
+    """The one sentence a false seam is reported in, for `gap`'s diagnosis and for `close`'s refusal: the stage, the reason `_seam` gives, then (after `close_clause`, which only the refusal adds) the `attach` that pins this flow's own run and the `halt` that ends the flow."""
+    return (
+        f"{stage} is not connected: {reason}. {close_clause}"
+        f"If this flow's own {stage} run is a different one, pin it with ocs state fsd attach <state> {stage} <state.json of this flow's own {stage} run>; "
+        "to end the flow instead, run ocs state fsd halt <state> --reason <text>"
+    )
+
+
+def _stage_diagnosis(state: Dict[str, Any], stage: str, state_path: Optional[Path]) -> Optional[str]:
+    """What `gap` adds for an entered `ralplan` or `execute` stage, or `None` when there is nothing to say. J is the run this flow reads for the stage and U the newest run in its own run root that carries no pointer but started after this flow in this worktree (`_unflowed_children`).
+    With no J, the text is `_none_association_reason`: U's path and the `attach` that pins it, else how a run joins. With a J that U sorts after, U's text again, which covers a live run older than U and an aborted pin. Otherwise a J whose seam reads `false` gets its line naming the stage, the expected path and the observed one, with `attach` and `halt` as the two ways out."""
+    joined = _joined_child(state, stage, state_path)
+    if joined is None:
+        return _none_association_reason(state, stage, state_path)
+    unflowed = _unflowed_children(state, stage, state_path)
+    if unflowed and _child_sort_key(unflowed[-1][0]) > _child_sort_key(joined[0]):
+        return _unflowed_reason(state, stage, unflowed[-1][0], unflowed[-1][1], joined[0])
+    seam = _seam(state, stage, state_path)
+    if seam is not None and seam[0] is False:
+        return _false_seam_text(stage, seam[1])
+    return None
+
+
+def _gap_diagnosis(state: Dict[str, Any], state_path: Optional[Path] = None) -> Optional[Dict[str, str]]:
+    """What a no-gap `gap()` result adds beside its four existing fields, one text per stage: an entered `interview` whose association reads `none`, and an entered `ralplan` or `execute` for which `_stage_diagnosis` has something to say. `None` when no stage has anything, so a caller can tell "checked, found nothing" from "found one or more" with a single truthiness test.
+    `status` carries the same text beside a stage whose association is `none` (`_none_association_reason`), so the two callers cannot drift onto two explanations of one fact. A stage that was never entered contributes nothing, and neither does `closeout`.
+    This is called from `gap`'s own `lifecycle != "active"` early return, which reaches it for `paused`, so it has to tolerate a malformed `stages` map: each read is wrapped, and a failure here reads as nothing to report rather than raising out of `gap`. `None` for the path reads pins alone and scans nothing, the reading `gap` has until its caller passes the path."""
     diagnosis: Dict[str, str] = {}
     try:
         for stage in ("interview", "ralplan", "execute"):
-            _, detail = _flow_stage_run(state, stage)
-            if detail == "none":
-                diagnosis[stage] = _none_association_reason(state, stage)
+            if stage == "interview":
+                _, detail = _flow_stage_run(state, stage)
+                if detail == "none":
+                    diagnosis[stage] = _none_association_reason(state, stage)
+            elif state["stages"][stage]["status"] == "entered":
+                text = _stage_diagnosis(state, stage, state_path)
+                if text is not None:
+                    diagnosis[stage] = text
     except Exception:
         return None
     return diagnosis or None
 
 
-def gap(state: Dict[str, Any]) -> Dict[str, Any]:
+def gap(state: Dict[str, Any], state_path: Optional[Path] = None) -> Dict[str, Any]:
     """`{gap, completed, next, action, diagnosis}` -- a fixed key set on every return this function makes, though `diagnosis` carries content only on the two `gap: False` returns below and is `null` everywhere else. Rows are evaluated in the table's own order and the first satisfied row wins.
     A nonterminal fsd lifecycle is checked before any stage row, so a paused, completed, halted, or aborted run always reports no gap regardless of what the underlying stage evidence would otherwise read. `diagnosis` on that same early return is narrower still: only `paused`, the one nonterminal-but-inactive lifecycle a lead can still act on, ever carries one -- a `completed`, `halted`, or `aborted` run is terminal, and `attach` refuses a terminal state outright before its own belonging test is ever reached, so handing a terminal run's own lead a stage to go remediate would be advice pointed at a door already closed.
     Every row past the first reads a file this script did not just write -- an associated run's state or ledger, or the requirements document it names -- so each row's read is wrapped, and any failure (missing, unreadable, malformed) is treated the same as "an unfinished or unreadable stage gives no row": that row does not fire, and evaluation continues to the next one, rather than the whole check raising.
     Neither row that would otherwise say `invoke /kein:execute ...` -- the entry-stage row and the ralplan-completed row -- fires that action while a nonterminal execute run already occupies the worktree without belonging to this flow: invoking `/kein:execute` again would only be refused by execute's own per-worktree claim, which a single invocation of that action could never clear, so `_execute_occupant_block` names the occupant and the command that does clear it instead (`.agents/kein/requirements/260918-unattended-flow.md` Constraints).
     The execute-derived closeout row fires for a `completed` execute lifecycle, and for a `blocked` one with no task still writing whose parked tasks' questions are all unanswered, or which has no parked task and carries an unanswered whole-run question; it never fires for `aborted`. Leaving `aborted` out is a deliberate narrowing, not an oversight: once `guard`'s own recovery can abort a violating execute run and start its replacement (see `_guard_action`), an aborted receipt with nothing live yet to replace it is inherently ambiguous between "a restart is about to start" and "the lead has given up on execute altogether" -- both leave the exact same tasks-less aborted receipt behind, with nothing left in fsd's own recorded-at-creation state to tell them apart without reintroducing some form of inference. Rather than guess, `gap` simply does not treat an aborted execute, by itself, as evidence of a stage-to-stage gap; this is also what keeps the guard-recovery window (between the abort and the replacement's `start`) from ever producing a false closeout push, since the very same reading covers both cases uniformly. A genuine give-up still reaches a terminal outcome through the ordinary path: the lead (or fsd's own orchestrating skill, watching for it) invokes `ocs state fsd closeout <state>` on its own judgment once it decides execute will not be restarted; `close` then refuses correctly -- `_execute_side_done` requires a `completed` lifecycle, never `aborted` -- naming execute as aborted, not completed, and the lead calls `halt`.
-    `diagnosis` (`_gap_diagnosis`) carries content only on the two `gap: False` returns below -- every `gap: True` return commits it as `null` -- and that split is deliberate rather than an oversight. Every `gap: True` row already carries its own actionable `action` naming exactly what to do next; a stage that is merely still running -- the ordinary case behind most of those rows -- has nothing wrong with it for `diagnosis` to report, and adding an unrelated second fact to a row that already has a clear next step would only invite a reader to chase the stage `diagnosis` names instead of the one `action` already points at. `gap` itself stays `False` for the case `diagnosis` exists to surface: a stage that is merely still running must never block a write or a stop through this same path, so an entered-but-unlinked stage is a diagnosis riding along on a no-gap answer, not a new row that would turn "still running" into a gap of its own. A no-gap result has no action of its own to protect from that confusion, and no-gap is exactly the reading issue 1a exposed as silent: `gap` answered "no gap" while `status`, read separately by hand, was the only place that still showed `association: none`. `status` merges this whole dict in (`result.update(gap(state))`), so `diagnosis` reaches it too, for free and without a second copy of this logic -- deliberate, since a lead reading `status` after a compaction wants the same summary `gap` would have given standing alone, not a narrower one. The key itself is fixed across every return this function makes, `gap: True` or `gap: False` alike, exactly like `completed`, `next`, and `action` already were: a caller can read `result["diagnosis"]` without first checking which row answered, the same convention every other field on this dict already keeps. This is a different fact than `status`'s own per-stage `association_reason`: that field describes the stage row it sits beside, read once per stage regardless of whether anything is wrong; `diagnosis` is advice, offered only for the stage `gap` itself judges worth flagging."""
+    `diagnosis` (`_gap_diagnosis`) carries content only on the two `gap: False` returns below -- every `gap: True` return commits it as `null` -- and that split is deliberate rather than an oversight. Every `gap: True` row already carries its own actionable `action` naming exactly what to do next; a stage that is merely still running -- the ordinary case behind most of those rows -- has nothing wrong with it for `diagnosis` to report, and adding an unrelated second fact to a row that already has a clear next step would only invite a reader to chase the stage `diagnosis` names instead of the one `action` already points at. `gap` itself stays `False` for the case `diagnosis` exists to surface: a stage that is merely still running must never block a write or a stop through this same path, so an entered-but-unlinked stage is a diagnosis riding along on a no-gap answer, not a new row that would turn "still running" into a gap of its own. A no-gap result has no action of its own to protect from that confusion, and no-gap is exactly the reading issue 1a exposed as silent: `gap` answered "no gap" while `status`, read separately by hand, was the only place that still showed `association: none`. `status` merges this whole dict in (`result.update(gap(state, state_path))`), so `diagnosis` reaches it too, for free and without a second copy of this logic -- deliberate, since a lead reading `status` after a compaction wants the same summary `gap` would have given standing alone, not a narrower one. The key itself is fixed across every return this function makes, `gap: True` or `gap: False` alike, exactly like `completed`, `next`, and `action` already were: a caller can read `result["diagnosis"]` without first checking which row answered, the same convention every other field on this dict already keeps. This is a different fact than `status`'s own per-stage `association_reason`: that field describes the stage row it sits beside, read once per stage regardless of whether anything is wrong; `diagnosis` is advice, offered only for the stage `gap` itself judges worth flagging.
+    `state_path` is this fsd state's own path, which the reads of a stage's run need to scan beside it for the children that carry this flow's pointer; with `None` every row reads pins alone, which is what a caller that has no path gets until it passes one. The pointer-less runs and the false seam `diagnosis` names for `ralplan` and `execute` are `_stage_diagnosis`'s."""
     if state["lifecycle"] != "active":
         # `paused` is the only nonterminal-but-inactive lifecycle here; `completed`, `halted`, and `aborted` are all terminal, and `attach` refuses a terminal state outright before its own belonging test is ever reached (see `attach`'s own early return), so a diagnosis handed to a terminal run's lead would name remediation for a door already closed. `status`'s own per-stage `association_reason` is a different fact and is left exactly as it is: it describes the stage row it sits beside, read once per stage regardless of lifecycle, while `diagnosis` here is advice, offered only where the run is still live enough to act on it.
-        diagnosis = _gap_diagnosis(state) if state["lifecycle"] == "paused" else None
+        diagnosis = _gap_diagnosis(state, state_path) if state["lifecycle"] == "paused" else None
         return {"gap": False, "completed": None, "next": None, "action": "no gap", "diagnosis": diagnosis}
     stages = state["stages"]
     entry = state["entry"]
@@ -1287,23 +1559,24 @@ def gap(state: Dict[str, Any]) -> Dict[str, Any]:
             pass
     if stages["execute"]["status"] == "pending":
         try:
-            run_path = _resolve_association(state, "ralplan")
+            run_path = _resolve_association(state, "ralplan", state_path)
             if run_path is not None:
                 payload = _load(run_path)
                 if payload.get("lifecycle") == "completed":
-                    # Same precedence as above, over ralplan's own completed `plan.path`, which the same subdirectory problem afflicts once `working_directory` drops out of the completed shape.
-                    plan_reference = stages["ralplan"].get("resolved_reference") or payload.get("plan", {}).get("path")
+                    # The pin's stored `resolved_reference` first, else the receipt's own `plan.path`, which `start` stores absolute; a relative one from before that names no file fsd can place, so the row names nothing (`_ralplan_output`).
+                    plan_reference = _ralplan_output(state, run_path)
                     blocked = _execute_occupant_block(state)
                     if blocked is not None:
                         return {"gap": True, "completed": "ralplan", "next": "execute", "action": blocked, "diagnosis": None}
-                    return {"gap": True, "completed": "ralplan", "next": "execute",
-                            "action": f"invoke /kein:execute {shlex.quote(plan_reference)}", "diagnosis": None}
+                    if plan_reference is not None:
+                        return {"gap": True, "completed": "ralplan", "next": "execute",
+                                "action": f"invoke /kein:execute {shlex.quote(plan_reference)}", "diagnosis": None}
         except Exception:
             pass
     if stages["closeout"]["status"] == "pending":
         for stage in ("interview", "ralplan"):
             try:
-                run_path = _resolve_association(state, stage)
+                run_path = _resolve_association(state, stage, state_path)
                 if run_path is None:
                     continue
                 payload = _parse_ledger(run_path.read_text()) if stage == "interview" else _load(run_path)
@@ -1313,7 +1586,7 @@ def gap(state: Dict[str, Any]) -> Dict[str, Any]:
             except Exception:
                 continue
         try:
-            execute_run = _resolve_association(state, "execute")
+            execute_run = _resolve_association(state, "execute", state_path)
             if execute_run is not None:
                 payload = _load(execute_run)
                 lifecycle = payload.get("lifecycle")
@@ -1331,35 +1604,41 @@ def gap(state: Dict[str, Any]) -> Dict[str, Any]:
                             return {"gap": True, "completed": "execute", "next": "closeout", "action": "run ocs state fsd closeout <state>", "diagnosis": None}
         except Exception:
             pass
-    return {"gap": False, "completed": None, "next": None, "action": "no gap", "diagnosis": _gap_diagnosis(state)}
+    return {"gap": False, "completed": None, "next": None, "action": "no gap", "diagnosis": _gap_diagnosis(state, state_path)}
 
 
-def _none_association_reason(state: Dict[str, Any], stage: str) -> str:
-    """What `status` reports alongside a stage whose association is `"none"` -- entered, but with no run linked yet (`_flow_stage_run`'s own `"none"` reading). A stage that is `pending` with no kept link at all is not this case: `_flow_stage_run` reads that as `"not entered"` instead, which `status` does not attach an `association_reason` to at all, so a lead sees this text only once the stage has actually been entered. This is the one thing status can actually tell a lead who has no memory of what already happened to this run (a fresh session after compaction, say): the command that links this stage automatically the moment it creates or first validates a matching run, with the specific argument this flow's own strict test actually reads -- for `ralplan`, `--plan <plan-path>` when this flow's own reference is a plan document, `--input <requirements-path>` when it is a requirements document (`_expected_ralplan_field`) -- and that `attach` pins nothing this same test would refuse: it works on a live run of this flow, or on a completed run of this flow's own that started after this one while the stage has no link (`_completed_candidate_link`), never on a stranger, so a run whose own reference genuinely contradicts this flow's is refused by `attach` too, exactly as it is by `post-bash`."""
+def _none_association_reason(state: Dict[str, Any], stage: str, state_path: Optional[Path] = None) -> str:
+    """What `status` reports beside a stage whose association is `"none"`: entered, with no run joined. A stage that is `pending` with nothing joined reads `"not entered"` instead and carries no reason, so a lead sees this text only once the stage has been entered. It is the text `gap` carries as its diagnosis for that stage, so the two cannot drift.
+    For `interview` it is the command that links a ledger automatically and the `attach` that pins one. For `ralplan` and `execute` it is the newest run in this flow's own run root that started after this flow in this worktree and carries no pointer, with the `attach` that pins it, and failing that how a run joins: the pointer its own start writes, `--flow` to name the flow, and `attach` for a run that has none."""
     if stage == "interview":
         command = ("ocs validate interview ledger <path>, run against an active ledger whose own "
                    "repository is this flow's canonical worktree and whose output_path resolves inside it")
-    elif stage == "ralplan":
-        flag = "--plan <plan-path>" if _expected_ralplan_field(state) == "plan" else "--input <requirements-path>"
-        command = f"ocs state ralplan start ... {flag}, matching this flow's own reference by resolved path"
-    else:
-        command = "ocs state execute start ... --input <plan-path>, matching this flow's own reference by resolved path"
-    return (
-        f"no run linked yet; {command} links it automatically. attach links a live run of this flow by the "
-        f"identical test, or this run's own completed one that started after it did: ocs state fsd attach <state> {stage} <path>"
-    )
+        return (
+            f"no run linked yet; {command} links it automatically. attach links a live run of this flow by the "
+            f"identical test, or this run's own completed one that started after it did: ocs state fsd attach <state> {stage} <path>"
+        )
+    unflowed = _unflowed_children(state, stage, state_path)
+    if unflowed:
+        return _unflowed_reason(state, stage, unflowed[-1][0], unflowed[-1][1], None)
+    return f"no run linked yet; {_how_a_run_joins(stage)}"
 
 
-def status(state: Dict[str, Any]) -> Dict[str, Any]:
+def status(state: Dict[str, Any], state_path: Path) -> Dict[str, Any]:
     stage_report = {}
     for stage in STAGES:
-        path, detail = _flow_stage_run(state, stage)
+        path, detail = _flow_stage_run(state, stage, state_path)
         entry = {"status": state["stages"][stage]["status"], "run": str(path) if path else None, "association": detail}
         if detail == "none":
-            entry["association_reason"] = _none_association_reason(state, stage)
+            entry["association_reason"] = _none_association_reason(state, stage, state_path)
+        if path is not None and stage in ("ralplan", "execute"):
+            seam = _seam(state, stage, state_path)
+            if seam is not None:
+                entry["connected"] = seam[0]
+                if seam[0] is not True:
+                    entry["connected_reason"] = seam[1]
         stage_report[stage] = entry
     result: Dict[str, Any] = {"lifecycle": state["lifecycle"], "entry": state["entry"], "stages": stage_report}
-    result.update(gap(state))
+    result.update(gap(state, state_path))
     if "chain" in state:
         result["chain"] = _chain_status(state)
     if "continued" in state:
@@ -1398,10 +1677,10 @@ def _covers_agents_md(entry: str, worktree_root: Path) -> bool:
     return _execute._scopes_collide(normalized.lower(), "AGENTS.md".lower())
 
 
-def _guard_action(state: Dict[str, Any], execute_run: Path) -> str:
-    """The recovery `guard` names when it finds a violation in `execute_run`'s own tasks: abort this run and start its replacement, without the offending task, joined into one Bash call with `&&` so no hook ever observes the run aborted with no replacement yet -- the `post-bash` hook attaches the replacement automatically, once it strictly belongs, from that same `execute start` call's own printed stdout, so no separate `attach` step is named here at all. Chaining the two commands into a single tool call is what actually closes the abort-to-replacement window this action opens: `PostToolUse`/`PreToolUse`/`Stop` fire around whole tool calls, never in the middle of one shell line, so nothing reads fsd's own state between the abort landing and the replacement's association being attached.
-    The `--input` names the actual plan this flow is executing (`_expected_execute_plan_reference`) rather than a `<plan|brief>` placeholder: this flow always executes a plan, and a `--kind brief` replacement would store a `null` `input.reference`, which `_same_plan_reference` can never call a match -- exactly the gap this design closes. When the plan cannot be read (should not happen once `guard` has already read a real ledger, but guarded against regardless), a placeholder names what the lead must supply instead of a guess. `--worktree` is likewise the run's own actual worktree rather than a placeholder: `execute start` requires it, so the printed command would fail as given without it. The abort half is `ocs state execute abort <execute_run> --reason <text>`: `execute abort` builds the aborted receipt from the run's saved state alone and stamps `aborted_at` itself, so there is no candidate file and no placeholder for one. Its first argument is `execute_run` itself -- the very state.json `guard` already read to find the violation, and so already knows without asking the lead to name it. The reason says what happened: a task scope meets AGENTS.md, and the run is replaced by one without that task. All four real, substituted values -- `execute_run`, the reason, the plan reference, and the worktree -- are `shlex.quote`d so the line still runs as printed when any of their paths holds a space; the angle-bracket placeholders the lead still has to fill in (`<runs/execute>`, `<s>`, and the rest) are left bare, since they are not values this substitutes at all."""
-    plan_reference = _expected_execute_plan_reference(state)
+def _guard_action(state: Dict[str, Any], execute_run: Path, state_path: Path) -> str:
+    """The recovery `guard` names when it finds a violation in `execute_run`'s own tasks: abort this run and start its replacement, without the offending task, joined into one Bash call with `&&` so no reader ever observes the run aborted with no replacement yet. Chaining the two commands into a single tool call is what actually closes the abort-to-replacement window this action opens: `PostToolUse`/`PreToolUse`/`Stop` fire around whole tool calls, never in the middle of one shell line, so nothing reads fsd's own state between the abort landing and the replacement's start. The replacement joins this flow by the pointer its own `execute start` writes when its run directory sits beside this flow's fsd directory, so no separate `attach` step is named here at all.
+    The `--input` names the actual plan this flow is executing (`_plan_of_flow`) rather than a `<plan|brief>` placeholder: this flow always executes a plan, and a `--kind brief` replacement writes no pointer, so it would never join. When the plan cannot be read (should not happen once `guard` has already read a real ledger, but guarded against regardless), a placeholder names what the lead must supply instead of a guess. `--worktree` is likewise the run's own actual worktree rather than a placeholder: `execute start` requires it, so the printed command would fail as given without it. The abort half is `ocs state execute abort <execute_run> --reason <text>`: `execute abort` builds the aborted receipt from the run's saved state alone and stamps `aborted_at` itself, so there is no candidate file and no placeholder for one. Its first argument is `execute_run` itself -- the very state.json `guard` already read to find the violation, and so already knows without asking the lead to name it. The reason says what happened: a task scope meets AGENTS.md, and the run is replaced by one without that task. All four real, substituted values -- `execute_run`, the reason, the plan reference, and the worktree -- are `shlex.quote`d so the line still runs as printed when any of their paths holds a space; the angle-bracket placeholders the lead still has to fill in (`<runs/execute>`, `<s>`, and the rest) are left bare, since they are not values this substitutes at all."""
+    plan_reference = _plan_of_flow(state, state_path)
     abort_reason = "a task scope meets AGENTS.md, so this run is aborted and replaced by one without that task"
     plan_argument = shlex.quote(plan_reference) if plan_reference is not None else "<the plan this flow executes>"
     return (
@@ -1422,7 +1701,7 @@ def _guard_action(state: Dict[str, Any], execute_run: Path) -> str:
 
 
 GUARD_NO_ASSOCIATION = (
-    "execute is entered but its association at {detail} could not be read; guard cannot check a run it "
+    "execute is pinned to {path}, which could not be read; guard cannot check a run it "
     "cannot read, so run `ocs state fsd attach <state.json> execute <path>` with a readable path before "
     "guard can check it"
 )
@@ -1435,16 +1714,16 @@ def _guard_failure_message(guard_result: Dict[str, Any]) -> str:
     return f"guard failed: task(s) {names} scope AGENTS.md"
 
 
-def guard_check(state: Dict[str, Any]) -> Dict[str, Any]:
-    """Checks the kept execute link whenever one exists, whatever the stage's own status -- not only while it reads `entered`. A `pending` stage can still carry a kept link: `resume` pins one back onto a stage it resets to `pending` when a parked task's own run is still nonterminal, and that run's tasks are exactly what still needs checking across the pause. Clean whenever there is no kept link to check at all -- before the stage has any run, entered with none yet (`none`), a skipped stage (which the schema forbids from ever carrying a run), or a `pending` stage `resume` never touched.
-    Once a kept link exists, a run this cannot actually read is *not* silently clean: it is a check that could not run, and says so, pointing at `attach`, rather than letting the absence of evidence read as the absence of a problem."""
-    execute_run, _ = _flow_stage_run(state, "execute")
+def guard_check(state: Dict[str, Any], state_path: Path) -> Dict[str, Any]:
+    """Checks the execute run this flow joins whenever there is one, whatever the stage's own status -- not only while it reads `entered`. A `pending` stage can still have a joined run: `resume` resets a stage to `pending` when its run is still nonterminal, and that run's tasks are exactly what still needs checking across the pause. The run is the one `_flow_stage_run` finds: the pin, else the newest nonterminal child that carries this flow's pointer, else the newest child, so a replacement started after an abort is the one read. Clean whenever there is no run to check at all -- before the stage has any run, entered with none yet (`none`), or a skipped stage (which joins nothing).
+    Once a pin exists, a run this cannot actually read is *not* silently clean: it is a check that could not run, and says so, pointing at `attach`, rather than letting the absence of evidence read as the absence of a problem."""
+    execute_run, _ = _flow_stage_run(state, "execute", state_path)
     if execute_run is None:
         return {"clean": True, "violations": []}
     try:
         payload = _load(execute_run)
     except Exception:
-        return {"clean": False, "violations": [], "reason": GUARD_NO_ASSOCIATION.format(detail=f"unreadable at {execute_run}")}
+        return {"clean": False, "violations": [], "reason": GUARD_NO_ASSOCIATION.format(path=execute_run)}
     worktree_root = Path(state["worktree"])
     violations = []
     for task in payload.get("tasks", []):
@@ -1456,14 +1735,14 @@ def guard_check(state: Dict[str, Any]) -> Dict[str, Any]:
                 violations.append({"task": task.get("id"), "scope_entry": entry})
     result: Dict[str, Any] = {"clean": not violations, "violations": violations}
     if violations:
-        result["action"] = _guard_action(state, execute_run)
+        result["action"] = _guard_action(state, execute_run, state_path)
     return result
 
 
 def guard(destination: Path) -> Dict[str, Any]:
     """The CLI's own entry point for `guard`, distinct from `guard_check` (the pure read `close` and `halt` also call internally)."""
     state = _load(destination)
-    return guard_check(state)
+    return guard_check(state, destination)
 
 
 # ---------------------------------------------------------------------------
@@ -1495,11 +1774,11 @@ def _retro_missing_ids(text: str, state: Dict[str, Any]) -> List[str]:
     return [identifier for identifier in ids if not re.search(rf"\b{re.escape(identifier)}\b", text)]
 
 
-def _execute_stage_reachable(state: Dict[str, Any]) -> bool:
+def _execute_stage_reachable(state: Dict[str, Any], state_path: Path) -> bool:
     """False once interview or ralplan has aborted: the flow ends at closeout without execute ever running (gap's own row for it), so there is nothing there for `close` to wait on."""
     for stage in ("interview", "ralplan"):
         try:
-            run_path = _resolve_association(state, stage)
+            run_path = _resolve_association(state, stage, state_path)
             if run_path is None:
                 continue
             payload = _parse_ledger(run_path.read_text()) if stage == "interview" else _load(run_path)
@@ -1511,11 +1790,11 @@ def _execute_stage_reachable(state: Dict[str, Any]) -> bool:
     return True
 
 
-def _execute_side_done(state: Dict[str, Any]) -> bool:
-    """Whether `execute`'s side of the flow is done for `close`'s purposes: either its associated run is a completed receipt, or it never started at all because interview or ralplan aborted first, so the flow was never going to reach it. An `execute` run that itself aborted, or one that is simply absent while nothing upstream aborted (execute has not been reached yet), is not done."""
-    execute_run = _resolve_association(state, "execute")
+def _execute_side_done(state: Dict[str, Any], state_path: Path) -> bool:
+    """Whether `execute`'s side of the flow is done for `close`'s purposes: either the run this flow joins is a completed receipt, or none joined because interview or ralplan aborted first, so the flow was never going to reach it. An `execute` run that itself aborted, or one that is simply absent while nothing upstream aborted (execute has not been reached yet), is not done."""
+    execute_run = _resolve_association(state, "execute", state_path)
     if execute_run is None:
-        return not _execute_stage_reachable(state)
+        return not _execute_stage_reachable(state, state_path)
     try:
         payload = _load(execute_run)
     except Exception:
@@ -1523,8 +1802,8 @@ def _execute_side_done(state: Dict[str, Any]) -> bool:
     return payload.get("lifecycle") == "completed"
 
 
-def _execute_lifecycle_or_none(state: Dict[str, Any]) -> Optional[str]:
-    execute_run = _resolve_association(state, "execute")
+def _execute_lifecycle_or_none(state: Dict[str, Any], state_path: Path) -> Optional[str]:
+    execute_run = _resolve_association(state, "execute", state_path)
     if execute_run is None:
         return None
     try:
@@ -1533,9 +1812,9 @@ def _execute_lifecycle_or_none(state: Dict[str, Any]) -> Optional[str]:
         return None
 
 
-def _execute_not_done_message(state: Dict[str, Any]) -> str:
-    """`close`'s and `halt`'s refusal text naming execute's current status, read through `_resolve_association` like every other reader -- the same kept link, nothing more."""
-    read_run = _resolve_association(state, "execute")
+def _execute_not_done_message(state: Dict[str, Any], state_path: Path) -> str:
+    """`close`'s and `halt`'s refusal text naming execute's current status, read through `_resolve_association` like every other reader: the run the stage's pin names, or the child whose own pointer names this flow."""
+    read_run = _resolve_association(state, "execute", state_path)
     try:
         status = (_load(read_run).get("lifecycle") if read_run is not None else None) or "not started"
     except Exception:
@@ -1543,10 +1822,19 @@ def _execute_not_done_message(state: Dict[str, Any]) -> str:
     return f"execute is {status}, not completed"
 
 
+def _seam_blocker(state: Dict[str, Any], state_path: Path) -> Optional[str]:
+    """`close`'s refusal when a stage run this flow joins started over something other than what the stage before it produced: the first of `ralplan` then `execute` whose seam reads `False`, worded with the stage, the reason `_seam` gives, the `attach` that pins this flow's own run and the `halt` that ends the flow. `None` when every joined seam reads `True` or `unverifiable`, since a side that is unknown never gates; only `close` is gated, so `halt` and `continue` do not read this."""
+    for stage in ("ralplan", "execute"):
+        seam = _seam(state, stage, state_path)
+        if seam is not None and seam[0] is False:
+            return _false_seam_text(stage, seam[1], f"close will not complete a flow whose {stage} run started over something other than what the stage before it produced. ")
+    return None
+
+
 def close(destination: Path, retro_path: Path, next_action: Optional[str]) -> None:
     """Three outcomes, checked in this order.
     `paused`, when some fsd question is unanswered, regardless of execute's own state -- a question can exist with execute already completed or never started at all (before a ralplan/interview abort, or an AGENTS.md story turned into a whole-run question), and a paused run must still be reachable then, not carried past the open question into `completed`.
-    Failing that, `completed`, when execute's side of the flow is done -- either a completed receipt, or never reached at all because interview or ralplan aborted first.
+    Failing that, `completed`, when execute's side of the flow is done -- either a completed receipt, or never reached at all because interview or ralplan aborted first -- and no joined stage reads a false seam (`_seam_blocker`), which refuses before anything moves.
     Failing both, close refuses and names the unfinished stage.
     This ordering is what keeps 'execute completed with a leftover unanswered question' (pauses) distinct from 'execute still has work to do and nothing is unanswered' (refuses, once the only question was answered and nothing else remains but execute itself).
 
@@ -1559,7 +1847,7 @@ def close(destination: Path, retro_path: Path, next_action: Optional[str]) -> No
     current_hash = _read_agents_md_hash(root)
     if state["agents_md"][-1].get("sha256") != current_hash:
         raise ValueError("AGENTS.md changed since the current span began")
-    guard_result = guard_check(state)
+    guard_result = guard_check(state, destination)
     if not guard_result["clean"]:
         raise ValueError(_guard_failure_message(guard_result))
     if not retro_path.is_file():
@@ -1571,7 +1859,7 @@ def close(destination: Path, retro_path: Path, next_action: Optional[str]) -> No
     unanswered = [item for item in state["questions"] if item.get("answer") is None]
     candidate = copy.deepcopy(state)
     if unanswered:
-        execute_lifecycle = _execute_lifecycle_or_none(state)
+        execute_lifecycle = _execute_lifecycle_or_none(state, destination)
         if execute_lifecycle is not None and execute_lifecycle not in _execute.TERMINAL_LIFECYCLES:
             runs_prefix = (root / ".agents" / "kein" / "runs").resolve()
             try:
@@ -1586,7 +1874,10 @@ def close(destination: Path, retro_path: Path, next_action: Optional[str]) -> No
         candidate["retrospective"] = str(retro_path)
         candidate["next_action"] = next_action or ("paused: answer " + ", ".join(item["id"] for item in unanswered) + ", then resume")
         _commit(destination, candidate)
-    elif _execute_side_done(state):
+    elif _execute_side_done(state, destination):
+        seam_blocker = _seam_blocker(state, destination)
+        if seam_blocker is not None:
+            raise ValueError(seam_blocker)
         durable = _durable_retro_path(state)
         already_durable = retro_path.resolve() == durable.resolve()
         if not already_durable and durable.exists():
@@ -1605,23 +1896,24 @@ def close(destination: Path, retro_path: Path, next_action: Optional[str]) -> No
                 durable.replace(retro_path)
             raise
     else:
-        raise ValueError(_execute_not_done_message(state))
+        raise ValueError(_execute_not_done_message(state, destination))
 
 
-def _structural_close_blocker(state: Dict[str, Any]) -> Optional[str]:
-    """The part of `close`'s refusal surface that does not depend on the retrospective file it is handed: AGENTS.md drift, a guard violation, or execute genuinely unfinished with nothing left unanswered.
-    When none of these hold, close would succeed given any valid retrospective, so halting would be premature."""
+def _structural_close_blocker(state: Dict[str, Any], state_path: Path) -> Optional[str]:
+    """The part of `close`'s refusal surface that does not depend on the retrospective file it is handed: AGENTS.md drift, a guard violation, execute genuinely unfinished with nothing left unanswered, or a false seam once execute's side is done.
+    The false seam is carried here because `halt` is refused when this returns `None`: without it `halt` would answer "close would succeed" while `close` refuses, and a flow with a false seam could end neither way. When none of these hold, close would succeed given any valid retrospective, so halting would be premature."""
     root = Path(state["worktree"])
     current_hash = _read_agents_md_hash(root)
     if state["agents_md"][-1].get("sha256") != current_hash:
         return "AGENTS.md changed since the current span began"
-    guard_result = guard_check(state)
+    guard_result = guard_check(state, state_path)
     if not guard_result["clean"]:
         return _guard_failure_message(guard_result)
-    unanswered = any(item.get("answer") is None for item in state["questions"])
-    if _execute_side_done(state) or unanswered:
+    if any(item.get("answer") is None for item in state["questions"]):
         return None
-    return _execute_not_done_message(state)
+    if _execute_side_done(state, state_path):
+        return _seam_blocker(state, state_path)
+    return _execute_not_done_message(state, state_path)
 
 
 def halt(destination: Path, reason: str, next_action: Optional[str]) -> None:
@@ -1630,7 +1922,7 @@ def halt(destination: Path, reason: str, next_action: Optional[str]) -> None:
         raise ValueError(f"halt requires an active run; lifecycle is {state['lifecycle']}")
     if not reason or not reason.strip():
         raise ValueError("halt needs --reason <text>")
-    blocker = _structural_close_blocker(state)
+    blocker = _structural_close_blocker(state, destination)
     if blocker is None:
         raise ValueError("halt is refused: close would succeed")
     candidate = copy.deepcopy(state)
@@ -1644,12 +1936,12 @@ def resume(destination: Path, next_action: Optional[str]) -> None:
     """Refuses while any question is unanswered.
     It also refuses, rather than guessing, if execute's associated run exists but cannot actually be read (corrupt or otherwise unparseable): the load is not wrapped, so that error surfaces the same way any other refusal does.
     Otherwise it moves `paused -> active`, opens a new `agents_md` span over AGENTS.md's current bytes (keeping earlier spans), and always resets `closeout` to `pending`.
-    Whether it also resets `execute` to `pending` (pinning its `run` to the same association, so `enter execute` keeps it rather than leaving it unresolved) depends on whether `execute`'s associated run is present and nonterminal at that moment -- the one case this resets.
+    Whether it also resets `execute` to `pending` depends on whether the execute run this flow joins is present and nonterminal at that moment -- the one case this resets. It writes no `run`: a run joined by its own pointer is found again by every reader, whatever the stage's status, and a pin the stage already carries is left as it is.
     In every other case, `execute`'s own stage is left exactly as it was, and only `closeout` resets, so the next `gap` decides where the run goes from what it finds rather than from anything `resume` assumed. Four situations route through that one "leave it alone" branch:
     `execute`'s associated run is present and already terminal: a completed receipt, in which case `gap` reports the same execute-derived row again and the next action is `closeout`, or an aborted one, in which case `gap` fires no execute-derived row (see `gap`) and the lead decides between a restart and `closeout`;
     upstream (`interview` or `ralplan`) aborted before `execute` was ever going to run, in which case `gap` reports the same aborted-stage row again and the next action is `closeout`;
     `ralplan` completed but `execute` was never entered (a question paused the run before the lead invoked it), in which case `gap` reports the ralplan-completed row again and the next action is to invoke `execute`;
-    or `execute` was entered but never got an association at all, in which case `gap` finds no evidence either way and reports no gap until `attach` or the `post-bash` hook resolves it."""
+    or `execute` was entered but joined no run at all, in which case `gap` finds no evidence either way and reports no gap until a run joins through its pointer or `attach` pins one."""
     state = _load(destination)
     if state["lifecycle"] != "paused":
         raise ValueError(f"resume requires a paused run; lifecycle is {state['lifecycle']}")
@@ -1658,12 +1950,11 @@ def resume(destination: Path, next_action: Optional[str]) -> None:
         raise ValueError("cannot resume while a question is unanswered: " + ", ".join(item["id"] for item in unanswered))
     candidate = copy.deepcopy(state)
     root = Path(candidate["worktree"])
-    execute_run = _resolve_association(state, "execute")
+    execute_run = _resolve_association(state, "execute", destination)
     execute_payload = _load(execute_run) if execute_run is not None else None
     execute_terminal_or_absent = execute_run is None or (execute_payload is not None and execute_payload.get("lifecycle") in _execute.TERMINAL_LIFECYCLES)
     if not execute_terminal_or_absent:
         candidate["stages"]["execute"]["status"] = "pending"
-        candidate["stages"]["execute"]["run"] = str(execute_run)
     candidate["stages"]["closeout"] = {"status": "pending", "run": None, "resolved_reference": None}
     candidate["agents_md"] = list(candidate["agents_md"]) + [{"span_started_at": _now(), "sha256": _read_agents_md_hash(root)}]
     candidate["lifecycle"] = "active"
@@ -1744,7 +2035,7 @@ def abort(destination: Path, reason: str, next_action: Optional[str]) -> None:
 # report
 
 
-def _chain_slices_lines(state: Dict[str, Any]) -> List[str]:
+def _chain_slices_lines(state: Dict[str, Any], state_path: Path) -> List[str]:
     """`report`'s own `## Slices` section for a chained state: one line per earlier slice in chain order (its own plan path, ralplan receipt path, execute receipt path, covered ids, and continue reason, the reason collapsed to one line with `_one_line` so a multi-line `--reason` cannot itself start a line that reads as a criterion bullet), then one line for this state itself marked as the current slice (its own plan, ralplan receipt, and execute receipt, each or `none linked`), never its covered ids or reason since this state has not necessarily continued as of this report. A predecessor `_chain_status` could not read reports as one list line naming that instead of the earlier-slice walk -- the current slice's own line depends on nothing upstream, so it still prints."""
     chain_view = _chain_status(state)
     lines = ["## Slices", ""]
@@ -1759,9 +2050,9 @@ def _chain_slices_lines(state: Dict[str, Any]) -> List[str]:
                 f"covered {', '.join(earlier['covered'])}, continued because: {_one_line(earlier['reason'])}"
             )
     lines.append(
-        f"- slice {chain_view['slice']} (this state): plan {_slice_plan_path(state) or 'none linked'}, "
-        f"ralplan receipt {_chain_receipt_path(state, 'ralplan') or 'none linked'}, "
-        f"execute receipt {_chain_receipt_path(state, 'execute') or 'none linked'}"
+        f"- slice {chain_view['slice']} (this state): plan {_slice_plan_path(state, state_path) or 'none linked'}, "
+        f"ralplan receipt {_chain_receipt_path(state, 'ralplan', state_path) or 'none linked'}, "
+        f"execute receipt {_chain_receipt_path(state, 'execute', state_path) or 'none linked'}"
     )
     lines.append("")
     return lines
@@ -1777,12 +2068,12 @@ def _continued_lines(state: Dict[str, Any]) -> List[str]:
             ""]
 
 
-def report(state: Dict[str, Any]) -> str:
+def report(state: Dict[str, Any], state_path: Path) -> str:
     lines: List[str] = []
     if state["lifecycle"] == "halted":
         lines += ["## Halted", "", (state.get("halt") or {}).get("reason", ""), ""]
     if "chain" in state:
-        lines += _chain_slices_lines(state)
+        lines += _chain_slices_lines(state, state_path)
     lines += _continued_lines(state)
     lines += ["## Assumptions", ""]
     if state["assumptions"]:
@@ -2037,25 +2328,18 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
-def _chain_receipt_path(payload: Dict[str, Any], stage: str) -> Optional[str]:
-    """The absolute path of a slice's own kept `stage` link -- `stages.<stage>.run` -- read straight off the slice's own payload rather than re-derived: a slice that has already closed carries whatever kept link `attach`/`post-bash` last wrote to it, with nothing left to resolve or re-verify. `None` when that slice never linked the stage."""
-    return (payload.get("stages") or {}).get(stage, {}).get("run")
+def _chain_receipt_path(payload: Dict[str, Any], stage: str, state_path: Path) -> Optional[str]:
+    """The absolute path of the `stage` run a slice joined, read the way every reader reads it: through `_resolve_association` over the slice's own payload and its own `state_path`, so a slice that closed with no pin still names the child its own run id and pointer find. Each earlier slice passes its own path, never this state's. `None` when that slice joined no run for the stage."""
+    run_path = _resolve_association(payload, stage, state_path)
+    return str(run_path) if run_path is not None else None
 
 
-def _slice_plan_path(payload: Dict[str, Any]) -> Optional[str]:
-    """The plan a slice's own `ralplan` stage produced, the same precedence `gap`'s own ralplan-completed row and `_expected_execute_plan_reference` already give this question: `stages.ralplan.resolved_reference`, stored absolute at attach time, when present, else the kept ralplan receipt's own `plan.path`, tolerating a missing or unreadable receipt the same way every other read in this reader does. `None` when neither is available."""
-    ralplan_stage = (payload.get("stages") or {}).get("ralplan") or {}
-    resolved = ralplan_stage.get("resolved_reference")
-    if resolved:
-        return resolved
-    run = ralplan_stage.get("run")
-    if not run:
+def _slice_plan_path(payload: Dict[str, Any], state_path: Path) -> Optional[str]:
+    """The plan a slice's own `ralplan` stage produced, by the precedence `gap`'s own ralplan-completed row gives this question (`_ralplan_output`): the pin's `resolved_reference` when the joined run is the pin, else the joined run's own `plan.path`, which `start` stores absolute. `None` when the slice joined no ralplan run or the receipt names no absolute plan path."""
+    run_path = _resolve_association(payload, "ralplan", state_path)
+    if run_path is None:
         return None
-    try:
-        receipt = _load(Path(run))
-    except Exception:
-        return None
-    return receipt.get("plan", {}).get("path")
+    return _ralplan_output(payload, run_path)
 
 
 def _chain_status(state: Dict[str, Any], override: Optional[Dict[Path, Dict[str, Any]]] = None) -> Dict[str, Any]:
@@ -2088,9 +2372,9 @@ def _chain_status(state: Dict[str, Any], override: Optional[Dict[Path, Dict[str,
             earlier_slices.append({
                 "slice": predecessor_chain["slice"] if predecessor_chain else 1,
                 "state": str(path),
-                "plan": _slice_plan_path(payload),
-                "ralplan": _chain_receipt_path(payload, "ralplan"),
-                "execute": _chain_receipt_path(payload, "execute"),
+                "plan": _slice_plan_path(payload, path),
+                "ralplan": _chain_receipt_path(payload, "ralplan", path),
+                "execute": _chain_receipt_path(payload, "execute", path),
                 "covered": continued["covered"],
                 "reason": continued["reason"],
             })
@@ -2176,8 +2460,8 @@ def continue_chain(destination: Path, covered: List[str], reason: str) -> Path:
     unanswered = [item for item in state["questions"] if item.get("answer") is None]
     if unanswered:
         raise ValueError("cannot continue while a question is unanswered: " + ", ".join(item["id"] for item in unanswered))
-    if _execute_lifecycle_or_none(state) != "completed":
-        raise ValueError(_execute_not_done_message(state))
+    if _execute_lifecycle_or_none(state, destination) != "completed":
+        raise ValueError(_execute_not_done_message(state, destination))
     root = Path(state["worktree"])
     current_hash = _read_agents_md_hash(root)
     if state["agents_md"][-1].get("sha256") != current_hash:
@@ -2313,7 +2597,7 @@ def main() -> int:
     gap_parser = commands.add_parser("gap", help="print {gap, completed, next, action, diagnosis}")
     gap_parser.add_argument("state", type=Path)
 
-    status_parser = commands.add_parser("status", help="lifecycle, per-stage association (the stage's kept link), and gap")
+    status_parser = commands.add_parser("status", help="lifecycle, per-stage association (kept, flow, none or not entered) and whether it connects to the stage before, and gap")
     status_parser.add_argument("state", type=Path)
 
     assume_parser = commands.add_parser("assume", help="record a reversible decision taken on its recommended option")
@@ -2415,10 +2699,10 @@ def main() -> int:
             print(args.state)
             return 0
         if args.command == "gap":
-            print(json.dumps(gap(_load(args.state)), indent=2, sort_keys=True))
+            print(json.dumps(gap(_load(args.state), args.state), indent=2, sort_keys=True))
             return 0
         if args.command == "status":
-            print(json.dumps(status(_load(args.state)), indent=2, sort_keys=True))
+            print(json.dumps(status(_load(args.state), args.state), indent=2, sort_keys=True))
             return 0
         if args.command == "assume":
             new_id = assume(args.state, args.stage, args.decision, args.chosen, _split_csv(args.alternatives),
@@ -2459,7 +2743,7 @@ def main() -> int:
             print(args.state)
             return 0
         if args.command == "report":
-            print(report(_load(args.state)), end="")
+            print(report(_load(args.state), args.state), end="")
             return 0
         if args.command == "resume":
             resume(args.state, args.next_action)
