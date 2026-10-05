@@ -61,10 +61,10 @@ If `execute` aborts, `gap` names nothing, by design. Decide whether to restart i
 
 ## What the hooks need from you
 
-The hooks read only the Bash commands you run:
+A hook reads only the first of these:
 
-- Pass `--input <the requirements path>` to `ocs state ralplan start`, so the seam can check it.
-- Validate the interview ledger with `ocs validate interview ledger <path>` while the ledger is still active, as its own Bash call with the path written out literally.
+- Validate the interview ledger with `ocs validate interview ledger <path>` while the ledger is active, as its own Bash call with the path written out literally.
+- Pass `--input <the requirements path>` to `ocs state ralplan start`, so `connected` can be checked.
 - Run `ocs state execute dispatch <state> <task>` before starting that task's executor.
 
 When `status` shows a stage with no association, its `association_reason` names a newer run with no pointer and the `attach` that pins it, or how one joins. `ocs state fsd attach <state> <stage> <run>` pins a ralplan or execute run without testing what it started over, replacing any earlier pin, a live one included. On `connected: false`, `connected_reason` names what it started over and what the flow expects (`diagnosis` too while `gap` is false).
