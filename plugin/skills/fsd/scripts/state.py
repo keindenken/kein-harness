@@ -23,6 +23,8 @@ LIFECYCLES = frozenset({"active", "paused", "completed", "halted", "aborted"})
 NONTERMINAL_LIFECYCLES = frozenset({"active", "paused"})
 TERMINAL_LIFECYCLES = frozenset({"completed", "halted", "aborted"})
 DEFAULT_PIPELINE = ("interview", "ralplan", "execute")
+# The stages whose runs join a flow through the `flow` pointer their own `start` writes; the interview's run joins through its kept ledger link instead.
+CHILD_WORKFLOWS = frozenset({"ralplan", "execute"})
 STAGE_STATUSES = frozenset({"skipped", "pending", "entered"})
 STAGE_FIELDS = frozenset({"status", "run", "resolved_reference"})
 STAGE_STATUS_TRANSITIONS = {
@@ -246,9 +248,9 @@ def _validate_halt(value: Any, lifecycle: Any) -> List[str]:
 
 
 def _pipeline(state: Any) -> List[str]:
-    """The run's work stages in order: the `pipeline` key, or the default when the key is absent or not a list of strings -- `validate_state` refuses a malformed one, so a reader that never validates still gets a list to walk."""
+    """The run's work stages in order: the `pipeline` key, or the default when the key is absent, empty, or not a list of strings -- `validate_state` refuses a malformed one, so a reader that never validates still gets a non-empty list to walk."""
     value = state.get("pipeline") if isinstance(state, dict) else None
-    if isinstance(value, list) and all(isinstance(name, str) for name in value):
+    if isinstance(value, list) and value and all(isinstance(name, str) for name in value):
         return list(value)
     return list(DEFAULT_PIPELINE)
 
@@ -904,10 +906,10 @@ def _scan_children(state: Dict[str, Any], stage: str, state_path: Path) -> List[
 
 def _joined_child(state: Dict[str, Any], stage: str, state_path: Path) -> Optional[Tuple[Path, str]]:
     """The one run a reader takes as this flow's `stage` run, with how it was found: `kept` for the pin `stages.<stage>.run` names, `flow` for a child whose own pointer names this flow, or `None`.
-    The pin and the scan are read whatever the stage's status, and a `skipped` stage joins nothing. A pin whose referent is live or completed never yields, and neither does one that cannot be read. A pin whose referent is `aborted` yields to the newest child, of any lifecycle, that sorts after the pin's run directory, and stays when there is none.
+    The pin and the scan are read whatever the stage's status, and a `skipped` stage, or a stage the state does not hold, joins nothing. A pin whose referent is live or completed never yields, and neither does one that cannot be read. A pin whose referent is `aborted` yields to the newest child, of any lifecycle, that sorts after the pin's run directory, and stays when there is none.
     With no pin, the newest nonterminal child, else the newest."""
-    stage_state = state["stages"][stage]
-    if stage_state.get("status") == "skipped":
+    stage_state = state["stages"].get(stage)
+    if stage_state is None or stage_state.get("status") == "skipped":
         return None
     pin = stage_state.get("run")
     if pin:
@@ -1082,7 +1084,7 @@ def _seam(state: Dict[str, Any], stage: str, state_path: Path) -> Optional[Tuple
 def _occupant_is_flows_own(state: Dict[str, Any], occupant: Path) -> bool:
     """Whether `occupant` -- whichever nonterminal execute run holds the worktree's own per-worktree claim -- is this flow's own run: the run `stages.execute.run` pins, or a run whose own `flow` pointer names this flow's run id.
     The pin is trusted outright, by resolved path, with nothing re-read from the run, so a paused-then-resumed flow's own still-live run never reads as a stranger because its file is momentarily unreadable. The pointer is the run's own record, written at its `start`; a `flow` that fails `validate_flow` is not one."""
-    kept = state["stages"]["execute"].get("run")
+    kept = (state["stages"].get("execute") or {}).get("run")
     if kept:
         try:
             if Path(kept).resolve() == occupant.resolve():
@@ -1483,31 +1485,12 @@ def gap(state: Dict[str, Any], state_path: Path) -> Dict[str, Any]:
         except Exception:
             pass
     if stages["closeout"]["status"] == "pending":
-        for stage in ("interview", "ralplan"):
-            try:
-                run_path = _resolve_association(state, stage, state_path)
-                if run_path is None:
-                    continue
-                payload = _parse_ledger(run_path.read_text()) if stage == "interview" else _load(run_path)
-                key = "status" if stage == "interview" else "lifecycle"
-                if payload.get(key) == "aborted":
-                    return {"gap": True, "completed": stage, "next": "closeout", "action": "run ocs state fsd closeout <state>", "diagnosis": None}
-            except Exception:
-                continue
-        try:
-            # A pipeline that ends before `execute` has no execute-derived row to close it, so its last work stage done names closeout.
-            last = _pipeline(state)[-1]
-            if last == "interview":
-                done = _interview_done(state, state_path) is not None
-            elif last == "ralplan":
-                ralplan_run = _resolve_association(state, "ralplan", state_path)
-                done = ralplan_run is not None and _lifecycle_of(_read_child(ralplan_run)) == "completed"
-            else:
-                done = False
-            if done:
-                return {"gap": True, "completed": last, "next": "closeout", "action": "run ocs state fsd closeout <state>", "diagnosis": None}
-        except Exception:
-            pass
+        aborted = _aborted_upstream(state, state_path)
+        if aborted is not None:
+            return {"gap": True, "completed": aborted, "next": "closeout", "action": "run ocs state fsd closeout <state>", "diagnosis": None}
+        # A pipeline that ends before `execute` has no execute-derived row to close it, so its last work stage done names closeout.
+        if _last_stage_done(state, state_path):
+            return {"gap": True, "completed": _pipeline(state)[-1], "next": "closeout", "action": "run ocs state fsd closeout <state>", "diagnosis": None}
         try:
             execute_run = _resolve_association(state, "execute", state_path)
             if execute_run is not None:
@@ -1553,7 +1536,7 @@ def status(state: Dict[str, Any], state_path: Path) -> Dict[str, Any]:
         entry = {"status": state["stages"][stage]["status"], "run": str(path) if path else None, "association": detail}
         if detail == "none":
             entry["association_reason"] = _none_association_reason(state, stage, state_path)
-        if path is not None and stage in ("ralplan", "execute"):
+        if path is not None and stage in CHILD_WORKFLOWS:
             seam = _seam(state, stage, state_path)
             if seam is not None:
                 entry["connected"] = seam[0]
@@ -1697,9 +1680,11 @@ def _retro_missing_ids(text: str, state: Dict[str, Any]) -> List[str]:
     return [identifier for identifier in ids if not re.search(rf"\b{re.escape(identifier)}\b", text)]
 
 
-def _execute_stage_reachable(state: Dict[str, Any], state_path: Path) -> bool:
-    """False once interview or ralplan has aborted: the flow ends at closeout without execute ever running (gap's own row for it), so there is nothing there for `close` to wait on."""
-    for stage in ("interview", "ralplan"):
+def _aborted_upstream(state: Dict[str, Any], state_path: Path) -> Optional[str]:
+    """The first work stage before `execute` whose joined run is aborted, in pipeline order, else `None`. A stage whose run cannot be read is not aborted."""
+    for stage in _pipeline(state):
+        if stage == "execute":
+            continue
         try:
             run_path = _resolve_association(state, stage, state_path)
             if run_path is None:
@@ -1707,22 +1692,36 @@ def _execute_stage_reachable(state: Dict[str, Any], state_path: Path) -> bool:
             payload = _parse_ledger(run_path.read_text()) if stage == "interview" else _load(run_path)
             key = "status" if stage == "interview" else "lifecycle"
             if payload.get(key) == "aborted":
-                return False
+                return stage
         except Exception:
             continue
-    return True
+    return None
+
+
+def _last_stage_done(state: Dict[str, Any], state_path: Path) -> bool:
+    """Whether the pipeline's last work stage is done, for a pipeline that ends before `execute`: `ralplan` with a `completed` joined run, or an interview that `_interview_done` reads as done. `execute` never counts here, and a read that fails is not done."""
+    last = _pipeline(state)[-1]
+    try:
+        if last == "interview":
+            return _interview_done(state, state_path) is not None
+        if last == "ralplan":
+            ralplan_run = _resolve_association(state, "ralplan", state_path)
+            return ralplan_run is not None and _lifecycle_of(_read_child(ralplan_run)) == "completed"
+    except Exception:
+        pass
+    return False
 
 
 def _execute_side_done(state: Dict[str, Any], state_path: Path) -> bool:
-    """Whether `execute`'s side of the flow is done for `close`'s purposes: either the run this flow joins is a completed receipt, or none joined because interview or ralplan aborted first, so the flow was never going to reach it. An `execute` run that itself aborted, or one that is simply absent while nothing upstream aborted (execute has not been reached yet), is not done."""
+    """Whether the flow is done for `close`'s purposes: its last work stage is done, which is a `completed` execute receipt where the pipeline has `execute`. When the pipeline has `execute` and an execute run is joined, that run alone decides: a `completed` receipt is done, anything else is not, a newer aborted ralplan child included. Otherwise the flow is done when its last work stage is (`_last_stage_done`), or when a stage before `execute` aborted so the flow was never going to reach it. An `execute` run that itself aborted, or one that is simply absent while nothing upstream aborted (execute has not been reached yet), is not done."""
     execute_run = _resolve_association(state, "execute", state_path)
-    if execute_run is None:
-        return not _execute_stage_reachable(state, state_path)
-    try:
-        payload = _load(execute_run)
-    except Exception:
-        return False
-    return payload.get("lifecycle") == "completed"
+    if execute_run is not None:
+        try:
+            payload = _load(execute_run)
+        except Exception:
+            return False
+        return payload.get("lifecycle") == "completed"
+    return _last_stage_done(state, state_path) or _aborted_upstream(state, state_path) is not None
 
 
 def _execute_lifecycle_or_none(state: Dict[str, Any], state_path: Path) -> Optional[str]:
@@ -1736,18 +1735,32 @@ def _execute_lifecycle_or_none(state: Dict[str, Any], state_path: Path) -> Optio
 
 
 def _execute_not_done_message(state: Dict[str, Any], state_path: Path) -> str:
-    """`close`'s and `halt`'s refusal text naming execute's current status, read through `_resolve_association` like every other reader: the run the stage's pin names, or the child whose own pointer names this flow."""
-    read_run = _resolve_association(state, "execute", state_path)
+    """`close`'s and `halt`'s refusal text naming the current status of the pipeline's last work stage, which is `execute` for the default pipeline. Read through `_resolve_association` like every other reader: the run the stage's pin names, or the child whose own pointer names this flow."""
+    last = _pipeline(state)[-1]
+    if last == "interview":
+        run_path = _resolve_association(state, last, state_path)
+        status = "not started"
+        if run_path is not None:
+            try:
+                status = _parse_ledger(run_path.read_text()).get("status") or "not started"
+            except Exception:
+                pass
+        if status == "completed":
+            return "interview is completed but its requirements are not Approved"
+        return f"interview is {status}, not completed"
+    read_run = _resolve_association(state, last, state_path)
     try:
         status = (_lifecycle_of(_load(read_run)) if read_run is not None else None) or "not started"
     except Exception:
         status = "not started"
-    return f"execute is {status}, not completed"
+    return f"{last} is {status}, not completed"
 
 
 def _seam_blocker(state: Dict[str, Any], state_path: Path) -> Optional[str]:
-    """`close`'s refusal when a stage run this flow joins started over something other than what the stage before it produced: the first of `ralplan` then `execute` whose seam reads `False`, worded with the stage, the reason `_seam` gives, the `attach` that pins this flow's own run and the `halt` that ends the flow. `None` when every joined seam reads `True` or `unverifiable`, since a side that is unknown never gates; only `close` is gated, so `halt` and `continue` do not read this."""
-    for stage in ("ralplan", "execute"):
+    """`close`'s refusal when a stage run this flow joins started over something other than what the stage before it produced: the first of `ralplan` then `execute`, where the pipeline has them, whose seam reads `False`, worded with the stage, the reason `_seam` gives, the `attach` that pins this flow's own run and the `halt` that ends the flow. `None` when every joined seam reads `True` or `unverifiable`, since a side that is unknown never gates; only `close` is gated, so `halt` and `continue` do not read this."""
+    for stage in _pipeline(state):
+        if stage not in CHILD_WORKFLOWS:
+            continue
         seam = _seam(state, stage, state_path)
         if seam is not None and seam[0] is False:
             return _false_seam_text(stage, seam[1], f"close will not complete a flow whose {stage} run started over something other than what the stage before it produced. ")
@@ -1757,9 +1770,9 @@ def _seam_blocker(state: Dict[str, Any], state_path: Path) -> Optional[str]:
 def close(destination: Path, retro_path: Path, next_action: Optional[str]) -> None:
     """Three outcomes, checked in this order.
     `paused`, when some fsd question is unanswered, regardless of execute's own state -- a question can exist with execute already completed or never started at all (before a ralplan/interview abort, or an AGENTS.md story turned into a whole-run question), and a paused run must still be reachable then, not carried past the open question into `completed`.
-    Failing that, `completed`, when execute's side of the flow is done -- either a completed receipt, or never reached at all because interview or ralplan aborted first -- and no joined stage reads a false seam (`_seam_blocker`), which refuses before anything moves.
-    Failing both, close refuses and names the unfinished stage.
-    This ordering is what keeps 'execute completed with a leftover unanswered question' (pauses) distinct from 'execute still has work to do and nothing is unanswered' (refuses, once the only question was answered and nothing else remains but execute itself).
+    Failing that, `completed`, when the flow's last work stage is done -- execute's completed receipt where the pipeline has `execute`, else a completed ralplan or an approved interview -- or when execute was never reached because an earlier stage aborted, and no joined stage reads a false seam (`_seam_blocker`), which refuses before anything moves.
+    Failing both, close refuses and names the unfinished stage: the last work stage of the pipeline, `execute` for the default one.
+    This ordering is what keeps 'the last stage completed with a leftover unanswered question' (pauses) distinct from 'the last stage still has work to do and nothing is unanswered' (refuses, once the only question was answered and nothing else remains but that stage itself).
 
     While execute is still nonterminal (its own run exists and has not reached a terminal lifecycle) and the outcome here is `paused`, the retrospective must live under this worktree's `.agents/kein/runs/` -- the one prefix every workflow's fingerprint excludes -- so it cannot register as drift on `execute reconcile` while execute is still live.
     On `completed`, the file is moved to its durable path before the checkpoint that names that path is committed (unless `--retro` already names the durable path, in which case nothing moves): if the commit is then refused, the move is undone and the run stays `active`, exactly as `close` found it, so the caller can retry; if the move itself fails, its OSError propagates before anything is committed, and the run is likewise untouched."""
@@ -1823,7 +1836,7 @@ def close(destination: Path, retro_path: Path, next_action: Optional[str]) -> No
 
 
 def _structural_close_blocker(state: Dict[str, Any], state_path: Path) -> Optional[str]:
-    """The part of `close`'s refusal surface that does not depend on the retrospective file it is handed: AGENTS.md drift, a guard violation, execute genuinely unfinished with nothing left unanswered, or a false seam once execute's side is done.
+    """The part of `close`'s refusal surface that does not depend on the retrospective file it is handed: AGENTS.md drift, a guard violation, the flow's last work stage (execute where the pipeline has it) genuinely unfinished with nothing left unanswered, or a false seam once the flow is done.
     The false seam is carried here because `halt` is refused when this returns `None`: without it `halt` would answer "close would succeed" while `close` refuses, and a flow with a false seam could end neither way. When none of these hold, close would succeed given any valid retrospective, so halting would be premature."""
     root = Path(state["worktree"])
     current_hash = _read_agents_md_hash(root)
@@ -1859,7 +1872,7 @@ def resume(destination: Path, next_action: Optional[str]) -> None:
     """Refuses while any question is unanswered.
     It also refuses, rather than guessing, if execute's associated run exists but cannot actually be read (corrupt or otherwise unparseable): the load is not wrapped, so that error surfaces the same way any other refusal does.
     Otherwise it moves `paused -> active`, opens a new `agents_md` span over AGENTS.md's current bytes (keeping earlier spans), and always resets `closeout` to `pending`.
-    Whether it also resets `execute` to `pending` depends on whether the execute run this flow joins is present and nonterminal at that moment -- the one case this resets. It writes no `run`: a run joined by its own pointer is found again by every reader, whatever the stage's status, and a pin the stage already carries is left as it is.
+    Whether it also resets `execute` to `pending` depends on whether the execute run this flow joins is present and nonterminal at that moment -- the one case this resets; a pipeline without `execute` has no run to join, so it touches no stage but `closeout`. It writes no `run`: a run joined by its own pointer is found again by every reader, whatever the stage's status, and a pin the stage already carries is left as it is.
     In every other case, `execute`'s own stage is left exactly as it was, and only `closeout` resets, so the next `gap` decides where the run goes from what it finds rather than from anything `resume` assumed. Four situations route through that one "leave it alone" branch:
     `execute`'s associated run is present and already terminal: a completed receipt, in which case `gap` reports the same execute-derived row again and the next action is `closeout`, or an aborted one, in which case `gap` fires no execute-derived row (see `gap`) and the lead decides between a restart and `closeout`;
     upstream (`interview` or `ralplan`) aborted before `execute` was ever going to run, in which case `gap` reports the same aborted-stage row again and the next action is `closeout`;
@@ -2121,7 +2134,21 @@ def _find_nonterminal_fsd_run(run_root: Path, worktree_root: Path, exclude: Opti
     return None
 
 
-def start(destination: Path, input_text: str, worktree_path: Path, next_action: Optional[str]) -> None:
+def _start_pipeline(names: Optional[List[str]]) -> List[str]:
+    """The work stages a `start --pipeline` value names, checked with the shape rule `validate_state` applies and refused when it names a stage that is not a built-in; `None` is the default pipeline."""
+    if names is None:
+        return list(DEFAULT_PIPELINE)
+    errors = _validate_pipeline({"pipeline": names})
+    errors += [f"stage {name} is not a stage this state machine knows" for name in names if name not in DEFAULT_PIPELINE]
+    if errors:
+        raise ValueError("; ".join(errors))
+    return names
+
+
+def start(destination: Path, input_text: str, worktree_path: Path, next_action: Optional[str], pipeline_names: Optional[List[str]] = None) -> None:
+    """Opens the first checkpoint. `pipeline_names` is the `--pipeline` value; the state carries a `pipeline` key only when it differs from the default, so a default run is the state it always was.
+    The input names its entry stage: an idea enters the pipeline's first stage, which has to be `interview`, and a requirements or plan input enters the stage `classify_input` names; a pipeline without that stage is refused."""
+    pipeline = _start_pipeline(pipeline_names)
     if destination.exists():
         raise ValueError(f"{destination} already exists; a run is started once")
     root, _ = _execute.canonical_worktree(worktree_path)
@@ -2132,7 +2159,14 @@ def start(destination: Path, input_text: str, worktree_path: Path, next_action: 
         raise ValueError(f"a nonterminal fsd run already exists for this worktree: {occupant} ({payload.get('lifecycle')})")
     classification = classify_input(input_text, root)
     entry = classification["entry"]
-    stages = _initial_stages(list(DEFAULT_PIPELINE), entry)
+    pipeline_phrase = ",".join(pipeline)
+    if classification["kind"] == "idea":
+        entry = pipeline[0]
+        if entry in CHILD_WORKFLOWS:
+            raise ValueError(f"an idea input starts at interview, but the pipeline {pipeline_phrase} begins with {entry}; start it over requirements or a plan, or name a pipeline that begins with interview")
+    elif entry not in pipeline:
+        raise ValueError(f"this {classification['kind']} input enters at {entry}, but the pipeline {pipeline_phrase} has no {entry} stage")
+    stages = _initial_stages(pipeline, entry)
     span = {"span_started_at": _now(), "sha256": _read_agents_md_hash(root)}
     target = classification["reference"] or classification["summary"]
     candidate = {
@@ -2144,6 +2178,8 @@ def start(destination: Path, input_text: str, worktree_path: Path, next_action: 
         "retrospective": None,
         "next_action": next_action or f"invoke /kein:{entry} {target}",
     }
+    if pipeline != list(DEFAULT_PIPELINE):
+        candidate["pipeline"] = pipeline
     _commit(destination, candidate)
 
 
@@ -2329,9 +2365,9 @@ def _chain_ralplan_action(requirements_path: Path, state: Dict[str, Any], overri
     return head + CHAIN_SUFFIX_SEPARATOR + "\n".join(lines)
 
 
-def _ralplan_entry_stages() -> Dict[str, Dict[str, Any]]:
-    """The `stages` shape `start` already builds for an approved-requirements input -- interview skipped, ralplan pending, execute pending, closeout pending -- factored out here so the next slice `continue` mints carries the identical shape `chain`'s own cross-field rule requires, without re-deriving it from `start`'s own entry-classification logic, which this call already knows does not apply here."""
-    return _initial_stages(list(DEFAULT_PIPELINE), "ralplan")
+def _ralplan_entry_stages(state: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """The `stages` shape `start` already builds for an approved-requirements input -- every stage before ralplan skipped, ralplan, the stages after it and closeout pending -- over the predecessor's own pipeline, factored out here so the next slice `continue` mints carries the identical shape `chain`'s own cross-field rule requires, without re-deriving it from `start`'s own entry-classification logic, which this call already knows does not apply here."""
+    return _initial_stages(_pipeline(state), "ralplan")
 
 
 def _mint_stamp() -> str:
@@ -2361,6 +2397,9 @@ def continue_chain(destination: Path, covered: List[str], reason: str) -> Path:
         raise ValueError(f"continue requires an active run; lifecycle is {state.get('lifecycle')}")
     if not reason or not reason.strip():
         raise ValueError("continue needs --reason <text>")
+    pipeline = _pipeline(state)
+    if "ralplan" not in pipeline or "execute" not in pipeline:
+        raise ValueError(f"continue is defined only for a pipeline that holds both ralplan and execute; this run's pipeline is {','.join(pipeline)}")
     requirements_path = _chain_requirements_path(state)
     if requirements_path is None:
         raise ValueError("no approved requirements document is linked to this run to continue from")
@@ -2422,7 +2461,7 @@ def continue_chain(destination: Path, covered: List[str], reason: str) -> Path:
         "lifecycle": "active", "worktree": state["worktree"], "entry": "ralplan",
         "input": {"kind": "requirements", "reference": str(requirements_path), "summary": state["input"]["summary"]},
         "agents_md": [{"span_started_at": _now(), "sha256": current_hash}],
-        "halt": None, "stages": _ralplan_entry_stages(),
+        "halt": None, "stages": _ralplan_entry_stages(state),
         "assumptions": copy.deepcopy(state["assumptions"]),
         "questions": copy.deepcopy(state["questions"]),
         "lessons": copy.deepcopy(state["lessons"]),
@@ -2430,6 +2469,8 @@ def continue_chain(destination: Path, covered: List[str], reason: str) -> Path:
         "next_action": "",
         "chain": {"previous": str(destination), "slice": next_slice},
     }
+    if "pipeline" in state:
+        next_candidate["pipeline"] = list(state["pipeline"])
     closed_candidate = copy.deepcopy(state)
     closed_candidate["lifecycle"] = "completed"
     closed_candidate["retrospective"] = None
@@ -2479,6 +2520,11 @@ def _split_csv(value: Optional[str]) -> List[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+def _split_pipeline(value: str) -> List[str]:
+    """The names of a `--pipeline` value, an empty item kept so that `a,,b` and a trailing comma reach the shape check; an empty value names no stage."""
+    return [item.strip() for item in value.split(",")] if value.strip() else []
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -2498,6 +2544,7 @@ def main() -> int:
     start_parser.add_argument("--input", required=True, dest="input_text", help="a path to requirements or a plan, or free idea text")
     start_parser.add_argument("--worktree", type=Path, default=None, help="any path inside the canonical worktree; defaults to cwd")
     start_parser.add_argument("--next", dest="next_action", default=None)
+    start_parser.add_argument("--pipeline", default=None, help="comma-separated work stages in order (default interview,ralplan,execute); any of those three in that order, with ralplan between interview and execute")
 
     enter_parser = commands.add_parser("enter", help="mark a stage entered; idempotent, leaves any existing association untouched")
     enter_parser.add_argument("state", type=Path)
@@ -2552,7 +2599,7 @@ def main() -> int:
     closeout_parser = commands.add_parser("closeout", help="enter the closeout stage")
     closeout_parser.add_argument("state", type=Path)
 
-    close_parser = commands.add_parser("close", help="paused when a question is unanswered; else completed when execute is a completed receipt; else refuses")
+    close_parser = commands.add_parser("close", help="paused when a question is unanswered; else completed when the last work stage is done (execute's completed receipt, for the default pipeline); else refuses")
     close_parser.add_argument("state", type=Path)
     close_parser.add_argument("--retro", required=True, type=Path, dest="retro_path")
     close_parser.add_argument("--next", dest="next_action", default=None)
@@ -2601,7 +2648,7 @@ def main() -> int:
         if args.command == "start":
             destination = _resolve_start_destination(args)
             worktree = args.worktree or Path.cwd()
-            start(destination, args.input_text, worktree, args.next_action)
+            start(destination, args.input_text, worktree, args.next_action, _split_pipeline(args.pipeline) if args.pipeline is not None else None)
             print(destination)
             return 0
         if args.command == "enter":

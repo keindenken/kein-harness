@@ -5053,7 +5053,7 @@ def _section_pipeline_shape():
                reason="stages must name exactly interview, ralplan, execute, closeout; missing ['execute']")
 
 
-# Section "pipeline-gap": `gap` and `status` over hand-built valid states whose pipeline lacks `interview`, `ralplan` or `execute`. Each shape answers its entry row, its next-stage row, and, when its last work stage is not execute, a closeout row once that stage is done: a ralplan with a completed joined run, an interview that is completed over `Approved` requirements. A completed ledger over a Draft document names nothing. `status` prints for every shape, and the readers answer for a stage the pipeline lacks without raising.
+# Section "pipeline-gap": `gap` and `status` over hand-built valid states whose pipeline lacks `interview`, `ralplan` or `execute`. Each shape answers its entry row, its next-stage row, and, when its last work stage is not execute, a closeout row once that stage is done: a ralplan with a completed joined run, an interview that is completed over `Approved` requirements. A completed ledger over a Draft document names nothing. `status` prints for every shape, and the readers answer for a stage the pipeline lacks without raising. Then each shape is started with `start --pipeline` and its writers are driven: `close` refusing with the last work stage's name and completing, `halt`, an aborted ralplan, `guard`, `resume`, `continue`, and the shapes and entries `start` refuses.
 
 def _pipeline_gap_run(work, slug, pipeline, entry, input_value):
     # A valid state for `pipeline` entered at `entry`, written where a child's pointer and `gap`'s scan of the run root expect an fsd run.
@@ -5326,6 +5326,405 @@ def _section_pipeline_gap():
         ])
         must("entering closeout", fsd(work, "closeout", str(state_path)))
         _pipeline_gap_expect_none("ralplan: closeout entered", work, state_path)
+
+    _pipeline_gap_through_start()
+
+
+# The shapes above are hand-built; the cases below start each one with `start --pipeline` and drive its writers: `close` refusing with the name of the last work stage and completing, `halt`, a ralplan that aborted, `guard`, `resume` and `continue`.
+
+def _pgs_start(work, slug, pipeline, input_text):
+    args = ["start", "--run-root", str(work / ".agents" / "kein" / "runs" / "fsd"), "--slug", slug, "--input", input_text, "--worktree", str(work)]
+    if pipeline is not None:
+        args += ["--pipeline", pipeline]
+    return fsd(work, *args)
+
+
+def _pgs_started(work, slug, pipeline, input_text):
+    # A run `start` wrote: the `pipeline` key only for a pipeline that is not the default, exactly the pipeline's stages and closeout, and a state that validates.
+    state_path = require_path(must(f"starting the {slug} run", _pgs_start(work, slug, pipeline, input_text)))
+    state = read_json(state_path)
+    names = pipeline.split(",") if pipeline is not None else ["interview", "ralplan", "execute"]
+    if names == ["interview", "ralplan", "execute"]:
+        if "pipeline" in state:
+            failures.append(f"{slug}: start wrote a pipeline key for the default pipeline: {state['pipeline']}")
+    elif state.get("pipeline") != names:
+        failures.append(f"{slug}: start wrote pipeline {state.get('pipeline')!r}, not {names}")
+    if sorted(state["stages"]) != sorted(names + ["closeout"]):
+        failures.append(f"{slug}: start wrote the stages {sorted(state['stages'])}, not the pipeline's own and closeout")
+    must(f"validating the {slug} state", fsd(work, "validate", str(state_path)))
+    return state_path
+
+
+def _pgs_refusal(label, result, message):
+    if result.returncode == 0:
+        failures.append(f"{label} was accepted and must not be")
+    elif result.stderr.strip() != message:
+        failures.append(f"{label} was refused with {result.stderr.strip()!r}, not {message!r}")
+
+
+def _pgs_close(work, state_path, name, ids=""):
+    retro = work / f"retro-{name}.md"
+    retro.write_text(f"retrospective {ids}\n")
+    return fsd(work, "close", str(state_path), "--retro", str(retro))
+
+
+def _pgs_expect_lifecycle(label, state_path, lifecycle):
+    got = read_json(state_path)["lifecycle"]
+    if got != lifecycle:
+        failures.append(f"{label}: the run's lifecycle is {got!r}, not {lifecycle!r}")
+
+
+def _pgs_expect_guard_clean(label, work, state_path):
+    result = fsd(work, "guard", str(state_path))
+    if result.returncode != 0 or json.loads(result.stdout or "{}") != {"clean": True, "violations": []}:
+        failures.append(f"{label}: guard was not clean: rc={result.returncode} {result.stdout.strip()!r} {result.stderr.strip()!r}")
+
+
+def _pgs_drive_to_live_execute(work, slug, pipeline, requirements_path, plan_path):
+    # `pipeline` is the `--pipeline` value, `None` for the default: started over approved requirements, ralplan driven to a completed child that joins by its pointer, then a live execute child over the plan.
+    state_path = _pgs_started(work, slug, pipeline, str(requirements_path))
+    must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+    child = _pipeline_gap_ralplan_child(work, state_path, slug, plan_path, requirements_path)
+    complete_ralplan_child(work, child, plan_path)
+    not_started = "execute is not started, not completed"
+    _pgs_refusal(f"{slug}: close once ralplan completed and execute has no run", _pgs_close(work, state_path, f"{slug}-a"), not_started)
+    must("entering execute", fsd(work, "enter", str(state_path), "execute"))
+    execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", slug, [execute_task("unit-1", ["README.md"])], plan_path=plan_path)
+    return state_path, execute_state
+
+
+def _pgs_complete_execute(work, execute_state):
+    drive_task_to_acceptance(work, execute_state, "unit-1")
+    must("entering final_audit", execute_to_final_audit(work, execute_state))
+    must("completing the execute run", execute_complete(work, execute_state, ["unit-1"]))
+
+
+def _pgs_ralplan_execute(pipeline, label):
+    # `pipeline` None is the default pipeline, whose messages and successor state must stay as they were. A ralplan child newer than a live execute run that aborts leaves the execute run alone deciding, and `continue` hands the pipeline to the successor only when the run carries the key.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req.md"
+        write_requirements_with_criteria(requirements_path, "Approved", ["first", "second"])
+        plan_path = work / "plan.md"
+        state_path, execute_state = _pgs_drive_to_live_execute(work, "pgs-a", pipeline, requirements_path, plan_path)
+        live_message = f"execute is {read_json(execute_state)['lifecycle']}, not completed"
+        _pgs_refusal(f"{label}: close over a live execute run", _pgs_close(work, state_path, "live"), live_message)
+        second_plan = work / "plan-two.md"
+        write_plan(second_plan, "Draft", "first cut", "v0")
+        second = start_ralplan_child(work, "680101-000002-pgs-a", second_plan, requirements_path, extra=("--flow", str(state_path)))
+        abort_child(work, ralplan, second)
+        expect_joined(f"{label}: the aborted ralplan child is the newest and is the one read", flow_view(work, state_path, "ralplan"), second, "flow")
+        _pgs_refusal(f"{label}: close over a live execute run beside a newer aborted ralplan child", _pgs_close(work, state_path, "newer"), live_message)
+        _pgs_refusal(f"{label}: continue over a live execute run", fsd(work, "continue", str(state_path), "--covered", "AC1", "--reason", "slice one"), live_message)
+        _pgs_complete_execute(work, execute_state)
+        continued = fsd(work, "continue", str(state_path), "--covered", "AC1", "--reason", "slice one")
+        must(f"{label}: continue over a completed execute run", continued)
+        if continued.returncode == 0:
+            successor = read_json(Path(continued.stdout.strip()))
+            must(f"{label}: validating the successor", fsd(work, "validate", continued.stdout.strip()))
+            wanted_stages = ["closeout", "execute", "ralplan"] if pipeline is not None else ["closeout", "execute", "interview", "ralplan"]
+            if sorted(successor["stages"]) != wanted_stages:
+                failures.append(f"{label}: the successor's stages are {sorted(successor['stages'])}, not {wanted_stages}")
+            if successor.get("pipeline") != (pipeline.split(",") if pipeline is not None else None):
+                failures.append(f"{label}: the successor's pipeline key is {successor.get('pipeline')!r} for the run started with {pipeline!r}")
+            if "pipeline" in successor and "pipeline" not in read_json(state_path):
+                failures.append(f"{label}: the successor carries a pipeline key its predecessor lacked")
+            row = flow_gap(work, Path(continued.stdout.strip()))
+            if row.get("next") != "ralplan" or not str(row.get("action")).startswith(f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}"):
+                failures.append(f"{label}: the successor's first row is not the ralplan entry: {row}")
+
+
+def _pgs_ralplan_execute_close(pipeline, label):
+    # A newer aborted ralplan child does not stop `close` once the execute run completes: the execute run alone decides.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req.md"
+        write_requirements(requirements_path, "Approved")
+        state_path, execute_state = _pgs_drive_to_live_execute(work, "pgs-b", pipeline, requirements_path, work / "plan.md")
+        second_plan = work / "plan-two.md"
+        write_plan(second_plan, "Draft", "first cut", "v0")
+        second = start_ralplan_child(work, "680101-000002-pgs-b", second_plan, requirements_path, extra=("--flow", str(state_path)))
+        abort_child(work, ralplan, second)
+        _pgs_complete_execute(work, execute_state)
+        _pgs_refusal(f"{label}: halt once execute completed", fsd(work, "halt", str(state_path), "--reason", "ending"), "halt is refused: close would succeed")
+        must(f"{label}: close once execute completed beside a newer aborted ralplan child", _pgs_close(work, state_path, "done"))
+        _pgs_expect_lifecycle(f"{label}: close", state_path, "completed")
+
+
+def _pgs_aborted_execute():
+    # An aborted execute run is never done, whatever the stages before it did: close refuses naming it and halt ends the flow.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req.md"
+        write_requirements(requirements_path, "Approved")
+        state_path, execute_state = _pgs_drive_to_live_execute(work, "pgs-g", "ralplan,execute", requirements_path, work / "plan.md")
+        abort_child(work, execute, execute_state)
+        _pgs_refusal("ralplan,execute: close over an aborted execute run", _pgs_close(work, state_path, "aborted"), "execute is aborted, not completed")
+        must("ralplan,execute: halt over an aborted execute run", fsd(work, "halt", str(state_path), "--reason", "ending"))
+        _pgs_expect_lifecycle("ralplan,execute: halt", state_path, "halted")
+
+
+def _pgs_aborted_upstream():
+    # A stage before execute that aborted ends the flow at closeout, and close completes it when no execute run is joined.
+    for pipeline, slug in (("interview,ralplan", "pgs-ai1"), ("interview", "pgs-ai2")):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            state_path = _pgs_started(work, slug, pipeline, "an idea")
+            must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+            ledger, _ = _pipeline_gap_link_interview(work, state_path, slug)
+            write_aborted_ledger(ledger)
+            _pipeline_gap_expect_row(f"{pipeline}: an aborted interview", work, state_path, "interview", "closeout", "run ocs state fsd closeout <state>")
+            _pgs_refusal(f"{pipeline}: halt once the interview aborted", fsd(work, "halt", str(state_path), "--reason", "ending"), "halt is refused: close would succeed")
+            must(f"{pipeline}: close once the interview aborted", _pgs_close(work, state_path, "aborted"))
+            _pgs_expect_lifecycle(f"{pipeline}: close after an aborted interview", state_path, "completed")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req.md"
+        write_requirements(requirements_path, "Approved")
+        state_path = _pgs_started(work, "pgs-ar", "ralplan,execute", str(requirements_path))
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        child = _pipeline_gap_ralplan_child(work, state_path, "pgs-ar", work / "plan.md", requirements_path)
+        abort_child(work, ralplan, child)
+        _pipeline_gap_expect_row("ralplan,execute: an aborted ralplan", work, state_path, "ralplan", "closeout", "run ocs state fsd closeout <state>")
+        _pgs_refusal("ralplan,execute: halt once ralplan aborted with no execute run", fsd(work, "halt", str(state_path), "--reason", "ending"), "halt is refused: close would succeed")
+        must("ralplan,execute: close once ralplan aborted with no execute run", _pgs_close(work, state_path, "aborted"))
+        _pgs_expect_lifecycle("ralplan,execute: close after an aborted ralplan", state_path, "completed")
+
+
+def _pgs_false_seam():
+    # A ralplan child that started over another document than the flow expects refuses `close` once the flow is otherwise done, and `halt` still ends it.
+    for pipeline, slug in (("interview,ralplan", "pgs-s1"), ("ralplan,execute", "pgs-s2")):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            other = work / "req-other.md"
+            write_requirements(other, "Approved")
+            plan_path = work / "plan.md"
+            if pipeline == "interview,ralplan":
+                state_path = _pgs_started(work, slug, pipeline, "an idea")
+                must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+                ledger, requirements_path = _pipeline_gap_link_interview(work, state_path, slug)
+                _pipeline_gap_complete_interview(ledger, requirements_path, "Approved")
+                must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+                child = _pipeline_gap_ralplan_child(work, state_path, slug, plan_path, other)
+                complete_ralplan_child(work, child, plan_path)
+            else:
+                requirements_path = work / "req.md"
+                write_requirements(requirements_path, "Approved")
+                state_path = _pgs_started(work, slug, pipeline, str(requirements_path))
+                must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+                child = _pipeline_gap_ralplan_child(work, state_path, slug, plan_path, other)
+                abort_child(work, ralplan, child)
+            refused = _pgs_close(work, state_path, "seam")
+            if refused.returncode == 0 or "ralplan is not connected" not in refused.stderr or "close will not complete a flow whose ralplan run" not in refused.stderr:
+                failures.append(f"{pipeline}: close over a false ralplan seam was not refused for the seam: rc={refused.returncode} {refused.stderr.strip()!r}")
+            _pgs_expect_lifecycle(f"{pipeline}: a refused close", state_path, "active")
+            must(f"{pipeline}: halt over a false ralplan seam", fsd(work, "halt", str(state_path), "--reason", "ending"))
+            _pgs_expect_lifecycle(f"{pipeline}: halt", state_path, "halted")
+
+
+def _pgs_stage_maps():
+    # `start` skips exactly the stages before the entry, and the entry stage and every later one are pending.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req.md"
+        write_requirements(requirements_path, "Approved")
+        draft_requirements = work / "req-draft.md"
+        write_requirements(draft_requirements, "Draft")
+        approved_plan = work / "plan-approved.md"
+        write_plan(approved_plan, "Approved")
+        draft_plan = work / "plan-draft.md"
+        write_plan(draft_plan, "Draft", "first cut", "v0")
+        skipped, pending = "skipped", "pending"
+        cases = (
+            ("ralplan,execute", str(approved_plan), "execute", {"ralplan": skipped, "execute": pending, "closeout": pending}),
+            ("ralplan,execute", str(requirements_path), "ralplan", {"ralplan": pending, "execute": pending, "closeout": pending}),
+            ("ralplan,execute", str(draft_plan), "ralplan", {"ralplan": pending, "execute": pending, "closeout": pending}),
+            ("interview,ralplan", str(requirements_path), "ralplan", {"interview": skipped, "ralplan": pending, "closeout": pending}),
+            ("interview,ralplan", str(draft_requirements), "interview", {"interview": pending, "ralplan": pending, "closeout": pending}),
+            ("interview,ralplan", "an idea", "interview", {"interview": pending, "ralplan": pending, "closeout": pending}),
+            ("ralplan", str(draft_plan), "ralplan", {"ralplan": pending, "closeout": pending}),
+            ("ralplan", str(requirements_path), "ralplan", {"ralplan": pending, "closeout": pending}),
+            ("execute", str(approved_plan), "execute", {"execute": pending, "closeout": pending}),
+            ("interview", "an idea", "interview", {"interview": pending, "closeout": pending}),
+        )
+        for index, (pipeline, input_text, entry, statuses) in enumerate(cases):
+            state_path = _pgs_started(work, f"pgs-m{index}", pipeline, input_text)
+            state = read_json(state_path)
+            got = {name: stage["status"] for name, stage in state["stages"].items()}
+            if state["entry"] != entry or got != statuses:
+                failures.append(f"--pipeline {pipeline} over {Path(input_text).name}: entry {state['entry']!r} with stages {got}, not entry {entry!r} with {statuses}")
+            must(f"aborting the {pipeline} map run", fsd(work, "abort", str(state_path), "--reason", "next"))
+
+
+def _pgs_execute_only():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        plan_path = work / "plan.md"
+        write_plan(plan_path, "Approved")
+        state_path = _pgs_started(work, "pgs-e", "execute", str(plan_path))
+        if read_json(state_path)["entry"] != "execute":
+            failures.append("execute: an approved plan did not enter at execute")
+        _pgs_refusal("execute: close before any run", _pgs_close(work, state_path, "none"), "execute is not started, not completed")
+        _pgs_expect_guard_clean("execute: guard before any run", work, state_path)
+        must("entering execute", fsd(work, "enter", str(state_path), "execute"))
+        execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", "pgs-e", [execute_task("unit-1", ["README.md"])], plan_path=plan_path)
+        _pgs_refusal("execute: close over a live execute run", _pgs_close(work, state_path, "live"), f"execute is {read_json(execute_state)['lifecycle']}, not completed")
+        _pgs_complete_execute(work, execute_state)
+        _pgs_refusal("execute: halt once execute completed", fsd(work, "halt", str(state_path), "--reason", "ending"), "halt is refused: close would succeed")
+        _pgs_refusal("execute: continue", fsd(work, "continue", str(state_path), "--covered", "AC1", "--reason", "slice one"), "continue is defined only for a pipeline that holds both ralplan and execute; this run's pipeline is execute")
+        must("execute: close once execute completed", _pgs_close(work, state_path, "done"))
+        _pgs_expect_lifecycle("execute: close", state_path, "completed")
+
+
+def _pgs_interview_ralplan_setup(work, slug):
+    state_path = _pgs_started(work, slug, "interview,ralplan", "an idea")
+    _pgs_refusal(f"{slug}: close before any run", _pgs_close(work, state_path, f"{slug}-none"), "ralplan is not started, not completed")
+    _pgs_expect_guard_clean(f"{slug}: guard with no execute stage", work, state_path)
+    must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+    ledger, requirements_path = _pipeline_gap_link_interview(work, state_path, slug)
+    _pipeline_gap_complete_interview(ledger, requirements_path, "Approved")
+    must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+    plan_path = work / f"plan-{slug}.md"
+    child = _pipeline_gap_ralplan_child(work, state_path, slug, plan_path, requirements_path)
+    _pgs_refusal(f"{slug}: close over a live ralplan child", _pgs_close(work, state_path, f"{slug}-live"), f"ralplan is {read_json(child)['lifecycle']}, not completed")
+    return state_path, child, plan_path
+
+
+def _pgs_interview_ralplan():
+    # A completed ralplan is the last work stage done; so is an aborted one, which ends the flow at closeout. `resume` and `guard` have no execute stage to touch.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path, child, plan_path = _pgs_interview_ralplan_setup(work, "pgs-c")
+        complete_ralplan_child(work, child, plan_path)
+        _pgs_refusal("interview,ralplan: halt once ralplan completed", fsd(work, "halt", str(state_path), "--reason", "ending"), "halt is refused: close would succeed")
+        must("interview,ralplan: recording a question", fsd(work, "question", str(state_path), "--stage", "closeout", "--question", "which?", "--recommended", "a",
+                                                           "--why-irreversible", "persisted", "--parks", "whole run"))
+        must("interview,ralplan: close with a question unanswered pauses", _pgs_close(work, state_path, "paused", "Q1"))
+        _pgs_expect_lifecycle("interview,ralplan: close with a question unanswered", state_path, "paused")
+        must("interview,ralplan: answering", fsd(work, "answer", str(state_path), "Q1", "--text", "a"))
+        must("interview,ralplan: resume", fsd(work, "resume", str(state_path)))
+        resumed = read_json(state_path)
+        if resumed["lifecycle"] != "active" or sorted(resumed["stages"]) != ["closeout", "interview", "ralplan"]:
+            failures.append(f"interview,ralplan: resume left the run {resumed['lifecycle']!r} with the stages {sorted(resumed['stages'])}")
+        must("interview,ralplan: validating after resume", fsd(work, "validate", str(state_path)))
+        _pgs_expect_guard_clean("interview,ralplan: guard after resume", work, state_path)
+        _pgs_refusal("interview,ralplan: continue", fsd(work, "continue", str(state_path), "--covered", "AC1", "--reason", "slice one"), "continue is defined only for a pipeline that holds both ralplan and execute; this run's pipeline is interview,ralplan")
+        must("interview,ralplan: close once ralplan completed", _pgs_close(work, state_path, "done", "Q1"))
+        _pgs_expect_lifecycle("interview,ralplan: close", state_path, "completed")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path, child, plan_path = _pgs_interview_ralplan_setup(work, "pgs-d")
+        abort_child(work, ralplan, child)
+        _pgs_refusal("interview,ralplan: halt once ralplan aborted", fsd(work, "halt", str(state_path), "--reason", "ending"), "halt is refused: close would succeed")
+        must("interview,ralplan: close once ralplan aborted", _pgs_close(work, state_path, "aborted"))
+        _pgs_expect_lifecycle("interview,ralplan: close after an aborted ralplan", state_path, "completed")
+
+
+def _pgs_interview_only():
+    # The interview is done only as a completed ledger over Approved requirements; a ledger that cannot be read is no interview.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = _pgs_started(work, "pgs-f", "interview", "an idea")
+        _pgs_refusal("interview: close before any ledger", _pgs_close(work, state_path, "none"), "interview is not started, not completed")
+        _pgs_expect_guard_clean("interview: guard with no execute stage", work, state_path)
+        must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+        ledger, requirements_path = _pipeline_gap_link_interview(work, state_path, "pgs-f")
+        _pgs_refusal("interview: close over an active ledger", _pgs_close(work, state_path, "active"), "interview is active, not completed")
+        _pipeline_gap_complete_interview(ledger, requirements_path, "Draft")
+        _pgs_refusal("interview: close over a completed ledger whose requirements are a Draft", _pgs_close(work, state_path, "draft"),
+                     "interview is completed but its requirements are not Approved")
+        write_aborted_ledger(ledger)
+        _pgs_refusal("interview: halt once the interview aborted", fsd(work, "halt", str(state_path), "--reason", "ending"), "halt is refused: close would succeed")
+        _pipeline_gap_complete_interview(ledger, requirements_path, "Approved")
+        _pgs_refusal("interview: halt once the interview is done", fsd(work, "halt", str(state_path), "--reason", "ending"), "halt is refused: close would succeed")
+        ledger_text = ledger.read_text()
+        ledger.unlink()
+        _pipeline_gap_expect_reads("interview, the pinned ledger removed", state_path, [
+            ("_interview_done", lambda m, s, p: m._interview_done(s, p), None),
+        ])
+        _pgs_refusal("interview: close once the pinned ledger is gone", _pgs_close(work, state_path, "gone"), "interview is not started, not completed")
+        ledger.write_text(ledger_text)
+        must("interview: close once the interview is done", _pgs_close(work, state_path, "done"))
+        _pgs_expect_lifecycle("interview: close", state_path, "completed")
+
+
+def _pgs_halts_and_refusals():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req.md"
+        write_requirements(requirements_path, "Approved")
+        plan_path = work / "plan.md"
+        write_plan(plan_path, "Approved")
+        # `halt` ends a run whose close refuses, for every shape.
+        for slug, pipeline, input_text in (("pgs-h1", "ralplan,execute", str(requirements_path)), ("pgs-h2", "execute", str(plan_path)),
+                                           ("pgs-h3", "interview,ralplan", "an idea"), ("pgs-h4", "interview", "an idea")):
+            state_path = _pgs_started(work, slug, pipeline, input_text)
+            must(f"{pipeline}: halt", fsd(work, "halt", str(state_path), "--reason", "ending"))
+            _pgs_expect_lifecycle(f"{pipeline}: halt", state_path, "halted")
+            must(f"{pipeline}: validating the halted run", fsd(work, "validate", str(state_path)))
+        # A default run writes no key, spelled out or not, and the two states hold the same keys.
+        plain = _pgs_started(work, "pgs-p1", None, "an idea")
+        plain_keys = sorted(read_json(plain))
+        must("aborting the plain run", fsd(work, "abort", str(plain), "--reason", "next"))
+        spelled = _pgs_started(work, "pgs-p2", "interview,ralplan,execute", "an idea")
+        if sorted(read_json(spelled)) != plain_keys:
+            failures.append(f"a default pipeline spelled out wrote the keys {sorted(read_json(spelled))}, not {plain_keys}")
+        must("aborting the spelled-out run", fsd(work, "abort", str(spelled), "--reason", "next"))
+        # `start` refuses before it writes anything: the state file and its directory stay absent.
+        draft_requirements = work / "req-draft.md"
+        write_requirements(draft_requirements, "Draft")
+        draft_plan = work / "plan-draft.md"
+        write_plan(draft_plan, "Draft", "first cut", "v0")
+        refusals = (
+            ("interview,execute", "an idea", "without ralplan between them"),
+            ("ralplan,interview", "an idea", "must keep interview, ralplan, and execute in that order"),
+            ("interview,ralplan,ralplan", "an idea", "more than once"),
+            ("closeout", "an idea", "cannot name closeout"),
+            ("Interview", "an idea", "must match"),
+            ("", "an idea", "at least one stage"),
+            ("interview,,ralplan", "an idea", "must match"),
+            ("interview,ralplan,", "an idea", "must match"),
+            ("probe,interview", "an idea", "stage probe is not a stage this state machine knows"),
+            ("ralplan,execute", "an idea", "the pipeline ralplan,execute begins with ralplan"),
+            ("execute", "an idea", "the pipeline execute begins with execute"),
+            ("interview,ralplan", str(plan_path), "has no execute stage"),
+            ("interview", str(requirements_path), "has no ralplan stage"),
+            ("ralplan,execute", str(draft_requirements), "has no interview stage"),
+            ("execute", str(draft_plan), "has no ralplan stage"),
+        )
+        for index, (pipeline, input_text, reason) in enumerate(refusals):
+            destination = work / ".agents" / "kein" / "runs" / "fsd" / f"260101-000000-pgs-r{index}" / "state.json"
+            refuse(f"starting over --pipeline {pipeline!r} with {Path(input_text).name}", fsd(work, "start", str(destination), "--input", input_text, "--worktree", str(work), "--pipeline", pipeline), reason=reason)
+            if destination.exists() or destination.parent.exists():
+                failures.append(f"a refused start over --pipeline {pipeline!r} left {destination.parent} behind")
+
+
+def _pipeline_gap_through_start():
+    for pipeline, label in ((None, "default"), ("ralplan,execute", "ralplan,execute")):
+        _pgs_ralplan_execute(pipeline, label)
+        _pgs_ralplan_execute_close(pipeline, label)
+    _pgs_aborted_execute()
+    _pgs_execute_only()
+    _pgs_interview_ralplan()
+    _pgs_interview_only()
+    _pgs_aborted_upstream()
+    _pgs_false_seam()
+    _pgs_stage_maps()
+    _pgs_halts_and_refusals()
+    if _fsd_module()._pipeline({"pipeline": []}) != ["interview", "ralplan", "execute"]:
+        failures.append("_pipeline of an empty pipeline list did not fall back to the default")
 
 
 # ---------------------------------------------------------------------------
