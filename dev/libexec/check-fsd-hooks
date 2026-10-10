@@ -2168,6 +2168,42 @@ def _section_worktree_session_unrelated_repository_does_not_win():
         finally:
             LAUNCH_DIR = None
 
+# Case: the stage Stop reports as running is the last entered stage of the state's own stage order, not of a fixed list of names. A state whose pipeline holds a name no built-in has, entered, blocks Stop naming it; a pipeline without interview blocks on its entered ralplan; and a default state with no pipeline key still blocks on execute and allows an entered interview.
+
+def _section_pipeline_running_stage():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        run_root = work / ".agents" / "kein" / "runs" / "fsd"
+        state_path = fsd_start(work, run_root, "pipeline-running", "an idea")
+        quoted = shlex.quote(str(state_path))
+        started = read_json(state_path)
+
+        def rewrite(pipeline, entered, entry):
+            state = json.loads(json.dumps(started))
+            names = pipeline + ["closeout"]
+            state["pipeline"] = pipeline
+            state["entry"] = entry
+            state["stages"] = {name: {"status": "entered" if name in entered else "pending", "run": None, "resolved_reference": None} for name in names}
+            write(state_path, state)
+
+        rewrite(["ralplan", "execute"], ["ralplan"], "ralplan")
+        assert_new_no_gap_reason_property("a pipeline without interview, ralplan entered", work, quoted, "ralplan")
+
+        # `probe` stands for a stage name outside the built-ins; the state is hand-built, and `gap` still answers no gap for it.
+        rewrite(["probe", "ralplan", "execute"], ["probe"], "probe")
+        assert_new_no_gap_reason_property("a pipeline led by a stage no built-in names, that stage entered", work, quoted, "probe")
+
+        # The default state, with no pipeline key: execute entered blocks, interview entered is the one stage a turn may end on.
+        state = json.loads(json.dumps(started))
+        state["stages"]["interview"]["status"] = "entered"
+        write(state_path, state)
+        assert_stop_allows("a default state with interview entered", work)
+        state["stages"]["ralplan"]["status"] = "entered"
+        state["stages"]["execute"]["status"] = "entered"
+        write(state_path, state)
+        assert_new_no_gap_reason_property("a default state with execute entered", work, quoted, "execute")
+
 # ---------------------------------------------------------------------------
 # Section registry and CLI driver -- `--list` prints the section names below in the order they run; `--only <name>[,<name>...]` runs just those sections (plus whatever earlier ones a dependency map names, though every section here is self-contained and needs none); neither flag runs every section in order exactly as running this file always has.
 
@@ -2206,6 +2242,7 @@ SECTIONS = [
     ("postbash-heredoc-indented-false-terminator-not-attached", (), _section_postbash_heredoc_indented_false_terminator_not_attached),
     ("paused-lifecycle", (), _section_paused_lifecycle),
     ("active-no-gap-block", (), _section_active_no_gap_block),
+    ("pipeline-running-stage", (), _section_pipeline_running_stage),
     ("rest-procedure-in-closeout", (), _section_rest_procedure_in_closeout),
     ("chain-hooks", (), _section_chain_hooks),
     ("worktree-session-hooks-see-the-run", (), _section_worktree_session_hooks_see_the_run),

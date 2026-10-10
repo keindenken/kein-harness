@@ -22,7 +22,7 @@ SCHEMA_VERSION = 1
 LIFECYCLES = frozenset({"active", "paused", "completed", "halted", "aborted"})
 NONTERMINAL_LIFECYCLES = frozenset({"active", "paused"})
 TERMINAL_LIFECYCLES = frozenset({"completed", "halted", "aborted"})
-STAGES = ("interview", "ralplan", "execute", "closeout")
+DEFAULT_PIPELINE = ("interview", "ralplan", "execute")
 STAGE_STATUSES = frozenset({"skipped", "pending", "entered"})
 STAGE_FIELDS = frozenset({"status", "run", "resolved_reference"})
 STAGE_STATUS_TRANSITIONS = {
@@ -30,7 +30,7 @@ STAGE_STATUS_TRANSITIONS = {
     "pending": frozenset({"pending", "entered"}),
     "entered": frozenset({"entered", "pending"}),
 }
-ENTRY_VALUES = frozenset({"interview", "ralplan", "execute"})
+STAGE_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9-]*$")
 INPUT_FIELDS = frozenset({"kind", "reference", "summary"})
 INPUT_KIND_VALUES = frozenset({"idea", "requirements", "plan"})
 AGENTS_MD_SPAN_FIELDS = frozenset({"span_started_at", "sha256"})
@@ -55,8 +55,9 @@ FSD_FIELDS = frozenset({
 })
 # Optional: `chain` and `continued` chain one whole fsd state into the next without moving `schema_version` -- `validate_transition` refuses any change to it, so a version bump could never continue a slice already written as version 1.
 # `chain` names the state's predecessor; `continued` records what the state that closes a slice handed off, and why, written only by `continue`.
-# A state carrying neither key validates, reads, and prints with nothing here ever touching it.
-FSD_OPTIONAL = frozenset({"chain", "continued"})
+# `pipeline` lists the work stages of the run in order, with `closeout` implicit and last; a state without it runs the default pipeline.
+# A state carrying none of these keys validates, reads, and prints with nothing here ever touching it.
+FSD_OPTIONAL = frozenset({"chain", "continued", "pipeline"})
 ID_PATTERNS = {
     "assumptions": re.compile(r"^A\d+$"),
     "questions": re.compile(r"^Q\d+$"),
@@ -244,11 +245,77 @@ def _validate_halt(value: Any, lifecycle: Any) -> List[str]:
     return []
 
 
-def _validate_stages(value: Any) -> List[str]:
-    if not isinstance(value, dict) or set(value) != set(STAGES):
-        return [_field_set_error("stages must name exactly interview, ralplan, execute, closeout", value, frozenset(STAGES))]
+def _pipeline(state: Any) -> List[str]:
+    """The run's work stages in order: the `pipeline` key, or the default when the key is absent or not a list of strings -- `validate_state` refuses a malformed one, so a reader that never validates still gets a list to walk."""
+    value = state.get("pipeline") if isinstance(state, dict) else None
+    if isinstance(value, list) and all(isinstance(name, str) for name in value):
+        return list(value)
+    return list(DEFAULT_PIPELINE)
+
+
+def _stage_order(state: Any) -> List[str]:
+    return _pipeline(state) + ["closeout"]
+
+
+def _names_phrase(names: List[str]) -> str:
+    """`a`, `a or b`, `a, b, or c`."""
+    if len(names) < 3:
+        return " or ".join(names)
+    return ", ".join(names[:-1]) + ", or " + names[-1]
+
+
+def _validate_pipeline(payload: Dict[str, Any]) -> List[str]:
+    """The shape of a `pipeline` key; a state without one runs the default and has nothing to check.
+    The built-in names appear at most once and in their own order, every other name would be a document stage and comes before every built-in, and `interview` with `execute` needs `ralplan` between them."""
+    if "pipeline" not in payload:
+        return []
+    value = payload["pipeline"]
+    if not isinstance(value, list) or not all(isinstance(name, str) for name in value):
+        return ["pipeline must be a list of stage names"]
     errors: List[str] = []
-    for stage in STAGES:
+    if not value:
+        errors.append("pipeline must name at least one stage")
+    if len(set(value)) != len(value):
+        errors.append("pipeline names a stage more than once")
+    for name in value:
+        if name == "closeout":
+            errors.append("pipeline cannot name closeout; closeout is implicit and always last")
+        elif not STAGE_NAME_PATTERN.fullmatch(name):
+            errors.append(f"pipeline stage name {name!r} must match {STAGE_NAME_PATTERN.pattern}")
+    builtins = [name for name in value if name in DEFAULT_PIPELINE]
+    if builtins != sorted(builtins, key=DEFAULT_PIPELINE.index):
+        errors.append("pipeline must keep interview, ralplan, and execute in that order")
+    seen_builtin = False
+    for name in value:
+        if name in DEFAULT_PIPELINE:
+            seen_builtin = True
+        elif name != "closeout" and seen_builtin:
+            errors.append(f"pipeline stage {name} must come before interview, ralplan, and execute")
+    if "interview" in value and "execute" in value and "ralplan" not in value:
+        errors.append("pipeline names interview and execute without ralplan between them; requirements are not a plan")
+    return errors
+
+
+def _new_stage(status: str) -> Dict[str, Any]:
+    return {"status": status, "run": None, "resolved_reference": None}
+
+
+def _initial_stages(pipeline: List[str], entry: str) -> Dict[str, Dict[str, Any]]:
+    """The `stages` map of a run that starts at `entry`: every earlier stage of the pipeline `skipped`, the rest and `closeout` `pending`."""
+    entry_index = pipeline.index(entry)
+    stages = {stage: _new_stage("skipped" if index < entry_index else "pending") for index, stage in enumerate(pipeline)}
+    stages["closeout"] = _new_stage("pending")
+    return stages
+
+
+def _validate_stages(value: Any, order: List[str]) -> List[str]:
+    if not isinstance(value, dict) or set(value) != set(order):
+        return [_field_set_error(f"stages must name exactly {', '.join(order)}", value, frozenset(order))]
+    errors: List[str] = []
+    for stage in order:
+        if stage not in DEFAULT_PIPELINE and stage != "closeout":
+            errors.append(f"stage {stage} is not a stage this state machine knows")
+            continue
         entry = value[stage]
         if not isinstance(entry, dict) or set(entry) != STAGE_FIELDS:
             errors.append(_field_set_error(f"stage {stage} must use the exact field set", entry, STAGE_FIELDS))
@@ -343,7 +410,7 @@ def _validate_lessons(value: Any) -> List[str]:
 
 
 def _validate_chain(payload: Dict[str, Any]) -> List[str]:
-    """`chain` names the state's predecessor, written only by `continue` when it mints a slice's successor: entry `ralplan`, an input kind of `requirements`, and `stages.interview.status` `skipped`, the shape `start` already builds for any other requirements-entry state.
+    """`chain` names the state's predecessor, written only by `continue` when it mints a slice's successor: entry `ralplan`, an input kind of `requirements`, and every stage before `ralplan` `skipped`, the shape `start` already builds for any other requirements-entry state.
     A state with no `chain` key at all is untouched by any of this; the key must actually be present, not merely absent-or-null, since a present `null` is not a dict and is refused below by the same field-set check every other malformed shape hits."""
     if "chain" not in payload:
         return []
@@ -359,11 +426,13 @@ def _validate_chain(payload: Dict[str, Any]) -> List[str]:
         errors.append("chain slice must be an integer of at least 2")
     input_value = payload.get("input")
     stages_value = payload.get("stages")
-    interview_stage = stages_value.get("interview") if isinstance(stages_value, dict) else None
-    interview_skipped = isinstance(interview_stage, dict) and interview_stage.get("status") == "skipped"
+    pipeline = _pipeline(payload)
+    before_ralplan = pipeline[:pipeline.index("ralplan")] if "ralplan" in pipeline else None
+    earlier_skipped = before_ralplan is not None and isinstance(stages_value, dict) and all(
+        isinstance(stages_value.get(name), dict) and stages_value[name].get("status") == "skipped" for name in before_ralplan)
     requirements_kind = isinstance(input_value, dict) and input_value.get("kind") == "requirements"
-    if payload.get("entry") != "ralplan" or not requirements_kind or not interview_skipped:
-        errors.append("chain requires entry ralplan, an input kind of requirements, and stages.interview.status skipped")
+    if payload.get("entry") != "ralplan" or not requirements_kind or not earlier_skipped:
+        errors.append("chain requires entry ralplan, an input kind of requirements, and every stage before ralplan skipped")
     return errors
 
 
@@ -417,12 +486,14 @@ def validate_state(payload: Any) -> List[str]:
         return errors
     if not isinstance(payload.get("worktree"), str) or not payload["worktree"]:
         errors.append("State requires a non-empty worktree")
-    if payload.get("entry") not in ENTRY_VALUES:
-        errors.append("State entry must be interview, ralplan, or execute")
+    pipeline = _pipeline(payload)
+    if pipeline and payload.get("entry") not in pipeline:
+        errors.append(f"State entry must be {_names_phrase(pipeline)}")
+    errors.extend(_validate_pipeline(payload))
     errors.extend(_validate_input(payload.get("input")))
     errors.extend(_validate_agents_md(payload.get("agents_md")))
     errors.extend(_validate_halt(payload.get("halt"), lifecycle))
-    errors.extend(_validate_stages(payload.get("stages")))
+    errors.extend(_validate_stages(payload.get("stages"), _stage_order(payload)))
     errors.extend(_validate_assumptions(payload.get("assumptions")))
     errors.extend(_validate_questions(payload.get("questions")))
     errors.extend(_validate_lessons(payload.get("lessons")))
@@ -436,9 +507,9 @@ def validate_state(payload: Any) -> List[str]:
     return errors
 
 
-def _validate_stage_transition(previous: Any, candidate: Any) -> List[str]:
+def _validate_stage_transition(previous: Any, candidate: Any, order: List[str]) -> List[str]:
     errors: List[str] = []
-    for stage in STAGES:
+    for stage in order:
         prev_entry = (previous or {}).get(stage, {}) if isinstance(previous, dict) else {}
         cand_entry = (candidate or {}).get(stage, {}) if isinstance(candidate, dict) else {}
         prev_status = prev_entry.get("status")
@@ -499,6 +570,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             errors.append(f"Transition cannot change {key}")
     if _optional_field_changed(previous, candidate, "chain"):
         errors.append("Transition cannot change chain")
+    if _optional_field_changed(previous, candidate, "pipeline"):
+        errors.append("Transition cannot change pipeline")
     if previous.get("input") != candidate.get("input"):
         errors.append("Transition cannot change input identity")
     if previous.get("lifecycle") in TERMINAL_LIFECYCLES:
@@ -526,7 +599,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         errors.append("halt facts cannot change once recorded")
     if candidate.get("lifecycle") == "halted" and candidate.get("halt") is None:
         errors.append("Entering halted requires halt facts")
-    errors.extend(_validate_stage_transition(previous.get("stages"), candidate.get("stages")))
+    errors.extend(_validate_stage_transition(previous.get("stages"), candidate.get("stages"), _stage_order(previous)))
     errors.extend(_validate_append_only(previous.get("assumptions"), candidate.get("assumptions"), "assumptions"))
     errors.extend(_validate_append_only(previous.get("lessons"), candidate.get("lessons"), "lessons"))
     errors.extend(_validate_questions_transition(previous.get("questions"), candidate.get("questions")))
@@ -569,7 +642,7 @@ def checkpoint(destination: Path, candidate_path: Path) -> None:
         )
     candidate = _load(candidate_path)
     previous = _load(destination)
-    for stage in STAGES:
+    for stage in _stage_order(previous):
         if _stage_link_fields(previous, stage) != _stage_link_fields(candidate, stage):
             raise ValueError(
                 f"checkpoint cannot change stage {stage}'s run or resolved_reference; a kept link changes "
@@ -1029,9 +1102,9 @@ def enter(destination: Path, stage: str) -> bool:
     """Marks `stage` entered. Idempotent once entered -- a second call changes nothing -- and it never writes a stage's `run`: a run joins this flow through the pointer its own `start` writes, or through `attach`.
     `execute` alone checks one thing first: whether a nonterminal execute run already occupies the worktree and is not this flow's own (`_occupant_is_flows_own`: the pin, or a run whose pointer names this flow). A stranger occupant refuses the entry, naming the occupant and the `attach` that pins it if it is this flow's own run after all, and leaves `stages.execute.status` at `pending`, which keeps `gap`'s occupant row (`_execute_occupant_block`) reachable: marking execute entered over a stranger would retire that row the moment `post-skill` calls this for a model-invoked `kein:execute`. An occupant that is exactly what this once adopted by its plan gets one more sentence saying so (`_occupant_is_what_enter_once_adopted`). No occupant does not block entry; `ralplan` and `interview` carry no worktree claim and check nothing.
     Returns whether it wrote anything."""
-    if stage not in ("interview", "ralplan", "execute"):
-        raise ValueError("enter names interview, ralplan, or execute; use `closeout` for the closeout stage")
     state = _load(destination)
+    if stage not in _pipeline(state):
+        raise ValueError(f"enter names {_names_phrase(_pipeline(state))}; use `closeout` for the closeout stage")
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
         raise ValueError("Terminal state cannot transition")
     stage_state = state["stages"][stage]
@@ -1091,9 +1164,9 @@ def attach(destination: Path, stage: str, run_path: Path) -> None:
     """Pins a stage's run explicitly. `stages.<stage>.run` is written here and, for the interview, by the `post-bash` hook, which pins a ledger it has tested; a ralplan or execute run never writes it for itself, since those join through the `flow` pointer their own `start` writes.
     For `ralplan` and `execute` this is a pin with no belonging test. The state must be nonterminal, the file must exist and load as an object whose `workflow` is the stage (a kind check: a ralplan state is refused under `execute`), and the stage must not be `skipped`; nothing else about the run is asked, whatever its lifecycle, which input it started over or where it lives. The pin is written absolute with `resolved_reference` null, so a pin that replaces an earlier one carries nothing the earlier one resolved, and `pending` moves to `entered`. A call naming the pin's own resolved path writes nothing, live or not, and a different path replaces an existing pin, a live one included: the explicit pin wins. Readers then take a pinned run whatever its lifecycle, except that a pin whose run is `aborted` yields to a newer child that names this flow (`_joined_child`).
     For `interview` it is unchanged: the candidate must be a live ledger passing the interview's own belonging test (`_interview_candidate_belongs`), or this flow's own completed one while the stage has no link (`_completed_candidate_link`); a kept link is never replaced while its own referent is live (`_kept_link_still_live`); and `resolved_reference` is pinned alongside `run` (`_resolved_reference_for_attach`). The refusal names the rule a candidate missed and the way forward (`_attach_refusal_follow_up`)."""
-    if stage not in ("interview", "ralplan", "execute"):
-        raise ValueError("attach names interview, ralplan, or execute")
     state = _load(destination)
+    if stage not in _pipeline(state):
+        raise ValueError(f"attach names {_names_phrase(_pipeline(state))}")
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
         raise ValueError("Terminal state cannot transition")
     if not run_path.is_file():
@@ -1319,7 +1392,7 @@ def _gap_diagnosis(state: Dict[str, Any], state_path: Path) -> Optional[Dict[str
     This is called from `gap`'s own `lifecycle != "active"` early return, which reaches it for `paused`, so it has to tolerate a malformed `stages` map: each read is wrapped, and a failure here reads as nothing to report rather than raising out of `gap`."""
     diagnosis: Dict[str, str] = {}
     try:
-        for stage in ("interview", "ralplan", "execute"):
+        for stage in _pipeline(state):
             if stage == "interview":
                 _, detail = _flow_stage_run(state, stage)
                 if detail == "none":
@@ -1440,7 +1513,7 @@ def _none_association_reason(state: Dict[str, Any], stage: str, state_path: Path
 
 def status(state: Dict[str, Any], state_path: Path) -> Dict[str, Any]:
     stage_report = {}
-    for stage in STAGES:
+    for stage in _stage_order(state):
         path, detail = _flow_stage_run(state, stage, state_path)
         entry = {"status": state["stages"][stage]["status"], "run": str(path) if path else None, "association": detail}
         if detail == "none":
@@ -1770,7 +1843,7 @@ def resume(destination: Path, next_action: Optional[str]) -> None:
     execute_terminal_or_absent = execute_run is None or (execute_payload is not None and _lifecycle_of(execute_payload) in _execute.TERMINAL_LIFECYCLES)
     if not execute_terminal_or_absent:
         candidate["stages"]["execute"]["status"] = "pending"
-    candidate["stages"]["closeout"] = {"status": "pending", "run": None, "resolved_reference": None}
+    candidate["stages"]["closeout"] = _new_stage("pending")
     candidate["agents_md"] = list(candidate["agents_md"]) + [{"span_started_at": _now(), "sha256": _read_agents_md_hash(root)}]
     candidate["lifecycle"] = "active"
     candidate["next_action"] = next_action or "reassess the current stage's gap"
@@ -2024,11 +2097,7 @@ def start(destination: Path, input_text: str, worktree_path: Path, next_action: 
         raise ValueError(f"a nonterminal fsd run already exists for this worktree: {occupant} ({payload.get('lifecycle')})")
     classification = classify_input(input_text, root)
     entry = classification["entry"]
-    order = ("interview", "ralplan", "execute")
-    entry_index = order.index(entry)
-    stages = {stage: {"status": "skipped" if index < entry_index else "pending", "run": None, "resolved_reference": None}
-              for index, stage in enumerate(order)}
-    stages["closeout"] = {"status": "pending", "run": None, "resolved_reference": None}
+    stages = _initial_stages(list(DEFAULT_PIPELINE), entry)
     span = {"span_started_at": _now(), "sha256": _read_agents_md_hash(root)}
     target = classification["reference"] or classification["summary"]
     candidate = {
@@ -2227,12 +2296,7 @@ def _chain_ralplan_action(requirements_path: Path, state: Dict[str, Any], overri
 
 def _ralplan_entry_stages() -> Dict[str, Dict[str, Any]]:
     """The `stages` shape `start` already builds for an approved-requirements input -- interview skipped, ralplan pending, execute pending, closeout pending -- factored out here so the next slice `continue` mints carries the identical shape `chain`'s own cross-field rule requires, without re-deriving it from `start`'s own entry-classification logic, which this call already knows does not apply here."""
-    order = ("interview", "ralplan", "execute")
-    entry_index = order.index("ralplan")
-    stages = {stage: {"status": "skipped" if index < entry_index else "pending", "run": None, "resolved_reference": None}
-              for index, stage in enumerate(order)}
-    stages["closeout"] = {"status": "pending", "run": None, "resolved_reference": None}
-    return stages
+    return _initial_stages(list(DEFAULT_PIPELINE), "ralplan")
 
 
 def _mint_stamp() -> str:
@@ -2402,11 +2466,11 @@ def main() -> int:
 
     enter_parser = commands.add_parser("enter", help="mark a stage entered; idempotent, leaves any existing association untouched")
     enter_parser.add_argument("state", type=Path)
-    enter_parser.add_argument("stage", choices=("interview", "ralplan", "execute"))
+    enter_parser.add_argument("stage")
 
     attach_parser = commands.add_parser("attach", help="pin a stage's run explicitly")
     attach_parser.add_argument("state", type=Path)
-    attach_parser.add_argument("stage", choices=("interview", "ralplan", "execute"))
+    attach_parser.add_argument("stage")
     attach_parser.add_argument("path", type=Path)
 
     gap_parser = commands.add_parser("gap", help="print {gap, completed, next, action, diagnosis}")

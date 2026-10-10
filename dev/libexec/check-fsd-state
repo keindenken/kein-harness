@@ -3576,6 +3576,21 @@ def _section_gap_diagnosis_field():
                     "closeout": {"status": "pending", "run": None, "resolved_reference": None},
                 },
             },
+            # The same read once the walk follows `pipeline`: a key that is not a list, a key naming a stage `stages` lacks, and a stage set the default pipeline does not match.
+            "a pipeline that is not a list": {
+                "lifecycle": "paused",
+                "pipeline": "interview,ralplan,execute",
+                "stages": {name: {"status": "pending", "run": None, "resolved_reference": None} for name in ("interview", "ralplan", "execute", "closeout")},
+            },
+            "a pipeline naming a missing stage": {
+                "lifecycle": "paused",
+                "pipeline": ["interview", "ralplan", "execute", "probe"],
+                "stages": {name: {"status": "pending", "run": None, "resolved_reference": None} for name in ("interview", "ralplan", "execute", "closeout")},
+            },
+            "no pipeline over a custom stage set": {
+                "lifecycle": "paused",
+                "stages": {name: {"status": "pending", "run": None, "resolved_reference": None} for name in ("ralplan", "execute", "closeout")},
+            },
         }
         for label, malformed_payload in malformed_stages_shapes.items():
             malformed_path = tmp / f"malformed-{label.replace(' ', '-')}.json"
@@ -4873,6 +4888,169 @@ def _section_flow_diagnosis():
             failures.append("status's association_reason is not the text gap carries for the same stage")
 
 
+# Section "pipeline-shape": a state's `pipeline` key is optional, a state without it means `interview, ralplan, execute`, and a state with it validates only when the list is well formed and the stage set matches it. Hand-built states run through `validate` and `checkpoint`, bad ones first; then every legal in-order shape of the built-ins, and the default with and without the key. The key is frozen, so a checkpoint that adds, changes, or removes it is refused, and `enter` and `attach` refuse a stage the pipeline lacks themselves.
+
+def _pipeline_shape_state(work, pipeline, entry=None, stage_names=None, key=True):
+    """A hand-built current-schema state: `pipeline` as the key (no key when `key` is false), `stage_names` as the stage set (default: the pipeline plus closeout, or the three built-ins plus closeout when `pipeline` is not a list), every stage before `entry` skipped."""
+    is_list = isinstance(pipeline, list)
+    names = list(stage_names) if stage_names is not None else (list(pipeline) if is_list else ["interview", "ralplan", "execute"]) + ["closeout"]
+    entry = entry if entry is not None else (pipeline[0] if is_list and pipeline else "interview")
+    work_names = [name for name in names if name != "closeout"]
+    entry_index = work_names.index(entry) if entry in work_names else 0
+    stages = {name: {"status": "skipped" if name != "closeout" and index < entry_index else "pending", "run": None, "resolved_reference": None}
+              for index, name in enumerate(names)}
+    state = _chain_schema_base_state(work, work / "unused-requirements.md")
+    state["entry"] = entry
+    state["input"] = {"kind": "idea", "reference": None, "summary": "check"}
+    state["stages"] = stages
+    state["next_action"] = f"invoke /kein:{entry} check"
+    if key:
+        state["pipeline"] = pipeline
+    return state
+
+
+def _section_pipeline_shape():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        run_root = work / ".agents" / "kein" / "runs" / "fsd"
+        counter = [0]
+
+        def candidate_path(state):
+            counter[0] += 1
+            path = work / f"pipeline-shape-{counter[0]}.json"
+            write(path, state)
+            return path
+
+        def refuse_shape(label, state, reason):
+            refuse(f"validating {label}", fsd(work, "validate", str(candidate_path(state))), reason=reason)
+
+        refuse_shape("an empty pipeline", _pipeline_shape_state(work, [], entry="interview", stage_names=["closeout"]), "at least one stage")
+        empty_result = fsd(work, "validate", str(candidate_path(_pipeline_shape_state(work, [], entry="interview", stage_names=["closeout"]))))
+        if "State entry must be" in empty_result.stderr:
+            failures.append(f"an empty pipeline also produced an entry error naming nothing: {empty_result.stderr.strip()}")
+        refuse_shape("a pipeline naming a stage twice", _pipeline_shape_state(work, ["interview", "ralplan", "ralplan"]), "more than once")
+        refuse_shape("a pipeline naming closeout", _pipeline_shape_state(work, ["ralplan", "execute", "closeout"], entry="ralplan"), "cannot name closeout")
+        refuse_shape("built-ins out of order", _pipeline_shape_state(work, ["execute", "ralplan"], entry="execute"), "in that order")
+        refuse_shape("interview with execute and no ralplan", _pipeline_shape_state(work, ["interview", "execute"]), "without ralplan between them")
+        refuse_shape("a stage name that is not lower-case kebab", _pipeline_shape_state(work, ["Interview", "ralplan"], entry="ralplan"), "must match")
+        refuse_shape("a name no built-in holds", _pipeline_shape_state(work, ["probe", "ralplan"], entry="probe"), "not a stage this state machine knows")
+        refuse_shape("a name no built-in holds after a built-in", _pipeline_shape_state(work, ["ralplan", "probe"], entry="ralplan"), "must come before")
+        refuse_shape("a stage set with a stage the pipeline lacks", _pipeline_shape_state(
+            work, ["ralplan", "execute"], entry="ralplan", stage_names=["interview", "ralplan", "execute", "closeout"]), "unexpected ['interview']")
+        refuse_shape("a stage set missing a stage the pipeline names", _pipeline_shape_state(
+            work, ["interview", "ralplan", "execute"], stage_names=["interview", "ralplan", "closeout"]), "missing ['execute']")
+        refuse_shape("a custom stage set with no pipeline key", _pipeline_shape_state(
+            work, None, entry="ralplan", stage_names=["ralplan", "execute", "closeout"], key=False), "missing ['interview']")
+        refuse_shape("an entry the pipeline lacks", _pipeline_shape_state(
+            work, ["ralplan", "execute"], entry="interview", stage_names=["ralplan", "execute", "closeout"]), "State entry must be ralplan or execute")
+        for label, value in (("a string", "interview,ralplan,execute"), ("null", None), ("an object", {"0": "ralplan"}), ("a list holding a number", ["ralplan", 1])):
+            refuse_shape(f"a pipeline that is {label}", _pipeline_shape_state(work, value), "pipeline must be a list of stage names")
+
+        # Every legal shape: a non-empty in-order subsequence of the built-ins, with interview and execute only around ralplan. Each validates with each of its stages as the entry and the matching stage set.
+        legal_shapes = [["interview"], ["ralplan"], ["execute"], ["interview", "ralplan"], ["ralplan", "execute"], ["interview", "ralplan", "execute"]]
+        for shape in legal_shapes:
+            for entry in shape:
+                must(f"validating the pipeline {shape} entered at {entry}", fsd(work, "validate", str(candidate_path(_pipeline_shape_state(work, shape, entry=entry)))))
+        for entry in ("interview", "ralplan", "execute"):
+            must(f"validating the default state with no pipeline key entered at {entry}",
+                 fsd(work, "validate", str(candidate_path(_pipeline_shape_state(work, None, entry=entry, key=False)))))
+
+        # `enter` and `attach` take any word for the stage and refuse the ones the pipeline lacks themselves, before reading the stage's entry.
+        shaped_path = run_root / "260101-000000-shape" / "state.json"
+        shaped_path.parent.mkdir(parents=True)
+        shaped = _pipeline_shape_state(work, ["ralplan", "execute"], entry="ralplan")
+        shaped["run_id"] = "260101-000000-shape"
+        write(shaped_path, shaped)
+        refused_enter = refuse("entering a stage the pipeline lacks", fsd(work, "enter", str(shaped_path), "interview"), reason="enter names ralplan or execute; use `closeout`")
+        if "invalid choice" in refused_enter.stderr:
+            failures.append(f"enter still validates its stage with argparse choices: {refused_enter.stderr.strip()}")
+        refuse("entering a word that names no stage", fsd(work, "enter", str(shaped_path), "nonsense"), reason="enter names ralplan or execute")
+        refuse("attaching to a stage the pipeline lacks", fsd(work, "attach", str(shaped_path), "interview", str(shaped_path)), reason="attach names ralplan or execute")
+        # `status` reports the stages of the pipeline, not the default three.
+        status_view = json.loads(must("status over a pipeline without interview", fsd(work, "status", str(shaped_path))).stdout or "{}")
+        if sorted(status_view.get("stages", {})) != ["closeout", "execute", "ralplan"]:
+            failures.append(f"status over a ralplan,execute pipeline did not report exactly its own stages: {sorted(status_view.get('stages', {}))}")
+        must("entering a stage the pipeline holds", fsd(work, "enter", str(shaped_path), "ralplan"))
+
+        # `checkpoint` over a custom pipeline: a candidate that leaves the key alone passes, a kept link is guarded for each stage of the pipeline, and the key can be added, changed, or removed by no candidate.
+        current = read_json(shaped_path)
+        passing = json.loads(json.dumps(current))
+        passing["next_action"] = "invoke /kein:execute plan.md"
+        must("checkpointing a candidate that leaves the pipeline alone", fsd(work, "checkpoint", str(shaped_path), str(candidate_path(passing))))
+        if read_json(shaped_path)["next_action"] != "invoke /kein:execute plan.md":
+            failures.append("checkpoint did not apply a candidate that left the pipeline alone")
+        current = read_json(shaped_path)
+        before = shaped_path.read_bytes()
+
+        linked = json.loads(json.dumps(current))
+        linked["stages"]["execute"]["run"] = str(work / "somewhere.json")
+        refuse("checkpointing a run into the last stage of a pipeline", fsd(work, "checkpoint", str(shaped_path), str(candidate_path(linked))),
+               reason="checkpoint cannot change stage execute's run or resolved_reference")
+
+        changed = json.loads(json.dumps(current))
+        changed["pipeline"] = ["ralplan"]
+        changed["stages"].pop("execute")
+        removed = json.loads(json.dumps(current))
+        removed.pop("pipeline")
+        reordered = json.loads(json.dumps(current))
+        reordered["pipeline"] = ["execute", "ralplan"]
+        for label, candidate in (("changes the pipeline", changed), ("removes the pipeline", removed), ("reorders the pipeline", reordered)):
+            refuse(f"checkpointing a candidate that {label}", fsd(work, "checkpoint", str(shaped_path), str(candidate_path(candidate))), reason="cannot change pipeline")
+        if shaped_path.read_bytes() != before:
+            failures.append("a refused pipeline checkpoint changed the state file")
+
+        # A run `start` wrote carries no key, a candidate cannot add the default one, and the messages a default run has always given are unchanged.
+
+        # A paused run's `gap` still diagnoses an entered stage of a pipeline without interview, so the walk follows the pipeline and not the default order.
+        paused_path = run_root / "260101-000000-shape-paused" / "state.json"
+        paused_path.parent.mkdir(parents=True)
+        paused = _pipeline_shape_state(work, ["ralplan", "execute"], entry="ralplan")
+        paused["run_id"] = "260101-000000-shape-paused"
+        paused["lifecycle"] = "paused"
+        paused["stages"]["ralplan"]["status"] = "entered"
+        write(paused_path, paused)
+        must("validating the paused ralplan,execute state", fsd(work, "validate", str(paused_path)))
+        paused_gap = json.loads(must("gap over the paused ralplan,execute state", fsd(work, "gap", str(paused_path))).stdout or "{}")
+        if not isinstance(paused_gap.get("diagnosis"), dict) or "ralplan" not in paused_gap["diagnosis"]:
+            failures.append(f"gap over a paused ralplan,execute state with ralplan entered carried no diagnosis for ralplan: {paused_gap}")
+        shutil.rmtree(paused_path.parent)
+
+        # `chain` asks that every stage before ralplan in the pipeline be skipped, and that the pipeline hold ralplan at all.
+        def chain_shaped(pipeline):
+            state = _pipeline_shape_state(work, pipeline, entry="ralplan")
+            state["input"] = {"kind": "requirements", "reference": str(work / "chain-requirements.md"), "summary": "check"}
+            state["chain"] = {"previous": str(work / "previous-state.json"), "slice": 2}
+            return state
+
+        must("validating a chain over a ralplan,execute pipeline", fsd(work, "validate", str(candidate_path(chain_shaped(["ralplan", "execute"])))))
+        refuse_shape("a chain over a pipeline without ralplan", chain_shaped(["execute"]), "chain requires")
+        shutil.rmtree(shaped_path.parent)
+        default_path = require_path(must("starting the default pipeline-shape run", fsd(
+            work, "start", "--run-root", str(run_root), "--slug", "shape-default", "--input", "an idea", "--worktree", str(work))))
+        started = read_json(default_path)
+        if "pipeline" in started:
+            failures.append("start wrote a pipeline key for the default pipeline")
+        added = json.loads(json.dumps(started))
+        added["pipeline"] = ["interview", "ralplan", "execute"]
+        before_default = default_path.read_bytes()
+        refuse("checkpointing a candidate that adds the default pipeline to a run without the key",
+               fsd(work, "checkpoint", str(default_path), str(candidate_path(added))), reason="cannot change pipeline")
+        if default_path.read_bytes() != before_default:
+            failures.append("a refused pipeline checkpoint changed the default run's state file")
+        refuse("entering closeout through enter on a default run", fsd(work, "enter", str(default_path), "closeout"),
+               reason="enter names interview, ralplan, or execute; use `closeout` for the closeout stage")
+        refuse("attaching to closeout on a default run", fsd(work, "attach", str(default_path), "closeout", str(default_path)),
+               reason="attach names interview, ralplan, or execute")
+        broken_entry = json.loads(json.dumps(started))
+        broken_entry["entry"] = "closeout"
+        refuse("validating a default state entered at closeout", fsd(work, "validate", str(candidate_path(broken_entry))),
+               reason="State entry must be interview, ralplan, or execute")
+        broken_stages = json.loads(json.dumps(started))
+        broken_stages["stages"].pop("execute")
+        refuse("validating a default state with execute missing", fsd(work, "validate", str(candidate_path(broken_stages))),
+               reason="stages must name exactly interview, ralplan, execute, closeout; missing ['execute']")
+
 # ---------------------------------------------------------------------------
 # Section registry and CLI driver -- `--list` prints the section names below in the order they run; `--only <name>[,<name>...]` runs just those sections (plus whatever earlier ones a dependency map names, though every scenario here is self-contained and needs none); neither flag runs every section in order exactly as running this file always has.
 
@@ -4931,6 +5109,7 @@ SECTIONS = [
     ("flow-select", (), _section_flow_select),
     ("flow-seam-core", (), _section_flow_seam_core),
     ("flow-diagnosis", (), _section_flow_diagnosis),
+    ("pipeline-shape", (), _section_pipeline_shape),
 ]
 SECTION_NAMES = [name for name, _, _ in SECTIONS]
 SECTION_DEPS = {name: deps for name, deps, _ in SECTIONS}
