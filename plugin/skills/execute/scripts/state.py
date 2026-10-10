@@ -912,7 +912,10 @@ def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = f
                 errors.append("Accepted task cannot retain a current BLOCK verdict")
             if acceptance.get("round") != task.get("round"):
                 errors.append("Task acceptance does not match the current round")
-            errors.extend(_verdict_coherence(reviewers, (findings if isinstance(findings, list) else []) + fixed))
+            # A `fixed` finding is resolved by the tree a reviewer at the acceptance's own fingerprint reads, so a re-confirmation lane may answer `PASS` though its role wrote one; only a reviewer who read the tree before the fix is still a summary of it.
+            carried = findings if isinstance(findings, list) else []
+            errors.extend(_verdict_coherence(original_reviewers, carried + fixed))
+            errors.extend(_verdict_coherence([r for r in reviewers if r not in original_reviewers], carried))
     if task.get("status") == "accepted" and acceptance is None:
         errors.append("Accepted task requires acceptance facts")
     if task.get("status") == "accepted":

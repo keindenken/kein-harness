@@ -3610,6 +3610,23 @@ def _section_revision_confirmation(tmp):
                         "fixed": [fixed_finding]}),
         reason="must all have read one fingerprint at a first acceptance")
 
+    fixed_refuse("a first-time fixed acceptance mixing a pre-fix reviewer with a PASS from the same role at the accepted tree",
+        set_status("task-001", "accepted",
+            latest_verification=[dict(verification, round=1)],
+            acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto",
+                        "reviewers": [reviewed_at_prefix("REVISE"),
+                                      dict(split_verdict("task-001", "PASS", 1), reviewer_role="code-reviewer", worktree_fingerprint="auto")],
+                        "fixed": [fixed_finding]}),
+        reason="must all have read one fingerprint at a first acceptance")
+
+    # A reviewer who read the tree before the fix is still a summary of what it found, so a PASS from the role that wrote the fixed finding stays refused at a first acceptance.
+    fixed_refuse("a first-time fixed acceptance whose pre-fix reviewer answers PASS over the fixed finding of its own role",
+        set_status("task-001", "accepted",
+            latest_verification=[dict(verification, round=1)],
+            acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto",
+                        "reviewers": [reviewed_at_prefix("PASS")], "fixed": [fixed_finding]}),
+        reason="returned PASS over its own recorded finding")
+
     fixed_must("accepting task-001 over a fix the gates re-ran", set_status("task-001", "accepted",
         latest_verification=[dict(verification, round=1)],
         acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto",
@@ -3635,6 +3652,24 @@ def _section_revision_confirmation(tmp):
         _confirm_task("task-001"))
     if fixed_current()["tasks"][0]["acceptance"]["reviewers"][-1]["worktree_fingerprint"] != post_fix_fingerprint:
         failures.append("the confirmation verdict did not bind to the fixed acceptance's own worktree_fingerprint")
+
+    # The role that wrote the fixed finding may re-confirm: its finding is resolved by the tree this lane reads, so no second lane of another role is owed.
+    # A resolved finding is not a finding to revise over: a lane at the acceptance's fingerprint that has nothing new to raise answers PASS, and REVISE needs a finding of its own still on the task.
+    fixed_refuse("the fixed finding's own role re-confirming REVISE with only the fixed finding behind it",
+        _confirm_task("task-001", role="code-reviewer", word="REVISE"),
+        reason="REVISE with no finding of its own")
+    amend_again = run(fixed_repo, "amend", str(fixed_state_path), "--summary", "fixed fixture, amended twice", "--reason", "owner ruling again")
+    if amend_again.returncode != 0:
+        failures.append(f"the fixed-acceptance fixture's second amendment was refused: {amend_again.stderr.strip()}")
+    fixed_must("the role that wrote the fixed finding re-confirms task-001 with PASS at the acceptance's own fingerprint",
+        _confirm_task("task-001", role="code-reviewer"))
+    if fixed_current()["tasks"][0]["acceptance"]["reviewers"][-1]["verdict"] != "PASS":
+        failures.append("the fixed finding's own role did not get its re-confirmation PASS recorded")
+    # But a finding still unresolved on the task keeps the role from answering PASS, wherever the lane read.
+    fixed_refuse("the same role re-confirming PASS while it has an unresolved finding on the task",
+        lambda state: (_confirm_task("task-001", role="code-reviewer")(state),
+                       by_id(state, "task-001").update({"unresolved_findings": [finding("code-reviewer", "minor", None)]})),
+        reason="returned PASS over its own recorded finding")
 
 
 def _section_primed_acceptance(tmp):

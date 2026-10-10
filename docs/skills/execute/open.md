@@ -66,3 +66,15 @@ Nothing in `SKILL.md` or `references/review-contract.md` says how an artifact th
 Options, not yet decided: a sentence in the lead prompt or the review contract ("a demonstration you ran yourself is evidence only as files written under the run directory as it ran"); a pre-lane check the lead runs, byte-exact whole-line membership of every quoted line plus `LC_ALL=C grep -c $'[\x01-\x08\x0b-\x1f]'` over the logs; or nothing, since the verifier already catches it at the price of one round.
 
 **Reopen when** a verifier again blocks on an artifact that quotes terminal output no file holds.
+
+## The final audit's stopping rule is fed by the records task it appends
+
+2026-10-10 (descvi e3-v4.5, `.agents/kein/reports/261010-execute-final-audit-records-loop.md`): a 9-pass final audit spent passes 7 to 9 on records findings (a commit SHA missing from a tracker, a wrong count, a quoted string, grammar). `review-contract.md` carries a new finding from the third pass on unless it cites a task's completion condition. Each records finding became a records task, whose completion condition names records, so the next records finding could cite it, and the carry rule never applied. The loop built its own exemption. Most of the cost was the project's: the plan header and a 23k-character tracker line sat in the plan input, and a records commit cannot name itself.
+
+Options, not yet decided: a task whose completion condition names only records cannot be appended after a final audit began; a finding about a records task's records clause is carried like any other; or nothing, because one run is one measurement and the project-side fix (short tracker entries, commit ranges) removes the source. Declined in the same discussion: an `amend` kind that keeps run-level evidence (the input hash is what a task's acceptance stands over, and "changes no decision" would be the lead's own judgement), carrying from the second pass (passes 1 to 4 found real defects), and letting a lane answer `PASS` over carried findings (it is the guard against relabelling `REVISE`; the cost is that a clean pass reads `REVISE`).
+
+Also left: `close` prints one stderr line, pinned by `check-execute-state`, so a "blocking none, carried N" summary that would make a clean final audit readable is not added while the close line is still being moved by the state simplification.
+
+Done from the same report: a re-confirmation lane may answer `PASS` though its role wrote one of the acceptance's `fixed` findings, because it reads the tree that fixed it.
+
+**Reopen when** a second run's final audit spends passes on records findings that cite a records task's completion condition.
