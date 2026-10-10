@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""fsd's stage-transition hooks -- modes `stop`, `pre-write`, `post-skill`, `post-bash` -- for the placement Gate G1 selected (`docs/skills/fsd/260919-hook-probe.md`): declared in `fsd`'s own SKILL.md frontmatter, not in `plugin/hooks/hooks.json`. The probe found frontmatter Stop and PreToolUse still fire after the model invokes a nested, model-invocable skill, and that a frontmatter `PostToolUse` `Skill` hook's input reliably carries the exact `skill` string the model wrote -- verbatim, in both the qualified (`kein:<stage>`) and bare (`<stage>`) forms it can take -- so `post-skill` below reads that field directly rather than requiring the lead to run `ocs state fsd enter <stage>` unconditionally. A probe on 2026-09-19 further confirmed a frontmatter `PostToolUse` `Bash` hook receives `tool_input.command` (the exact shell text run) and `tool_response.stdout` (its captured stdout); `post-bash` below reads `tool_input.command` and ignores `tool_response.stdout`.
+"""fsd's stage-transition hooks -- modes `stop`, `pre-write`, `post-skill`, `post-bash` -- for the placement a probe selected: declared in `fsd`'s own SKILL.md frontmatter, not in `plugin/hooks/hooks.json`. The probe found frontmatter Stop and PreToolUse still fire after the model invokes a nested, model-invocable skill, and that a frontmatter `PostToolUse` `Skill` hook's input reliably carries the exact `skill` string the model wrote -- verbatim, in both the qualified (`kein:<stage>`) and bare (`<stage>`) forms it can take -- so `post-skill` below reads that field directly rather than requiring the lead to run `ocs state fsd enter <stage>` unconditionally. A probe on 2026-09-19 further confirmed a frontmatter `PostToolUse` `Bash` hook receives `tool_input.command` (the exact shell text run) and `tool_response.stdout` (its captured stdout); `post-bash` below reads `tool_input.command` and ignores `tool_response.stdout`.
 
-Every mode allows by default and only ever acts on positive evidence. `stop` and `pre-write` act on `fsd`'s own `gap()`, imported here read-only exactly as `fsd/scripts/state.py` itself imports `execute`'s and `ralplan`'s internals -- nothing here re-derives what counts as a gap. `stop` alone also blocks on one further condition `gap()` deliberately never raises a row for: an `active` run with no gap whose own `stages` map and `lifecycle` still show a genuinely running, non-`interview` stage (`_running_stage`, `_active_no_gap_reason`) -- derived here, in this file, from those two fields directly, since `gap()`'s own rows only ever fire for a stage that has not started yet or has already finished, never for one that is merely still going. `post-skill` and `post-bash` act on `fsd`'s own `enter`/`attach`, imported the same way -- nothing here re-derives what counts as a stage entry or a belonging association. Every path exits 0: `stop` blocks by printing `{"decision": "block", "reason": ...}`, `pre-write` denies by printing `hookSpecificOutput.permissionDecision: "deny"`, and every other outcome -- allow, an off-switch, no run, a corrupt or unreadable state, any exception -- is silent success. A block or deny reason that names `ocs state fsd closeout <state>` has `<state>` substituted with the resolved state.json path before it is printed, so the reason is a command the lead can run as-is rather than a template.
+Every mode allows by default and only ever acts on positive evidence. `stop` and `pre-write` act on `fsd`'s own `gap()`, imported here read-only exactly as `fsd/scripts/state.py` itself imports `execute`'s and `ralplan`'s internals -- nothing here re-derives what counts as a gap. `stop` alone also blocks on one further condition `gap()` deliberately never raises a row for: an `active` run with no gap whose own `stages` map and `lifecycle` still show a genuinely running stage that is neither `interview` nor an interactive document stage (`_running_stage`, `_active_no_gap_reason`) -- derived here, in this file, from those two fields directly, since `gap()`'s own rows only ever fire for a stage that has not started yet or has already finished, never for one that is merely still going. `post-skill` and `post-bash` act on `fsd`'s own `enter`/`attach`, imported the same way -- nothing here re-derives what counts as a stage entry or a belonging association. Every path exits 0: `stop` blocks by printing `{"decision": "block", "reason": ...}`, `pre-write` denies by printing `hookSpecificOutput.permissionDecision: "deny"`, and every other outcome -- allow, an off-switch, no run, a corrupt or unreadable state, any exception -- is silent success. A block or deny reason that names `ocs state fsd closeout <state>` has `<state>` substituted with the resolved state.json path before it is printed, so the reason is a command the lead can run as-is rather than a template.
 
 `post-bash` is what records the interview stage's association the moment its ledger is first validated, instead of `fsd`'s own state machine inferring it afterward from a directory listing or a worktree claim (see `state.py`'s "Stage association" section comment). A `ralplan` or `execute` run is not read from here at all: it writes its own `flow` pointer when it starts and `fsd` finds it by that pointer, so no Bash command text is parsed for those two stages, and a `start` command fed to this mode leaves the fsd state exactly as it was. It watches every Bash call for one command, `ocs validate interview ledger <path>`, since interview has no `start` builder of its own -- its ledger is written directly by the interview skill -- and this validator is the one command `interview/SKILL.md`'s own `<Ledger>` section says always runs against it, both before relying on an active ledger and before accepting a terminal receipt, so its own `<path>` argument stands in for a printed destination. The command text is split on its own literal newlines first, with each heredoc body (`<<'EOF'`/`<<EOF` through its own terminator line) skipped outright rather than read as commands, and each remaining line is tokenized with a punctuation-aware `shlex.shlex` pass (`punctuation_chars=True`, `whitespace_split=True`) that splits `;`, `&&`, `||`, and `|` into their own tokens wherever they appear in the line -- including one glued straight onto the previous word (`cd x; ocs ...`), which a plain `shlex.split` pass leaves stuck to its neighbour instead of surfacing as its own token. A chained command (`cd x && ocs validate interview ledger <path>`) is matched segment by segment against the command's own leading tokens, after a segment's own leading `VAR=value` assignments are stripped, rather than a substring search of the whole line; a quoted argument -- a ledger path holding a space -- comes back unquoted the way the shell itself would hand it to the underlying command; and every matching segment across the whole command is considered, in order, not only the first one found. A relative argument is resolved against the cwd that Bash call actually ran in, falling back to the project root only when that cwd is unusable; a shell-substituted argument (`$(...)`, a backtick, `$VAR`/`${VAR}`) names its value only at the shell's own hands, never in the literal command text, so it cannot be resolved at all and the command yields no candidate. Each candidate is checked with `fsd`'s own strict interview belonging test (`_interview_candidate_belongs`) before ever being attached; a candidate that fails it -- a ledger that is not active, or one whose repository or output path is not this flow's -- is left exactly as unassociated as if `post-bash` had never run at all. `post-bash` never blocks and never raises.
 """
@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 WRITE_TOOL_NAMES = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 
-# Both forms a real Skill-tool call was measured to leave verbatim in `tool_input.skill` (docs/skills/fsd/260919-hook-probe.md, "binding addition"): qualified `kein:<stage>` and bare `<stage>`. Neither is normalized to the other by the runtime, so both map here; the same document records why the bare form stays despite the collision risk it carries.
+# Both forms a real Skill-tool call was measured to leave verbatim in `tool_input.skill`: qualified `kein:<stage>` and bare `<stage>`. Neither is normalized to the other by the runtime, so both map here, and the bare form stays despite the collision risk it carries. This dict is the fast path for the built-in stages; a name outside it is looked up among the document stages of the run's own pipeline (`_document_stage_for_skill`).
 _STAGE_BY_SKILL_NAME: Dict[str, str] = {}
 for _stage in ("interview", "ralplan", "execute"):
     _STAGE_BY_SKILL_NAME[f"kein:{_stage}"] = _stage
@@ -186,7 +186,7 @@ def _state_dir_base(directory: Path, project_dir: bool) -> Path:
 def _resolution_pairs(payload: Dict[str, Any]) -> List[Tuple[Path, Path]]:
     """`(state dir base, reference directory)` for each place a run may live, in the order they are tried: the hook input's own `cwd` first, then `$CLAUDE_PROJECT_DIR`, and this process's cwd only when neither is there.
 
-    `cwd` goes first because it is where the lead's Bash runs, and `ocs state-dir` there has no `CLAUDE_PROJECT_DIR` at all, so it writes a run under the git top level of that `cwd`. A hook process, by contrast, keeps the `CLAUDE_PROJECT_DIR` of the checkout the session was launched in, even after EnterWorktree moves the session into a linked worktree (measured for Stop, PreToolUse(Write), PostToolUse(Bash) and PostToolUse(Skill); `docs/skills/fsd/closed.md`). Reading it first searches the launch checkout and misses the run. It stays as the second answer for a `cwd` that holds no run, or for a payload with no usable `cwd`.
+    `cwd` goes first because it is where the lead's Bash runs, and `ocs state-dir` there has no `CLAUDE_PROJECT_DIR` at all, so it writes a run under the git top level of that `cwd`. A hook process, by contrast, keeps the `CLAUDE_PROJECT_DIR` of the checkout the session was launched in, even after EnterWorktree moves the session into a linked worktree (measured for Stop, PreToolUse(Write), PostToolUse(Bash) and PostToolUse(Skill)). Reading it first searches the launch checkout and misses the run. It stays as the second answer for a `cwd` that holds no run, or for a payload with no usable `cwd`.
 
 The order flips when the `cwd` is not in the same repository as `CLAUDE_PROJECT_DIR` (`_same_repository`, one git common directory): a Bash call that wandered into another repository must not make a hook act on that repository's own live run, as `ocs-state-dir`'s header warns, so `CLAUDE_PROJECT_DIR` goes first there and the `cwd` second. A linked worktree shares its checkout's common directory, so the EnterWorktree case keeps `cwd` first. A `cwd` that wandered into a sibling worktree of the same repository is not told apart from one that moved there on purpose."""
     cwd = payload.get("cwd")
@@ -237,7 +237,7 @@ def _gap_action(fsd_module, state_path: Path, gap_result: Dict[str, Any]) -> Opt
 
 
 def _active_no_gap_reason(state_path: Path, running_stage: str) -> str:
-    """The reason text `mode_stop` blocks with when a run is `active`, `gap()` reports no gap, and `running_stage` -- what `mode_stop` already called `_running_stage` to get -- is not `None` and not `interview` (see the comment beside `mode_stop`'s own call site for how "which stage is running" is decided, and for the guard that keeps a `None` `running_stage` from ever reaching this function). `running_stage` is never `None` here: `mode_stop` guards its own call site against that directly, rather than leaning on `_running_stage` returning `None` only when no stage has been entered at all -- a hand-authored state with every stage `skipped` still reaches `lifecycle: active` with no gap and `running_stage: None` (no builder writes that state; the guard is defensive), and `mode_stop`'s own guard is what actually keeps that shape out of here, not the shape being unreachable. This names only `running_stage` itself, never the state's own `next_action` (stale for exactly the span this block fires in -- `enter`, `attach`, and `closeout` all commit without ever rewriting it) and never `gap_result`'s own diagnosis (which only ever explains why a stage has no run linked yet, so it says nothing once the running stage genuinely has one, the ordinary case this block exists for): either would be a value baked into the string at the moment it printed, stale by the time it is read, so the reader is pointed at `ocs state fsd gap <state>` instead, to compute the run's own current answer fresh -- a diagnosis if the running stage still has no run linked, none if it does. Written as an instruction rather than a complaint: it demands the running stage keep moving -- checking that a lane it is waiting on is still alive before anything else, the mechanism behind the incident this whole block exists to prevent (a lead ending its turn waiting on a background lane that had silently stopped) -- and otherwise points at "Bringing the run to rest" in `closeout.md` for the two ways to end a run that genuinely should not continue, rather than spelling that procedure out here a second time. `closeout_md` is resolved from this file's own location (`plugin/skills/fsd/scripts/hook.py`), not from any worktree root, since the reference file it names ships with the plugin itself and is the same file regardless of which repository's run is blocking."""
+    """The reason text `mode_stop` blocks with when a run is `active`, `gap()` reports no gap, and `running_stage` -- what `mode_stop` already called `_running_stage` to get -- is not `None`, not `interview` and not an interactive document stage (see the comment beside `mode_stop`'s own call site for how "which stage is running" is decided, and for the guard that keeps a `None` `running_stage` from ever reaching this function). `running_stage` is never `None` here: `mode_stop` guards its own call site against that directly, rather than leaning on `_running_stage` returning `None` only when no stage has been entered at all -- a hand-authored state with every stage `skipped` still reaches `lifecycle: active` with no gap and `running_stage: None` (no builder writes that state; the guard is defensive), and `mode_stop`'s own guard is what actually keeps that shape out of here, not the shape being unreachable. This names only `running_stage` itself, never the state's own `next_action` (stale for exactly the span this block fires in -- `enter`, `attach`, and `closeout` all commit without ever rewriting it) and never `gap_result`'s own diagnosis (which only ever explains why a stage has no run linked yet, so it says nothing once the running stage genuinely has one, the ordinary case this block exists for): either would be a value baked into the string at the moment it printed, stale by the time it is read, so the reader is pointed at `ocs state fsd gap <state>` instead, to compute the run's own current answer fresh -- a diagnosis if the running stage still has no run linked, none if it does. Written as an instruction rather than a complaint: it demands the running stage keep moving -- checking that a lane it is waiting on is still alive before anything else, the mechanism behind the incident this whole block exists to prevent (a lead ending its turn waiting on a background lane that had silently stopped) -- and otherwise points at "Bringing the run to rest" in `closeout.md` for the two ways to end a run that genuinely should not continue, rather than spelling that procedure out here a second time. `closeout_md` is resolved from this file's own location (`plugin/skills/fsd/scripts/hook.py`), not from any worktree root, since the reference file it names ships with the plugin itself and is the same file regardless of which repository's run is blocking."""
     quoted_state = shlex.quote(str(state_path))
     closeout_md = (Path(__file__).resolve().parents[1] / "references" / "closeout.md").resolve()
     return (
@@ -300,6 +300,45 @@ def _running_stage(fsd_module, state: Dict[str, Any]) -> Optional[str]:
     return running
 
 
+def _is_interactive_document(fsd_module, state: Dict[str, Any], stage: str) -> bool:
+    """Whether `stage` is a document stage whose entry marks its skill interactive, so a turn may end while it runs; the interview is exempt by name, not through this."""
+    entry = (state.get("stages") or {}).get(stage)
+    return fsd_module._is_document_stage(stage) and isinstance(entry, dict) and entry.get("interactive") is True
+
+
+def _document_stage_for_skill(fsd_module, state: Dict[str, Any], skill_name: str) -> Optional[str]:
+    """The first document stage of the run's pipeline whose `skill` is `skill_name` or whose part after the last `:` is, else `None`: `probe` and `kein:probe` both name a stage whose skill is `kein:probe`."""
+    stages = state.get("stages")
+    if not isinstance(stages, dict):
+        return None
+    for stage in fsd_module._pipeline(state):
+        entry = stages.get(stage)
+        skill = entry.get("skill") if isinstance(entry, dict) else None
+        if fsd_module._is_document_stage(stage) and isinstance(skill, str) and skill_name in (skill, fsd_module._skill_short_name(skill)):
+            return stage
+    return None
+
+
+def _completed_document(fsd_module, state: Dict[str, Any], gap_result: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    """`(output, "Approved" | "Aborted")` when the row `gap_result` names was completed by a document stage that reads so, else `None`."""
+    completed = gap_result.get("completed")
+    if not isinstance(completed, str) or not fsd_module._is_document_stage(completed):
+        return None
+    word = {"approved": "Approved", "aborted": "Aborted"}.get(fsd_module._document_state(state, completed))
+    return (state["stages"][completed]["output"], word) if word is not None else None
+
+
+def _is_same_file(file_path: Any, output: str, cwd: Any) -> bool:
+    """Whether a tool's `file_path` names `output`, compared by resolved path because a macOS temporary directory is a symlink and a write may spell it either way."""
+    if not isinstance(file_path, str) or not file_path:
+        return False
+    try:
+        base = Path(cwd) if isinstance(cwd, str) and cwd else Path.cwd()
+        return (base / file_path).resolve() == Path(output).resolve()
+    except (OSError, ValueError):
+        return False
+
+
 def mode_stop(payload: Dict[str, Any]) -> None:
     # `stop_hook_active` is checked first, before either block below, so a blocked stop the harness immediately retries is allowed straight through. This is the guarantee that keeps a block from looping -- the existing gap block below already relies on it, and the new no-gap block does too.
     if payload.get("stop_hook_active") is True:
@@ -312,9 +351,9 @@ def mode_stop(payload: Dict[str, Any]) -> None:
     action = _gap_action(fsd_module, state_path, gap_result)
     if action:
         _block_stop(action)
-    # No gap does not mean nothing is left to do: `gap()` only ever raises a row for a stage that has not started yet or has already finished, never for one that is genuinely still running, so a no-gap result over an `active` run can still be a turn ending mid-stage rather than a turn ending at a real stopping point. `interview` is the one exception: it is the one stage whose job is to wait on the user, so a turn ending while `interview` is the stage running is correct behaviour, and stays allowed. `running_stage` is also excluded when it is `None` -- ordinarily "nothing entered yet", already caught by the `gap: True` block above, but also, defensively, a hand-authored state no builder writes (every stage `skipped`, still `active`, no gap): `_active_no_gap_reason` reads `running_stage` by name throughout, and `None` there would print "None is the stage running" instead of naming anything real.
+    # No gap does not mean nothing is left to do: `gap()` only ever raises a row for a stage that has not started yet or has already finished, never for one that is genuinely still running, so a no-gap result over an `active` run can still be a turn ending mid-stage rather than a turn ending at a real stopping point. `interview` and a document stage whose entry says `interactive` are the exceptions: their job is to wait on the user, so a turn ending while one of them is the stage running is correct behaviour, and stays allowed. `running_stage` is also excluded when it is `None` -- ordinarily "nothing entered yet", already caught by the `gap: True` block above, but also, defensively, a hand-authored state no builder writes (every stage `skipped`, still `active`, no gap): `_active_no_gap_reason` reads `running_stage` by name throughout, and `None` there would print "None is the stage running" instead of naming anything real.
     running_stage = _running_stage(fsd_module, state)
-    if state.get("lifecycle") == "active" and running_stage not in (None, "interview"):
+    if state.get("lifecycle") == "active" and running_stage not in (None, "interview") and not _is_interactive_document(fsd_module, state, running_stage):
         _block_stop(_active_no_gap_reason(state_path, running_stage))
     _allow()
 
@@ -326,8 +365,16 @@ def mode_pre_write(payload: Dict[str, Any]) -> None:
     if resolved is None:
         _allow()
     fsd_module, state_path, state = resolved
-    action = _gap_action(fsd_module, state_path, fsd_module.gap(state, state_path))
+    gap_result = fsd_module.gap(state, state_path)
+    action = _gap_action(fsd_module, state_path, gap_result)
     if action:
+        # A row completed by a document stage lets that document's own file be written (its skill may still be finishing it) and says why every other write stops.
+        document = _completed_document(fsd_module, state, gap_result)
+        if document is not None:
+            output, word = document
+            if _is_same_file((payload.get("tool_input") or {}).get("file_path"), output, payload.get("cwd")):
+                _allow()
+            action = f"the document {shlex.quote(output)} is {word}, so writes stop until {gap_result['next']} is entered: {action}"
         _deny_pretool(action)
     _allow()
 
@@ -337,13 +384,17 @@ def mode_post_skill(payload: Dict[str, Any]) -> None:
     if _off_switch_present():
         _allow()
     skill_name = (payload.get("tool_input") or {}).get("skill")
-    stage = _STAGE_BY_SKILL_NAME.get(skill_name) if isinstance(skill_name, str) else None
-    if stage is not None:
+    if isinstance(skill_name, str):
+        stage = _STAGE_BY_SKILL_NAME.get(skill_name)
         try:
             fsd_module, execute_module = _load_fsd_and_execute()
             state_path = _find_active_state_path(fsd_module, execute_module, payload)
             if state_path is not None:
-                fsd_module.enter(state_path, stage)
+                if stage is None:
+                    # A name outside the built-in dict is a document stage's skill, or nothing of this run's: only then is the state read.
+                    stage = _document_stage_for_skill(fsd_module, fsd_module._load(state_path), skill_name)
+                if stage is not None:
+                    fsd_module.enter(state_path, stage)
         except Exception:
             # `enter`'s own refusal -- the stage is `skipped` for this run, among other reasons -- lands here too, and stays swallowed on purpose: the stage's own status is simply left exactly as it was, no different from `enter` never having been tried at all.
             pass
