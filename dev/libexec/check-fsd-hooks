@@ -2204,6 +2204,133 @@ def _section_pipeline_running_stage():
         write(state_path, state)
         assert_new_no_gap_reason_property("a default state with execute entered", work, quoted, "execute")
 
+# Case: a pipeline without a stage the default holds reaches rest through the same Stop hook. `interview,ralplan` and `ralplan,execute` are hand-built states: Stop blocks on the entry row and on the next-stage row, and once the pipeline's last work stage is done (ralplan, or execute) it blocks naming closeout; after closeout is entered the no-gap block names closeout as the stage running; and once the run is terminal Stop allows. For `interview,ralplan` the last stage is ralplan, which no execute-derived row follows, so the closeout row is the only thing that keeps Stop from holding the turn on a run with nothing left to name.
+
+def _pipeline_stop_run(work, slug, pipeline, entry, input_value):
+    # The state `start` writes for an idea, rewritten into a valid state for `pipeline` entered at `entry` over `input_value`.
+    state_path = fsd_start(work, work / ".agents" / "kein" / "runs" / "fsd", slug, "an idea")
+    state = read_json(state_path)
+    entry_index = pipeline.index(entry)
+    state["pipeline"] = pipeline
+    state["entry"] = entry
+    state["input"] = input_value
+    state["stages"] = {name: {"status": "skipped" if index < entry_index else "pending", "run": None, "resolved_reference": None} for index, name in enumerate(pipeline)}
+    state["stages"]["closeout"] = {"status": "pending", "run": None, "resolved_reference": None}
+    state["next_action"] = f"invoke /kein:{entry} check"
+    write(state_path, state)
+    must(f"validating the {slug} state", fsd(work, "validate", str(state_path)))
+    return state_path
+
+
+def _pipeline_stop_to_rest(label, work, state_path):
+    # From the last work stage done: the closeout row blocks Stop and denies Write, entering closeout leaves the no-gap block naming it, and a terminal run allows Stop.
+    closeout_action = f"run ocs state fsd closeout {state_path}"
+    assert_stop_blocks(f"{label}: the last stage done, stop blocks naming closeout", work, closeout_action)
+    assert_pretool_denies(f"{label}: the last stage done, pre-write denies Write naming closeout", work, closeout_action, "Write")
+    must(f"entering closeout for {label}", fsd(work, "closeout", str(state_path)))
+    reason_result = run_hook(work, "stop", stop_payload(work))
+    reason = json.loads(reason_result.stdout).get("reason", "") if reason_result.returncode == 0 and reason_result.stdout.strip() else ""
+    if reason != _expected_active_no_gap_reason(shlex.quote(str(state_path)), "closeout"):
+        failures.append(f"{label}: after closeout was entered, stop did not block with the no-gap reason naming closeout: {reason!r}")
+    state = read_json(state_path)
+    state["lifecycle"] = "completed"
+    write(state_path, state)
+    assert_stop_allows(f"{label}: a completed run allows stop", work)
+
+
+def _section_pipeline_stop():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        plan_path = work / "plan-pipeline-stop.md"
+        write_plan(plan_path, "Draft", "first cut", "v0")
+        ralplan_run_root = work / ".agents" / "kein" / "runs" / "ralplan"
+        requirements_path = work / "req-pipeline-stop-ir.md"
+        state_path = _pipeline_stop_run(work, "pipeline-stop-ir", ["interview", "ralplan"], "interview", {"kind": "idea", "reference": None, "summary": "check"})
+        assert_stop_blocks("interview,ralplan: the entry row", work, "invoke /kein:interview check")
+        must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+        assert_stop_allows("interview,ralplan: interview running", work)
+        interview_dir = work / ".agents" / "kein" / "runs" / "interview" / "260101-000000-pipeline-stop-ir"
+        interview_dir.mkdir(parents=True)
+        ledger = interview_dir / "ledger.md"
+        write_active_ledger(ledger, "260101-000000-pipeline-stop-ir", work, work, requirements_path)
+        must("attaching the interview ledger", fsd(work, "attach", str(state_path), "interview", str(ledger)))
+        write_requirements(requirements_path, "Approved")
+        write_completed_ledger(ledger, requirements_path)
+        assert_stop_blocks("interview,ralplan: the next-stage row", work, f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}", forbidden_substring="ocs state fsd closeout")
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        ralplan_result = must("starting the ralplan run", ralplan(work, "start", "--run-root", str(ralplan_run_root), "--slug", "pipeline-stop-ir", "--input", str(requirements_path),
+                                                                  "--plan", str(plan_path), "--summary", "check", "--lanes", "architect@claude,critic@claude"))
+        ralplan_dest = Path(ralplan_result.stdout.strip())
+        assert_new_no_gap_reason_property("interview,ralplan: ralplan running", work, shlex.quote(str(state_path)), "ralplan")
+        must("opening ralplan round 1", ralplan(work, "open", str(ralplan_dest)))
+        write_plan(plan_path, "Approved", "good", "v0")
+        must("approving ralplan round 1", ralplan(work, "approve", str(ralplan_dest)))
+        must("completing ralplan", ralplan(work, "close", str(ralplan_dest)))
+        _pipeline_stop_to_rest("interview,ralplan", work, state_path)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req-pipeline-stop-re.md"
+        write_requirements(requirements_path, "Approved")
+        plan_path = work / "plan-pipeline-stop-re.md"
+        write_plan(plan_path, "Draft", "first cut", "v0")
+        state_path = _pipeline_stop_run(work, "pipeline-stop-re", ["ralplan", "execute"], "ralplan", {"kind": "requirements", "reference": str(requirements_path), "summary": "check"})
+        assert_stop_blocks("ralplan,execute: the entry row", work, f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        ralplan_result = must("starting the ralplan run", ralplan(work, "start", "--run-root", str(work / ".agents" / "kein" / "runs" / "ralplan"), "--slug", "pipeline-stop-re",
+                                                                  "--input", str(requirements_path), "--plan", str(plan_path), "--summary", "check", "--lanes", "architect@claude,critic@claude"))
+        ralplan_dest = Path(ralplan_result.stdout.strip())
+        assert_new_no_gap_reason_property("ralplan,execute: ralplan running", work, shlex.quote(str(state_path)), "ralplan")
+        must("opening ralplan round 1", ralplan(work, "open", str(ralplan_dest)))
+        write_plan(plan_path, "Approved", "good", "v0")
+        must("approving ralplan round 1", ralplan(work, "approve", str(ralplan_dest)))
+        must("completing ralplan", ralplan(work, "close", str(ralplan_dest)))
+        # Ralplan is not this pipeline's last stage, so its completion names execute and not closeout.
+        assert_stop_blocks("ralplan,execute: the next-stage row", work, f"invoke /kein:execute {shlex.quote(str(plan_path))}", forbidden_substring="ocs state fsd closeout")
+        must("entering execute", fsd(work, "enter", str(state_path), "execute"))
+        execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", "pipeline-stop-re", [execute_task("task-001", ["README.md"])], plan_path=plan_path)
+        drive_task_to_acceptance(work, execute_state, "task-001")
+        must("entering final_audit", execute_to_final_audit(work, execute_state))
+        must("completing execute", execute_complete(work, execute_state, ["task-001"]))
+        _pipeline_stop_to_rest("ralplan,execute", work, state_path)
+
+    # interview: the interview is the whole pipeline. A turn may end while it runs, even with the document already Approved over a ledger that is still active, and the closeout row waits for the completed ledger.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req-pipeline-stop-i.md"
+        state_path = _pipeline_stop_run(work, "pipeline-stop-i", ["interview"], "interview", {"kind": "idea", "reference": None, "summary": "check"})
+        assert_stop_blocks("interview: the entry row", work, "invoke /kein:interview check")
+        must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+        assert_stop_allows("interview: interview running", work)
+        interview_dir = work / ".agents" / "kein" / "runs" / "interview" / "260101-000000-pipeline-stop-i"
+        interview_dir.mkdir(parents=True)
+        ledger = interview_dir / "ledger.md"
+        write_active_ledger(ledger, "260101-000000-pipeline-stop-i", work, work, requirements_path)
+        must("attaching the interview ledger", fsd(work, "attach", str(state_path), "interview", str(ledger)))
+        write_requirements(requirements_path, "Approved")
+        assert_stop_allows("interview: an active ledger over an Approved document", work)
+        write_completed_ledger(ledger, requirements_path)
+        _pipeline_stop_to_rest("interview", work, state_path)
+
+    # execute: the entry row names the plan, a live execute run is the stage running, and a completed one names closeout.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        plan_path = work / "plan-pipeline-stop-e.md"
+        write_plan(plan_path, "Approved")
+        state_path = _pipeline_stop_run(work, "pipeline-stop-e", ["execute"], "execute", {"kind": "plan", "reference": str(plan_path), "summary": "check"})
+        assert_stop_blocks("execute: the entry row", work, f"invoke /kein:execute {shlex.quote(str(plan_path))}")
+        must("entering execute", fsd(work, "enter", str(state_path), "execute"))
+        execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", "pipeline-stop-e", [execute_task("task-001", ["README.md"])], plan_path=plan_path)
+        assert_new_no_gap_reason_property("execute: execute running", work, shlex.quote(str(state_path)), "execute")
+        drive_task_to_acceptance(work, execute_state, "task-001")
+        must("entering final_audit", execute_to_final_audit(work, execute_state))
+        must("completing execute", execute_complete(work, execute_state, ["task-001"]))
+        _pipeline_stop_to_rest("execute", work, state_path)
+
 # ---------------------------------------------------------------------------
 # Section registry and CLI driver -- `--list` prints the section names below in the order they run; `--only <name>[,<name>...]` runs just those sections (plus whatever earlier ones a dependency map names, though every section here is self-contained and needs none); neither flag runs every section in order exactly as running this file always has.
 
@@ -2243,6 +2370,7 @@ SECTIONS = [
     ("paused-lifecycle", (), _section_paused_lifecycle),
     ("active-no-gap-block", (), _section_active_no_gap_block),
     ("pipeline-running-stage", (), _section_pipeline_running_stage),
+    ("pipeline-stop", (), _section_pipeline_stop),
     ("rest-procedure-in-closeout", (), _section_rest_procedure_in_closeout),
     ("chain-hooks", (), _section_chain_hooks),
     ("worktree-session-hooks-see-the-run", (), _section_worktree_session_hooks_see_the_run),

@@ -4934,6 +4934,7 @@ def _section_pipeline_shape():
         refuse_shape("built-ins out of order", _pipeline_shape_state(work, ["execute", "ralplan"], entry="execute"), "in that order")
         refuse_shape("interview with execute and no ralplan", _pipeline_shape_state(work, ["interview", "execute"]), "without ralplan between them")
         refuse_shape("a stage name that is not lower-case kebab", _pipeline_shape_state(work, ["Interview", "ralplan"], entry="ralplan"), "must match")
+        refuse_shape("a stage name that ends in a newline", _pipeline_shape_state(work, ["ralplan\n", "execute"], entry="ralplan\n"), "must match")
         refuse_shape("a name no built-in holds", _pipeline_shape_state(work, ["probe", "ralplan"], entry="probe"), "not a stage this state machine knows")
         refuse_shape("a name no built-in holds after a built-in", _pipeline_shape_state(work, ["ralplan", "probe"], entry="ralplan"), "must come before")
         refuse_shape("a stage set with a stage the pipeline lacks", _pipeline_shape_state(
@@ -5000,8 +5001,6 @@ def _section_pipeline_shape():
         if shaped_path.read_bytes() != before:
             failures.append("a refused pipeline checkpoint changed the state file")
 
-        # A run `start` wrote carries no key, a candidate cannot add the default one, and the messages a default run has always given are unchanged.
-
         # A paused run's `gap` still diagnoses an entered stage of a pipeline without interview, so the walk follows the pipeline and not the default order.
         paused_path = run_root / "260101-000000-shape-paused" / "state.json"
         paused_path.parent.mkdir(parents=True)
@@ -5026,6 +5025,8 @@ def _section_pipeline_shape():
         must("validating a chain over a ralplan,execute pipeline", fsd(work, "validate", str(candidate_path(chain_shaped(["ralplan", "execute"])))))
         refuse_shape("a chain over a pipeline without ralplan", chain_shaped(["execute"]), "chain requires")
         shutil.rmtree(shaped_path.parent)
+
+        # A run `start` wrote carries no key, a candidate cannot add the default one, and the messages a default run has always given are unchanged.
         default_path = require_path(must("starting the default pipeline-shape run", fsd(
             work, "start", "--run-root", str(run_root), "--slug", "shape-default", "--input", "an idea", "--worktree", str(work))))
         started = read_json(default_path)
@@ -5050,6 +5051,282 @@ def _section_pipeline_shape():
         broken_stages["stages"].pop("execute")
         refuse("validating a default state with execute missing", fsd(work, "validate", str(candidate_path(broken_stages))),
                reason="stages must name exactly interview, ralplan, execute, closeout; missing ['execute']")
+
+
+# Section "pipeline-gap": `gap` and `status` over hand-built valid states whose pipeline lacks `interview`, `ralplan` or `execute`. Each shape answers its entry row, its next-stage row, and, when its last work stage is not execute, a closeout row once that stage is done: a ralplan with a completed joined run, an interview that is completed over `Approved` requirements. A completed ledger over a Draft document names nothing. `status` prints for every shape, and the readers answer for a stage the pipeline lacks without raising.
+
+def _pipeline_gap_run(work, slug, pipeline, entry, input_value):
+    # A valid state for `pipeline` entered at `entry`, written where a child's pointer and `gap`'s scan of the run root expect an fsd run.
+    state = _pipeline_shape_state(work, pipeline, entry=entry)
+    run_id = f"260101-000000-{slug}"
+    state["run_id"] = run_id
+    state["input"] = input_value
+    state["next_action"] = f"invoke /kein:{entry} check"
+    path = work / ".agents" / "kein" / "runs" / "fsd" / run_id / "state.json"
+    path.parent.mkdir(parents=True)
+    write(path, state)
+    must(f"validating the {slug} state", fsd(work, "validate", str(path)))
+    return path
+
+
+def _pipeline_gap_expect_row(label, work, state_path, completed, next_stage, action):
+    row = flow_gap(work, state_path)
+    expected = {"gap": True, "completed": completed, "next": next_stage, "action": action, "diagnosis": None}
+    if row != expected:
+        failures.append(f"{label}: gap answered {row}, not {expected}")
+
+
+def _pipeline_gap_expect_none(label, work, state_path):
+    row = flow_gap(work, state_path)
+    if row.get("gap") is not False or row.get("action") != "no gap":
+        failures.append(f"{label}: gap named a row where there is none: {row}")
+
+
+def _pipeline_gap_expect_status(label, work, state_path, pipeline):
+    # `status` prints, reports exactly the pipeline's own stages and closeout, and carries the same row `gap` answers.
+    result = fsd(work, "status", str(state_path))
+    if result.returncode != 0:
+        failures.append(f"{label}: status was refused: {result.stderr.strip()}")
+        return {}
+    view = json.loads(result.stdout)
+    if sorted(view["stages"]) != sorted(pipeline + ["closeout"]):
+        failures.append(f"{label}: status did not report exactly the pipeline's own stages: {sorted(view['stages'])}")
+    row = flow_gap(work, state_path)
+    for key in ("gap", "completed", "next", "action", "diagnosis"):
+        if view.get(key) != row.get(key):
+            failures.append(f"{label}: status carried {key} {view.get(key)!r}, but gap answers {row.get(key)!r}")
+    return view
+
+
+def _pipeline_gap_expect_interview_diagnosis(label, work, state_path):
+    # An entered interview with no ledger linked: gap carries no row but a diagnosis for the interview, the same text status prints beside it.
+    row = flow_gap(work, state_path)
+    view = json.loads(fsd(work, "status", str(state_path)).stdout or "{}")
+    diagnosis = row.get("diagnosis")
+    reason = view.get("stages", {}).get("interview", {}).get("association_reason")
+    if row.get("gap") is not False or not isinstance(diagnosis, dict) or "no run linked yet" not in str(diagnosis.get("interview")) or diagnosis.get("interview") != reason:
+        failures.append(f"{label}: gap did not carry the interview's no-run-linked diagnosis beside status's association_reason: {row}, {reason!r}")
+
+
+def _pipeline_gap_link_interview(work, state_path, slug):
+    # Attaches the entered interview's active ledger; the requirements document is written by the case, with the ledger completed over it.
+    run_id = read_json(state_path)["run_id"]
+    interview_dir = work / ".agents" / "kein" / "runs" / "interview" / run_id
+    interview_dir.mkdir(parents=True)
+    ledger = interview_dir / "ledger.md"
+    requirements_path = work / f"req-{slug}.md"
+    write_active_ledger(ledger, run_id, work, work, requirements_path)
+    must(f"attaching the interview ledger for {slug}", fsd(work, "attach", str(state_path), "interview", str(ledger)))
+    return ledger, requirements_path
+
+
+def _pipeline_gap_complete_interview(ledger, requirements_path, status):
+    write_requirements(requirements_path, status)
+    write_completed_ledger(ledger, requirements_path)
+
+
+def _pipeline_gap_ralplan_child(work, state_path, slug, plan_path, requirements_path):
+    write_plan(plan_path, "Draft", "first cut", "v0")
+    return start_ralplan_child(work, f"680101-000001-{slug}", plan_path, requirements_path, extra=("--flow", str(state_path)))
+
+
+def _pipeline_gap_expect_reads(label, state_path, reads):
+    # In-process readers over the saved state: each read is a description, a function of (module, state, state_path) and the answer it must give; a reader that raises fails its own read.
+    module = _fsd_module()
+    state = read_json(state_path)
+    for description, read, wanted in reads:
+        try:
+            got = read(module, state, state_path)
+        except Exception as exc:
+            failures.append(f"{label}: {description} raised {type(exc).__name__}: {exc}")
+            continue
+        if got != wanted:
+            failures.append(f"{label}: {description} answered {got!r}, not {wanted!r}")
+
+
+def _section_pipeline_gap():
+    closeout_action = "run ocs state fsd closeout <state>"
+
+    # ralplan,execute: entered at ralplan over approved requirements; the interview the pipeline lacks is not read.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req-pg-re.md"
+        write_requirements(requirements_path, "Approved")
+        plan_path = work / "plan-pg-re.md"
+        pipeline = ["ralplan", "execute"]
+        state_path = _pipeline_gap_run(work, "pg-re", pipeline, "ralplan", {"kind": "requirements", "reference": str(requirements_path), "summary": "check"})
+        _pipeline_gap_expect_row("ralplan,execute: the entry row", work, state_path, None, "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+        _pipeline_gap_expect_status("ralplan,execute: before ralplan", work, state_path, pipeline)
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        _pipeline_gap_expect_none("ralplan,execute: ralplan entered", work, state_path)
+        child = _pipeline_gap_ralplan_child(work, state_path, "pg-re", plan_path, requirements_path)
+        view = _pipeline_gap_expect_status("ralplan,execute: a live ralplan child", work, state_path, pipeline)
+        if view and (view["stages"]["ralplan"]["association"] != "flow" or view["stages"]["ralplan"].get("connected") is not True):
+            failures.append(f"ralplan,execute: the ralplan child was not joined and connected: {view['stages']['ralplan']}")
+        _pipeline_gap_expect_none("ralplan,execute: a live ralplan child", work, state_path)
+        complete_ralplan_child(work, child, plan_path)
+        _pipeline_gap_expect_row("ralplan,execute: the next-stage row", work, state_path, "ralplan", "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))}")
+        _pipeline_gap_expect_status("ralplan,execute: after ralplan", work, state_path, pipeline)
+        _pipeline_gap_expect_reads("ralplan,execute", state_path, [
+            ("_flow_stage_run for the interview the pipeline lacks", lambda m, s, p: m._flow_stage_run(s, "interview", p), (None, "not applicable")),
+            ("_interview_done", lambda m, s, p: m._interview_done(s, p), None),
+            ("_expected_ralplan_reference", lambda m, s, p: m._expected_ralplan_reference(s), str(requirements_path)),
+            ("_stage_input_expected for ralplan", lambda m, s, p: m._stage_input_expected(s, "ralplan", p), (str(requirements_path), None)),
+            ("_plan_of_flow", lambda m, s, p: m._plan_of_flow(s, p), str(plan_path)),
+            ("_ralplan_output", lambda m, s, p: m._ralplan_output(s, child), str(plan_path)),
+        ])
+
+    # execute: entered at execute over an approved plan; neither stage before it exists.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        plan_path = work / "plan-pg-e.md"
+        write_plan(plan_path, "Approved")
+        pipeline = ["execute"]
+        state_path = _pipeline_gap_run(work, "pg-e", pipeline, "execute", {"kind": "plan", "reference": str(plan_path), "summary": "check"})
+        _pipeline_gap_expect_row("execute: the entry row", work, state_path, None, "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))}")
+        _pipeline_gap_expect_status("execute: before execute", work, state_path, pipeline)
+        must("entering execute", fsd(work, "enter", str(state_path), "execute"))
+        _pipeline_gap_expect_none("execute: execute entered", work, state_path)
+        _pipeline_gap_expect_status("execute: execute entered", work, state_path, pipeline)
+        _pipeline_gap_expect_reads("execute", state_path, [
+            ("_flow_stage_run for the interview the pipeline lacks", lambda m, s, p: m._flow_stage_run(s, "interview", p), (None, "not applicable")),
+            ("_flow_stage_run for the ralplan the pipeline lacks", lambda m, s, p: m._flow_stage_run(s, "ralplan", p), (None, "not applicable")),
+            ("_ralplan_output for a run of the ralplan the pipeline lacks", lambda m, s, p: m._ralplan_output(s, work / "no-ralplan" / "state.json"), None),
+            ("_plan_of_flow", lambda m, s, p: m._plan_of_flow(s, p), str(plan_path)),
+            ("_stage_input_expected for execute", lambda m, s, p: m._stage_input_expected(s, "execute", p), (str(plan_path), None)),
+            ("_expected_ralplan_reference", lambda m, s, p: m._expected_ralplan_reference(s), None),
+            ("_chain_requirements_path", lambda m, s, p: m._chain_requirements_path(s), None),
+        ])
+
+    # interview,ralplan: the last work stage is ralplan, so its completed run names closeout.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        plan_path = work / "plan-pg-ir.md"
+        pipeline = ["interview", "ralplan"]
+        state_path = _pipeline_gap_run(work, "pg-ir", pipeline, "interview", {"kind": "idea", "reference": None, "summary": "check"})
+        _pipeline_gap_expect_row("interview,ralplan: the entry row", work, state_path, None, "interview", "invoke /kein:interview check")
+        _pipeline_gap_expect_status("interview,ralplan: before interview", work, state_path, pipeline)
+        must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+        _pipeline_gap_expect_interview_diagnosis("interview,ralplan: an entered interview with no ledger", work, state_path)
+        ledger, requirements_path = _pipeline_gap_link_interview(work, state_path, "pg-ir")
+        _pipeline_gap_complete_interview(ledger, requirements_path, "Draft")
+        _pipeline_gap_expect_none("interview,ralplan: a completed ledger over a Draft document", work, state_path)
+        _pipeline_gap_complete_interview(ledger, requirements_path, "Approved")
+        _pipeline_gap_expect_row("interview,ralplan: the next-stage row", work, state_path, "interview", "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        child = _pipeline_gap_ralplan_child(work, state_path, "pg-ir", plan_path, requirements_path)
+        _pipeline_gap_expect_none("interview,ralplan: a live ralplan child", work, state_path)
+        view = _pipeline_gap_expect_status("interview,ralplan: a live ralplan child", work, state_path, pipeline)
+        if view and view["stages"]["ralplan"].get("connected") is not True:
+            failures.append(f"interview,ralplan: the ralplan child over the interview's requirements was not connected: {view['stages']['ralplan']}")
+        complete_ralplan_child(work, child, plan_path)
+        _pipeline_gap_expect_row("interview,ralplan: the closeout row after the last stage", work, state_path, "ralplan", "closeout", closeout_action)
+        _pipeline_gap_expect_status("interview,ralplan: after ralplan", work, state_path, pipeline)
+        must("entering closeout", fsd(work, "closeout", str(state_path)))
+        _pipeline_gap_expect_none("interview,ralplan: closeout entered", work, state_path)
+        _pipeline_gap_expect_status("interview,ralplan: closeout entered", work, state_path, pipeline)
+        _pipeline_gap_expect_reads("interview,ralplan", state_path, [
+            ("_flow_stage_run for the execute the pipeline lacks", lambda m, s, p: m._flow_stage_run(s, "execute", p), (None, "not applicable")),
+            ("_plan_of_flow", lambda m, s, p: m._plan_of_flow(s, p), str(plan_path)),
+            ("_expected_ralplan_reference", lambda m, s, p: m._expected_ralplan_reference(s), str(requirements_path)),
+        ])
+
+    # interview: the interview is the last work stage, and it counts as done only over `Approved` requirements.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        pipeline = ["interview"]
+        state_path = _pipeline_gap_run(work, "pg-i", pipeline, "interview", {"kind": "idea", "reference": None, "summary": "check"})
+        _pipeline_gap_expect_row("interview: the entry row", work, state_path, None, "interview", "invoke /kein:interview check")
+        _pipeline_gap_expect_status("interview: before interview", work, state_path, pipeline)
+        must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+        _pipeline_gap_expect_interview_diagnosis("interview: an entered interview with no ledger", work, state_path)
+        ledger, requirements_path = _pipeline_gap_link_interview(work, state_path, "pg-i")
+        _pipeline_gap_expect_none("interview: an active ledger", work, state_path)
+        # The document already reads Approved while the linked ledger is still active (attach stored a resolved_reference then), and the interview is not done until the ledger completes.
+        write_requirements(requirements_path, "Approved")
+        _pipeline_gap_expect_none("interview: an active ledger over an Approved document", work, state_path)
+        _pipeline_gap_expect_reads("interview, ledger active", state_path, [
+            ("_interview_done", lambda m, s, p: m._interview_done(s, p), None),
+            ("_plan_of_flow", lambda m, s, p: m._plan_of_flow(s, p), None),
+            ("_stage_input_expected for a ralplan the pipeline lacks", lambda m, s, p: m._stage_input_expected(s, "ralplan", p),
+             (None, "interview has not completed, so there is no requirements document to compare against yet")),
+            ("_stage_input_expected for an execute the pipeline lacks", lambda m, s, p: m._stage_input_expected(s, "execute", p),
+             (None, "ralplan has not completed with a plan path fsd can read, so there is no plan to compare against yet")),
+            ("_ralplan_output for a run of the ralplan the pipeline lacks", lambda m, s, p: m._ralplan_output(s, work / "no-ralplan" / "state.json"), None),
+        ])
+        _pipeline_gap_complete_interview(ledger, requirements_path, "Draft")
+        _pipeline_gap_expect_none("interview: a completed ledger over a Draft document", work, state_path)
+        _pipeline_gap_expect_status("interview: a completed ledger over a Draft document", work, state_path, pipeline)
+        requirements_path.unlink()
+        _pipeline_gap_expect_none("interview: a completed ledger whose document is missing", work, state_path)
+        _pipeline_gap_complete_interview(ledger, requirements_path, "Approved")
+        _pipeline_gap_expect_row("interview: the closeout row after the last stage", work, state_path, "interview", "closeout", closeout_action)
+        _pipeline_gap_expect_status("interview: after interview", work, state_path, pipeline)
+        _pipeline_gap_expect_reads("interview", state_path, [
+            ("_interview_done", lambda m, s, p: m._interview_done(s, p), str(requirements_path)),
+            ("_flow_stage_run for the ralplan the pipeline lacks", lambda m, s, p: m._flow_stage_run(s, "ralplan", p), (None, "not applicable")),
+            ("_plan_of_flow", lambda m, s, p: m._plan_of_flow(s, p), None),
+            ("_stage_input_expected for a ralplan the pipeline lacks", lambda m, s, p: m._stage_input_expected(s, "ralplan", p), (str(requirements_path), None)),
+        ])
+        write_aborted_ledger(ledger)
+        _pipeline_gap_expect_row("interview: an aborted ledger", work, state_path, "interview", "closeout", closeout_action)
+        _pipeline_gap_complete_interview(ledger, requirements_path, "Approved")
+        must("entering closeout", fsd(work, "closeout", str(state_path)))
+        _pipeline_gap_expect_none("interview: closeout entered", work, state_path)
+
+    # interview,ralplan,execute spelled out in the key: an active ledger over an Approved document names no ralplan row, and once the ledger completes the row names the stored resolved_reference, not the ledger's own requirements_path.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        pipeline = ["interview", "ralplan", "execute"]
+        state_path = _pipeline_gap_run(work, "pg-iri", pipeline, "interview", {"kind": "idea", "reference": None, "summary": "check"})
+        must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+        ledger, requirements_path = _pipeline_gap_link_interview(work, state_path, "pg-iri")
+        write_requirements(requirements_path, "Approved")
+        _pipeline_gap_expect_none("interview,ralplan,execute: an active ledger over an Approved document", work, state_path)
+        ledger_requirements = work / "req-pg-iri-ledger.md"
+        write_requirements(ledger_requirements, "Approved")
+        write_completed_ledger(ledger, ledger_requirements)
+        if read_json(state_path)["stages"]["interview"]["resolved_reference"] != str(requirements_path):
+            failures.append("interview,ralplan,execute: attach stored no resolved_reference for the ledger's output_path; the precedence case proves nothing")
+        _pipeline_gap_expect_row("interview,ralplan,execute: the stored resolved_reference wins over the ledger's requirements_path", work, state_path,
+                                 "interview", "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+        _pipeline_gap_expect_status("interview,ralplan,execute: after interview", work, state_path, pipeline)
+
+    # ralplan: a single-stage pipeline whose only stage is ralplan; its completed run names closeout, and the plan reads as the ralplan's own.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req-pg-r.md"
+        write_requirements(requirements_path, "Approved")
+        plan_path = work / "plan-pg-r.md"
+        pipeline = ["ralplan"]
+        state_path = _pipeline_gap_run(work, "pg-r", pipeline, "ralplan", {"kind": "requirements", "reference": str(requirements_path), "summary": "check"})
+        _pipeline_gap_expect_row("ralplan: the entry row", work, state_path, None, "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+        _pipeline_gap_expect_status("ralplan: before ralplan", work, state_path, pipeline)
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        child = _pipeline_gap_ralplan_child(work, state_path, "pg-r", plan_path, requirements_path)
+        _pipeline_gap_expect_none("ralplan: a live ralplan child", work, state_path)
+        complete_ralplan_child(work, child, plan_path)
+        _pipeline_gap_expect_row("ralplan: the closeout row after the last stage", work, state_path, "ralplan", "closeout", closeout_action)
+        _pipeline_gap_expect_status("ralplan: after ralplan", work, state_path, pipeline)
+        plan_input = {"kind": "plan", "reference": str(plan_path), "summary": "check"}
+        _pipeline_gap_expect_reads("ralplan", state_path, [
+            ("_flow_stage_run for the execute the pipeline lacks", lambda m, s, p: m._flow_stage_run(s, "execute", p), (None, "not applicable")),
+            ("_plan_of_flow", lambda m, s, p: m._plan_of_flow(s, p), str(plan_path)),
+            ("_ralplan_output", lambda m, s, p: m._ralplan_output(s, child), str(plan_path)),
+            ("_stage_input_expected for ralplan over requirements", lambda m, s, p: m._stage_input_expected(s, "ralplan", p), (str(requirements_path), None)),
+            ("_stage_input_expected for ralplan over a plan", lambda m, s, p: m._stage_input_expected(dict(s, input=plan_input), "ralplan", p),
+             (None, "this flow's input is a plan, so there is no requirements document for the pointer to name")),
+            ("_interview_done", lambda m, s, p: m._interview_done(s, p), None),
+        ])
+        must("entering closeout", fsd(work, "closeout", str(state_path)))
+        _pipeline_gap_expect_none("ralplan: closeout entered", work, state_path)
+
 
 # ---------------------------------------------------------------------------
 # Section registry and CLI driver -- `--list` prints the section names below in the order they run; `--only <name>[,<name>...]` runs just those sections (plus whatever earlier ones a dependency map names, though every scenario here is self-contained and needs none); neither flag runs every section in order exactly as running this file always has.
@@ -5110,6 +5387,7 @@ SECTIONS = [
     ("flow-seam-core", (), _section_flow_seam_core),
     ("flow-diagnosis", (), _section_flow_diagnosis),
     ("pipeline-shape", (), _section_pipeline_shape),
+    ("pipeline-gap", (), _section_pipeline_gap),
 ]
 SECTION_NAMES = [name for name, _, _ in SECTIONS]
 SECTION_DEPS = {name: deps for name, deps, _ in SECTIONS}
