@@ -27,6 +27,9 @@ DEFAULT_PIPELINE = ("interview", "ralplan", "execute")
 CHILD_WORKFLOWS = frozenset({"ralplan", "execute"})
 STAGE_STATUSES = frozenset({"skipped", "pending", "entered"})
 STAGE_FIELDS = frozenset({"status", "run", "resolved_reference"})
+# A stage that is neither a built-in nor `closeout` is a document stage: a skill writes one file and no state machine tracks it.
+DOCUMENT_FIELDS = frozenset({"kind", "status", "run", "skill", "interactive", "output"})
+DOCUMENT_FROZEN = ("kind", "skill", "interactive")
 STAGE_STATUS_TRANSITIONS = {
     "skipped": frozenset({"skipped"}),
     "pending": frozenset({"pending", "entered"}),
@@ -268,7 +271,7 @@ def _names_phrase(names: List[str]) -> str:
 
 def _validate_pipeline(payload: Dict[str, Any]) -> List[str]:
     """The shape of a `pipeline` key; a state without one runs the default and has nothing to check.
-    The built-in names appear at most once and in their own order, every other name would be a document stage and comes before every built-in (`_validate_stages` does not accept one yet), and `interview` with `execute` needs `ralplan` between them."""
+    The built-in names appear at most once and in their own order, every other name is a document stage and comes before every built-in, and `interview` with `execute` needs `ralplan` between them."""
     if "pipeline" not in payload:
         return []
     value = payload["pipeline"]
@@ -298,16 +301,74 @@ def _validate_pipeline(payload: Dict[str, Any]) -> List[str]:
     return errors
 
 
-def _new_stage(status: str) -> Dict[str, Any]:
-    return {"status": status, "run": None, "resolved_reference": None}
+def _is_document_stage(stage: str) -> bool:
+    return stage not in DEFAULT_PIPELINE and stage != "closeout"
 
 
-def _initial_stages(pipeline: List[str], entry: str) -> Dict[str, Dict[str, Any]]:
-    """The `stages` map of a run that starts at `entry`: every earlier stage of the pipeline `skipped`, the rest and `closeout` `pending`."""
+def _skill_short_name(skill: str) -> str:
+    """The part of a skill name after its last `:`, the name a skill goes by without its plugin."""
+    return skill.rsplit(":", 1)[-1]
+
+
+def _new_stage(status: str, document: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """A fresh stage entry: the built-in field set, or the document one when `document` carries the stage's `skill`, `interactive` and `output` (a skipped stage keeps no output)."""
+    if document is None:
+        return {"status": status, "run": None, "resolved_reference": None}
+    return {"kind": "document", "status": status, "run": None, "skill": document["skill"], "interactive": document["interactive"],
+            "output": None if status == "skipped" else document["output"]}
+
+
+def _initial_stages(pipeline: List[str], entry: str, documents: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Dict[str, Any]]:
+    """The `stages` map of a run that starts at `entry`: every earlier stage of the pipeline `skipped`, the rest and `closeout` `pending`.
+    `documents` maps each document stage of the pipeline to its `skill`, `interactive` and `output`."""
     entry_index = pipeline.index(entry)
-    stages = {stage: _new_stage("skipped" if index < entry_index else "pending") for index, stage in enumerate(pipeline)}
+    stages = {
+        stage: _new_stage("skipped" if index < entry_index else "pending", (documents or {})[stage] if _is_document_stage(stage) else None)
+        for index, stage in enumerate(pipeline)
+    }
     stages["closeout"] = _new_stage("pending")
     return stages
+
+
+def _validate_document_entry(stage: str, entry: Any) -> List[str]:
+    if not isinstance(entry, dict) or set(entry) != DOCUMENT_FIELDS:
+        return [_field_set_error(f"stage {stage} must use the exact document field set", entry, DOCUMENT_FIELDS)]
+    errors: List[str] = []
+    if entry["kind"] != "document":
+        errors.append(f"stage {stage} kind must be document")
+    if entry["status"] not in STAGE_STATUSES:
+        errors.append(f"stage {stage} status is invalid")
+    if entry["run"] is not None:
+        errors.append(f"document stage {stage} has no run of its own, so its run stays empty")
+    skill = entry["skill"]
+    if not isinstance(skill, str) or not _skill_short_name(skill):
+        errors.append(f"stage {stage} skill must be a non-empty skill name")
+    if not isinstance(entry["interactive"], bool):
+        errors.append(f"stage {stage} interactive must be true or false")
+    output = entry["output"]
+    if entry["status"] == "skipped":
+        if output is not None:
+            errors.append(f"a skipped stage {stage} cannot carry an output")
+    elif not isinstance(output, str) or not os.path.isabs(output):
+        errors.append(f"stage {stage} output must be a non-empty absolute path; it is null only while the stage is skipped")
+    return errors
+
+
+def _validate_document_skills(value: Dict[str, Any], order: List[str]) -> List[str]:
+    """No document stage's skill goes by a built-in's name, and no two go by the same name without their plugin."""
+    errors: List[str] = []
+    seen: Dict[str, str] = {}
+    for stage in order:
+        entry = value[stage]
+        if not _is_document_stage(stage) or not isinstance(entry, dict) or not isinstance(entry.get("skill"), str) or not entry["skill"]:
+            continue
+        short = _skill_short_name(entry["skill"])
+        if short in DEFAULT_PIPELINE:
+            errors.append(f"stage {stage} skill {entry['skill']} goes by the built-in name {short}")
+        if short in seen:
+            errors.append(f"stages {seen[short]} and {stage} name the same skill {short}")
+        seen.setdefault(short, stage)
+    return errors
 
 
 def _validate_stages(value: Any, order: List[str]) -> List[str]:
@@ -315,10 +376,10 @@ def _validate_stages(value: Any, order: List[str]) -> List[str]:
         return [_field_set_error(f"stages must name exactly {', '.join(order)}", value, frozenset(order))]
     errors: List[str] = []
     for stage in order:
-        if stage not in DEFAULT_PIPELINE and stage != "closeout":
-            errors.append(f"stage {stage} is not a stage this state machine knows")
-            continue
         entry = value[stage]
+        if _is_document_stage(stage):
+            errors.extend(_validate_document_entry(stage, entry))
+            continue
         if not isinstance(entry, dict) or set(entry) != STAGE_FIELDS:
             errors.append(_field_set_error(f"stage {stage} must use the exact field set", entry, STAGE_FIELDS))
             continue
@@ -340,6 +401,7 @@ def _validate_stages(value: Any, order: List[str]) -> List[str]:
             errors.append(f"a skipped stage {stage} cannot carry a resolved_reference")
         if resolved_reference is not None and run is None:
             errors.append(f"stage {stage} resolved_reference requires a kept run to have been resolved from")
+    errors.extend(_validate_document_skills(value, order))
     return errors
 
 
@@ -518,6 +580,9 @@ def _validate_stage_transition(previous: Any, candidate: Any, order: List[str]) 
         cand_status = cand_entry.get("status")
         if cand_status not in STAGE_STATUS_TRANSITIONS.get(prev_status, frozenset()):
             errors.append(f"stage {stage} status transition {prev_status} -> {cand_status} is not allowed")
+        for key in DOCUMENT_FROZEN:
+            if prev_entry.get(key) != cand_entry.get(key):
+                errors.append(f"Transition cannot change stage {stage}'s {key}")
     return errors
 
 
@@ -633,10 +698,14 @@ def _stage_link_fields(payload: Dict[str, Any], stage: str) -> Tuple[Any, Any]:
     return entry.get("run"), entry.get("resolved_reference")
 
 
+def _stage_output(payload: Dict[str, Any], stage: str) -> Any:
+    return (payload.get("stages") or {}).get(stage, {}).get("output")
+
+
 def checkpoint(destination: Path, candidate_path: Path) -> None:
     """Promotes a hand-authored candidate -- the escape hatch -- except over a stage's own kept link: `run` and its companion `resolved_reference` change only through `attach` and the `post-bash` hook (which calls `attach` once it has run `_interview_candidate_belongs` on an interview ledger it watched validated), never through a candidate this function's own caller wrote by hand. Those two builders each commit straight through `_commit`, never through this function, so refusing a link change here does not touch them at all -- there is no exemption to thread through, only a door this function itself never opens. Refusing it here, rather than as a general rule every commit obeys, is what keeps the checkpoint escape hatch from being the one path that could otherwise promote a candidate whose `run` was simply copied from somewhere else, bypassing the checks the other two builders always run first.
     That guard only has a previous state to compare against once `destination` already exists, so `checkpoint` refuses outright, before ever loading the candidate for anything but this check, when it does not: a first checkpoint to a brand-new destination has no `previous` for the per-stage `run`/`resolved_reference` comparison to run against, and would otherwise commit a hand-authored candidate's own `run`, `resolved_reference`, and `agents_md` (whose own initial-checkpoint rule in `validate_transition` only checks the span count, not where its `sha256` came from) exactly as given -- the same bypass this function exists to close, just reached by never having a destination for `_stage_link_fields` to read instead of by changing one. `start` is the one builder of a new fsd run; a checkpoint naming a destination `start` has not already created is refused by name, pointing at `start`.
-    Five things are refused in all, each message naming the builder to use: a destination `start` has not created, a change to a stage's `run` or `resolved_reference`, a new `agents_md` span, a move into `paused`, and a change to `continued`."""
+    Six things are refused in all, each message naming the builder to use: a destination `start` has not created, a change to a stage's `run` or `resolved_reference`, a change to a document stage's `output` (which only `attach` re-points), a new `agents_md` span, a move into `paused`, and a change to `continued`."""
     if not destination.exists():
         raise ValueError(
             f"{destination} does not exist; checkpoint promotes a candidate onto a run `start` already created, "
@@ -649,6 +718,12 @@ def checkpoint(destination: Path, candidate_path: Path) -> None:
             raise ValueError(
                 f"checkpoint cannot change stage {stage}'s run or resolved_reference; a kept link changes "
                 "only through attach or the post-bash hook, never through a hand-authored checkpoint candidate"
+            )
+    for stage in _stage_order(previous):
+        if _stage_output(previous, stage) != _stage_output(candidate, stage):
+            raise ValueError(
+                f"checkpoint cannot change stage {stage}'s output; a document stage's output changes only through "
+                f"`ocs state fsd attach <state> {stage} <path>`, never through a hand-authored checkpoint candidate"
             )
     if len(candidate.get("agents_md") or []) > len(previous.get("agents_md") or []):
         # A span is trusted because a builder read its hash from AGENTS.md: `resume` on paused -> active, `respan` after checking the change against git. A candidate's span was written by hand, so its hash is unverified whatever transition carries it.
@@ -1126,7 +1201,7 @@ def _enter_occupant_refusal(state: Dict[str, Any], destination: Path, occupant: 
 
 def enter(destination: Path, stage: str) -> bool:
     """Marks `stage` entered. Idempotent once entered -- a second call changes nothing -- and it never writes a stage's `run`: a run joins this flow through the pointer its own `start` writes, or through `attach`.
-    `execute` alone checks one thing first: whether a nonterminal execute run already occupies the worktree and is not this flow's own (`_occupant_is_flows_own`: the pin, or a run whose pointer names this flow). A stranger occupant refuses the entry, naming the occupant and the `attach` that pins it if it is this flow's own run after all, and leaves `stages.execute.status` at `pending`, which keeps `gap`'s occupant row (`_execute_occupant_block`) reachable: marking execute entered over a stranger would retire that row the moment `post-skill` calls this for a model-invoked `kein:execute`. An occupant that is exactly what this once adopted by its plan gets one more sentence saying so (`_occupant_is_what_enter_once_adopted`). No occupant does not block entry; `ralplan` and `interview` carry no worktree claim and check nothing.
+    `execute` alone checks one thing first: whether a nonterminal execute run already occupies the worktree and is not this flow's own (`_occupant_is_flows_own`: the pin, or a run whose pointer names this flow). A stranger occupant refuses the entry, naming the occupant and the `attach` that pins it if it is this flow's own run after all, and leaves `stages.execute.status` at `pending`, which keeps `gap`'s occupant row (`_execute_occupant_block`) reachable: marking execute entered over a stranger would retire that row the moment `post-skill` calls this for a model-invoked `kein:execute`. An occupant that is exactly what this once adopted by its plan gets one more sentence saying so (`_occupant_is_what_enter_once_adopted`). No occupant does not block entry; `ralplan`, `interview` and a document stage carry no worktree claim and check nothing.
     Returns whether it wrote anything."""
     state = _load(destination)
     if stage not in _pipeline(state):
@@ -1189,6 +1264,7 @@ def _attach_refusal_follow_up(state: Dict[str, Any], stage: str, run_path: Path)
 def attach(destination: Path, stage: str, run_path: Path) -> None:
     """Pins a stage's run explicitly. `stages.<stage>.run` is written here and, for the interview, by the `post-bash` hook, which pins a ledger it has tested; a ralplan or execute run never writes it for itself, since those join through the `flow` pointer their own `start` writes.
     For `ralplan` and `execute` this is a pin with no belonging test. The state must be nonterminal, the file must exist and load as an object whose `workflow` is the stage (a kind check: a ralplan state is refused under `execute`), and the stage must not be `skipped`; nothing else about the run is asked, whatever its lifecycle, which input it started over or where it lives. The pin is written absolute with `resolved_reference` null, so a pin that replaces an earlier one carries nothing the earlier one resolved, and `pending` moves to `entered`. A call naming the pin's own resolved path writes nothing, live or not, and a different path replaces an existing pin, a live one included: the explicit pin wins. Readers then take a pinned run whatever its lifecycle, except that a pin whose run is `aborted` yields to a newer child that names this flow (`_joined_child`).
+    For a document stage it re-points `output`, not `run`: the stage must not be `skipped`, the file must exist, and its resolved path must lie inside this flow's canonical worktree. `output` becomes that resolved absolute path and `pending` moves to `entered`; naming the output it already has, on a stage that is not `pending`, writes nothing.
     For `interview` it is unchanged: the candidate must be a live ledger passing the interview's own belonging test (`_interview_candidate_belongs`), or this flow's own completed one while the stage has no link (`_completed_candidate_link`); a kept link is never replaced while its own referent is live (`_kept_link_still_live`); and `resolved_reference` is pinned alongside `run` (`_resolved_reference_for_attach`). The refusal names the rule a candidate missed and the way forward (`_attach_refusal_follow_up`)."""
     state = _load(destination)
     if stage not in _pipeline(state):
@@ -1201,6 +1277,20 @@ def attach(destination: Path, stage: str, run_path: Path) -> None:
     if stage_state["status"] == "skipped":
         # Checked before any candidate test: a skipped stage never carries a `run` (`validate_state` forbids it), so this cannot pre-empt the same-path no-op below, but it does pre-empt the interview's completed-run route, which reads a completed ledger inside this flow's worktree as a match whatever the stage's own status.
         raise ValueError(f"{stage} is skipped for this run")
+    if _is_document_stage(stage):
+        resolved = run_path.resolve()
+        root = Path(state["worktree"]).resolve()
+        try:
+            resolved.relative_to(root)
+        except ValueError:
+            raise ValueError(f"{run_path} resolves to {resolved}, outside this flow's worktree {root}; a document stage's output must be a file inside the worktree")
+        candidate = copy.deepcopy(state)
+        candidate["stages"][stage]["output"] = str(resolved)
+        if candidate["stages"][stage]["status"] == "pending":
+            candidate["stages"][stage]["status"] = "entered"
+        if candidate != state:
+            _commit(destination, candidate)
+        return
     kept = stage_state.get("run")
     if kept:
         try:
@@ -2134,21 +2224,42 @@ def _find_nonterminal_fsd_run(run_root: Path, worktree_root: Path, exclude: Opti
     return None
 
 
-def _start_pipeline(names: Optional[List[str]]) -> List[str]:
-    """The work stages a `start --pipeline` value names, checked with the shape rule `validate_state` applies and refused when it names a stage that is not a built-in; `None` is the default pipeline."""
-    if names is None:
-        return list(DEFAULT_PIPELINE)
-    errors = _validate_pipeline({"pipeline": names})
-    errors += [f"stage {name} is not a stage this state machine knows" for name in names if name not in DEFAULT_PIPELINE]
+def _start_pipeline(items: Optional[List[str]], interactive: Optional[List[str]] = None) -> Tuple[List[str], Dict[str, Dict[str, Any]]]:
+    """The work stages a `start --pipeline name[=skill],...` value names, checked with the shape rule `validate_state` applies, and the skill and interactive flag of each document stage; `None` is the default pipeline.
+    `=skill` overrides a document stage's default skill `kein:<name>` and is refused on a built-in, and `interactive` names document stages only."""
+    names: List[str] = []
+    overrides: Dict[str, str] = {}
+    refusals: List[str] = []
+    for item in DEFAULT_PIPELINE if items is None else items:
+        name, separator, skill = item.partition("=")
+        name, skill = name.strip(), skill.strip()
+        names.append(name)
+        if not separator:
+            continue
+        if name in DEFAULT_PIPELINE:
+            refusals.append(f"pipeline stage {name} is a built-in and takes no skill; name=skill is for a document stage")
+        elif not skill:
+            refusals.append(f"pipeline stage {name} names no skill after the =")
+        else:
+            overrides[name] = skill
+    for name in interactive or []:
+        if name in DEFAULT_PIPELINE:
+            refusals.append(f"--interactive cannot name {name}: a built-in stage takes no flag, and the interview is interactive by name")
+        elif name not in names:
+            refusals.append(f"--interactive names {name}, which is not a stage of the pipeline {','.join(names)}")
+    errors = _validate_pipeline({"pipeline": names}) + refusals
     if errors:
         raise ValueError("; ".join(errors))
-    return names
+    documents = {name: {"skill": overrides.get(name, f"kein:{name}"), "interactive": name in (interactive or [])} for name in names if _is_document_stage(name)}
+    return names, documents
 
 
-def start(destination: Path, input_text: str, worktree_path: Path, next_action: Optional[str], pipeline_names: Optional[List[str]] = None) -> None:
-    """Opens the first checkpoint. `pipeline_names` is the `--pipeline` value; the state carries a `pipeline` key only when it differs from the default, so a default run is the state it always was.
-    The input names its entry stage: an idea enters the pipeline's first stage, which has to be `interview`, and a requirements or plan input enters the stage `classify_input` names; a pipeline without that stage is refused."""
-    pipeline = _start_pipeline(pipeline_names)
+def start(destination: Path, input_text: str, worktree_path: Path, next_action: Optional[str], pipeline_names: Optional[List[str]] = None,
+          interactive_names: Optional[List[str]] = None) -> None:
+    """Opens the first checkpoint. `pipeline_names` is the `--pipeline` value, one `name[=skill]` item per stage, and `interactive_names` the `--interactive` value; the state carries a `pipeline` key only when it differs from the default, so a default run is the state it always was.
+    The input names its entry stage: an idea enters the pipeline's first stage, which has to be a document stage or `interview`, and a requirements or plan input enters the stage `classify_input` names; a pipeline without that stage is refused.
+    Every non-skipped document stage gets its `output` minted under `<worktree>/.agents/kein/research/` from the run directory's name and the stage's, and a path that already exists is refused. The whole candidate is validated before the research directory is created or anything is written."""
+    pipeline, documents = _start_pipeline(pipeline_names, interactive_names)
     if destination.exists():
         raise ValueError(f"{destination} already exists; a run is started once")
     root, _ = _execute.canonical_worktree(worktree_path)
@@ -2166,9 +2277,13 @@ def start(destination: Path, input_text: str, worktree_path: Path, next_action: 
             raise ValueError(f"an idea input starts at interview, but the pipeline {pipeline_phrase} begins with {entry}; start it over requirements or a plan, or name a pipeline that begins with interview")
     elif entry not in pipeline:
         raise ValueError(f"this {classification['kind']} input enters at {entry}, but the pipeline {pipeline_phrase} has no {entry} stage")
-    stages = _initial_stages(pipeline, entry)
+    research_root = root / ".agents" / "kein" / "research"
+    for name, document in documents.items():
+        document["output"] = str(research_root / f"{destination.parent.name}-{name}.md")
+    stages = _initial_stages(pipeline, entry, documents)
     span = {"span_started_at": _now(), "sha256": _read_agents_md_hash(root)}
     target = classification["reference"] or classification["summary"]
+    entry_skill = stages[entry]["skill"] if _is_document_stage(entry) else f"kein:{entry}"
     candidate = {
         "schema_version": SCHEMA_VERSION, "workflow": "fsd", "run_id": destination.parent.name,
         "lifecycle": "active", "worktree": str(root), "entry": entry,
@@ -2176,10 +2291,19 @@ def start(destination: Path, input_text: str, worktree_path: Path, next_action: 
         "agents_md": [span], "halt": None, "stages": stages,
         "assumptions": [], "questions": [], "lessons": [],
         "retrospective": None,
-        "next_action": next_action or f"invoke /kein:{entry} {target}",
+        "next_action": next_action or f"invoke /{entry_skill} {target}",
     }
     if pipeline != list(DEFAULT_PIPELINE):
         candidate["pipeline"] = pipeline
+    errors = validate_transition(None, candidate)
+    if errors:
+        raise ValueError("; ".join(errors))
+    minted = [stage["output"] for stage in stages.values() if stage.get("output")]
+    for output in minted:
+        if os.path.lexists(output):
+            raise ValueError(f"{output} already exists; a document stage's output is minted fresh for each run")
+    if minted:
+        research_root.mkdir(parents=True, exist_ok=True)
     _commit(destination, candidate)
 
 
@@ -2367,7 +2491,8 @@ def _chain_ralplan_action(requirements_path: Path, state: Dict[str, Any], overri
 
 def _ralplan_entry_stages(state: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     """The `stages` shape `start` already builds for an approved-requirements input -- every stage before ralplan skipped, ralplan, the stages after it and closeout pending -- over the predecessor's own pipeline, factored out here so the next slice `continue` mints carries the identical shape `chain`'s own cross-field rule requires, without re-deriving it from `start`'s own entry-classification logic, which this call already knows does not apply here."""
-    return _initial_stages(_pipeline(state), "ralplan")
+    pipeline = _pipeline(state)
+    return _initial_stages(pipeline, "ralplan", {stage: state["stages"][stage] for stage in pipeline if _is_document_stage(stage)})
 
 
 def _mint_stamp() -> str:
@@ -2544,13 +2669,18 @@ def main() -> int:
     start_parser.add_argument("--input", required=True, dest="input_text", help="a path to requirements or a plan, or free idea text")
     start_parser.add_argument("--worktree", type=Path, default=None, help="any path inside the canonical worktree; defaults to cwd")
     start_parser.add_argument("--next", dest="next_action", default=None)
-    start_parser.add_argument("--pipeline", default=None, help="comma-separated work stages in order (default interview,ralplan,execute); any of those three in that order, with ralplan between interview and execute")
+    start_parser.add_argument("--pipeline", default=None, metavar="name[=skill],...", help=(
+        "comma-separated work stages in order (default interview,ralplan,execute). "
+        "interview, ralplan and execute keep that order, with ralplan between interview and execute. "
+        "Any other name is a document stage, placed before them, whose skill writes one file and ends it on a Status: line; "
+        "its skill defaults to kein:<name> and name=skill picks another (a built-in takes no skill)"))
+    start_parser.add_argument("--interactive", default=None, metavar="name,...", help="comma-separated document stages whose skill talks with the user, so a turn may end while it runs (the interview is interactive by name)")
 
     enter_parser = commands.add_parser("enter", help="mark a stage entered; idempotent, leaves any existing association untouched")
     enter_parser.add_argument("state", type=Path)
     enter_parser.add_argument("stage")
 
-    attach_parser = commands.add_parser("attach", help="pin a stage's run explicitly")
+    attach_parser = commands.add_parser("attach", help="pin a stage's run explicitly, or re-point a document stage's output file")
     attach_parser.add_argument("state", type=Path)
     attach_parser.add_argument("stage")
     attach_parser.add_argument("path", type=Path)
@@ -2648,7 +2778,8 @@ def main() -> int:
         if args.command == "start":
             destination = _resolve_start_destination(args)
             worktree = args.worktree or Path.cwd()
-            start(destination, args.input_text, worktree, args.next_action, _split_pipeline(args.pipeline) if args.pipeline is not None else None)
+            start(destination, args.input_text, worktree, args.next_action, _split_pipeline(args.pipeline) if args.pipeline is not None else None,
+                  _split_csv(args.interactive) if args.interactive is not None else None)
             print(destination)
             return 0
         if args.command == "enter":

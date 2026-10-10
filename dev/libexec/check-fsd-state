@@ -4888,7 +4888,7 @@ def _section_flow_diagnosis():
             failures.append("status's association_reason is not the text gap carries for the same stage")
 
 
-# Section "pipeline-shape": a state's `pipeline` key is optional, a state without it means `interview, ralplan, execute`, and a state with it validates only when the list is well formed and the stage set matches it. Hand-built states run through `validate` and `checkpoint`, bad ones first; then every legal in-order shape of the built-ins, and the default with and without the key. The key is frozen, so a checkpoint that adds, changes, or removes it is refused, and `enter` and `attach` refuse a stage the pipeline lacks themselves.
+# Section "pipeline-shape": a state's `pipeline` key is optional, a state without it means `interview, ralplan, execute`, and a state with it validates only when the list is well formed and the stage set matches it. Hand-built states run through `validate` and `checkpoint`, bad ones first; then every legal in-order shape of the built-ins, and the default with and without the key. The key is frozen, so a checkpoint that adds, changes, or removes it is refused, and `enter` and `attach` refuse a stage the pipeline lacks themselves. A name outside the built-ins is a document stage with its own field set: bad entries first, then the legal ones, then the fields a transition freezes and the `output` that only `attach` changes.
 
 def _pipeline_shape_state(work, pipeline, entry=None, stage_names=None, key=True):
     """A hand-built current-schema state: `pipeline` as the key (no key when `key` is false), `stage_names` as the stage set (default: the pipeline plus closeout, or the three built-ins plus closeout when `pipeline` is not a list), every stage before `entry` skipped."""
@@ -4935,7 +4935,7 @@ def _section_pipeline_shape():
         refuse_shape("interview with execute and no ralplan", _pipeline_shape_state(work, ["interview", "execute"]), "without ralplan between them")
         refuse_shape("a stage name that is not lower-case kebab", _pipeline_shape_state(work, ["Interview", "ralplan"], entry="ralplan"), "must match")
         refuse_shape("a stage name that ends in a newline", _pipeline_shape_state(work, ["ralplan\n", "execute"], entry="ralplan\n"), "must match")
-        refuse_shape("a name no built-in holds", _pipeline_shape_state(work, ["probe", "ralplan"], entry="probe"), "not a stage this state machine knows")
+        refuse_shape("a document stage written with the built-in field set", _pipeline_shape_state(work, ["probe", "ralplan"], entry="probe"), "stage probe must use the exact document field set")
         refuse_shape("a name no built-in holds after a built-in", _pipeline_shape_state(work, ["ralplan", "probe"], entry="ralplan"), "must come before")
         refuse_shape("a stage set with a stage the pipeline lacks", _pipeline_shape_state(
             work, ["ralplan", "execute"], entry="ralplan", stage_names=["interview", "ralplan", "execute", "closeout"]), "unexpected ['interview']")
@@ -5051,6 +5051,118 @@ def _section_pipeline_shape():
         broken_stages["stages"].pop("execute")
         refuse("validating a default state with execute missing", fsd(work, "validate", str(candidate_path(broken_stages))),
                reason="stages must name exactly interview, ralplan, execute, closeout; missing ['execute']")
+        _pipeline_shape_documents(work, run_root, candidate_path, refuse_shape)
+
+
+def _pipeline_shape_documents_state(work, pipeline, entry=None):
+    # A hand-built state whose non-built-in stages carry the document field set: skill `kein:<name>`, not interactive, an absolute output unless the stage is skipped.
+    state = _pipeline_shape_state(work, pipeline, entry=entry)
+    for name in pipeline:
+        if name in ("interview", "ralplan", "execute"):
+            continue
+        status = state["stages"][name]["status"]
+        output = None if status == "skipped" else str(work / ".agents" / "kein" / "research" / f"260101-000000-shape-{name}.md")
+        state["stages"][name] = {"kind": "document", "status": status, "run": None, "skill": f"kein:{name}", "interactive": False, "output": output}
+    return state
+
+
+def _pipeline_shape_documents(work, run_root, candidate_path, refuse_shape):
+    def bad(label, mutate, reason, pipeline=("probe", "ralplan"), entry=None):
+        state = _pipeline_shape_documents_state(work, list(pipeline), entry)
+        mutate(state["stages"])
+        refuse_shape(label, state, reason)
+
+    bad("a document entry with an extra field", lambda s: s["probe"].update(resolved_reference=None), "stage probe must use the exact document field set")
+    bad("a document entry missing a field", lambda s: s["probe"].pop("skill"), "stage probe must use the exact document field set")
+    bad("a document entry missing its kind", lambda s: s["probe"].pop("kind"), "stage probe must use the exact document field set")
+    bad("a document entry of another kind", lambda s: s["probe"].update(kind="research"), "stage probe kind must be document")
+    bad("a built-in entry that carries a kind", lambda s: s["ralplan"].update(kind="document"), "stage ralplan must use the exact field set")
+    bad("a relative output", lambda s: s["probe"].update(output="research/probe.md"), "stage probe output must be a non-empty absolute path")
+    bad("an empty output", lambda s: s["probe"].update(output=""), "stage probe output must be a non-empty absolute path")
+    bad("a null output on a stage that is not skipped", lambda s: s["probe"].update(output=None), "it is null only while the stage is skipped")
+    bad("an output that is not a string", lambda s: s["probe"].update(output=7), "stage probe output must be a non-empty absolute path")
+    bad("an output on a skipped stage", lambda s: s["probe"].update(output=str(work / "research.md")), "a skipped stage probe cannot carry an output", entry="ralplan")
+    bad("a run on a document stage", lambda s: s["probe"].update(run=str(work / "run.json")), "document stage probe has no run of its own")
+    bad("an interactive flag that is not a bool", lambda s: s["probe"].update(interactive="yes"), "stage probe interactive must be true or false")
+    bad("an interactive flag of 1", lambda s: s["probe"].update(interactive=1), "stage probe interactive must be true or false")
+    bad("an empty skill", lambda s: s["probe"].update(skill=""), "stage probe skill must be a non-empty skill name")
+    bad("a skill with nothing after its colon", lambda s: s["probe"].update(skill="kein:"), "stage probe skill must be a non-empty skill name")
+    bad("a skill that is not a string", lambda s: s["probe"].update(skill=None), "stage probe skill must be a non-empty skill name")
+    bad("a bad status", lambda s: s["probe"].update(status="done"), "stage probe status is invalid")
+    bad("two stages whose skills go by one name", lambda s: s["scout"].update(skill="other:probe"), "stages probe and scout name the same skill probe", pipeline=("probe", "scout", "ralplan"))
+    bad("two stages with the same skill", lambda s: s["scout"].update(skill="kein:probe"), "stages probe and scout name the same skill probe", pipeline=("probe", "scout", "ralplan"))
+    bad("a bare skill and a prefixed one of the same name", lambda s: (s["probe"].update(skill="scout"), s["scout"].update(skill="kein:scout")), "name the same skill scout", pipeline=("probe", "scout", "ralplan"))
+    for built_in in ("interview", "ralplan", "execute"):
+        bad(f"a skill that goes by {built_in}", lambda s, name=built_in: s["probe"].update(skill=f"kein:{name}"), f"stage probe skill kein:{built_in} goes by the built-in name {built_in}")
+    bad("a bare skill that goes by execute", lambda s: s["probe"].update(skill="execute"), "goes by the built-in name execute")
+    refuse_shape("a document stage after a built-in", _pipeline_shape_documents_state_after(work), "pipeline stage probe must come before interview, ralplan, and execute")
+    refuse_shape("a document stage missing from the stage set", _pipeline_shape_documents_state_without(work), "missing ['probe']")
+
+    # Every legal shape holds the document entries, with each stage as the entry and the earlier ones skipped.
+    for shape in (["probe"], ["probe", "execute"], ["probe", "ralplan"], ["probe", "interview", "ralplan", "execute"], ["probe", "scout", "ralplan", "execute"], ["scout", "interview"]):
+        for entry in shape:
+            must(f"validating the document pipeline {shape} entered at {entry}", fsd(work, "validate", str(candidate_path(_pipeline_shape_documents_state(work, shape, entry=entry)))))
+    interactive = _pipeline_shape_documents_state(work, ["probe", "ralplan"])
+    interactive["stages"]["probe"]["interactive"] = True
+    must("validating an interactive document stage", fsd(work, "validate", str(candidate_path(interactive))))
+    for skill in ("other:probe", "probe", "a:b:probe", "kein:interviewer"):
+        legal = _pipeline_shape_documents_state(work, ["probe", "ralplan"])
+        legal["stages"]["probe"]["skill"] = skill
+        must(f"validating a document stage with the skill {skill}", fsd(work, "validate", str(candidate_path(legal))))
+    entered = _pipeline_shape_documents_state(work, ["probe", "ralplan"])
+    entered["stages"]["probe"]["status"] = "entered"
+    must("validating an entered document stage", fsd(work, "validate", str(candidate_path(entered))))
+
+    # A transition freezes the kind, the skill and the interactive flag, and `checkpoint` leaves `output` to `attach`.
+    shaped_path = run_root / "260101-000000-shape-doc" / "state.json"
+    shaped_path.parent.mkdir(parents=True)
+    shaped = _pipeline_shape_documents_state(work, ["probe", "ralplan"])
+    shaped["run_id"] = "260101-000000-shape-doc"
+    write(shaped_path, shaped)
+    before = shaped_path.read_bytes()
+
+    def candidate_of(mutate):
+        candidate = json.loads(json.dumps(shaped))
+        mutate(candidate)
+        return candidate_path(candidate)
+
+    for label, mutate, reason in (
+        ("changes a document stage's kind", lambda c: c["stages"]["probe"].update(kind="research"), "Transition cannot change stage probe's kind"),
+        ("changes a document stage's skill", lambda c: c["stages"]["probe"].update(skill="kein:other"), "Transition cannot change stage probe's skill"),
+        ("changes a document stage's interactive flag", lambda c: c["stages"]["probe"].update(interactive=True), "Transition cannot change stage probe's interactive"),
+    ):
+        refuse(f"checkpointing a candidate that {label}", fsd(work, "checkpoint", str(shaped_path), str(candidate_of(mutate))), reason=reason)
+    moved = str(work / ".agents" / "kein" / "research" / "elsewhere.md")
+    refused_output = refuse("checkpointing a candidate that changes a document stage's output",
+                            fsd(work, "checkpoint", str(shaped_path), str(candidate_of(lambda c: c["stages"]["probe"].update(output=moved)))),
+                            reason="checkpoint cannot change stage probe's output")
+    if "attach" not in refused_output.stderr or "run or resolved_reference" in refused_output.stderr:
+        failures.append(f"the output refusal does not name attach in a message of its own: {refused_output.stderr.strip()}")
+    refused_run = refuse("checkpointing a candidate that gives a document stage a run",
+                         fsd(work, "checkpoint", str(shaped_path), str(candidate_of(lambda c: c["stages"]["probe"].update(run=str(work / "run.json"))))))
+    run_message = ("checkpoint cannot change stage probe's run or resolved_reference; a kept link changes "
+                   "only through attach or the post-bash hook, never through a hand-authored checkpoint candidate")
+    if refused_run.stderr.strip() != run_message:
+        failures.append(f"the run / resolved_reference refusal changed: {refused_run.stderr.strip()!r}")
+    if shaped_path.read_bytes() != before:
+        failures.append("a refused document checkpoint changed the state file")
+    must("checkpointing a candidate that leaves the document fields alone", fsd(work, "checkpoint", str(shaped_path), str(candidate_of(lambda c: c.update(next_action="invoke /kein:probe check")))))
+    must("checkpointing a document stage from pending to entered", fsd(work, "checkpoint", str(shaped_path), str(candidate_of(lambda c: c["stages"]["probe"].update(status="entered")))))
+    shutil.rmtree(shaped_path.parent)
+
+
+def _pipeline_shape_documents_state_after(work):
+    # `probe` after `ralplan`, as a valid document entry: only the shape rule can refuse it.
+    state = _pipeline_shape_state(work, ["ralplan", "probe"], entry="ralplan")
+    state["stages"]["probe"] = {"kind": "document", "status": "pending", "run": None, "skill": "kein:probe", "interactive": False,
+                                "output": str(work / ".agents" / "kein" / "research" / "260101-000000-shape-probe.md")}
+    return state
+
+
+def _pipeline_shape_documents_state_without(work):
+    state = _pipeline_shape_documents_state(work, ["probe", "ralplan"])
+    state["stages"].pop("probe")
+    return state
 
 
 # Section "pipeline-gap": `gap` and `status` over hand-built valid states whose pipeline lacks `interview`, `ralplan` or `execute`. Each shape answers its entry row, its next-stage row, and, when its last work stage is not execute, a closeout row once that stage is done: a ralplan with a completed joined run, an interview that is completed over `Approved` requirements. A completed ledger over a Draft document names nothing. `status` prints for every shape, and the readers answer for a stage the pipeline lacks without raising. Then each shape is started with `start --pipeline` and its writers are driven: `close` refusing with the last work stage's name and completing, `halt`, an aborted ralplan, `guard`, `resume`, `continue`, and the shapes and entries `start` refuses.
@@ -5696,7 +5808,7 @@ def _pgs_halts_and_refusals():
             ("", "an idea", "at least one stage"),
             ("interview,,ralplan", "an idea", "must match"),
             ("interview,ralplan,", "an idea", "must match"),
-            ("probe,interview", "an idea", "stage probe is not a stage this state machine knows"),
+            ("interview,probe", "an idea", "pipeline stage probe must come before interview, ralplan, and execute"),
             ("ralplan,execute", "an idea", "the pipeline ralplan,execute begins with ralplan"),
             ("execute", "an idea", "the pipeline execute begins with execute"),
             ("interview,ralplan", str(plan_path), "has no execute stage"),
@@ -5725,6 +5837,398 @@ def _pipeline_gap_through_start():
     _pgs_halts_and_refusals()
     if _fsd_module()._pipeline({"pipeline": []}) != ["interview", "ralplan", "execute"]:
         failures.append("_pipeline of an empty pipeline list did not fall back to the default")
+
+
+# Section "document-start": a pipeline name outside the built-ins is a document stage. `start --pipeline name[=skill],...` mints its entry and its output path, `--interactive` marks it, `enter` and `attach` take it, and every refusal happens before anything is written. The readers (`gap`, `status`, `report`, `guard`) and the writers answer for a state `start` can now write without raising; what they print for a document stage is not asserted here.
+
+BUILT_IN_STAGES = ("interview", "ralplan", "execute")
+
+
+def _ds_start(work, slug, pipeline, input_text, *extra):
+    args = ["start", "--run-root", str(work / ".agents" / "kein" / "runs" / "fsd"), "--slug", slug, "--input", input_text, "--worktree", str(work)]
+    if pipeline is not None:
+        args += ["--pipeline", pipeline]
+    return fsd(work, *args, *extra)
+
+
+def _ds_readers_answer(label, work, state_path):
+    for command in ("gap", "status", "report", "guard"):
+        result = fsd(work, command, str(state_path))
+        if result.returncode != 0 or "Traceback" in result.stderr:
+            failures.append(f"{label}: {command} did not answer for a state start wrote: rc={result.returncode} {result.stderr.strip()[-300:]!r}")
+
+
+def _ds_expect_stages(label, work, state_path, entry, statuses, skills=None, interactive=()):
+    # `statuses` maps every stage of the run, closeout included, to its status; a document stage carries the document field set with its minted output unless it is skipped, and nothing else carries a `kind`.
+    state = read_json(state_path)
+    research = work / ".agents" / "kein" / "research"
+    if state["entry"] != entry:
+        failures.append(f"{label}: the entry is {state['entry']!r}, not {entry!r}")
+    if sorted(state["stages"]) != sorted(statuses):
+        failures.append(f"{label}: the stages are {sorted(state['stages'])}, not {sorted(statuses)}")
+        return
+    for name, status in statuses.items():
+        if name in BUILT_IN_STAGES or name == "closeout":
+            wanted = {"status": status, "run": None, "resolved_reference": None}
+        else:
+            wanted = {"kind": "document", "status": status, "run": None, "skill": (skills or {}).get(name, f"kein:{name}"), "interactive": name in interactive,
+                      "output": None if status == "skipped" else str(research / f"{state_path.parent.name}-{name}.md")}
+        if state["stages"][name] != wanted:
+            failures.append(f"{label}: stage {name} is {state['stages'][name]}, not {wanted}")
+    must(f"{label}: validating the started state", fsd(work, "validate", str(state_path)))
+    _ds_readers_answer(label, work, state_path)
+
+
+def _ds_abort(work, state_path):
+    must(f"aborting {state_path.parent.name}", fsd(work, "abort", str(state_path), "--reason", "next"))
+
+
+def _ds_end_run(work, state_path):
+    # A start that should have been refused and was not leaves a live run; ending it keeps the cases after it meaningful.
+    if state_path.exists():
+        _ds_abort(work, state_path)
+
+
+def _ds_entries():
+    # Each pipeline over an idea and over requirements and plans of both statuses: the entry stage and the statuses `start` writes, a document stage before the entry skipped with a null output.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        approved_requirements = work / "req-approved.md"
+        write_requirements(approved_requirements, "Approved")
+        draft_requirements = work / "req-draft.md"
+        write_requirements(draft_requirements, "Draft")
+        approved_plan = work / "plan-approved.md"
+        write_plan(approved_plan, "Approved")
+        draft_plan = work / "plan-draft.md"
+        write_plan(draft_plan, "Draft", "first cut", "v0")
+        full = "probe,interview,ralplan,execute"
+        pending, skipped = "pending", "skipped"
+
+        def statuses(pipeline, entry):
+            names = pipeline.split(",")
+            return {**{name: (skipped if names.index(name) < names.index(entry) else pending) for name in names}, "closeout": pending}
+
+        cases = (
+            (full, "an idea", "probe"), ("probe,ralplan,execute", "an idea", "probe"), ("probe,execute", "an idea", "probe"), ("probe", "an idea", "probe"),
+            ("probe,interview,ralplan", "an idea", "probe"), ("probe,scout,ralplan,execute", "an idea", "probe"), ("scout,interview", "an idea", "scout"),
+            (full, str(approved_requirements), "ralplan"), ("probe,ralplan,execute", str(approved_requirements), "ralplan"),
+            ("probe,interview,ralplan", str(approved_requirements), "ralplan"), ("probe,scout,ralplan", str(approved_requirements), "ralplan"),
+            (full, str(draft_requirements), "interview"), ("probe,interview,ralplan", str(draft_requirements), "interview"), ("scout,interview", str(draft_requirements), "interview"),
+            (full, str(approved_plan), "execute"), ("probe,ralplan,execute", str(approved_plan), "execute"), ("probe,execute", str(approved_plan), "execute"),
+            (full, str(draft_plan), "ralplan"), ("probe,ralplan,execute", str(draft_plan), "ralplan"), ("probe,scout,ralplan", str(draft_plan), "ralplan"),
+        )
+        for index, (pipeline, input_text, entry) in enumerate(cases):
+            label = f"--pipeline {pipeline} over {Path(input_text).name if input_text != 'an idea' else 'an idea'}"
+            state_path = require_path(must(f"starting {label}", _ds_start(work, f"ds-e{index}", pipeline, input_text)))
+            state = read_json(state_path)
+            _ds_expect_stages(label, work, state_path, entry, statuses(pipeline, entry))
+            if state.get("pipeline") != pipeline.split(","):
+                failures.append(f"{label}: the pipeline key is {state.get('pipeline')!r}")
+            target = state["input"]["reference"] or state["input"]["summary"]
+            wanted_action = f"invoke /kein:{entry} {target}"
+            if state["next_action"] != wanted_action:
+                failures.append(f"{label}: next_action is {state['next_action']!r}, not {wanted_action!r}")
+            _ds_abort(work, state_path)
+        refusals = (
+            ("probe,execute", str(approved_requirements), "has no ralplan stage"), ("probe", str(approved_requirements), "has no ralplan stage"),
+            ("probe,ralplan,execute", str(draft_requirements), "has no interview stage"), ("probe,interview,ralplan", str(approved_plan), "has no execute stage"),
+            ("probe", str(approved_plan), "has no execute stage"), ("probe,execute", str(draft_plan), "has no ralplan stage"),
+        )
+        for index, (pipeline, input_text, reason) in enumerate(refusals):
+            destination = work / ".agents" / "kein" / "runs" / "fsd" / f"260101-000000-ds-r{index}" / "state.json"
+            refuse(f"starting --pipeline {pipeline} over {Path(input_text).name}", fsd(work, "start", str(destination), "--input", input_text, "--worktree", str(work), "--pipeline", pipeline), reason=reason)
+            if destination.parent.exists():
+                failures.append(f"a refused start over --pipeline {pipeline} left {destination.parent} behind")
+                _ds_end_run(work, destination)
+
+
+def _ds_minted_output():
+    # The output path is `<worktree>/.agents/kein/research/<run directory name>-<stage name>.md`, its directory exists and the file does not; two document stages get two paths; a state named by path mints from its directory.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe,scout,ralplan", _ds_start(work, "ds-m1", "probe,scout,ralplan", "an idea")))
+        state = read_json(state_path)
+        research = work / ".agents" / "kein" / "research"
+        run_name = state_path.parent.name
+        for name in ("probe", "scout"):
+            wanted = str(research / f"{run_name}-{name}.md")
+            if state["stages"][name]["output"] != wanted:
+                failures.append(f"the minted output of {name} is {state['stages'][name]['output']!r}, not {wanted!r}")
+        if not research.is_dir() or list(research.iterdir()):
+            failures.append(f"the research directory is not an empty directory after start: {sorted(research.iterdir()) if research.is_dir() else 'missing'}")
+        _ds_abort(work, state_path)
+        destination = work / ".agents" / "kein" / "runs" / "fsd" / "260101-000000-by-path" / "state.json"
+        must("starting by path", fsd(work, "start", str(destination), "--input", "an idea", "--worktree", str(work), "--pipeline", "probe"))
+        if read_json(destination)["stages"]["probe"]["output"] != str(research / "260101-000000-by-path-probe.md"):
+            failures.append(f"a state named by path minted {read_json(destination)['stages']['probe']['output']!r}")
+        _ds_abort(work, destination)
+        # A run started from a subdirectory of the worktree mints under the canonical root, not under the subdirectory.
+        (work / "sub").mkdir()
+        sub_path = require_path(must("starting from a subdirectory", fsd(work, "start", "--run-root", str(work / ".agents" / "kein" / "runs" / "fsd"), "--slug", "ds-m2",
+                                                                         "--input", "an idea", "--worktree", str(work / "sub"), "--pipeline", "probe")))
+        if read_json(sub_path)["stages"]["probe"]["output"] != str(research / f"{sub_path.parent.name}-probe.md"):
+            failures.append(f"a run started from a subdirectory minted {read_json(sub_path)['stages']['probe']['output']!r}")
+        _ds_abort(work, sub_path)
+
+
+def _ds_skill_and_interactive():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting with a skill override", _ds_start(work, "ds-s1", "probe=other:scout,interview,ralplan,execute", "an idea")))
+        _ds_expect_stages("probe=other:scout", work, state_path, "probe", {"probe": "pending", "interview": "pending", "ralplan": "pending", "execute": "pending", "closeout": "pending"},
+                          skills={"probe": "other:scout"})
+        if read_json(state_path)["next_action"] != "invoke /other:scout an idea":
+            failures.append(f"an override skill is not the one invoked: {read_json(state_path)['next_action']!r}")
+        if read_json(state_path)["pipeline"] != ["probe", "interview", "ralplan", "execute"]:
+            failures.append(f"the pipeline key keeps the =skill suffix: {read_json(state_path)['pipeline']!r}")
+        _ds_abort(work, state_path)
+        state_path = require_path(must("starting with --interactive", _ds_start(work, "ds-s2", "probe,scout,ralplan", "an idea", "--interactive", "probe")))
+        _ds_expect_stages("--interactive probe", work, state_path, "probe", {"probe": "pending", "scout": "pending", "ralplan": "pending", "closeout": "pending"}, interactive=("probe",))
+        _ds_abort(work, state_path)
+        state_path = require_path(must("starting with two interactive stages and an override", _ds_start(work, "ds-s3", "probe=a:x,scout=b:y,ralplan", "an idea", "--interactive", "probe,scout")))
+        _ds_expect_stages("--interactive probe,scout", work, state_path, "probe", {"probe": "pending", "scout": "pending", "ralplan": "pending", "closeout": "pending"},
+                          skills={"probe": "a:x", "scout": "b:y"}, interactive=("probe", "scout"))
+        _ds_abort(work, state_path)
+        # An interactive stage that `start` skips keeps its flag and has no output.
+        requirements = work / "req.md"
+        write_requirements(requirements, "Approved")
+        state_path = require_path(must("starting past an interactive stage", _ds_start(work, "ds-s4", "probe,ralplan", str(requirements), "--interactive", "probe")))
+        _ds_expect_stages("an interactive stage past the entry", work, state_path, "ralplan", {"probe": "skipped", "ralplan": "pending", "closeout": "pending"}, interactive=("probe",))
+        _ds_abort(work, state_path)
+
+
+def _ds_refusals():
+    # Every refusal leaves no run directory and no research directory behind, so the validation runs before anything is written.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        research = work / ".agents" / "kein" / "research"
+        for index, (pipeline, extra, reason) in enumerate((
+            ("interview=foo,ralplan", (), "pipeline stage interview is a built-in and takes no skill"),
+            ("ralplan=kein:plan,execute", (), "pipeline stage ralplan is a built-in and takes no skill"),
+            ("probe,interview=foo,ralplan", (), "pipeline stage interview is a built-in and takes no skill"),
+            ("probe=,ralplan", (), "pipeline stage probe names no skill after the ="),
+            ("probe=a:x,scout=b:x,ralplan", (), "stages probe and scout name the same skill x"),
+            ("probe,scout=kein:probe,ralplan", (), "stages probe and scout name the same skill probe"),
+            ("probe=kein:interview,ralplan", (), "stage probe skill kein:interview goes by the built-in name interview"),
+            ("probe=execute,ralplan", (), "stage probe skill execute goes by the built-in name execute"),
+            ("probe,ralplan", ("--interactive", "interview"), "--interactive cannot name interview"),
+            ("probe,ralplan", ("--interactive", "probe,ralplan"), "--interactive cannot name ralplan"),
+            ("probe,ralplan", ("--interactive", "nonsense"), "--interactive names nonsense, which is not a stage of the pipeline probe,ralplan"),
+            ("interview,ralplan", ("--interactive", "probe"), "--interactive names probe, which is not a stage of the pipeline interview,ralplan"),
+            (None, ("--interactive", "probe"), "--interactive names probe, which is not a stage of the pipeline interview,ralplan,execute"),
+            ("probe,ralplan,execute,probe", (), "more than once"),
+            ("probe,closeout,ralplan", (), "cannot name closeout"),
+            ("Probe,ralplan", (), "must match"),
+            ("ralplan,probe", (), "pipeline stage probe must come before interview, ralplan, and execute"),
+        )):
+            destination = work / ".agents" / "kein" / "runs" / "fsd" / f"260101-000000-ds-x{index}" / "state.json"
+            args = ["start", str(destination), "--input", "an idea", "--worktree", str(work), *extra]
+            if pipeline is not None:
+                args += ["--pipeline", pipeline]
+            refuse(f"starting --pipeline {pipeline} {' '.join(extra)}", fsd(work, *args), reason=reason)
+            if destination.parent.exists():
+                failures.append(f"a refused start over --pipeline {pipeline} {' '.join(extra)} left {destination.parent} behind")
+                _ds_end_run(work, destination)
+            if research.exists():
+                failures.append(f"a refused start over --pipeline {pipeline} {' '.join(extra)} created {research}")
+        # A minted path that exists is refused before the state is written, and the file is left as it was; a stage that is skipped mints nothing, so its path is free to exist.
+        taken = research / "260101-000000-ds-taken-probe.md"
+        research.mkdir(parents=True, exist_ok=True)
+        taken.write_text("someone's notes\n")
+        destination = work / ".agents" / "kein" / "runs" / "fsd" / "260101-000000-ds-taken" / "state.json"
+        refuse("starting over an output path that exists", fsd(work, "start", str(destination), "--input", "an idea", "--worktree", str(work), "--pipeline", "probe,ralplan"),
+               reason=f"{taken} already exists")
+        if destination.parent.exists() or taken.read_text() != "someone's notes\n":
+            failures.append("a start refused for an existing output path left a run directory behind or touched the file")
+            _ds_end_run(work, destination)
+        other = research / "260101-000000-ds-taken2-scout.md"
+        other.write_text("more notes\n")
+        destination = work / ".agents" / "kein" / "runs" / "fsd" / "260101-000000-ds-taken2" / "state.json"
+        refuse("starting over the second of two output paths when it exists", fsd(work, "start", str(destination), "--input", "an idea", "--worktree", str(work), "--pipeline", "probe,scout,ralplan"),
+               reason=f"{other} already exists")
+        _ds_end_run(work, destination)
+        requirements = work / "req.md"
+        write_requirements(requirements, "Approved")
+        skipped_taken = research / "260101-000000-ds-taken3-probe.md"
+        skipped_taken.write_text("old notes\n")
+        destination = work / ".agents" / "kein" / "runs" / "fsd" / "260101-000000-ds-taken3" / "state.json"
+        must("starting past a document stage whose path exists", fsd(work, "start", str(destination), "--input", str(requirements), "--worktree", str(work), "--pipeline", "probe,ralplan"))
+        if skipped_taken.read_text() != "old notes\n" or read_json(destination)["stages"]["probe"]["output"] is not None:
+            failures.append("a skipped document stage minted an output or touched the file")
+        _ds_abort(work, destination)
+        # A second run is refused while one is live, with nothing minted for it.
+        live = require_path(must("starting a live run", _ds_start(work, "ds-live", "probe,ralplan", "an idea")))
+        before = sorted(research.iterdir())
+        refuse("starting while a run is live", _ds_start(work, "ds-second", "probe,ralplan", "an idea"), reason="a nonterminal fsd run already exists")
+        if sorted(research.iterdir()) != before:
+            failures.append("a refused second start changed the research directory")
+        _ds_abort(work, live)
+
+
+def _ds_default_run_unchanged():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting the default pipeline", _ds_start(work, "ds-d1", None, "an idea")))
+        state = read_json(state_path)
+        if "pipeline" in state or any("kind" in stage or set(stage) != {"status", "run", "resolved_reference"} for stage in state["stages"].values()):
+            failures.append(f"a default run's state changed shape: {sorted(state)} {state['stages']}")
+        if state["next_action"] != "invoke /kein:interview an idea":
+            failures.append(f"a default run's next_action changed: {state['next_action']!r}")
+        if (work / ".agents" / "kein" / "research").exists():
+            failures.append("a default run created the research directory")
+        _ds_abort(work, state_path)
+        requirements = work / "req.md"
+        write_requirements(requirements, "Approved")
+        spelled = require_path(must("starting a custom built-in pipeline", _ds_start(work, "ds-d2", "ralplan,execute", str(requirements))))
+        if any("kind" in stage or set(stage) != {"status", "run", "resolved_reference"} for stage in read_json(spelled)["stages"].values()):
+            failures.append(f"a built-in pipeline carries document fields: {read_json(spelled)['stages']}")
+        if (work / ".agents" / "kein" / "research").exists():
+            failures.append("a built-in pipeline created the research directory")
+        _ds_abort(work, spelled)
+
+
+def _ds_enter_and_attach():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        elsewhere = Path(tmp) / "elsewhere.md"
+        elsewhere.write_text("outside the worktree\n")
+        state_path = require_path(must("starting probe,scout,ralplan", _ds_start(work, "ds-a1", "probe,scout,ralplan", "an idea")))
+        minted = Path(read_json(state_path)["stages"]["probe"]["output"])
+        # `enter` takes the stage, once, with no occupant test and no write on the second call.
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        after_enter = read_json(state_path)
+        if after_enter["stages"]["probe"]["status"] != "entered" or after_enter["stages"]["probe"]["output"] != str(minted) or after_enter["stages"]["scout"]["status"] != "pending":
+            failures.append(f"enter probe did not move exactly probe to entered: {after_enter['stages']}")
+        before = state_path.read_bytes()
+        must("entering probe again", fsd(work, "enter", str(state_path), "probe"))
+        if state_path.read_bytes() != before:
+            failures.append("a second enter of a document stage wrote the state")
+        _ds_readers_answer("after enter probe", work, state_path)
+        # `attach` re-points the output at a file inside the worktree and leaves the run null.
+        refuse("attaching a file that does not exist", fsd(work, "attach", str(state_path), "probe", str(work / "missing.md")), reason="does not exist")
+        refuse("attaching a file outside the worktree", fsd(work, "attach", str(state_path), "probe", str(elsewhere)), reason="outside this flow's worktree")
+        link = work / "link.md"
+        link.symlink_to(elsewhere)
+        refuse("attaching a link that resolves outside the worktree", fsd(work, "attach", str(state_path), "probe", str(link)), reason="outside this flow's worktree")
+        refuse("attaching a directory", fsd(work, "attach", str(state_path), "probe", str(work)), reason="does not exist")
+        refuse("attaching to a stage the pipeline lacks", fsd(work, "attach", str(state_path), "other", str(work / "README.md")), reason="attach names probe, scout, or ralplan")
+        if state_path.read_bytes() != before:
+            failures.append("a refused attach changed the state")
+        notes = work / "notes" / "probe.md"
+        notes.parent.mkdir()
+        notes.write_text("Status: Approved\n")
+        must("attaching a file inside the worktree", fsd(work, "attach", str(state_path), "probe", str(notes)))
+        attached = read_json(state_path)["stages"]["probe"]
+        if attached != {"kind": "document", "status": "entered", "run": None, "skill": "kein:probe", "interactive": False, "output": str(notes)}:
+            failures.append(f"attach did not re-point the output and nothing else: {attached}")
+        before = state_path.read_bytes()
+        must("attaching the same file again", fsd(work, "attach", str(state_path), "probe", str(notes)))
+        must("attaching the same file by a longer spelling", fsd(work, "attach", str(state_path), "probe", str(work / "notes" / ".." / "notes" / "probe.md")))
+        if state_path.read_bytes() != before:
+            failures.append("attaching the output a document stage already has wrote the state")
+        # A pending stage attached to its own minted path becomes entered with the output unchanged.
+        minted_scout = Path(read_json(state_path)["stages"]["scout"]["output"])
+        minted_scout.write_text("draft\n")
+        must("attaching the minted output of a pending stage", fsd(work, "attach", str(state_path), "scout", str(minted_scout)))
+        scout = read_json(state_path)["stages"]["scout"]
+        if scout["status"] != "entered" or scout["output"] != str(minted_scout) or scout["run"] is not None:
+            failures.append(f"attach of a pending stage's minted output did not just enter it: {scout}")
+        must("attaching a longer-spelled path in the worktree", fsd(work, "attach", str(state_path), "scout", str(work / "notes" / ".." / "README.md")))
+        if read_json(state_path)["stages"]["scout"]["output"] != str(work / "README.md"):
+            failures.append(f"attach stored an unresolved spelling: {read_json(state_path)['stages']['scout']['output']}")
+        must("validating after the attaches", fsd(work, "validate", str(state_path)))
+        _ds_readers_answer("after attach", work, state_path)
+        # A checkpoint cannot do what attach did.
+        candidate = read_json(state_path)
+        candidate["stages"]["probe"]["output"] = str(minted)
+        candidate_file = work / "candidate.json"
+        write(candidate_file, candidate)
+        refuse("checkpointing the output back", fsd(work, "checkpoint", str(state_path), str(candidate_file)), reason="checkpoint cannot change stage probe's output")
+        must("aborting the run", fsd(work, "abort", str(state_path), "--reason", "next"))
+        refuse("attaching on an aborted run", fsd(work, "attach", str(state_path), "probe", str(notes)), reason="Terminal state cannot transition")
+        # A skipped document stage takes neither command, and the stage after the entry still does.
+        requirements = work / "req.md"
+        write_requirements(requirements, "Approved")
+        skipped_path = require_path(must("starting past the document stage", _ds_start(work, "ds-a2", "probe,ralplan", str(requirements))))
+        before = skipped_path.read_bytes()
+        refuse("entering a skipped document stage", fsd(work, "enter", str(skipped_path), "probe"), reason="probe is skipped for this run")
+        refuse("attaching to a skipped document stage", fsd(work, "attach", str(skipped_path), "probe", str(notes)), reason="probe is skipped for this run")
+        if skipped_path.read_bytes() != before:
+            failures.append("a refused command on a skipped document stage changed the state")
+        _ds_abort(work, skipped_path)
+
+
+def _ds_writers_answer():
+    # The writers that read a pipeline answer for a document state: `close`, `continue` and `halt` refuse or finish with a message, never a traceback, and `continue`'s successor shape keeps the document entries skipped.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements = work / "req.md"
+        write_requirements_with_criteria(requirements, "Approved", ["first", "second"])
+        state_path = require_path(must("starting probe,ralplan,execute", _ds_start(work, "ds-w1", "probe,ralplan,execute", str(requirements))))
+        retro = work / "retro.md"
+        retro.write_text("retrospective\n")
+        for label, args in (("close", ("close", str(state_path), "--retro", str(retro))),
+                            ("continue", ("continue", str(state_path), "--covered", "AC1", "--reason", "slice one")),
+                            ("resume", ("resume", str(state_path)))):
+            result = fsd(work, *args)
+            if "Traceback" in result.stderr:
+                failures.append(f"{label} raised over a document pipeline: {result.stderr.strip()[-300:]!r}")
+        module = _fsd_module()
+        state = read_json(state_path)
+        successor = module._ralplan_entry_stages(state)
+        wanted = {"kind": "document", "status": "skipped", "run": None, "skill": "kein:probe", "interactive": False, "output": None}
+        if successor.get("probe") != wanted or successor["ralplan"]["status"] != "pending":
+            failures.append(f"the stages a continued slice gets are {successor}")
+        state["stages"] = successor
+        if module.validate_state(state):
+            failures.append(f"the continued slice's stages do not validate: {module.validate_state(state)}")
+        must("halting a document pipeline", fsd(work, "halt", str(state_path), "--reason", "ending"))
+        if read_json(state_path)["lifecycle"] != "halted":
+            failures.append("halt did not end the document pipeline")
+
+
+def _ds_help():
+    # `start --help` names both flags and the document stage; `enter` and `attach` still parse their positionals. Whitespace is collapsed and the width is wide, so argparse's wrapping does not matter.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        env = {**os.environ, "COLUMNS": "1000"}
+        result = subprocess.run([sys.executable, str(FSD), "start", "--help"], cwd=str(work), capture_output=True, text=True, env=env)
+        text = " ".join(result.stdout.split())
+        if result.returncode != 0:
+            failures.append(f"start --help failed: {result.stderr.strip()}")
+        for needle in ("--pipeline name[=skill],...", "--interactive name,...", "document stage", "kein:<name>", "name=skill", "Status: line"):
+            if needle not in text:
+                failures.append(f"start --help does not mention {needle!r}: {text}")
+        for command, positionals in (("enter", ("state", "stage")), ("attach", ("state", "stage", "path"))):
+            result = subprocess.run([sys.executable, str(FSD), command, "--help"], cwd=str(work), capture_output=True, text=True, env=env)
+            usage = " ".join(result.stdout.split())
+            if result.returncode != 0 or any(name not in usage for name in positionals):
+                failures.append(f"{command} --help does not list {positionals}: {usage!r} {result.stderr.strip()}")
+        parsed = fsd(work, "enter", str(work / "no-such-state.json"), "anything")
+        if "invalid choice" in parsed.stderr or "usage:" in parsed.stderr:
+            failures.append(f"enter no longer parses a free stage name: {parsed.stderr.strip()}")
+
+
+def _section_document_start():
+    _ds_entries()
+    _ds_minted_output()
+    _ds_skill_and_interactive()
+    _ds_refusals()
+    _ds_default_run_unchanged()
+    _ds_enter_and_attach()
+    _ds_writers_answer()
+
+
+def _section_help():
+    _ds_help()
 
 
 # ---------------------------------------------------------------------------
@@ -5787,6 +6291,8 @@ SECTIONS = [
     ("flow-diagnosis", (), _section_flow_diagnosis),
     ("pipeline-shape", (), _section_pipeline_shape),
     ("pipeline-gap", (), _section_pipeline_gap),
+    ("document-start", (), _section_document_start),
+    ("help", (), _section_help),
 ]
 SECTION_NAMES = [name for name, _, _ in SECTIONS]
 SECTION_DEPS = {name: deps for name, deps, _ in SECTIONS}
@@ -5853,7 +6359,8 @@ def main():
       "question and a still-blocked execute run, the retrospective staying out of execute's "
       "fingerprint until completion, the ralplan non-convergence exit, and a chain's own continue "
       "-- its requirements-path precedence by entry, its refusal table, and status/report naming "
-      "a continued state's successor and a chained state's earlier slices -- all hold")
+      "a continued state's successor and a chained state's earlier slices, and a document stage's entry, "
+      "start, enter, attach, checkpoint and help -- all hold")
 
 
 if __name__ == "__main__":
