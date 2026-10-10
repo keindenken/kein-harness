@@ -1,4 +1,4 @@
-# Decisions after the interview
+# Decisions after the last interactive stage
 
 Every decision the run takes on the user's behalf must be answerable later from one place: an assumption or a question in the fsd state, each carried into the report and the retrospective. A decision that leaves no record there has been taken without the user and hidden from them.
 

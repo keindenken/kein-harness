@@ -2844,7 +2844,8 @@ def main() -> int:
     closeout_parser = commands.add_parser("closeout", help="enter the closeout stage")
     closeout_parser.add_argument("state", type=Path)
 
-    close_parser = commands.add_parser("close", help="paused when a question is unanswered; else completed when the last work stage is done (execute's completed receipt, for the default pipeline); else refuses")
+    close_parser = commands.add_parser("close", help="paused when a question is unanswered; else completed when the last work stage is done (execute's completed receipt, for the default pipeline); else refuses",
+                                         description="Close the run: paused when a question is unanswered, else completed when the last work stage is done. When it would complete, it refuses if a joined ralplan or execute run ran over a different document than the previous stage's output.")
     close_parser.add_argument("state", type=Path)
     close_parser.add_argument("--retro", required=True, type=Path, dest="retro_path")
     close_parser.add_argument("--next", dest="next_action", default=None)

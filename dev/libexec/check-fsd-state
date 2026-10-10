@@ -6207,6 +6207,14 @@ def _ds_help():
         for needle in ("--pipeline name[=skill],...", "--interactive name,...", "document stage", "kein:<name>", "name=skill", "Status: line"):
             if needle not in text:
                 failures.append(f"start --help does not mention {needle!r}: {text}")
+        # `close --help` names the false-seam refusal in a sentence of its own.
+        result = subprocess.run([sys.executable, str(FSD), "close", "--help"], cwd=str(work), capture_output=True, text=True, env=env)
+        text = " ".join(result.stdout.split())
+        if result.returncode != 0:
+            failures.append(f"close --help failed: {result.stderr.strip()}")
+        sentence = "When it would complete, it refuses if a joined ralplan or execute run ran over a different document than the previous stage's output."
+        if sentence not in text:
+            failures.append(f"close --help does not name the false-seam refusal {sentence!r}: {text}")
         for command, positionals in (("enter", ("state", "stage")), ("attach", ("state", "stage", "path"))):
             result = subprocess.run([sys.executable, str(FSD), command, "--help"], cwd=str(work), capture_output=True, text=True, env=env)
             usage = " ".join(result.stdout.split())
