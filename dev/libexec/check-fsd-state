@@ -6231,6 +6231,798 @@ def _section_help():
     _ds_help()
 
 
+# Section "document-stage": a document stage is read from its file. Done is exactly one unindented `Status:` line reading `Approved`, aborted is `Aborted`, and anything else (no file, no line, any other value) is still running. The cases start each shape through the real `start` and drive `gap`, `status`, `close`, `halt`, the seams of the stages after a document, and `continue`.
+
+def _dg_action(skill, stage, target, output, using=None):
+    # A document stage's action, written out here so the grammar is asserted and not derived from the code under test: the enter fallback sits right after the skill and ahead of the target, because the hook replaces `<state>` only before the first newline.
+    text = f"invoke /{skill} (if the skill cannot be invoked by that name, run ocs state fsd enter <state> {stage} first) {shlex.quote(target)}"
+    if using is not None:
+        text += f", using {shlex.quote(using)} as its input"
+    return text + f", writing its document to {shlex.quote(str(output))} and ending on a Status: line (Approved or Aborted) as its last write"
+
+
+def _dg_output(state_path, stage="probe"):
+    return read_json(state_path)["stages"][stage]["output"]
+
+
+def _dg_document(state_path, status, stage="probe"):
+    # A document whose one Status line reads `status`; the research directory exists once `start` has minted a path.
+    Path(_dg_output(state_path, stage)).write_text(f"# Notes of {stage}\n\nStatus: {status}\n\nbody\n")
+
+
+def _dg_expect_view(label, work, state_path, stage, status, document, output="minted"):
+    # A document stage's entry in `status` holds exactly these five fields: no association_reason, no connected.
+    view = flow_view(work, state_path, stage)
+    wanted = {"status": status, "run": None, "association": "document", "output": _dg_output(state_path, stage) if output == "minted" else output, "document": document}
+    if view != wanted:
+        failures.append(f"{label}: status carried {view} for {stage}, not {wanted}")
+
+
+def _dg_expect_diagnosis(label, work, state_path, stage, output, skill):
+    # The advice for an entered document stage whose file is missing: where the skill writes it and the attach for a document written elsewhere; gap stays false and status carries the same text.
+    row = flow_gap(work, state_path)
+    text = (row.get("diagnosis") or {}).get(stage)
+    if row.get("gap") is not False or row.get("action") != "no gap" or not isinstance(text, str):
+        failures.append(f"{label}: gap did not answer no gap with a diagnosis for {stage}: {row}")
+        return
+    for needle in (f"no document at {output} yet", f"the stage's skill {skill} writes it there", f"ocs state fsd attach <state> {stage} <path>"):
+        if needle not in text:
+            failures.append(f"{label}: the diagnosis does not say {needle!r}: {text!r}")
+    if f"ocs state {stage} start" in text:
+        failures.append(f"{label}: the diagnosis for a document stage names a start command: {text!r}")
+    status_view = json.loads(fsd(work, "status", str(state_path)).stdout or "{}")
+    if status_view.get("diagnosis") != row.get("diagnosis"):
+        failures.append(f"{label}: status carried the diagnosis {status_view.get('diagnosis')!r}, not gap's {row.get('diagnosis')!r}")
+
+
+def _dg_expect_no_row(label, work, state_path, document):
+    row = flow_gap(work, state_path)
+    if row.get("gap") is not False or row.get("diagnosis") is not None:
+        failures.append(f"{label}: gap named a row or a diagnosis where the document reads {document}: {row}")
+
+
+def _dg_unreadable_and_spelled(work, state_path, label):
+    # Bad-first: whatever is not exactly one unindented `Status: Approved` line is running, and a path that cannot be read is missing. The last three are the rule as it stands, pinned, and quirks of the regex `_requirements_status` shares with the requirements documents rather than a design: a Status line inside a code fence counts, and an empty `Status:` followed by text reads that text.
+    output = Path(_dg_output(state_path))
+    module = _fsd_module()
+    state = read_json(state_path)
+
+    def document():
+        return module._document_state(state, "probe")
+
+    output.mkdir()
+    if document() != "missing":
+        failures.append(f"{label}: a directory at the output read as {document()}")
+    _dg_expect_diagnosis(f"{label}: a directory at the output", work, state_path, "probe", str(output), "kein:probe")
+    output.rmdir()
+    output.symlink_to(output.parent / "nowhere.md")
+    if document() != "missing":
+        failures.append(f"{label}: a dangling symlink at the output read as {document()}")
+    output.unlink()
+    output.write_bytes(b"\xff\xfe\x00Status: Approved\n")
+    if document() != "missing":
+        failures.append(f"{label}: a file that is not text read as {document()}")
+    _dg_expect_diagnosis(f"{label}: a file that is not text", work, state_path, "probe", str(output), "kein:probe")
+    output.unlink()
+    # A FIFO at the output is not a regular file and must never be opened, since reading one blocks; the commands run with a timeout so that a regression fails here and does not hang the check.
+    if hasattr(os, "mkfifo"):
+        os.mkfifo(output)
+        try:
+            timed = {}
+            for command in ("status", "gap"):
+                try:
+                    timed[command] = subprocess.run([sys.executable, str(FSD), command, str(state_path)], cwd=str(work), capture_output=True, text=True, timeout=15)
+                except subprocess.TimeoutExpired:
+                    failures.append(f"{label}: {command} hung on a FIFO at the output")
+            if "status" in timed:
+                view = json.loads(timed["status"].stdout or "{}").get("stages", {}).get("probe", {})
+                if view.get("document") != "missing":
+                    failures.append(f"{label}: status read a FIFO at the output as {view.get('document')!r}, not missing")
+            if "gap" in timed:
+                text = ((json.loads(timed["gap"].stdout or "{}").get("diagnosis")) or {}).get("probe")
+                if not isinstance(text, str) or "no document at" not in text:
+                    failures.append(f"{label}: gap did not answer missing for a FIFO at the output: {timed['gap'].stdout.strip()!r} {timed['gap'].stderr.strip()!r}")
+        finally:
+            output.unlink()
+    if module._document_state({"stages": {"probe": {"output": str(output) + "\0x"}}}, "probe") != "missing":
+        failures.append(f"{label}: an output path with a NUL in it did not read as missing")
+    for case, text in (("two Status lines", "# t\n\nStatus: Approved\nStatus: Approved\n"), ("an Approved line and an Aborted one", "Status: Aborted\nStatus: Approved\n"),
+                       ("no Status line", "# t\n\nno status here\n"), ("an empty file", ""), ("lower case approved", "# t\n\nStatus: approved\n"),
+                       ("lower case aborted", "# t\n\nStatus: aborted\n"), ("an indented Status line", "# t\n\n  Status: Approved\n"),
+                       ("a trailing word", "# t\n\nStatus: Approved — good\n"), ("Draft", "# t\n\nStatus: Draft\n"), ("In Review", "# t\n\nStatus: In Review\n")):
+        output.write_text(text)
+        if document() != "open":
+            failures.append(f"{label}: {case} read as {document()}, not open")
+        _dg_expect_no_row(f"{label}: {case}", work, state_path, "open")
+        _dg_expect_view(f"{label}: {case}", work, state_path, "probe", "entered", "open")
+    for case, text, wanted in (("a Status line inside a code fence", "# t\n\n```\nStatus: Approved\n```\n", "approved"),
+                               ("an empty Status line followed by text", "# t\n\nStatus:\nApproved\n", "approved"),
+                               ("an empty Status line followed by Aborted", "# t\n\nStatus:\nAborted\n", "aborted")):
+        output.write_text(text)
+        if document() != wanted:
+            failures.append(f"{label}: {case} read as {document()}, not {wanted}")
+    output.unlink()
+
+
+def _dg_rows():
+    # `probe` over an idea at the head of each shape: the entry row, the stage entered with no file, the spellings, `Approved` naming the row after it and `Aborted` naming closeout.
+    closeout = "run ocs state fsd closeout <state>"
+    cases = (
+        ("probe,interview,ralplan,execute", "interview", "invoke /kein:interview 'an idea', using {out} as its input", "execute is not started, not completed"),
+        ("probe,ralplan,execute", "ralplan", "invoke /kein:ralplan {out}", "execute is not started, not completed"),
+        ("probe,execute", "execute", "invoke /kein:execute {out}", "execute is not started, not completed"),
+        ("probe", "closeout", closeout, None),
+    )
+    for pipeline, next_stage, template, refusal in cases:
+        names = pipeline.split(",")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            state_path = require_path(must(f"starting {pipeline}", _ds_start(work, "dg-r1", pipeline, "an idea")))
+            output = _dg_output(state_path)
+            _pipeline_gap_expect_row(f"{pipeline}: the entry row", work, state_path, None, "probe", _dg_action("kein:probe", "probe", "an idea", output))
+            _pipeline_gap_expect_status(f"{pipeline}: before probe", work, state_path, names)
+            _dg_expect_view(f"{pipeline}: before probe", work, state_path, "probe", "pending", "missing")
+            for stage in names[1:] + ["closeout"]:
+                if "document" in flow_view(work, state_path, stage):
+                    failures.append(f"{pipeline}: status carried a document field for {stage}")
+            must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+            _dg_expect_view(f"{pipeline}: probe entered with no file", work, state_path, "probe", "entered", "missing")
+            _dg_expect_diagnosis(f"{pipeline}: probe entered with no file", work, state_path, "probe", output, "kein:probe")
+            _pipeline_gap_expect_status(f"{pipeline}: probe entered", work, state_path, names)
+            _dg_unreadable_and_spelled(work, state_path, pipeline)
+            _dg_document(state_path, "Approved")
+            _dg_expect_view(f"{pipeline}: probe Approved", work, state_path, "probe", "entered", "approved")
+            _pipeline_gap_expect_row(f"{pipeline}: probe Approved", work, state_path, "probe", next_stage, template.format(out=shlex.quote(output)))
+            _pipeline_gap_expect_status(f"{pipeline}: probe Approved", work, state_path, names)
+            if refusal is not None:
+                _pgs_refusal(f"{pipeline}: close once only probe is Approved", _pgs_close(work, state_path, "approved"), refusal)
+            else:
+                _pgs_refusal(f"{pipeline}: halt once the last stage is Approved", fsd(work, "halt", str(state_path), "--reason", "ending"), "halt is refused: close would succeed")
+                must(f"{pipeline}: close once the last stage is Approved", _pgs_close(work, state_path, "approved"))
+                _pgs_expect_lifecycle(f"{pipeline}: close once probe is Approved", state_path, "completed")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            state_path = require_path(must(f"starting {pipeline} for an abort", _ds_start(work, "dg-r2", pipeline, "an idea")))
+            must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+            _dg_document(state_path, "Aborted")
+            _dg_expect_view(f"{pipeline}: probe Aborted", work, state_path, "probe", "entered", "aborted")
+            _pipeline_gap_expect_row(f"{pipeline}: probe Aborted", work, state_path, "probe", "closeout", closeout)
+            _pgs_refusal(f"{pipeline}: halt once probe Aborted", fsd(work, "halt", str(state_path), "--reason", "ending"), "halt is refused: close would succeed")
+            must(f"{pipeline}: close once probe Aborted", _pgs_close(work, state_path, "aborted"))
+            _pgs_expect_lifecycle(f"{pipeline}: close once probe Aborted", state_path, "completed")
+    # A last stage that is still running refuses `close` naming it, and `halt` ends the run.
+    for text, message in ((None, "probe is not started, not completed"), ("Draft", "probe is open, not completed")):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            state_path = require_path(must("starting probe", _ds_start(work, "dg-r3", "probe", "an idea")))
+            if text is not None:
+                _dg_document(state_path, text)
+            _pgs_refusal(f"probe over {text or 'no file'}: close", _pgs_close(work, state_path, "running"), message)
+            must(f"probe over {text or 'no file'}: halt", fsd(work, "halt", str(state_path), "--reason", "ending"))
+            _pgs_expect_lifecycle(f"probe over {text or 'no file'}: halt", state_path, "halted")
+
+
+def _dg_document_after_document():
+    # A document stage after a document stage is handed the idea and the document before it; the stage after both is handed the last one's output only.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe=other:scout,scout,ralplan", _ds_start(work, "dg-d1", "probe=other:look,scout,ralplan", "an idea")))
+        first, second = _dg_output(state_path, "probe"), _dg_output(state_path, "scout")
+        _pipeline_gap_expect_row("probe,scout,ralplan: the entry row names the stage's own skill", work, state_path, None, "probe", _dg_action("other:look", "probe", "an idea", first))
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Approved", "probe")
+        _pipeline_gap_expect_row("probe,scout,ralplan: probe Approved", work, state_path, "probe", "scout",
+                                 _dg_action("kein:scout", "scout", "an idea", second, using=first))
+        must("entering scout", fsd(work, "enter", str(state_path), "scout"))
+        _dg_expect_diagnosis("probe,scout,ralplan: scout entered with no file", work, state_path, "scout", second, "kein:scout")
+        _dg_document(state_path, "Approved", "scout")
+        _pipeline_gap_expect_row("probe,scout,ralplan: scout Approved", work, state_path, "scout", "ralplan", f"invoke /kein:ralplan {shlex.quote(second)}")
+        _dg_document(state_path, "Aborted", "scout")
+        _pipeline_gap_expect_row("probe,scout,ralplan: scout Aborted", work, state_path, "scout", "closeout", "run ocs state fsd closeout <state>")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe,scout", _ds_start(work, "dg-d2", "probe,scout", "an idea")))
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Approved", "probe")
+        _pipeline_gap_expect_row("probe,scout: probe Approved", work, state_path, "probe", "scout",
+                                 _dg_action("kein:scout", "scout", "an idea", _dg_output(state_path, "scout"), using=_dg_output(state_path, "probe")))
+        must("entering scout", fsd(work, "enter", str(state_path), "scout"))
+        _dg_document(state_path, "Approved", "scout")
+        _pipeline_gap_expect_row("probe,scout: scout Approved", work, state_path, "scout", "closeout", "run ocs state fsd closeout <state>")
+        _pgs_refusal("probe,scout: halt once the last stage is Approved", fsd(work, "halt", str(state_path), "--reason", "ending"), "halt is refused: close would succeed")
+        must("probe,scout: close", _pgs_close(work, state_path, "both"))
+    # An action over a path with a space quotes it, and the document stage skipped by an entry past it has an output of null.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "re po").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe in a path with a space", _ds_start(work, "dg-d3", "probe", "an idea")))
+        output = _dg_output(state_path)
+        _pipeline_gap_expect_row("probe in a path with a space: the entry row", work, state_path, None, "probe", _dg_action("kein:probe", "probe", "an idea", output))
+        if shlex.quote(output) == output or f"to '{output}' and" not in flow_gap(work, state_path)["action"]:
+            failures.append("the document clause does not quote an output path that holds a space")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements = work / "req.md"
+        write_requirements(requirements, "Approved")
+        state_path = require_path(must("starting past probe", _ds_start(work, "dg-d4", "probe,ralplan,execute", str(requirements))))
+        _dg_expect_view("an entry past probe", work, state_path, "probe", "skipped", "missing", output=None)
+        _pipeline_gap_expect_status("an entry past probe", work, state_path, ["probe", "ralplan", "execute"])
+        _pipeline_gap_expect_row("an entry past probe: the entry row", work, state_path, None, "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements))}")
+
+
+def _dg_hook_substituted(action, state_path):
+    # What the hook prints: `<state>` replaced by the quoted state path, but only before the first newline.
+    head, separator, tail = action.partition("\n")
+    return head.replace("<state>", shlex.quote(str(state_path))) + separator + tail
+
+
+def _dg_multiline_summary():
+    # An idea whose summary spans lines: the placeholder sits ahead of the target, so the hook's rule leaves none behind.
+    idea = "first line\nsecond line"
+    for pipeline, next_stage in (("probe,interview,ralplan", "interview"), ("probe,scout", "scout")):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            state_path = require_path(must(f"starting {pipeline} over a two-line idea", _ds_start(work, "dg-m1", pipeline, idea)))
+            row = flow_gap(work, state_path)
+            if "<state>" not in row["action"] or "\n" not in row["action"]:
+                failures.append(f"{pipeline}: the entry row over a two-line idea is not the case this checks: {row['action']!r}")
+            printed = _dg_hook_substituted(row["action"], state_path)
+            if "<state>" in printed or f"ocs state fsd enter {shlex.quote(str(state_path))} probe first" not in printed:
+                failures.append(f"{pipeline}: the entry row over a two-line idea leaves a placeholder after the hook's substitution: {printed!r}")
+            must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+            _dg_document(state_path, "Approved")
+            row = flow_gap(work, state_path)
+            if row.get("next") != next_stage:
+                failures.append(f"{pipeline}: the row after probe is {row}")
+                continue
+            printed = _dg_hook_substituted(row["action"], state_path)
+            if "<state>" in printed or shlex.quote(idea) not in printed:
+                failures.append(f"{pipeline}: the row after probe over a two-line idea leaves a placeholder or loses the idea: {printed!r}")
+            if next_stage == "scout" and f"ocs state fsd enter {shlex.quote(str(state_path))} scout first" not in printed:
+                failures.append(f"{pipeline}: the scout row does not carry the substituted fallback: {printed!r}")
+
+
+def _dg_pending_stage_has_no_diagnosis():
+    # Only an entered document stage with no file is advised: its pending successor, which has no file either, is not.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe,scout", _ds_start(work, "dg-p1", "probe,scout", "an idea")))
+        if flow_gap(work, state_path).get("diagnosis") is not None:
+            failures.append(f"probe,scout: a pending probe carried a diagnosis: {flow_gap(work, state_path)}")
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        diagnosis = flow_gap(work, state_path).get("diagnosis")
+        if not isinstance(diagnosis, dict) or sorted(diagnosis) != ["probe"]:
+            failures.append(f"probe,scout: with only probe entered the diagnosis is {diagnosis!r}, not a text for probe alone")
+        status_diagnosis = json.loads(fsd(work, "status", str(state_path)).stdout or "{}").get("diagnosis")
+        if status_diagnosis != diagnosis:
+            failures.append(f"probe,scout: status carried the diagnosis {status_diagnosis!r}, not gap's {diagnosis!r}")
+
+
+def _dg_quoted_input_path():
+    # The interview row after a document in a worktree whose path holds a space quotes the path it is told to use.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "re po").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe,interview", _ds_start(work, "dg-q1", "probe,interview", "an idea")))
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Approved")
+        output = _dg_output(state_path)
+        if shlex.quote(output) == output:
+            failures.append("the quoting case has no path that needs quoting")
+        _pipeline_gap_expect_row("probe,interview in a path with a space", work, state_path, "probe", "interview", f"invoke /kein:interview 'an idea', using {shlex.quote(output)} as its input")
+
+
+def _dg_idea_refusals():
+    # An idea over a pipeline that begins with ralplan or execute is refused in these words, and nothing is written.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        for pipeline, first in (("ralplan,execute", "ralplan"), ("execute", "execute")):
+            destination = work / ".agents" / "kein" / "runs" / "fsd" / f"260101-000000-dg-i-{first}" / "state.json"
+            message = (f"an idea input starts at interview or a document stage, but the pipeline {pipeline} begins with {first}; "
+                       "start it over requirements or a plan, or name a pipeline that begins with interview or a document stage")
+            _pgs_refusal(f"starting --pipeline {pipeline} over an idea", fsd(work, "start", str(destination), "--input", "an idea", "--worktree", str(work), "--pipeline", pipeline), message)
+            if destination.parent.exists():
+                failures.append(f"a refused start over --pipeline {pipeline} left {destination.parent} behind")
+
+
+def _dg_loop_order():
+    # The pending stages are walked in pipeline order and the walk goes on past one that has no row.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe,ralplan,execute", _ds_start(work, "dg-l1", "probe,ralplan,execute", "an idea")))
+        output = _dg_output(state_path)
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Approved")
+        plan_path = work / "plan-dg-l1.md"
+        child = _pipeline_gap_ralplan_child(work, state_path, "dg-l1", plan_path, Path(output))
+        complete_ralplan_child(work, child, plan_path)
+        if read_json(state_path)["stages"]["ralplan"]["status"] != "pending":
+            failures.append("the ralplan stage was entered, so the case does not hold")
+        _pipeline_gap_expect_row("probe,ralplan,execute: ralplan pending beside a completed child", work, state_path, "probe", "ralplan", f"invoke /kein:ralplan {shlex.quote(output)}")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting the default pipeline", _ds_start(work, "dg-l2", None, "an idea")))
+        must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+        requirements = work / "req-dg-l2.md"
+        write_requirements(requirements, "Approved")
+        plan_path = work / "plan-dg-l2.md"
+        child = _pipeline_gap_ralplan_child(work, state_path, "dg-l2", plan_path, requirements)
+        complete_ralplan_child(work, child, plan_path)
+        if read_json(state_path)["stages"]["interview"]["run"] is not None or read_json(state_path)["stages"]["ralplan"]["status"] != "pending":
+            failures.append("the interview was linked or ralplan entered, so the case does not hold")
+        _pipeline_gap_expect_row("default: no linked ledger and a completed ralplan child", work, state_path, "ralplan", "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))}")
+
+
+def _dg_ralplan_seam():
+    # `probe,ralplan,execute`: a ralplan child is compared with the document before it once that reads Approved, and not before.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe,ralplan,execute", _ds_start(work, "dg-s1", "probe,ralplan,execute", "an idea")))
+        output = _dg_output(state_path)
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Draft")
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        plan_path = work / "plan-dg-s1.md"
+        child = _pipeline_gap_ralplan_child(work, state_path, "dg-s1", plan_path, Path(output))
+        pending = flow_view(work, state_path, "ralplan")
+        if pending.get("association") != "flow" or pending.get("connected") != "unverifiable" or pending.get("connected_reason") != "probe has not completed, so there is no document to compare against yet":
+            failures.append(f"probe,ralplan,execute: a ralplan child before probe is Approved was not unverifiable for that reason: {pending}")
+        _pipeline_gap_expect_reads("probe,ralplan,execute, probe open", state_path, [
+            ("_expected_ralplan_reference", lambda m, s, p: m._expected_ralplan_reference(s), None),
+            ("_stage_input_expected for ralplan", lambda m, s, p: m._stage_input_expected(s, "ralplan", p), (None, "probe has not completed, so there is no document to compare against yet")),
+            ("_flow_stage_run for probe", lambda m, s, p: m._flow_stage_run(s, "probe", p), (None, "document")),
+        ])
+        _dg_document(state_path, "Approved")
+        joined = flow_view(work, state_path, "ralplan")
+        if joined.get("connected") is not True or "connected_reason" in joined:
+            failures.append(f"probe,ralplan,execute: a ralplan child started over the Approved document was not connected: {joined}")
+        _pipeline_gap_expect_reads("probe,ralplan,execute, probe Approved", state_path, [
+            ("_expected_ralplan_reference", lambda m, s, p: m._expected_ralplan_reference(s), output),
+            ("_stage_input_expected for ralplan", lambda m, s, p: m._stage_input_expected(s, "ralplan", p), (output, None)),
+            ("_stage_input_expected for execute before ralplan completes", lambda m, s, p: m._stage_input_expected(s, "execute", p),
+             (None, "ralplan has not completed with a plan path fsd can read, so there is no plan to compare against yet")),
+            ("_plan_of_flow before ralplan completes", lambda m, s, p: m._plan_of_flow(s, p), None),
+        ])
+        complete_ralplan_child(work, child, plan_path)
+        _pipeline_gap_expect_row("probe,ralplan,execute: ralplan completed", work, state_path, "ralplan", "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))}")
+        _pipeline_gap_expect_reads("probe,ralplan,execute, ralplan completed", state_path, [
+            ("_plan_of_flow", lambda m, s, p: m._plan_of_flow(s, p), str(plan_path)),
+            ("_stage_input_expected for execute", lambda m, s, p: m._stage_input_expected(s, "execute", p), (str(plan_path), None)),
+        ])
+    # A child started over another document is false, and `close` refuses with the seam text once the flow is otherwise done.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe,ralplan,execute", _ds_start(work, "dg-s2", "probe,ralplan,execute", "an idea")))
+        output = _dg_output(state_path)
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Approved")
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        other = work / "req-other.md"
+        write_requirements(other, "Approved")
+        child = _pipeline_gap_ralplan_child(work, state_path, "dg-s2", work / "plan-dg-s2.md", other)
+        false_view = flow_view(work, state_path, "ralplan")
+        if false_view.get("connected") is not False or f"started over {other}" not in str(false_view.get("connected_reason")) or f"this flow expects {output}" not in str(false_view.get("connected_reason")):
+            failures.append(f"probe,ralplan,execute: a ralplan child started over another document was not false for that reason: {false_view}")
+        abort_child(work, ralplan, child)
+        refused = _pgs_close(work, state_path, "seam")
+        if refused.returncode == 0 or "ralplan is not connected" not in refused.stderr or "close will not complete a flow whose ralplan run" not in refused.stderr:
+            failures.append(f"probe,ralplan,execute: close over a false ralplan seam was not refused for the seam: rc={refused.returncode} {refused.stderr.strip()!r}")
+        _pgs_expect_lifecycle("probe,ralplan,execute: a refused close", state_path, "active")
+        must("probe,ralplan,execute: halt over a false ralplan seam", fsd(work, "halt", str(state_path), "--reason", "ending"))
+
+
+def _dg_execute_seam():
+    # `probe,execute`: the document is the plan the execute run starts over.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe,execute", _ds_start(work, "dg-e1", "probe,execute", "an idea")))
+        output = _dg_output(state_path)
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Draft")
+        must("entering execute", fsd(work, "enter", str(state_path), "execute"))
+        execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", "dg-e1", [execute_task("unit-1", ["README.md"])], plan_path=Path(output))
+        pending = flow_view(work, state_path, "execute")
+        if pending.get("association") != "flow" or pending.get("connected") != "unverifiable" or pending.get("connected_reason") != "probe has not completed, so there is no document to compare against yet":
+            failures.append(f"probe,execute: an execute run before probe is Approved was not unverifiable for that reason: {pending}")
+        _pipeline_gap_expect_reads("probe,execute, probe open", state_path, [
+            ("_plan_of_flow", lambda m, s, p: m._plan_of_flow(s, p), None),
+            ("_stage_input_expected for execute", lambda m, s, p: m._stage_input_expected(s, "execute", p), (None, "probe has not completed, so there is no document to compare against yet")),
+        ])
+        # The run recorded the draft's hash, so the Approved document is started over by a second run.
+        abort_child(work, execute, execute_state)
+        _dg_document(state_path, "Approved")
+        execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", "dg-e1b", [execute_task("unit-1", ["README.md"])], plan_path=Path(output))
+        joined = flow_view(work, state_path, "execute")
+        if joined.get("connected") is not True or "connected_reason" in joined:
+            failures.append(f"probe,execute: an execute run started over the Approved document was not connected: {joined}")
+        _pipeline_gap_expect_reads("probe,execute, probe Approved", state_path, [
+            ("_plan_of_flow", lambda m, s, p: m._plan_of_flow(s, p), output),
+            ("_stage_input_expected for execute", lambda m, s, p: m._stage_input_expected(s, "execute", p), (output, None)),
+            ("_expected_ralplan_reference", lambda m, s, p: m._expected_ralplan_reference(s), None),
+        ])
+        _pgs_complete_execute(work, execute_state)
+        must("probe,execute: close once execute completed over the document", _pgs_close(work, state_path, "done"))
+        _pgs_expect_lifecycle("probe,execute: close", state_path, "completed")
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe,execute", _ds_start(work, "dg-e2", "probe,execute", "an idea")))
+        output = _dg_output(state_path)
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Approved")
+        other = work / "plan-other.md"
+        write_plan(other, "Approved")
+        must("entering execute", fsd(work, "enter", str(state_path), "execute"))
+        execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", "dg-e2", [execute_task("unit-1", ["README.md"])], plan_path=other)
+        false_view = flow_view(work, state_path, "execute")
+        if false_view.get("connected") is not False or f"started over {other}" not in str(false_view.get("connected_reason")) or f"this flow expects {output}" not in str(false_view.get("connected_reason")):
+            failures.append(f"probe,execute: an execute run started over another plan was not false for that reason: {false_view}")
+        _pgs_complete_execute(work, execute_state)
+        refused = _pgs_close(work, state_path, "seam")
+        if refused.returncode == 0 or "execute is not connected" not in refused.stderr or "close will not complete a flow whose execute run" not in refused.stderr:
+            failures.append(f"probe,execute: close over a false execute seam was not refused for the seam: rc={refused.returncode} {refused.stderr.strip()!r}")
+        must("probe,execute: halt over a false execute seam", fsd(work, "halt", str(state_path), "--reason", "ending"))
+    # An execute run that holds the worktree and is not this flow's own names itself instead of the execute row.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        base = Path(tmp).resolve() / "base"
+        base.mkdir()
+        plan_path = work / "plan-occupant.md"
+        write_plan(plan_path, "Approved")
+        occupant = template_execute(work, base, plan_path)
+        state_path = require_path(must("starting probe,execute", _ds_start(work, "dg-e3", "probe,execute", "an idea")))
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Approved")
+        row = flow_gap(work, state_path)
+        if row.get("completed") != "probe" or row.get("next") != "execute" or f"a nonterminal execute run already occupies the worktree at {occupant}" not in str(row.get("action")):
+            failures.append(f"probe,execute: an occupant did not replace the execute row: {row}")
+
+
+def _dg_entry_past_document():
+    # An entry past a skipped document stage: that stage has no output and is not the stage before the entry, so the entry's input is the fsd input and the seams compare against it.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        plan_path = work / "plan-dg-x1.md"
+        write_plan(plan_path, "Approved")
+        state_path = require_path(must("starting probe,execute over an Approved plan", _ds_start(work, "dg-x1", "probe,execute", str(plan_path))))
+        _dg_expect_view("probe,execute over a plan", work, state_path, "probe", "skipped", "missing", output=None)
+        must("entering execute", fsd(work, "enter", str(state_path), "execute"))
+        execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", "dg-x1", [execute_task("unit-1", ["README.md"])], plan_path=plan_path)
+        view = flow_view(work, state_path, "execute")
+        if view.get("association") != "flow" or view.get("connected") is not True or "connected_reason" in view:
+            failures.append(f"probe,execute over a plan: an execute run started over that plan was not connected: {view}")
+        _pipeline_gap_expect_reads("probe,execute over a plan", state_path, [
+            ("_previous_work_stage for execute", lambda m, s, p: m._previous_work_stage(s, "execute"), None),
+            ("_stage_input_expected for execute", lambda m, s, p: m._stage_input_expected(s, "execute", p), (str(plan_path), None)),
+            ("_plan_of_flow", lambda m, s, p: m._plan_of_flow(s, p), str(plan_path)),
+        ])
+        _pgs_complete_execute(work, execute_state)
+        must("probe,execute over a plan: close over the plan's own run", _pgs_close(work, state_path, "done"))
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        plan_path = work / "plan-dg-x2.md"
+        write_plan(plan_path, "Approved")
+        other = work / "plan-other.md"
+        write_plan(other, "Approved")
+        state_path = require_path(must("starting probe,execute over an Approved plan", _ds_start(work, "dg-x2", "probe,execute", str(plan_path))))
+        must("entering execute", fsd(work, "enter", str(state_path), "execute"))
+        execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", "dg-x2", [execute_task("unit-1", ["README.md"])], plan_path=other)
+        view = flow_view(work, state_path, "execute")
+        if view.get("connected") is not False or f"started over {other}" not in str(view.get("connected_reason")) or f"this flow expects {plan_path}" not in str(view.get("connected_reason")):
+            failures.append(f"probe,execute over a plan: an execute run started over another plan was not false for that reason: {view}")
+        _pgs_complete_execute(work, execute_state)
+        refused = _pgs_close(work, state_path, "seam")
+        if refused.returncode == 0 or "execute is not connected" not in refused.stderr or "close will not complete a flow whose execute run" not in refused.stderr:
+            failures.append(f"probe,execute over a plan: close over a false execute seam was not refused for the seam: rc={refused.returncode} {refused.stderr.strip()!r}")
+    for other_run in (False, True):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            requirements = work / "req-dg-x3.md"
+            write_requirements(requirements, "Approved")
+            elsewhere = work / "req-other.md"
+            write_requirements(elsewhere, "Approved")
+            state_path = require_path(must("starting probe,ralplan,execute over Approved requirements", _ds_start(work, "dg-x3", "probe,ralplan,execute", str(requirements))))
+            must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+            child = _pipeline_gap_ralplan_child(work, state_path, "dg-x3", work / "plan-dg-x3.md", elsewhere if other_run else requirements)
+            view = flow_view(work, state_path, "ralplan")
+            label = "probe,ralplan,execute over requirements, a ralplan child over " + ("another file" if other_run else "those requirements")
+            if (view.get("connected") is not False) if other_run else (view.get("connected") is not True):
+                failures.append(f"{label}: the child read as {view}")
+            _pipeline_gap_expect_reads(label, state_path, [
+                ("_stage_input_expected for ralplan", lambda m, s, p: m._stage_input_expected(s, "ralplan", p), (str(requirements), None)),
+                ("_expected_ralplan_reference", lambda m, s, p: m._expected_ralplan_reference(s), str(requirements)),
+            ])
+            if other_run:
+                abort_child(work, ralplan, child)
+                refused = _pgs_close(work, state_path, "seam")
+                if refused.returncode == 0 or "ralplan is not connected" not in refused.stderr:
+                    failures.append(f"{label}: close was not refused for the seam: rc={refused.returncode} {refused.stderr.strip()!r}")
+
+
+def _dg_aborted_in_pipeline_order():
+    # Two stages aborted: the closeout row names the first in pipeline order.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe,ralplan,execute", _ds_start(work, "dg-y1", "probe,ralplan,execute", "an idea")))
+        output = _dg_output(state_path)
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Approved")
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        child = _pipeline_gap_ralplan_child(work, state_path, "dg-y1", work / "plan-dg-y1.md", Path(output))
+        abort_child(work, ralplan, child)
+        _pipeline_gap_expect_row("probe,ralplan,execute: only ralplan aborted", work, state_path, "ralplan", "closeout", "run ocs state fsd closeout <state>")
+        _dg_document(state_path, "Aborted")
+        _pipeline_gap_expect_row("probe,ralplan,execute: probe and ralplan both aborted", work, state_path, "probe", "closeout", "run ocs state fsd closeout <state>")
+
+
+def _dg_row_evidence_failures():
+    # The row after ralplan gives way to a foreign execute run holding the worktree, and a ralplan run whose file cannot be read yields no row and no error.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        base = Path(tmp).resolve() / "base"
+        base.mkdir()
+        requirements = work / "req-dg-z1.md"
+        write_requirements(requirements, "Approved")
+        plan_path = work / "plan-dg-z1.md"
+        state_path = require_path(must("starting ralplan,execute", _ds_start(work, "dg-z1", "ralplan,execute", str(requirements))))
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        child = _pipeline_gap_ralplan_child(work, state_path, "dg-z1", plan_path, requirements)
+        complete_ralplan_child(work, child, plan_path)
+        _pipeline_gap_expect_row("ralplan,execute: ralplan completed", work, state_path, "ralplan", "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))}")
+        occupant_plan = work / "plan-occupant.md"
+        write_plan(occupant_plan, "Approved")
+        occupant = template_execute(work, base, occupant_plan)
+        row = flow_gap(work, state_path)
+        if row.get("completed") != "ralplan" or row.get("next") != "execute" or f"a nonterminal execute run already occupies the worktree at {occupant}" not in str(row.get("action")):
+            failures.append(f"ralplan,execute: an occupant did not replace the row after ralplan: {row}")
+    # A ralplan run that was pinned and then damaged yields nothing to read, which is no row and no failure.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements = work / "req-dg-z2.md"
+        write_requirements(requirements, "Approved")
+        plan_path = work / "plan-dg-z2.md"
+        state_path = require_path(must("starting ralplan,execute", _ds_start(work, "dg-z2", "ralplan,execute", str(requirements))))
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        child = _pipeline_gap_ralplan_child(work, state_path, "dg-z2", plan_path, requirements)
+        complete_ralplan_child(work, child, plan_path)
+        must("pinning the ralplan run", fsd(work, "attach", str(state_path), "ralplan", str(child)))
+        child.write_text("{ not json")
+        row = flow_gap(work, state_path)
+        if row.get("gap") is not False or row.get("action") != "no gap":
+            failures.append(f"ralplan,execute: a ralplan run that cannot be read produced {row}")
+        if fsd(work, "status", str(state_path)).returncode != 0:
+            failures.append("ralplan,execute: status failed over a ralplan run that cannot be read")
+
+
+def _dg_occupant_beside_ralplan_row():
+    # A foreign execute run holding the worktree is no reason to withhold the ralplan row: only the row that names execute gives way to the occupant.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        base = Path(tmp).resolve() / "base"
+        base.mkdir()
+        plan_path = work / "plan-occupant.md"
+        write_plan(plan_path, "Approved")
+        template_execute(work, base, plan_path)
+        state_path = require_path(must("starting probe,ralplan,execute", _ds_start(work, "dg-o1", "probe,ralplan,execute", "an idea")))
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Approved")
+        output = _dg_output(state_path)
+        _pipeline_gap_expect_row("probe,ralplan,execute: a foreign execute run beside the ralplan row", work, state_path, "probe", "ralplan", f"invoke /kein:ralplan {shlex.quote(output)}")
+
+
+def _dg_continue():
+    # `continue` over a pipeline led by a document stage: the interview-led one hands its successor `probe` skipped with no output, and one whose requirements come from the document has no chain.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe,interview,ralplan,execute", _ds_start(work, "dg-c1", "probe,interview,ralplan,execute", "an idea")))
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Approved")
+        must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+        ledger, requirements_path = _pipeline_gap_link_interview(work, state_path, "dg-c1")
+        write_requirements_with_criteria(requirements_path, "Approved", ["first", "second"])
+        write_completed_ledger(ledger, requirements_path)
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        plan_path = work / "plan-dg-c1.md"
+        child = _pipeline_gap_ralplan_child(work, state_path, "dg-c1", plan_path, requirements_path)
+        complete_ralplan_child(work, child, plan_path)
+        must("entering execute", fsd(work, "enter", str(state_path), "execute"))
+        execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", "dg-c1", [execute_task("unit-1", ["README.md"])], plan_path=plan_path)
+        _pgs_refusal("probe,interview,ralplan,execute: continue over a live execute run", fsd(work, "continue", str(state_path), "--covered", "AC1", "--reason", "slice one"),
+                     f"execute is {read_json(execute_state)['lifecycle']}, not completed")
+        _pgs_complete_execute(work, execute_state)
+        continued = fsd(work, "continue", str(state_path), "--covered", "AC1", "--reason", "slice one")
+        must("probe,interview,ralplan,execute: continue over a completed execute run", continued)
+        if continued.returncode == 0:
+            successor_path = Path(continued.stdout.strip())
+            successor = read_json(successor_path)
+            must("probe,interview,ralplan,execute: validating the successor", fsd(work, "validate", str(successor_path)))
+            wanted_probe = {"kind": "document", "status": "skipped", "run": None, "skill": "kein:probe", "interactive": False, "output": None}
+            if successor["stages"]["probe"] != wanted_probe or successor["stages"]["interview"]["status"] != "skipped" or successor["stages"]["ralplan"]["status"] != "pending":
+                failures.append(f"probe,interview,ralplan,execute: the successor's stages are {successor['stages']}")
+            if successor.get("pipeline") != ["probe", "interview", "ralplan", "execute"] or successor["entry"] != "ralplan":
+                failures.append(f"probe,interview,ralplan,execute: the successor's pipeline is {successor.get('pipeline')!r} and its entry {successor['entry']!r}")
+            row = flow_gap(work, successor_path)
+            if row.get("next") != "ralplan" or not str(row.get("action")).startswith(f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}"):
+                failures.append(f"probe,interview,ralplan,execute: the successor's first row is not the ralplan entry: {row}")
+            _dg_expect_view("the successor", work, successor_path, "probe", "skipped", "missing", output=None)
+            _pipeline_gap_expect_status("the successor", work, successor_path, ["probe", "interview", "ralplan", "execute"])
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe,ralplan,execute", _ds_start(work, "dg-c2", "probe,ralplan,execute", "an idea")))
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Approved")
+        before = state_path.read_bytes()
+        refused = refuse("probe,ralplan,execute: continue", fsd(work, "continue", str(state_path), "--covered", "AC1", "--reason", "slice one"),
+                         reason="no approved requirements document is linked to this run to continue from")
+        if "Traceback" in refused.stderr or state_path.read_bytes() != before:
+            failures.append(f"probe,ralplan,execute: the refused continue raised or wrote: {refused.stderr.strip()[-300:]!r}")
+        if sorted(path.name for path in state_path.parent.parent.iterdir()) != [state_path.parent.name]:
+            failures.append("probe,ralplan,execute: the refused continue left a run directory behind")
+
+
+def _dg_skill_names():
+    # A document skill name is `[A-Za-z0-9][A-Za-z0-9_.:-]*`, in the validator and so in `start`.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        for skill in ("two words", "has\nnewline", "-leading", ".leading", ":leading", "a/b", "a;b", "$(x)", "a b:c", "tab\there", "kein:é"):
+            state = _pipeline_shape_documents_state(work, ["probe", "ralplan"])
+            state["stages"]["probe"]["skill"] = skill
+            candidate = work / "candidate-skill.json"
+            write(candidate, state)
+            refuse(f"validating the skill {skill!r}", fsd(work, "validate", str(candidate)), reason="stage probe skill")
+        for skill in ("a", "A1", "other:probe", "a.b_c-d:e", "0x", "kein:a-b"):
+            state = _pipeline_shape_documents_state(work, ["probe", "ralplan"])
+            state["stages"]["probe"]["skill"] = skill
+            candidate = work / "candidate-skill.json"
+            write(candidate, state)
+            must(f"validating the skill {skill!r}", fsd(work, "validate", str(candidate)))
+        for index, skill in enumerate(("two words", "has\nnewline", "-leading", "a/b")):
+            destination = work / ".agents" / "kein" / "runs" / "fsd" / f"260101-000000-dg-k{index}" / "state.json"
+            refuse(f"starting with the skill {skill!r}", fsd(work, "start", str(destination), "--input", "an idea", "--worktree", str(work), "--pipeline", f"probe={skill},ralplan"), reason="must match")
+            if destination.parent.exists() or (work / ".agents" / "kein" / "research").exists():
+                failures.append(f"a refused start with the skill {skill!r} left a run or research directory behind")
+        destination = work / ".agents" / "kein" / "runs" / "fsd" / "260101-000000-dg-kok" / "state.json"
+        must("starting with a legal skill name", fsd(work, "start", str(destination), "--input", "an idea", "--worktree", str(work), "--pipeline", "probe=my.skill_2:probe-a,ralplan"))
+        _ds_abort(work, destination)
+
+
+def _dg_attach_refusals():
+    # A document stage's output is the file its skill writes: not the state file, anything inside `.git`, nor AGENTS.md, itself or by a link.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting probe,ralplan", _ds_start(work, "dg-a1", "probe,ralplan", "an idea")))
+        (work / "agents-link.md").symlink_to(work / "AGENTS.md")
+        os.link(work / "AGENTS.md", work / "agents-hard.md")
+        os.link(state_path, work / "state-hard.json")
+        (work / "notes").mkdir()
+        before = state_path.read_bytes()
+        for label, path, needle in (("the state file", state_path, "this flow's own state file"), ("a link to the state file", None, "this flow's own state file"),
+                                    ("a hard link to the state file", work / "state-hard.json", "this flow's own state file"),
+                                    (".git/HEAD", work / ".git" / "HEAD", "inside the worktree's .git directory"), (".git/config", work / ".git" / "config", "inside the worktree's .git directory"),
+                                    ("AGENTS.md", work / "AGENTS.md", "the worktree's AGENTS.md"), ("a link to AGENTS.md", work / "agents-link.md", "the worktree's AGENTS.md"),
+                                    ("a hard link to AGENTS.md", work / "agents-hard.md", "the worktree's AGENTS.md"),
+                                    ("AGENTS.md by a longer spelling", work / "notes" / ".." / "AGENTS.md", "the worktree's AGENTS.md")):
+            if path is None:
+                path = work / "state-link.json"
+                path.symlink_to(state_path)
+            refuse(f"attaching {label}", fsd(work, "attach", str(state_path), "probe", str(path)), reason=needle)
+            if state_path.read_bytes() != before:
+                failures.append(f"a refused attach of {label} changed the state")
+        # On a case-insensitive filesystem a case variant names the same file; on a case-sensitive one it does not exist and there is nothing to refuse.
+        for label, variant, needle in (("agents.md", work / "agents.md", "the worktree's AGENTS.md"), (".GIT/HEAD", work / ".GIT" / "HEAD", "inside the worktree's .git directory")):
+            if variant.is_file():
+                refuse(f"attaching {label}, a case variant", fsd(work, "attach", str(state_path), "probe", str(variant)), reason=needle)
+        if state_path.read_bytes() != before:
+            failures.append("a refused attach of a case variant changed the state")
+        notes = work / "notes.md"
+        notes.write_text("Status: Approved\n")
+        must("attaching an ordinary file after the refusals", fsd(work, "attach", str(state_path), "probe", str(notes)))
+        if read_json(state_path)["stages"]["probe"]["output"] != str(notes):
+            failures.append("attach did not re-point the output at an ordinary file")
+    # An interview or ralplan attach is the built-in's own and is not given these refusals.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting the default pipeline", _ds_start(work, "dg-a2", None, "an idea")))
+        refused = fsd(work, "attach", str(state_path), "ralplan", str(work / "AGENTS.md"))
+        if "the worktree's AGENTS.md" in refused.stderr:
+            failures.append(f"a built-in attach gained the document refusals: {refused.stderr.strip()}")
+
+
+def _dg_minted_path_taken_by_a_dangling_link():
+    # `start` refuses a minted output path that is a symlink whose target does not exist, and leaves nothing behind.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        research = work / ".agents" / "kein" / "research"
+        research.mkdir(parents=True)
+        taken = research / "260101-000000-dg-dangle-probe.md"
+        taken.symlink_to(work / "nowhere.md")
+        destination = work / ".agents" / "kein" / "runs" / "fsd" / "260101-000000-dg-dangle" / "state.json"
+        refuse("starting over a dangling symlink at the minted output", fsd(work, "start", str(destination), "--input", "an idea", "--worktree", str(work), "--pipeline", "probe,ralplan"),
+               reason=f"{taken} already exists")
+        if destination.parent.exists() or not taken.is_symlink() or (work / "nowhere.md").exists():
+            failures.append("a start refused for a dangling symlink at the output left a run directory behind or followed the link")
+            _ds_end_run(work, destination)
+
+
+def _dg_default_pipeline_unchanged():
+    # The rows of a pipeline with no document stage keep their text, and its `status` carries no document fields.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = require_path(must("starting the default pipeline", _ds_start(work, "dg-u1", None, "an idea")))
+        _pipeline_gap_expect_row("default: the entry row", work, state_path, None, "interview", "invoke /kein:interview 'an idea'")
+        must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+        ledger, requirements_path = _pipeline_gap_link_interview(work, state_path, "dg-u1")
+        _pipeline_gap_complete_interview(ledger, requirements_path, "Approved")
+        _pipeline_gap_expect_row("default: interview done", work, state_path, "interview", "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        plan_path = work / "plan-dg-u1.md"
+        child = _pipeline_gap_ralplan_child(work, state_path, "dg-u1", plan_path, requirements_path)
+        complete_ralplan_child(work, child, plan_path)
+        _pipeline_gap_expect_row("default: ralplan done", work, state_path, "ralplan", "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))}")
+        view = json.loads(fsd(work, "status", str(state_path)).stdout)
+        for stage, entry in view["stages"].items():
+            if "document" in entry or "output" in entry:
+                failures.append(f"default: status carried document fields for {stage}: {entry}")
+        for text in (json.dumps(view), json.dumps(flow_gap(work, state_path))):
+            if "Status: line" in text or "ocs state fsd enter" in text:
+                failures.append("default: a row carries a document clause")
+        module = _fsd_module()
+        state = read_json(state_path)
+        for stage in ("interview", "ralplan", "execute", "closeout"):
+            if module._previous_work_stage(state, stage) not in (None, "interview", "ralplan"):
+                failures.append(f"default: the stage before {stage} is not a built-in")
+
+
+def _section_document_stage():
+    _dg_rows()
+    _dg_document_after_document()
+    _dg_multiline_summary()
+    _dg_pending_stage_has_no_diagnosis()
+    _dg_quoted_input_path()
+    _dg_idea_refusals()
+    _dg_loop_order()
+    _dg_ralplan_seam()
+    _dg_execute_seam()
+    _dg_entry_past_document()
+    _dg_aborted_in_pipeline_order()
+    _dg_row_evidence_failures()
+    _dg_occupant_beside_ralplan_row()
+    _dg_continue()
+    _dg_skill_names()
+    _dg_attach_refusals()
+    _dg_minted_path_taken_by_a_dangling_link()
+    _dg_default_pipeline_unchanged()
+
+
 # ---------------------------------------------------------------------------
 # Section registry and CLI driver -- `--list` prints the section names below in the order they run; `--only <name>[,<name>...]` runs just those sections (plus whatever earlier ones a dependency map names, though every scenario here is self-contained and needs none); neither flag runs every section in order exactly as running this file always has.
 
@@ -6292,6 +7084,7 @@ SECTIONS = [
     ("pipeline-shape", (), _section_pipeline_shape),
     ("pipeline-gap", (), _section_pipeline_gap),
     ("document-start", (), _section_document_start),
+    ("document-stage", (), _section_document_stage),
     ("help", (), _section_help),
 ]
 SECTION_NAMES = [name for name, _, _ in SECTIONS]
@@ -6360,7 +7153,8 @@ def main():
       "fingerprint until completion, the ralplan non-convergence exit, and a chain's own continue "
       "-- its requirements-path precedence by entry, its refusal table, and status/report naming "
       "a continued state's successor and a chained state's earlier slices, and a document stage's entry, "
-      "start, enter, attach, checkpoint and help -- all hold")
+      "start, enter, attach, checkpoint and help, and a document stage read from its file in gap, "
+      "status, close and continue -- all hold")
 
 
 if __name__ == "__main__":
