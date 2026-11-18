@@ -21,12 +21,12 @@ PROVIDERS='codex'
 # The canonical manifest states a vendor-neutral tier, never a model, so each side maps it.
 # `kein-dev render-agents` is the Claude half of this; the lines below are the Codex half, and without them a lane inherits whatever model the operator happens to have set in their own config.
 # That makes a lane's model a property of the machine rather than of the harness, which the first cross-vendor conformance run demonstrated: the reply came back as the operator's default and only looked correct because the default happened to match.
-TIER_DEEP_MODEL='gpt-5.6-sol'
-TIER_STANDARD_MODEL='gpt-5.6-terra'
+TIER_DEEP_MODEL='gpt-6.2-sol'
+TIER_STANDARD_MODEL='gpt-6.1-terra'
 TIER_FAST_MODEL='gpt-5.6-luna'
 
 # One effort for every tier.
-# Codex defaults to low for sol and medium for terra and luna, so a `deep` role would arrive at the *lowest* effort of the three — the opposite of what the tier asks for.
+# Codex defaults to low for sol and terra and medium for luna, so `deep` and `standard` roles would arrive at a *lower* effort than `fast` — the opposite of what the tier asks for.
 # Pinning medium everywhere corrects that and leaves the tier to mean model capability, which is the one thing it can mean on both sides.
 DEFAULT_EFFORT='medium'
 

@@ -42,8 +42,8 @@ except KeyError as missing:
 #
 # Graders go the other way and stay at the role's tier: many narrow pass/fail calls, each
 # read on its own, nothing summed across judges.
-RANK_JUDGES = ["critic@codex:gpt-5.6-sol", "architect@codex:gpt-5.6-sol",
-               "verifier@codex:gpt-5.6-sol"]
+RANK_JUDGES = ["critic@codex:gpt-6.2-sol", "architect@codex:gpt-6.2-sol",
+               "verifier@codex:gpt-6.2-sol"]
 
 # Plugins an arm can be given, by marketplace name, and the directory under the repository (or a
 # variant's checkout) each one ships from. A case names the ones it measures; the default is the
