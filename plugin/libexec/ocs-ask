@@ -15,8 +15,8 @@ set -eu
 # The call and its `exit` share the last line for the same reason: nothing is left for the shell to read once the function returns.
 ocs_main() {
 
-# Adding a provider is one entry here and no change at any call site.
-PROVIDERS='codex'
+# Adding a provider is one entry here, its tier table below, and its launch in the `case` near the end; no call site changes.
+PROVIDERS='codex antigravity'
 
 # The canonical manifest states a vendor-neutral tier, never a model, so each side maps it.
 # `kein-dev render-agents` is the Claude half of this; the lines below are the Codex half, and without them a lane inherits whatever model the operator happens to have set in their own config.
@@ -25,10 +25,17 @@ TIER_DEEP_MODEL='gpt-6.2-sol'
 TIER_STANDARD_MODEL='gpt-6.1-terra'
 TIER_FAST_MODEL='gpt-5.6-luna'
 
+# The Antigravity half (`agy`). Its model names carry the thinking level, so the three tiers can differ by effort on one model where Codex differs by model.
+# These are the Flash models the operator's account can reach today, chosen so the bridge can be exercised end to end; replace them when a Pro-class model is available.
+AGY_TIER_DEEP_MODEL='gemini-3.8-flash-high'
+AGY_TIER_STANDARD_MODEL='gemini-3.8-flash-medium'
+AGY_TIER_FAST_MODEL='gemini-3.8-flash-low'
+
 # One effort for every tier.
 # Codex defaults to low for sol and terra and medium for luna, so `deep` and `standard` roles would arrive at a *lower* effort than `fast` — the opposite of what the tier asks for.
 # Pinning medium everywhere corrects that and leaves the tier to mean model capability, which is the one thing it can mean on both sides.
 DEFAULT_EFFORT='medium'
+# Codex only. An Antigravity model name already fixes its thinking level, so `agy` gets `--effort` only when the caller passes one.
 
 # The tier of a lane with no role. Claude's `general-purpose` inherits the lead's model, and the lead runs deep.
 GENERAL_TIER='deep'
@@ -41,10 +48,12 @@ usage: ocs ask <provider> [--agent <role>] [--trace] [--model M] [--effort E] (<
   roles:     read-only roles only; run with an unknown role to list them.
              Without --agent the task goes with only the worker layers, at the $GENERAL_TIER tier.
   --model:   override the model the role's tier resolves to
-  --effort:  override the reasoning effort (default: $DEFAULT_EFFORT)
+  --effort:  override the reasoning effort (codex default: $DEFAULT_EFFORT;
+             antigravity: the tier's model name sets it)
 
 example:
   ocs ask codex --agent critic "Review docs/plan.md against its requirements"
+  ocs ask antigravity --agent critic "Review docs/plan.md against its requirements"
 EOF
 }
 
@@ -97,6 +106,15 @@ case " $PROVIDERS " in
      exit 1 ;;
 esac
 
+if [ "$provider" = antigravity ]; then
+  TIER_DEEP_MODEL=$AGY_TIER_DEEP_MODEL
+  TIER_STANDARD_MODEL=$AGY_TIER_STANDARD_MODEL
+  TIER_FAST_MODEL=$AGY_TIER_FAST_MODEL
+  # Read-only is enforced by the OS around `agy`, below, and nothing else here can enforce it; without seatbelt the lane would run with write access, so it does not run.
+  command -v sandbox-exec >/dev/null 2>&1 || { printf 'ocs ask: antigravity needs sandbox-exec (macOS) to run read-only\n' >&2; exit 1; }
+  command -v agy >/dev/null 2>&1 || { printf 'ocs ask: agy (Antigravity CLI) is not on PATH\n' >&2; exit 1; }
+fi
+
 roles="$KEIN_ROOT/agents"
 manifest="$KEIN_ROOT/agents.json"
 
@@ -145,7 +163,7 @@ print(json.load(open(sys.argv[1]))[sys.argv[2]]["tier"])
     *) printf "ocs ask: role '%s' has unknown tier '%s'\n" "$role" "$tier" >&2; exit 1 ;;
   esac
 fi
-[ -n "$effort" ] || effort=$DEFAULT_EFFORT
+[ -n "$effort" ] || [ "$provider" != codex ] || effort=$DEFAULT_EFFORT
 
 # The user's and the project's worker layers follow the role, as `ocs team` sends them; the plugin's Claude-side worker core does not.
 prompt=$task
@@ -153,36 +171,77 @@ layers=$(agent_layers worker)
 [ -z "$layers" ] || prompt=$(printf '%s\n\n%s' "$layers" "$prompt")
 [ -z "$role" ] || prompt=$(printf '%s\n\n%s' "$(role_prompt_body "$roles/$role.md")" "$prompt")
 
-# The plain home is pinned, never inherited: a one-shot advisory call must not pick up the lead tuning that lives in ~/.codex-orca. `codex_vanilla_args` below strips what the plain home still carries.
-codex_home=${KEIN_CODEX_HOME:-$HOME/.codex}
-
 work=$(mktemp -d "${TMPDIR:-/tmp}/ocs-ask.XXXXXX")
 cleanup() { rm -rf "$work"; }
 trap cleanup EXIT INT TERM
 
 last="$work/response.txt"
+status=0
 
-set -- codex exec --ephemeral --skip-git-repo-check --sandbox read-only \
-  -m "$model" -c model_reasoning_effort="$effort"
-vanilla=$(codex_vanilla_args "$codex_home")
-while IFS= read -r arg; do
-  [ -z "$arg" ] || set -- "$@" "$arg"
-done <<EOF
+case "$provider" in
+codex)
+  # The plain home is pinned, never inherited: a one-shot advisory call must not pick up the lead tuning that lives in ~/.codex-orca. `codex_vanilla_args` below strips what the plain home still carries.
+  codex_home=${KEIN_CODEX_HOME:-$HOME/.codex}
+  environment="CODEX_HOME=$codex_home"
+
+  set -- codex exec --ephemeral --skip-git-repo-check --sandbox read-only \
+    -m "$model" -c model_reasoning_effort="$effort"
+  vanilla=$(codex_vanilla_args "$codex_home")
+  while IFS= read -r arg; do
+    [ -z "$arg" ] || set -- "$@" "$arg"
+  done <<EOF
 $vanilla
 EOF
-set -- "$@" -C "$PWD" -o "$last" "$prompt"
+  set -- "$@" -C "$PWD" -o "$last" "$prompt"
 
-# stdin is closed because `codex exec` appends a non-terminal stdin to the prompt and reads it to EOF first, even when the prompt is an argument.
-# A caller's stdin that never closes therefore hangs the lane before any model call: measured 2026-09-19, a lane started as a Claude Code background command sat 28 minutes at 0.05 s of CPU with fd 0 a unix socket, no usage spent and no trace written; the same call with an open pipe waited exactly as long as the pipe stayed open.
-status=0
-CODEX_HOME="$codex_home" "$@" </dev/null >"$work/stdout.txt" 2>"$work/stderr.txt" || status=$?
+  # stdin is closed because `codex exec` appends a non-terminal stdin to the prompt and reads it to EOF first, even when the prompt is an argument.
+  # A caller's stdin that never closes therefore hangs the lane before any model call: measured 2026-09-19, a lane started as a Claude Code background command sat 28 minutes at 0.05 s of CPU with fd 0 a unix socket, no usage spent and no trace written; the same call with an open pipe waited exactly as long as the pipe stayed open.
+  CODEX_HOME="$codex_home" "$@" </dev/null >"$work/stdout.txt" 2>"$work/stderr.txt" || status=$?
+  ;;
+antigravity)
+  # `agy -p` has no read-only mode, and its defaults approve writes. Measured on agy 1.5.11 (2026-11-18), each with a lane told to write a file with its file tool and to run `touch`:
+  # - default settings: both succeeded. `agentMode` defaults to `auto`, which approves workspace edits and sandboxed commands, and `-p` honours it.
+  # - `--mode plan`: no file was written, but the reply was an implementation plan asking for approval rather than an answer.
+  # - `deny: ["write_file(*)"]`: the file tool was refused and `touch` still succeeded, because a file rule does not reach the shell.
+  # So the lane runs under a seatbelt profile that denies every write except agy's own state and temp, which is what Codex's `--sandbox read-only` amounts to.
+  # agy's terminal sandbox is turned off inside it because it is seatbelt too, and a nested `sandbox_apply` fails, which failed every command including reads. `agentMode` is cleared for the same reason, since `auto` turns that sandbox back on.
+  # `command(*)` lets commands run without an approval that `-p` cannot ask for; the profile, not the rule, is what bounds them. The `write_file` deny keeps the file tool's refusal readable instead of an OS error.
+  # Result under these settings: the file tool and `touch` were refused, `git log` and a file read went through.
+  # There is no vanilla switch: agy has no home override, and the operator's `~/.gemini` carried no rules, MCP servers or installed plugins when this was measured.
+  # A workspace inside one of the profile's writable roots would be writable, so the lane does not run there.
+  case "$(pwd -P)/" in
+    "$HOME/.gemini/"*|"$HOME/Library/Caches/"*|/private/var/folders/*)
+      printf 'ocs ask: antigravity cannot run read-only in %s, which its sandbox leaves writable\n' "$PWD" >&2; exit 1 ;;
+  esac
+  profile="$work/readonly.sb"
+  cat >"$profile" <<EOF
+(version 1)
+(allow default)
+(deny file-write*)
+(allow file-write*
+  (subpath "$HOME/.gemini")
+  (subpath "$HOME/Library/Caches")
+  (subpath "/private/var/folders")
+  (literal "/dev/null") (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+\$")
+  (literal "/dev/ptmx") (literal "/dev/dtracehelper") (regex #"^/dev/fd/"))
+EOF
+  settings='{"agentMode":"","enableTerminalSandbox":false,"permissions":{"allow":["command(*)"],"deny":["write_file(*)"]}}'
+  environment="SANDBOX_PROFILE=$profile"
+
+  # `--print=` is attached because `-p` takes the next word as its prompt, so a prompt that begins with `-` would otherwise be read as a flag. `--disable-slash-commands` keeps a task that begins with `/` from being expanded as a command.
+  set -- sandbox-exec -f "$profile" agy --model "$model" --disable-slash-commands --output-format text --settings "$settings"
+  [ -z "$effort" ] || set -- "$@" --effort "$effort"
+  set -- "$@" "--print=$prompt"
+  "$@" </dev/null >"$last" 2>"$work/stderr.txt" || status=$?
+  ;;
+esac
 
 if [ "$trace" -eq 1 ]; then
   dir="$("$KEIN_ROOT/libexec/ocs-state-dir" runs/ask)/$(date +%y%m%d-%H%M%S)-${role:-general}"
   mkdir -p "$dir"
   printf '%s' "$prompt" > "$dir/prompt.txt"
   {
-    printf 'CODEX_HOME=%s\n' "$codex_home"
+    printf '%s\n' "$environment"
     printf 'cwd=%s\n' "$PWD"
     for arg in "$@"; do printf '%s\n' "$arg"; done
   } > "$dir/command.txt"
