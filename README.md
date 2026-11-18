@@ -326,7 +326,7 @@ own lineup. Tiers follow omc 4.15.7's per-role model choice rather than a fresh 
 | :--- | ---: | :--- | :--- | :--- |
 | `deep` | 6 | `opus` | `gpt-6.2-sol` | `gemini-3.8-flash-high` |
 | `standard` | 7 | `sonnet` | `gpt-6.1-terra` | `gemini-3.8-flash-medium` |
-| `fast` | 1 | `haiku` | `gpt-5.6-luna` | `gemini-3.8-flash-low` |
+| `fast` | 1 | `haiku` | `gpt-6-luna` | `gemini-3.8-flash-low` |
 
 The Antigravity column is the Flash models the operator's account can reach today, picked so
 the bridge can be exercised; a Pro-class model should replace them when one is available. Its

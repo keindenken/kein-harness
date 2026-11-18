@@ -23,7 +23,7 @@ PROVIDERS='codex antigravity'
 # That makes a lane's model a property of the machine rather than of the harness, which the first cross-vendor conformance run demonstrated: the reply came back as the operator's default and only looked correct because the default happened to match.
 TIER_DEEP_MODEL='gpt-6.2-sol'
 TIER_STANDARD_MODEL='gpt-6.1-terra'
-TIER_FAST_MODEL='gpt-5.6-luna'
+TIER_FAST_MODEL='gpt-6-luna'
 
 # The Antigravity half (`agy`). Its model names carry the thinking level, so the three tiers can differ by effort on one model where Codex differs by model.
 # These are the Flash models the operator's account can reach today, chosen so the bridge can be exercised end to end; replace them when a Pro-class model is available.
