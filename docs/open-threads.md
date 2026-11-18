@@ -124,3 +124,13 @@ In the descvi `text-canvas` worktree, `--resume` of run `261001-002014-executor`
 Not reproduced: resuming a fresh small session from the harness pane worked, including a resumed task that ran past 90 s, and `turn_start=unsupported` also appears there, so it does not tell the two apart. The likeliest cause is the resumed TUI still loading a long history when the brief was typed, so the input was lost, but nothing measured supports it over another. `ocs team`'s existing composer-draft nudge presses Enter only when Orca reports a draft in the composer.
 
 `ocs team` now warns once after 90 s when a resumed worker's session file has not been written since launch, and saves the worker's screen to `stalled-screen.txt` in the run directory. **Reopen when** that warning appears: the terminal it leaves open holds the screen, and `orca terminal read --terminal <handle> --screen` says what the resumed TUI was showing.
+
+## `ocs team antigravity` is measured part way — raised 2026-11-18
+
+`ocs ask antigravity` landed in c529468. `ocs team` still takes only `codex`, and a write-capable lane through `agy` (Antigravity CLI 1.5.11) needs a different answer at each point where `ocs-team` leans on Codex. Measured so far:
+
+- **Orca attachment.** Orca 1.4.262 lists `antigravity` as a TUI agent id (`orca agent launch --agent antigravity`, with `--model`). Whether `worker-start --terminal` attaches a dispatch to an `agy` TUI that `ocs team` launched itself has not been tried.
+- **Role injection.** `agy` has no `developer_instructions` field. A custom agent file with `mainAgent: true` does the same job: its body reached the model as instructions, and its `tools` list was the model's tool set, both in `-p`. The file was read from `<workspace>/.agents/agents/` and from `~/.gemini/config/agents/`, so a lane can write `~/.gemini/config/agents/kein-<run>.md` and launch with `--agent kein-<run>` without touching the worker's tree. The file then has to be removed when the lane closes. An omitted `tools` gets only a small read-only default set, so the list has to be written out.
+- **Not measured.** How an unattended worker gets write and command approval: `--mode accept-edits` approves edits but not commands, `auto` runs commands in agy's terminal sandbox, and whether that sandbox lets the worker reach Orca to report is unknown. Also session identification for `--resume` (`--conversation <id>`, with conversations under `~/.gemini/antigravity-cli/conversations`), the trust prompt (`trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`), and the idle signal Orca uses to tell a worker is done.
+
+**Next step** is one end-to-end lane in a scratch repository, with the approval mode chosen first, since it decides how far the worker can write.
