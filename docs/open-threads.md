@@ -145,3 +145,9 @@ Writes outside a task's declared scope were never tracked, before or after.
 - **Not measured.** How an unattended worker gets write and command approval: `--mode accept-edits` approves edits but not commands, `auto` runs commands in agy's terminal sandbox, and whether that sandbox lets the worker reach Orca to report is unknown. Also session identification for `--resume` (`--conversation <id>`, with conversations under `~/.gemini/antigravity-cli/conversations`), the trust prompt (`trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`), and the idle signal Orca uses to tell a worker is done.
 
 **Next step** is one end-to-end lane in a scratch repository, with the approval mode chosen first, since it decides how far the worker can write.
+
+## `ocs team close` checks only the named run's dispatch, not a later resume in the same tree — raised 2026-11-21
+
+A lane resumed with `--resume` leaves one run directory per invocation in the same worktree. `ocs team close` reads the dispatch from the run directory it is given, so closing an earlier one passes the live-dispatch guard while a later resume may still be working there. Since dc05249, `--discard` then removes the tree under that worker and closes the earlier, already-finished terminal rather than the live one. This predates dc05249; before it, a plain close of a merged lane had the same gap. The occupancy roster in `ocs-team` (the loop over sibling `command.txt` files with the same `cwd=`) already finds such workers and could be reused by close.
+
+**Reopen when** a resumed lane is closed by its first run directory, or a worker is found running in a tree that close removed.
