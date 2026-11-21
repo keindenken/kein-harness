@@ -1,6 +1,6 @@
 # Closeout
 
-The run is done when every decision the agents took on the user's behalf can be answered with one pointer to where it was recorded, and the user has one report to read.
+The run is done when every decision the agents took on the user's behalf can be answered with one pointer to where it was recorded, and the user has one short summary to read, with the retrospective behind it.
 
 ## Stale documents, inside `execute`
 
@@ -16,7 +16,7 @@ In this order:
    - `ocs state fsd continue <state> --covered <AC ids, comma-separated, e.g. AC1,AC3> --reason <what the next slice needs that could not be planned before, or which split story it carries and why it was split>`. `AC<n>` names the requirements' `## Acceptance criteria` checkboxes, in document order.
    - From here on, use the path `continue` prints, and invoke the stage its own `gap` names exactly as printed.
    - Give that slice's own plan a path of its own, never one an earlier slice's plan already used.
-   - If `continue` refuses because a question is unanswered, close this slice with steps 2-5 below instead -- lessons, the retrospective, `close`, and `report`. The run pauses; once the question is answered and the run resumed, `gap` names closeout again, so run step 1 and take this branch again.
+   - If `continue` refuses because a question is unanswered, close this slice with steps 2-5 below instead -- lessons, the retrospective, `close`, and the final summary. The run pauses; once the question is answered and the run resumed, `gap` names closeout again, so run step 1 and take this branch again.
    - If `continue` refuses because AGENTS.md changed since the current span began, and the change reached this branch from another ref (a rebase onto `main`, say) rather than from this run, run `ocs state fsd respan <state> --from <that ref> --reason <what brought it in>`, then `continue` again. If `respan` refuses, the change is not one it can attribute to that ref: fall back to steps 2-5 below, where `close` refuses the same way and the run ends `halted`.
    - If `continue` refuses because no approved requirements document is linked to this run to continue from -- an execute-entry run, a ralplan-entry run over a plan document, or a requirements document that is no longer Approved -- this run cannot chain: fall back to steps 2-5 below.
    - If `continue` refuses because no acceptance criterion would remain for the next slice, every criterion is already covered: the chain is done, not merely unable to continue, and steps 2-5 below close this run the same as any other run's own.
@@ -33,7 +33,9 @@ In this order:
 
    `close` refuses a retrospective that leaves any id out.
 4. `ocs state fsd close <state> --retro <path>`. It pauses the run when a question is unanswered, and completes it when the last stage completed. When it refuses because AGENTS.md changed, try `respan` first, as in step 1, and close again. When it refuses with `guard failed`, run `ocs state fsd guard <state>` and take its `action` first. When it refuses otherwise, or `respan` refuses, run `ocs state fsd halt <state> --reason <its refusal>`. `halt` itself refuses in three cases -- the run's lifecycle is not `active`, `--reason` is empty, or `close` would in fact succeed once its own complaint is fixed -- but only the third is ever reached from this step: the run is still active here, and `--reason` is `close`'s own printed refusal, never empty. So if `halt` answers that close would succeed, fix what `close` named -- a missing file, missing ids, a retrospective outside `.agents/kein/runs/` while a question is unanswered and `execute` is still live, a durable path already taken -- and close again. Otherwise the run is halted, and nothing is repaired afterwards.
-5. Print `ocs state fsd report <state>` verbatim as the final message. Do this whatever the outcome. A paused run's report already says how to answer, by re-invoking `/kein:fsd Q1=<answer> …`.
+5. Write the final message as a short summary for the user, whatever the outcome, from what `close` or `halt` printed, the lifecycle `ocs state fsd status <state>` reports, and the retrospective just written. The report carries no recommended option and no produced paths, so take those from the retrospective. Give the state path, so the user can read the full report with `ocs state fsd report <state>`. The summary gives the outcome in a sentence (completed, paused on questions, or halted, and why), what was produced as paths, and the retrospective's path. When lessons were proposed or assumptions taken, say how many of each, and name the assumption the user is most likely to reverse.
+   - For a paused run, give each open question in plain prose, labelled with its id (Q<n>), with its recommended option. Say that the run stays open and keeps a new fsd run from starting in this worktree until it ends: once its questions are answered it resumes and runs to its end, or the user asks for it to be aborted (`ocs state fsd abort <state> --reason <text>`). Say that the user answers in their own words, here or in a later session through `/kein:fsd <answers>`, and that a user who handles the matter outside fsd should ask for the run to be aborted.
+   - For a halted run, list any unanswered question as left unanswered, without inviting an answer, and say whether a stage run is still live in this worktree.
 
 ## Bringing the run to rest
 

@@ -1,7 +1,7 @@
 ---
 name: fsd
-description: Carry work from an idea, approved requirements, or an approved plan to an audited change, asking the user nothing after the interview's approval; every decision it could not take safely arrives in one final report.
-argument-hint: "<idea | requirements path | plan path | Q1=<answer> ...>"
+description: Carry work from an idea, approved requirements, or an approved plan to an audited change, asking the user nothing after the interview's approval; every decision it could not take safely arrives in its final message.
+argument-hint: "<idea | requirements path | plan path>"
 disable-model-invocation: true
 hooks:
   Stop:
@@ -26,7 +26,7 @@ hooks:
 
 # FSD—Full Self Driving
 
-The user takes part once, at the front, in the interview and its approval, and once at the end, in the report. Between the two, this flow runs the stages that already exist, `interview` → `ralplan` → `execute`, adds a closeout, and asks nothing. `ocs state fsd` records where the run stands. The hooks this skill arms catch a stage transition that was announced but not taken, keep a turn from ending while the run is still live — only an interactive stage, the interview among them, may end one, since waiting on the user is its job. A ralplan or execute run joins the flow through the pointer its own `start` writes; only the interview is linked by a hook.
+The user takes part once, at the front, in the interview and its approval, and once at the end, in the final summary. Between the two, this flow runs the stages that already exist, `interview` → `ralplan` → `execute`, adds a closeout, and asks nothing. `ocs state fsd` records where the run stands. The hooks this skill arms catch a stage transition that was announced but not taken, keep a turn from ending while the run is still live — only an interactive stage, the interview among them, may end one, since waiting on the user is its job. A ralplan or execute run joins the flow through the pointer its own `start` writes; only the interview is linked by a hook.
 
 ## At entry
 
@@ -42,12 +42,12 @@ The user takes part once, at the front, in the interview and its approval, and o
 ## Entry
 
 1. Run `ocs state fsd start --run-root <runs/fsd> --slug <slug> --input <the argument>`. It classifies the input: an idea starts at `interview`, approved requirements at `ralplan`, an approved plan at `execute`. Stages before the entry are skipped rather than repeated.
-2. If `start` refuses because a run for this worktree is still open, it names that run. When the run is paused and the arguments answer its questions (`Q1=<answer>`), record each with `ocs state fsd answer <state> Q1 --text <answer>`, then run `ocs state fsd resume <state>`. Otherwise read `ocs state fsd status <state>` and continue from where it stands.
+2. If `start` refuses because a run for this worktree is still open, it names that run. When that run is paused, or when the user replies in this same session after the run paused, and the message answers its questions in any form, record each with `ocs state fsd answer <state> <Qn> --text <answer>`. Once every question is answered, run `ocs state fsd resume <state>`. If some stay unanswered, name them and stop. If the user asks to drop the run, abort it with `ocs state fsd abort <state> --reason <text>`. Otherwise read `ocs state fsd status <state>` and continue from where it stands.
 3. Invoke the stage `ocs state fsd gap <state>` names.
 
 ## After the last interactive stage, ask nothing
 
-Once the last interactive stage's output is approved, do not ask the user anything until the final report. This outranks `ralplan`'s "Ask the user immediately" and `execute`'s "ask the one question that would unblock it". A decision either of them would have asked is taken as an assumption or parked as a question, as [decision-policy.md](references/decision-policy.md) directs, and the report carries both. Nobody is watching the run: a question asked mid-run waits until the user comes back, and everything after it waits with it.
+Once the last interactive stage's output is approved, do not ask the user anything until the final message. This outranks `ralplan`'s "Ask the user immediately" and `execute`'s "ask the one question that would unblock it". A decision either of them would have asked is taken as an assumption or parked as a question, as [decision-policy.md](references/decision-policy.md) directs. The state and the retrospective carry both, and the final summary names the open questions. Nobody is watching the run: a question asked mid-run waits until the user comes back, and everything after it waits with it.
 
 ## Between stages
 
@@ -76,4 +76,4 @@ Run `ocs state fsd status <state>` and the current stage's own `reconcile` befor
 
 ## Finishing
 
-Follow [closeout.md](references/closeout.md). The last message of the run is `ocs state fsd report <state>` printed verbatim, whatever the outcome: completed, paused on a question, or halted.
+Follow [closeout.md](references/closeout.md). The last message of the run is a short summary written for the user, whatever the outcome: completed, paused on a question, or halted.
