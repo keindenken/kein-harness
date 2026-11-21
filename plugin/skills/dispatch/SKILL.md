@@ -41,11 +41,13 @@ The full flag lists are in `ocs ask -h` and `ocs team -h`.
 
 Each role has a default tier. `ocs ask` and `ocs team` use it to pick the other vendor's model, and a Claude subagent gets its model from the same tier.
 
-| Tier | Claude | Codex (default effort) | Mostly used for |
+| Tier | Claude | Codex | Mostly used for |
 | :--- | :--- | :--- | :--- |
-| `deep` | `opus` | `gpt-6.1-sol` (high) | Architecture, strategic analysis, review |
-| `standard` | `sonnet` | `gpt-5.6-terra` (xhigh) | Implementation, debugging, verification |
-| `fast` | `haiku` | `gpt-6-luna` (xhigh) | Quick lookups, simple tasks |
+| `deep` | `opus` | `gpt-6.2-sol` | Architecture, strategic analysis, review |
+| `standard` | `sonnet` | `gpt-6.1-terra` | Implementation, debugging, verification |
+| `fast` | `haiku` | `gpt-6-luna` | Quick lookups, simple tasks |
+
+Codex effort: `ocs team` runs high, and medium for a standard-tier role; `ocs ask` runs medium for every tier.
 
 - fable and astra are a class above opus and sol but have no tier. A higher class and price do not guarantee better results, and by the numbers and by feel fable can come out below the same generation's opus.
 - The tier is a default. Replace it with `--model` and `--effort` above, or with `model` on the `Agent` tool for Claude. How the models compare is in [models.md](references/models.md).

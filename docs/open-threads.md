@@ -135,3 +135,13 @@ Not reproduced: resuming a fresh small session from the harness pane worked, inc
 Writes outside a task's declared scope were never tracked, before or after.
 
 **Reopen when** a lead has to retire a task whose work was reverted, or a run is found to have withdrawn one that held work.
+
+## `ocs team antigravity` is measured part way — raised 2026-11-18
+
+`ocs ask antigravity` landed in c529468. `ocs team` still takes only `codex`, and a write-capable lane through `agy` (Antigravity CLI 1.5.11) needs a different answer at each point where `ocs-team` leans on Codex. Measured so far:
+
+- **Orca attachment.** Orca 1.4.262 lists `antigravity` as a TUI agent id (`orca agent launch --agent antigravity`, with `--model`). Whether `worker-start --terminal` attaches a dispatch to an `agy` TUI that `ocs team` launched itself has not been tried.
+- **Role injection.** `agy` has no `developer_instructions` field. A custom agent file with `mainAgent: true` does the same job: its body reached the model as instructions, and its `tools` list was the model's tool set, both in `-p`. The file was read from `<workspace>/.agents/agents/` and from `~/.gemini/config/agents/`, so a lane can write `~/.gemini/config/agents/kein-<run>.md` and launch with `--agent kein-<run>` without touching the worker's tree. The file then has to be removed when the lane closes. An omitted `tools` gets only a small read-only default set, so the list has to be written out.
+- **Not measured.** How an unattended worker gets write and command approval: `--mode accept-edits` approves edits but not commands, `auto` runs commands in agy's terminal sandbox, and whether that sandbox lets the worker reach Orca to report is unknown. Also session identification for `--resume` (`--conversation <id>`, with conversations under `~/.gemini/antigravity-cli/conversations`), the trust prompt (`trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json`), and the idle signal Orca uses to tell a worker is done.
+
+**Next step** is one end-to-end lane in a scratch repository, with the approval mode chosen first, since it decides how far the worker can write.

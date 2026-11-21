@@ -226,6 +226,7 @@ deliverables are records and worth keeping.
 
 ```sh
 ocs ask codex --agent critic "<task>"       # one-shot, advisory
+ocs ask antigravity --agent critic "<task>" # the same through Antigravity's `agy`
 ```
 
 `ask` assembles exactly the role prompt, a blank line, and the task. It injects no
@@ -234,6 +235,14 @@ given question, and the caller can, so put them in the brief.
 
 Only the nine read-only roles are available. A write-capable role reached through a bare
 one-shot would let a remote vendor edit the worktree with no workflow around it.
+
+`antigravity` runs `agy -p`, which has no read-only mode of its own: by default it approves
+file edits and shell writes in print mode. `ocs ask` therefore runs it under a macOS seatbelt
+profile that denies every write except agy's own state and temp, with agy's own terminal
+sandbox off (a nested seatbelt fails every command) and its file tool's writes denied by rule.
+It needs `sandbox-exec`, so it runs on macOS only, and it refuses a workspace that lies inside
+one of the profile's writable roots. The comment in `plugin/libexec/ocs-ask` records the
+measurements. `ocs team` does not take `antigravity` yet.
 
 ### Adding a teammate from another vendor
 
@@ -313,19 +322,24 @@ prompt-enforced here, not tool-enforced.
 The canonical manifest carries a vendor-neutral `tier`, which each renderer maps onto its
 own lineup. Tiers follow omc 4.15.7's per-role model choice rather than a fresh judgement.
 
-| tier | roles | Claude | Codex |
-| :--- | ---: | :--- | :--- |
-| `deep` | 6 | `opus` | `gpt-6.1-sol` |
-| `standard` | 7 | `sonnet` | `gpt-5.6-terra` |
-| `fast` | 1 | `haiku` | `gpt-6-luna` |
+| tier | roles | Claude | Codex | Antigravity (`ocs ask` only) |
+| :--- | ---: | :--- | :--- | :--- |
+| `deep` | 6 | `opus` | `gpt-6.2-sol` | `gemini-3.8-flash-high` |
+| `standard` | 7 | `sonnet` | `gpt-6.1-terra` | `gemini-3.8-flash-medium` |
+| `fast` | 1 | `haiku` | `gpt-6-luna` | `gemini-3.8-flash-low` |
+
+The Antigravity column is the Flash models the operator's account can reach today, picked so
+the bridge can be exercised; a Pro-class model should replace them when one is available. Its
+model names carry the thinking level, so its tiers differ by effort on one model, and `agy`
+gets `--effort` only when the caller passes one.
 
 Routing lives in configuration, which is what the normalization policy means by
 "configure runtime model, effort, and sandbox separately". What it excludes is a model
 named inside prompt prose.
 
 The Codex half carries a wrinkle this side does not: those models default to `low`,
-`medium`, and `medium` reasoning effort respectively, so `deep` would arrive at the
-*lowest* effort unless the Codex renderer sets effort explicitly. Claude has no
+`low`, and `medium` reasoning effort respectively, so `deep` and `standard` would arrive
+below `fast` unless the Codex side sets effort explicitly. Claude has no
 per-agent effort field; effort comes from the session. The Codex renderer does not
 consume `tier` yet.
 
