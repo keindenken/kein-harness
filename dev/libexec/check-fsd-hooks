@@ -2168,6 +2168,544 @@ def _section_worktree_session_unrelated_repository_does_not_win():
         finally:
             LAUNCH_DIR = None
 
+# Case: the stage Stop reports as running is the last entered stage of the state's own stage order, not of a fixed list of names. A state whose pipeline holds a name no built-in has, entered, blocks Stop naming it; a pipeline without interview blocks on its entered ralplan; and a default state with no pipeline key still blocks on execute and allows an entered interview.
+
+def _section_pipeline_running_stage():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        run_root = work / ".agents" / "kein" / "runs" / "fsd"
+        state_path = fsd_start(work, run_root, "pipeline-running", "an idea")
+        quoted = shlex.quote(str(state_path))
+        started = read_json(state_path)
+
+        def rewrite(pipeline, entered, entry):
+            state = json.loads(json.dumps(started))
+            names = pipeline + ["closeout"]
+            state["pipeline"] = pipeline
+            state["entry"] = entry
+            state["stages"] = {name: {"status": "entered" if name in entered else "pending", "run": None, "resolved_reference": None} for name in names}
+            write(state_path, state)
+
+        rewrite(["ralplan", "execute"], ["ralplan"], "ralplan")
+        assert_new_no_gap_reason_property("a pipeline without interview, ralplan entered", work, quoted, "ralplan")
+
+        # `probe` stands for a stage name outside the built-ins; the state is hand-built, and `gap` still answers no gap for it.
+        rewrite(["probe", "ralplan", "execute"], ["probe"], "probe")
+        assert_new_no_gap_reason_property("a pipeline led by a stage no built-in names, that stage entered", work, quoted, "probe")
+
+        # The default state, with no pipeline key: execute entered blocks, interview entered is the one stage a turn may end on.
+        state = json.loads(json.dumps(started))
+        state["stages"]["interview"]["status"] = "entered"
+        write(state_path, state)
+        assert_stop_allows("a default state with interview entered", work)
+        state["stages"]["ralplan"]["status"] = "entered"
+        state["stages"]["execute"]["status"] = "entered"
+        write(state_path, state)
+        assert_new_no_gap_reason_property("a default state with execute entered", work, quoted, "execute")
+
+# Case: a pipeline without a stage the default holds reaches rest through the same Stop hook. `interview,ralplan` and `ralplan,execute` are hand-built states: Stop blocks on the entry row and on the next-stage row, and once the pipeline's last work stage is done (ralplan, or execute) it blocks naming closeout; after closeout is entered the no-gap block names closeout as the stage running; and once the run is terminal Stop allows. For `interview,ralplan` the last stage is ralplan, which no execute-derived row follows, so the closeout row is the only thing that keeps Stop from holding the turn on a run with nothing left to name.
+
+def _pipeline_stop_run(work, slug, pipeline, entry, input_value):
+    # The state `start` writes for an idea, rewritten into a valid state for `pipeline` entered at `entry` over `input_value`.
+    state_path = fsd_start(work, work / ".agents" / "kein" / "runs" / "fsd", slug, "an idea")
+    state = read_json(state_path)
+    entry_index = pipeline.index(entry)
+    state["pipeline"] = pipeline
+    state["entry"] = entry
+    state["input"] = input_value
+    state["stages"] = {name: {"status": "skipped" if index < entry_index else "pending", "run": None, "resolved_reference": None} for index, name in enumerate(pipeline)}
+    state["stages"]["closeout"] = {"status": "pending", "run": None, "resolved_reference": None}
+    state["next_action"] = f"invoke /kein:{entry} check"
+    write(state_path, state)
+    must(f"validating the {slug} state", fsd(work, "validate", str(state_path)))
+    return state_path
+
+
+def _pipeline_stop_to_rest(label, work, state_path):
+    # From the last work stage done: the closeout row blocks Stop and denies Write, entering closeout leaves the no-gap block naming it, and a terminal run allows Stop.
+    closeout_action = f"run ocs state fsd closeout {state_path}"
+    assert_stop_blocks(f"{label}: the last stage done, stop blocks naming closeout", work, closeout_action)
+    assert_pretool_denies(f"{label}: the last stage done, pre-write denies Write naming closeout", work, closeout_action, "Write")
+    must(f"entering closeout for {label}", fsd(work, "closeout", str(state_path)))
+    reason_result = run_hook(work, "stop", stop_payload(work))
+    reason = json.loads(reason_result.stdout).get("reason", "") if reason_result.returncode == 0 and reason_result.stdout.strip() else ""
+    if reason != _expected_active_no_gap_reason(shlex.quote(str(state_path)), "closeout"):
+        failures.append(f"{label}: after closeout was entered, stop did not block with the no-gap reason naming closeout: {reason!r}")
+    state = read_json(state_path)
+    state["lifecycle"] = "completed"
+    write(state_path, state)
+    assert_stop_allows(f"{label}: a completed run allows stop", work)
+
+
+def _section_pipeline_stop():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        plan_path = work / "plan-pipeline-stop.md"
+        write_plan(plan_path, "Draft", "first cut", "v0")
+        ralplan_run_root = work / ".agents" / "kein" / "runs" / "ralplan"
+        requirements_path = work / "req-pipeline-stop-ir.md"
+        state_path = _pipeline_stop_run(work, "pipeline-stop-ir", ["interview", "ralplan"], "interview", {"kind": "idea", "reference": None, "summary": "check"})
+        assert_stop_blocks("interview,ralplan: the entry row", work, "invoke /kein:interview check")
+        must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+        assert_stop_allows("interview,ralplan: interview running", work)
+        interview_dir = work / ".agents" / "kein" / "runs" / "interview" / "260101-000000-pipeline-stop-ir"
+        interview_dir.mkdir(parents=True)
+        ledger = interview_dir / "ledger.md"
+        write_active_ledger(ledger, "260101-000000-pipeline-stop-ir", work, work, requirements_path)
+        must("attaching the interview ledger", fsd(work, "attach", str(state_path), "interview", str(ledger)))
+        write_requirements(requirements_path, "Approved")
+        write_completed_ledger(ledger, requirements_path)
+        assert_stop_blocks("interview,ralplan: the next-stage row", work, f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}", forbidden_substring="ocs state fsd closeout")
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        ralplan_result = must("starting the ralplan run", ralplan(work, "start", "--run-root", str(ralplan_run_root), "--slug", "pipeline-stop-ir", "--input", str(requirements_path),
+                                                                  "--plan", str(plan_path), "--summary", "check", "--lanes", "architect@claude,critic@claude"))
+        ralplan_dest = Path(ralplan_result.stdout.strip())
+        assert_new_no_gap_reason_property("interview,ralplan: ralplan running", work, shlex.quote(str(state_path)), "ralplan")
+        must("opening ralplan round 1", ralplan(work, "open", str(ralplan_dest)))
+        write_plan(plan_path, "Approved", "good", "v0")
+        must("approving ralplan round 1", ralplan(work, "approve", str(ralplan_dest)))
+        must("completing ralplan", ralplan(work, "close", str(ralplan_dest)))
+        _pipeline_stop_to_rest("interview,ralplan", work, state_path)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req-pipeline-stop-re.md"
+        write_requirements(requirements_path, "Approved")
+        plan_path = work / "plan-pipeline-stop-re.md"
+        write_plan(plan_path, "Draft", "first cut", "v0")
+        state_path = _pipeline_stop_run(work, "pipeline-stop-re", ["ralplan", "execute"], "ralplan", {"kind": "requirements", "reference": str(requirements_path), "summary": "check"})
+        assert_stop_blocks("ralplan,execute: the entry row", work, f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        ralplan_result = must("starting the ralplan run", ralplan(work, "start", "--run-root", str(work / ".agents" / "kein" / "runs" / "ralplan"), "--slug", "pipeline-stop-re",
+                                                                  "--input", str(requirements_path), "--plan", str(plan_path), "--summary", "check", "--lanes", "architect@claude,critic@claude"))
+        ralplan_dest = Path(ralplan_result.stdout.strip())
+        assert_new_no_gap_reason_property("ralplan,execute: ralplan running", work, shlex.quote(str(state_path)), "ralplan")
+        must("opening ralplan round 1", ralplan(work, "open", str(ralplan_dest)))
+        write_plan(plan_path, "Approved", "good", "v0")
+        must("approving ralplan round 1", ralplan(work, "approve", str(ralplan_dest)))
+        must("completing ralplan", ralplan(work, "close", str(ralplan_dest)))
+        # Ralplan is not this pipeline's last stage, so its completion names execute and not closeout.
+        assert_stop_blocks("ralplan,execute: the next-stage row", work, f"invoke /kein:execute {shlex.quote(str(plan_path))}", forbidden_substring="ocs state fsd closeout")
+        must("entering execute", fsd(work, "enter", str(state_path), "execute"))
+        execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", "pipeline-stop-re", [execute_task("task-001", ["README.md"])], plan_path=plan_path)
+        drive_task_to_acceptance(work, execute_state, "task-001")
+        must("entering final_audit", execute_to_final_audit(work, execute_state))
+        must("completing execute", execute_complete(work, execute_state, ["task-001"]))
+        _pipeline_stop_to_rest("ralplan,execute", work, state_path)
+
+    # interview: the interview is the whole pipeline. A turn may end while it runs, even with the document already Approved over a ledger that is still active, and the closeout row waits for the completed ledger.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req-pipeline-stop-i.md"
+        state_path = _pipeline_stop_run(work, "pipeline-stop-i", ["interview"], "interview", {"kind": "idea", "reference": None, "summary": "check"})
+        assert_stop_blocks("interview: the entry row", work, "invoke /kein:interview check")
+        must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+        assert_stop_allows("interview: interview running", work)
+        interview_dir = work / ".agents" / "kein" / "runs" / "interview" / "260101-000000-pipeline-stop-i"
+        interview_dir.mkdir(parents=True)
+        ledger = interview_dir / "ledger.md"
+        write_active_ledger(ledger, "260101-000000-pipeline-stop-i", work, work, requirements_path)
+        must("attaching the interview ledger", fsd(work, "attach", str(state_path), "interview", str(ledger)))
+        write_requirements(requirements_path, "Approved")
+        assert_stop_allows("interview: an active ledger over an Approved document", work)
+        write_completed_ledger(ledger, requirements_path)
+        _pipeline_stop_to_rest("interview", work, state_path)
+
+    # execute: the entry row names the plan, a live execute run is the stage running, and a completed one names closeout.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        plan_path = work / "plan-pipeline-stop-e.md"
+        write_plan(plan_path, "Approved")
+        state_path = _pipeline_stop_run(work, "pipeline-stop-e", ["execute"], "execute", {"kind": "plan", "reference": str(plan_path), "summary": "check"})
+        assert_stop_blocks("execute: the entry row", work, f"invoke /kein:execute {shlex.quote(str(plan_path))}")
+        must("entering execute", fsd(work, "enter", str(state_path), "execute"))
+        execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", "pipeline-stop-e", [execute_task("task-001", ["README.md"])], plan_path=plan_path)
+        assert_new_no_gap_reason_property("execute: execute running", work, shlex.quote(str(state_path)), "execute")
+        drive_task_to_acceptance(work, execute_state, "task-001")
+        must("entering final_audit", execute_to_final_audit(work, execute_state))
+        must("completing execute", execute_complete(work, execute_state, ["task-001"]))
+        _pipeline_stop_to_rest("execute", work, state_path)
+
+# Document stages in the hooks. Every state below is made by the real `start --pipeline` over four shapes, `probe` standing for a stage no built-in names; the document is written by the check the way a stage skill would, and its `Status:` line is the only thing that moves the gap.
+
+DOCUMENT_PIPELINES = ("probe,interview,ralplan,execute", "probe,ralplan,execute", "probe,execute", "probe")
+DOCUMENT_NEXT = {"probe,interview,ralplan,execute": "interview", "probe,ralplan,execute": "ralplan", "probe,execute": "execute", "probe": "closeout"}
+
+
+def document_run(work, slug, pipeline, interactive=None, input_text="an idea"):
+    args = ["start", "--run-root", str(work / ".agents" / "kein" / "runs" / "fsd"), "--slug", slug, "--input", input_text,
+            "--worktree", str(work), "--pipeline", pipeline]
+    if interactive:
+        args += ["--interactive", interactive]
+    return Path(must(f"starting {slug} over --pipeline {pipeline}", fsd(work, *args)).stdout.strip())
+
+
+def stage_statuses(state_path):
+    return {name: entry["status"] for name, entry in read_json(state_path)["stages"].items()}
+
+
+def document_output(state_path, stage="probe"):
+    return Path(read_json(state_path)["stages"][stage]["output"])
+
+
+def write_document(path, status):
+    Path(path).write_text(f"# Probe\n\nfindings\n\nStatus: {status}\n")
+
+
+def break_state(state_path, mutate):
+    state = read_json(state_path)
+    mutate(state)
+    write(state_path, state)
+
+
+def printed_gap_action(work, state_path):
+    # What `gap` prints for the row that fires, with the placeholder filled in the way the hook fills it before it prints.
+    action = json.loads(fsd(work, "gap", str(state_path)).stdout)["action"]
+    head, separator, tail = action.partition("\n")
+    return head.replace("<state>", shlex.quote(str(state_path))) + separator + tail
+
+
+def pretool_decision(work, tool_name, tool_input, cwd=None):
+    # `("allow", "")` for a silent exit 0, `("deny", reason)` for a deny; anything else is a failure and reads as `(None, "")`.
+    payload = pretool_payload(work, tool_name, tool_input)
+    if cwd is not None:
+        payload["cwd"] = str(cwd)
+    result = run_hook(work, "pre-write", payload)
+    if result.returncode != 0 or result.stderr.strip():
+        failures.append(f"pre-write {tool_input}: exit={result.returncode} stderr={result.stderr!r}")
+        return None, ""
+    if not result.stdout.strip():
+        return "allow", ""
+    try:
+        decision = (json.loads(result.stdout).get("hookSpecificOutput") or {})
+    except (ValueError, json.JSONDecodeError):
+        failures.append(f"pre-write {tool_input}: stdout is not JSON: {result.stdout!r}")
+        return None, ""
+    return decision.get("permissionDecision"), decision.get("permissionDecisionReason", "")
+
+
+def assert_write(label, work, file_path, expected, reason=None, tool_name="Write", cwd=None):
+    decision, got = pretool_decision(work, tool_name, {"file_path": file_path} if file_path is not None else {}, cwd)
+    if decision != expected:
+        failures.append(f"{label}: {tool_name} of {file_path!r} read {decision!r}, not {expected!r}: {got!r}")
+    elif reason is not None and got != reason:
+        failures.append(f"{label}: {tool_name} of {file_path!r} was denied with {got!r}, not {reason!r}")
+
+
+def assert_clean_allow(label, work, mode, payload):
+    # Malformed state: exit 0, nothing printed, nothing on stderr (an exception swallowed by the top-level guard prints nothing either).
+    result = run_hook(work, mode, payload)
+    if result.returncode != 0 or result.stdout.strip() or result.stderr.strip():
+        failures.append(f"{label}: {mode} did not allow cleanly: exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}")
+
+
+# Case: post-skill enters a document stage by the Skill call's `skill`, its full name or its part after the last `:`. A name no stage of the run's pipeline owns changes nothing, including a built-in's name over a pipeline that lacks that stage, a name that merely contains the skill's, and the stage's own name when its skill is another one; a skipped document stage stays skipped; the off-switch leaves the file alone; a state whose stages or entry is malformed degrades to a silent allow.
+
+def _section_document_postskill():
+    for pipeline in DOCUMENT_PIPELINES:
+        stages = pipeline.split(",")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            state_path = document_run(work, "dps-unmatched", pipeline)
+            before = _file_fingerprint(state_path)
+            absent = [name for name in ("interview", "ralplan", "execute") if name not in stages]
+            for skill in ["kein:explore", "other:probe", "kein:probe2", "probe-x", "Probe", "kein:", ""] + [form for name in absent for form in (name, f"kein:{name}")]:
+                assert_postskill_silent(f"{pipeline}: post-skill {skill!r}", work, skill)
+            if _file_fingerprint(state_path) != before:
+                failures.append(f"{pipeline}: post-skill entered or rewrote a state for a name no stage of the pipeline owns")
+        for skill in ("probe", "kein:probe"):
+            with tempfile.TemporaryDirectory() as tmp:
+                work = (Path(tmp) / "repo").resolve()
+                init_repo(work)
+                state_path = document_run(work, "dps-entered", pipeline)
+                assert_stop_blocks(f"{pipeline}: before post-skill {skill!r}", work, "invoke /kein:probe")
+                assert_postskill_silent(f"{pipeline}: post-skill {skill!r}", work, skill)
+                expected = {name: "pending" for name in stages + ["closeout"]}
+                expected["probe"] = "entered"
+                if stage_statuses(state_path) != expected:
+                    failures.append(f"{pipeline}: post-skill {skill!r} left the stages at {stage_statuses(state_path)}, not {expected}")
+                assert_new_no_gap_reason_property(f"{pipeline}: after post-skill {skill!r} probe is the stage running", work, shlex.quote(str(state_path)), "probe")
+
+    # The stage's own name is not its skill: only the skill's names enter it.
+    for skill, entered in (("acme:scout", True), ("scout", True), ("probe", False), ("kein:probe", False), ("acme:probe", False), ("other:scout", False)):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            state_path = document_run(work, "dps-skill", "probe=acme:scout,ralplan,execute")
+            assert_postskill_silent(f"probe=acme:scout: post-skill {skill!r}", work, skill)
+            status = stage_statuses(state_path)["probe"]
+            if status != ("entered" if entered else "pending"):
+                failures.append(f"probe=acme:scout: post-skill {skill!r} left probe {status}, not {'entered' if entered else 'pending'}")
+
+    # The skill picks the stage among several document stages.
+    for skill, stage in (("scout", "scout"), ("kein:scout", "scout"), ("probe", "probe")):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            state_path = document_run(work, "dps-two", "probe,scout,execute")
+            assert_postskill_silent(f"probe,scout,execute: post-skill {skill!r}", work, skill)
+            expected = {"probe": "pending", "scout": "pending", "execute": "pending", "closeout": "pending"}
+            expected[stage] = "entered"
+            if stage_statuses(state_path) != expected:
+                failures.append(f"probe,scout,execute: post-skill {skill!r} left the stages at {stage_statuses(state_path)}, not {expected}")
+
+    # A skipped document stage stays skipped: the entry is refused, the refusal is swallowed, and the file is untouched.
+    for pipeline, kind in (("probe,interview,ralplan,execute", "requirements"), ("probe,ralplan,execute", "requirements"), ("probe,execute", "plan")):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            input_path = work / f"{kind}-skip.md"
+            (write_requirements if kind == "requirements" else write_plan)(input_path, "Approved")
+            state_path = document_run(work, "dps-skipped", pipeline, input_text=str(input_path))
+            if stage_statuses(state_path)["probe"] != "skipped":
+                failures.append(f"{pipeline}: the fixture did not skip probe: {stage_statuses(state_path)}")
+            before = _file_fingerprint(state_path)
+            for skill in ("probe", "kein:probe"):
+                assert_postskill_silent(f"{pipeline}: post-skill {skill!r} on a skipped document stage", work, skill)
+            if _file_fingerprint(state_path) != before:
+                failures.append(f"{pipeline}: post-skill rewrote a state whose probe stage is skipped")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = document_run(work, "dps-off", "probe,ralplan,execute")
+        before = _file_fingerprint(state_path)
+        config_dir = Path(tmp) / "config"
+        (config_dir / "kein" / "fsd").mkdir(parents=True)
+        (config_dir / "kein" / "fsd" / "hooks-off").touch()
+        assert_postskill_silent("document stage: post-skill off-switch", work, "kein:probe", config_dir=config_dir)
+        if _file_fingerprint(state_path) != before:
+            failures.append("document stage: post-skill off-switch: the state changed although the marker was present")
+
+    malformed = {
+        "an entry that is a string": lambda state: state["stages"].update({"probe": "oops"}),
+        "a skill that is a number": lambda state: state["stages"]["probe"].update({"skill": 7}),
+        "an entry with no skill": lambda state: state["stages"]["probe"].pop("skill"),
+        "stages that is a list": lambda state: state.update({"stages": []}),
+        "no stages": lambda state: state.pop("stages"),
+        "a pipeline that is a string": lambda state: state.update({"pipeline": "probe"}),
+    }
+    for description, mutate in malformed.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            state_path = document_run(work, "dps-malformed", "probe,ralplan,execute")
+            break_state(state_path, mutate)
+            before = _file_fingerprint(state_path)
+            assert_clean_allow(f"post-skill over {description}", work, "post-skill", postskill_payload(work, "kein:probe"))
+            if _file_fingerprint(state_path) != before:
+                failures.append(f"post-skill over {description} rewrote the state")
+
+# Case: Stop over a document stage. A turn may end while an interactive document stage is the one running and is blocked while a non-interactive one is; the interview keeps its exemption by name in a pipeline that holds it, with no `interactive` field on its entry; and once the document reads Approved the next-stage row blocks Stop whether or not the document was interactive. Of two document stages only the running one decides.
+
+def _section_document_stop():
+    for pipeline in DOCUMENT_PIPELINES:
+        for interactive in (False, True):
+            with tempfile.TemporaryDirectory() as tmp:
+                work = (Path(tmp) / "repo").resolve()
+                init_repo(work)
+                label = f"{pipeline} {'interactive' if interactive else 'non-interactive'}"
+                state_path = document_run(work, "dst-doc", pipeline, "probe" if interactive else None)
+                output = document_output(state_path)
+                must(f"entering probe for {label}", fsd(work, "enter", str(state_path), "probe"))
+                if interactive:
+                    assert_stop_allows(f"{label}: probe running", work)
+                else:
+                    assert_new_no_gap_reason_property(f"{label}: probe running", work, shlex.quote(str(state_path)), "probe")
+                write_document(output, "Draft")
+                if interactive:
+                    assert_stop_allows(f"{label}: probe open", work)
+                else:
+                    assert_new_no_gap_reason_property(f"{label}: probe open", work, shlex.quote(str(state_path)), "probe")
+                write_document(output, "Approved")
+                following = DOCUMENT_NEXT[pipeline]
+                needle = "run ocs state fsd closeout" if following == "closeout" else f"invoke /kein:{following}"
+                assert_stop_blocks(f"{label}: probe Approved blocks on the next-stage row", work, needle)
+                write_document(output, "Aborted")
+                assert_stop_blocks(f"{label}: probe Aborted blocks on the closeout row", work, "run ocs state fsd closeout")
+
+    # The interview is exempt by name: its entry has no `interactive` field, and the document before it was not interactive.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = document_run(work, "dst-interview", "probe,interview,ralplan,execute")
+        if "interactive" in read_json(state_path)["stages"]["interview"]:
+            failures.append("the fixture's interview entry carries an interactive field")
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        write_document(document_output(state_path), "Approved")
+        assert_postskill_silent("post-skill kein:interview", work, "kein:interview")
+        assert_stop_allows("probe,interview,ralplan,execute: interview running after a non-interactive probe", work)
+
+    # Of two document stages only the running one decides.
+    for interactive, running_first in (("probe", True), ("scout", False)):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            state_path = document_run(work, "dst-two", "probe,scout,execute", interactive)
+            quoted = shlex.quote(str(state_path))
+            must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+            if running_first:
+                assert_stop_allows(f"--interactive {interactive}: probe running", work)
+            else:
+                assert_new_no_gap_reason_property(f"--interactive {interactive}: probe running", work, quoted, "probe")
+            write_document(document_output(state_path), "Approved")
+            assert_stop_blocks(f"--interactive {interactive}: probe Approved", work, "invoke /kein:scout")
+            must("entering scout", fsd(work, "enter", str(state_path), "scout"))
+            if running_first:
+                assert_new_no_gap_reason_property(f"--interactive {interactive}: scout running", work, quoted, "scout")
+            else:
+                assert_stop_allows(f"--interactive {interactive}: scout running", work)
+
+    # A state whose running entry or stages are malformed degrades to a silent allow.
+    malformed = {
+        "an entered entry that is a string": lambda state: state["stages"].update({"probe": "oops"}),
+        "stages that is a list": lambda state: state.update({"stages": []}),
+        "no stages": lambda state: state.pop("stages"),
+    }
+    for description, mutate in malformed.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            state_path = document_run(work, "dst-malformed", "probe,ralplan,execute", "probe")
+            must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+            break_state(state_path, mutate)
+            assert_clean_allow(f"stop over {description}", work, "stop", stop_payload(work))
+
+# Case: pre-write over a document stage. While the document is open nothing is denied. Once it reads Approved the next-stage row denies every write but one to the document itself, compared by resolved path (a symlinked directory, a `..` spelling, a path relative to the payload's cwd), and the deny reason says the document is Approved and that writes stop until the next stage is entered. Aborted does the same for the closeout row. A write to anything else that merely begins with the output's path is denied, and so is a write to another document stage's output, since only the document the firing row completed is allowed. A row completed by a built-in stage keeps the plain reason. Entering the next stage ends the denial. A state whose document entry is malformed degrades to a silent allow.
+
+def _section_document_prewrite():
+    for pipeline in DOCUMENT_PIPELINES:
+        following = DOCUMENT_NEXT[pipeline]
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            state_path = document_run(work, "dpw-doc", pipeline)
+            output = document_output(state_path)
+            quoted_output = shlex.quote(str(output))
+            notes = work / "notes.md"
+            plain = f"fsd: {printed_gap_action(work, state_path)}"
+            assert_write(f"{pipeline}: probe not entered, the entry row", work, str(output), "deny", reason=plain)
+            assert_write(f"{pipeline}: probe not entered, another file", work, str(notes), "deny", reason=plain)
+            must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+            write_document(output, "Draft")
+            assert_write(f"{pipeline}: probe open, its document", work, str(output), "allow")
+            assert_write(f"{pipeline}: probe open, another file", work, str(notes), "allow")
+            write_document(output, "Approved")
+            reason = f"fsd: the document {quoted_output} is Approved, so writes stop until {following} is entered: {printed_gap_action(work, state_path)}"
+            if "<state>" in reason:
+                failures.append(f"{pipeline}: the expected reason still carries the placeholder: {reason!r}")
+            for tool_name in ("Write", "Edit", "MultiEdit"):
+                assert_write(f"{pipeline}: probe Approved, its document", work, str(output), "allow", tool_name=tool_name)
+                assert_write(f"{pipeline}: probe Approved, another file", work, str(notes), "deny", reason=reason, tool_name=tool_name)
+            assert_write(f"{pipeline}: probe Approved, a path that begins with the output", work, f"{output}.bak", "deny", reason=reason)
+            assert_write(f"{pipeline}: probe Approved, a sibling in the same directory", work, str(output.parent / "other.md"), "deny", reason=reason)
+            assert_write(f"{pipeline}: probe Approved, no file_path", work, None, "deny", reason=reason)
+            assert_write(f"{pipeline}: probe Approved, a file_path that is not a string", work, 5, "deny", reason=reason)
+            alias = work / "alias"
+            alias.symlink_to(output.parent)
+            assert_write(f"{pipeline}: probe Approved, its document through a symlinked directory", work, str(alias / output.name), "allow")
+            assert_write(f"{pipeline}: probe Approved, its document spelled with ..", work, str(output.parent / ".." / output.parent.name / output.name), "allow")
+            sub = work / "sub"
+            sub.mkdir()
+            assert_write(f"{pipeline}: probe Approved, its document relative to the payload cwd", work, os.path.relpath(output, sub), "allow", cwd=sub)
+            assert_write(f"{pipeline}: probe Approved, the same relative path from another cwd", work, os.path.relpath(output, sub), "deny", reason=reason)
+            if following == "closeout":
+                must("entering closeout", fsd(work, "closeout", str(state_path)))
+            else:
+                assert_postskill_silent(f"post-skill kein:{following}", work, f"kein:{following}")
+            assert_write(f"{pipeline}: {following} entered, another file", work, str(notes), "allow")
+            assert_write(f"{pipeline}: {following} entered, its document", work, str(output), "allow")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            state_path = document_run(work, "dpw-aborted", pipeline)
+            output = document_output(state_path)
+            must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+            write_document(output, "Aborted")
+            reason = f"fsd: the document {shlex.quote(str(output))} is Aborted, so writes stop until closeout is entered: run ocs state fsd closeout {shlex.quote(str(state_path))}"
+            assert_write(f"{pipeline}: probe Aborted, its document", work, str(output), "allow")
+            assert_write(f"{pipeline}: probe Aborted, another file", work, str(work / "notes.md"), "deny", reason=reason)
+            must("entering closeout", fsd(work, "closeout", str(state_path)))
+            assert_write(f"{pipeline}: closeout entered, another file", work, str(work / "notes.md"), "allow")
+
+    # The state may name the output through a symlink too (a hand-edited state; `start` and `attach` store the resolved path), and a repository path with a space is quoted in the reason.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "re po").resolve()
+        init_repo(work)
+        state_path = document_run(work, "dpw-alias", "probe,execute")
+        real_output = document_output(state_path)
+        alias = work / "alias"
+        alias.symlink_to(real_output.parent)
+        break_state(state_path, lambda state: state["stages"]["probe"].update({"output": str(alias / real_output.name)}))
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        write_document(real_output, "Approved")
+        reason = f"fsd: the document {shlex.quote(str(alias / real_output.name))} is Approved, so writes stop until execute is entered: {printed_gap_action(work, state_path)}"
+        if "'" not in reason:
+            failures.append(f"the fixture's paths carry no space to quote: {reason!r}")
+        assert_write("an output named through a symlink: the real path", work, str(real_output), "allow")
+        assert_write("an output named through a symlink: the alias", work, str(alias / real_output.name), "allow")
+        assert_write("an output named through a symlink: another file", work, str(work / "notes.md"), "deny", reason=reason)
+
+    # Only the document the firing row completed is allowed: probe's output is writable while scout is pending, scout's is not, and the other way round once scout is Approved.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = document_run(work, "dpw-two", "probe,scout,execute")
+        probe_output, scout_output = document_output(state_path, "probe"), document_output(state_path, "scout")
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        write_document(probe_output, "Approved")
+        reason = f"fsd: the document {shlex.quote(str(probe_output))} is Approved, so writes stop until scout is entered: {printed_gap_action(work, state_path)}"
+        assert_write("probe,scout,execute: probe Approved, probe's document", work, str(probe_output), "allow")
+        assert_write("probe,scout,execute: probe Approved, scout's document", work, str(scout_output), "deny", reason=reason)
+        must("entering scout", fsd(work, "enter", str(state_path), "scout"))
+        write_document(scout_output, "Approved")
+        reason = f"fsd: the document {shlex.quote(str(scout_output))} is Approved, so writes stop until execute is entered: {printed_gap_action(work, state_path)}"
+        assert_write("probe,scout,execute: scout Approved, scout's document", work, str(scout_output), "allow")
+        assert_write("probe,scout,execute: scout Approved, probe's document", work, str(probe_output), "deny", reason=reason)
+
+    # A row completed by the interview, after a document stage, keeps the plain reason and does not open the document's file.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = document_run(work, "dpw-interview", "probe,interview,ralplan,execute")
+        probe_output = document_output(state_path)
+        write_document(probe_output, "Approved")
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+        requirements_path = work / "req-dpw-interview.md"
+        interview_dir = work / ".agents" / "kein" / "runs" / "interview" / "260101-000000-dpw-interview"
+        interview_dir.mkdir(parents=True)
+        ledger = interview_dir / "ledger.md"
+        write_active_ledger(ledger, "260101-000000-dpw-interview", work, work, requirements_path)
+        must("attaching the interview ledger", fsd(work, "attach", str(state_path), "interview", str(ledger)))
+        write_requirements(requirements_path, "Approved")
+        write_completed_ledger(ledger, requirements_path)
+        plain = f"fsd: invoke /kein:ralplan {shlex.quote(str(requirements_path))}"
+        assert_write("interview completed after probe: another file", work, str(work / "notes.md"), "deny", reason=plain)
+        assert_write("interview completed after probe: probe's document", work, str(probe_output), "deny", reason=plain)
+
+    malformed = {
+        "an output that is a number": lambda state: state["stages"]["probe"].update({"output": 5}),
+        "an entry that is a string": lambda state: state["stages"].update({"probe": "oops"}),
+        "no output": lambda state: state["stages"]["probe"].pop("output"),
+    }
+    for description, mutate in malformed.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            work = (Path(tmp) / "repo").resolve()
+            init_repo(work)
+            state_path = document_run(work, "dpw-malformed", "probe,ralplan,execute")
+            must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+            write_document(document_output(state_path), "Approved")
+            break_state(state_path, mutate)
+            assert_clean_allow(f"pre-write over {description}", work, "pre-write", pretool_payload(work, "Write", {"file_path": str(work / "notes.md")}))
+
 # ---------------------------------------------------------------------------
 # Section registry and CLI driver -- `--list` prints the section names below in the order they run; `--only <name>[,<name>...]` runs just those sections (plus whatever earlier ones a dependency map names, though every section here is self-contained and needs none); neither flag runs every section in order exactly as running this file always has.
 
@@ -2206,6 +2744,11 @@ SECTIONS = [
     ("postbash-heredoc-indented-false-terminator-not-attached", (), _section_postbash_heredoc_indented_false_terminator_not_attached),
     ("paused-lifecycle", (), _section_paused_lifecycle),
     ("active-no-gap-block", (), _section_active_no_gap_block),
+    ("pipeline-running-stage", (), _section_pipeline_running_stage),
+    ("pipeline-stop", (), _section_pipeline_stop),
+    ("document-postskill", (), _section_document_postskill),
+    ("document-stop", (), _section_document_stop),
+    ("document-prewrite", (), _section_document_prewrite),
     ("rest-procedure-in-closeout", (), _section_rest_procedure_in_closeout),
     ("chain-hooks", (), _section_chain_hooks),
     ("worktree-session-hooks-see-the-run", (), _section_worktree_session_hooks_see_the_run),
@@ -2274,7 +2817,7 @@ def main():
     if mode == "only":
         print(f"{SCRIPT_NAME}: ran {', '.join(run_order)}")
     else:
-        print("check-fsd-hooks: stop blocks on every gap row -- both flavors of the closeout row, execute completed and execute blocked with a parked task -- with the resolved state path substituted into the reason; once a run is active with no gap, stop blocks again on whichever stage is genuinely running -- ralplan, execute, or closeout -- naming that running stage, the demand to keep it moving and check a waited-on lane is still alive, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives in closeout.md's own \"Bringing the run to rest\", never the run's own stale next_action or gap's own diagnosis, except while interview is the one running, which still allows outright, the same as a freshly entered stage still pending, a paused lifecycle, and a completed, halted, or aborted one, regardless of the evidence underneath; stop_hook_active and the off-switch both allow through either block, and neither block ever loops; unparseable or non-object stdin allows outright rather than falling through to an under-specified payload; pre-write denies only the write tools on the existing gap and names the same gap action the paired Stop assertion does, is never touched by the active-no-gap block, and its own off-switch allows a Write despite a real gap; post-skill records both the qualified and bare skill-name forms for both the entry stage and a downstream one, never blocks including through a skipped stage, and its own off-switch leaves state.json untouched; the pause -> answer -> resume -> post-skill(execute) sequence, with the run still blocked, also blocks Stop, naming execute as the stage running; and a chained state's own ralplan-pending row blocks Stop and denies pre-write, both naming the ordinary ralplan invocation and the requirements path, with every remaining acceptance criterion appearing as its own exact list line, an already-covered one appearing in neither, and `<state>` substituted only in the part of the action before the chain suffix separator; and a session moved into a linked worktree, whose hook process still names the launch checkout, has every hook read the run under the payload cwd first and fall back to CLAUDE_PROJECT_DIR when the cwd holds none")
+        print("check-fsd-hooks: stop blocks on every gap row -- both flavors of the closeout row, execute completed and execute blocked with a parked task -- with the resolved state path substituted into the reason; once a run is active with no gap, stop blocks again on whichever stage is genuinely running -- ralplan, execute, or closeout -- naming that running stage, the demand to keep it moving and check a waited-on lane is still alive, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives in closeout.md's own \"Bringing the run to rest\", never the run's own stale next_action or gap's own diagnosis, except while interview is the one running, which still allows outright, the same as a freshly entered stage still pending, a paused lifecycle, and a completed, halted, or aborted one, regardless of the evidence underneath; stop_hook_active and the off-switch both allow through either block, and neither block ever loops; unparseable or non-object stdin allows outright rather than falling through to an under-specified payload; pre-write denies only the write tools on the existing gap and names the same gap action the paired Stop assertion does, is never touched by the active-no-gap block, and its own off-switch allows a Write despite a real gap; post-skill records both the qualified and bare skill-name forms for both the entry stage and a downstream one, never blocks including through a skipped stage, and its own off-switch leaves state.json untouched; the pause -> answer -> resume -> post-skill(execute) sequence, with the run still blocked, also blocks Stop, naming execute as the stage running; and a chained state's own ralplan-pending row blocks Stop and denies pre-write, both naming the ordinary ralplan invocation and the requirements path, with every remaining acceptance criterion appearing as its own exact list line, an already-covered one appearing in neither, and `<state>` substituted only in the part of the action before the chain suffix separator; and a session moved into a linked worktree, whose hook process still names the launch checkout, has every hook read the run under the payload cwd first and fall back to CLAUDE_PROJECT_DIR when the cwd holds none; and a document stage is entered by post-skill under its skill's full or short name only, Stop lets a turn end while an interactive document stage or the interview runs and blocks while a non-interactive one does, and pre-write allows only the output of the document that completed the firing row, by resolved path, and says that document is Approved or Aborted and that writes stop until the next stage is entered")
 
 
 if __name__ == "__main__":

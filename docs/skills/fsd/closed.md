@@ -60,3 +60,13 @@ Narrowed 2026-10-05: 4cbda04 and 275c468, stage 3 of the `ocs state` simplificat
 - The fsd state file has no lock; a concurrent write can drop a link.
 
 What closed the part that went: `post-bash` no longer parses a ralplan or execute start (the start branch and the stdout extraction are deleted), so only the interview ledger command is read from Bash text and a start whose stdout is redirected no longer matters. A ralplan or execute run no longer writes a link into the fsd file; `attach`, the interview segment and every other fsd write still do, so the missing lock still applies to them.
+
+## Three stage 3 review items that stage 4 closed
+
+Closed 2026-10-11: 844da54 and 221ed6d, stage 4 of the `ocs state` simplification. Moved verbatim from "Found in the stage 3 reviews":
+
+- **`hook.py` cites a `docs/` path three times.** Line 2 (the module docstring), line 22 (a comment) and line 189 (the docstring of `_resolution_pairs`) name `docs/skills/fsd/260919-hook-probe.md` or `docs/skills/fsd/closed.md`, and `docs/` is not shipped (AGENTS.md, "무엇이 배포되는가"); stage 3 left them because the lines pre-date that rule. **Reopen when** `hook.py`'s prose is next edited.
+- **fsd's SKILL.md files `dispatch` under 'What the hooks need from you' though no fsd hook reads it.** The second bullet of that section (`plugin/skills/fsd/SKILL.md`) says to run `ocs state execute dispatch <state> <task>`, and `hook.py` does not mention `dispatch`. **Reopen when** that section is next edited: move the instruction or name who reads it.
+- **`close --help` does not mention the seam refusal.** `state.py`'s `close` help still reads 'else refuses' and does not say a false seam refuses the completed outcome. **Reopen when** the `close` help is next edited.
+
+What closed them: 844da54 rewrote the three `hook.py` passages without a `docs/` path (`rg 'docs/' plugin/skills/fsd/scripts/hook.py` finds nothing). 221ed6d removed the `dispatch` bullet from fsd's SKILL.md, where `rg -i dispatch` now finds nothing, and gave `close --help` a description saying that a joined ralplan or execute run over a different document than the previous stage's output makes the completed outcome refuse.

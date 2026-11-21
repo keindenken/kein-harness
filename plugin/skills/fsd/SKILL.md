@@ -26,7 +26,7 @@ hooks:
 
 # FSD—Full Self Driving
 
-The user takes part once, at the front, in the interview and its approval, and once at the end, in the report. Between the two, this flow runs the stages that already exist, `interview` → `ralplan` → `execute`, adds a closeout, and asks nothing. `ocs state fsd` records where the run stands. The hooks this skill arms catch a stage transition that was announced but not taken, keep a turn from ending while the run is still live — the interview stage alone may end one, since waiting on the user is its job. A ralplan or execute run joins the flow through the pointer its own `start` writes; only the interview is linked by a hook.
+The user takes part once, at the front, in the interview and its approval, and once at the end, in the report. Between the two, this flow runs the stages that already exist, `interview` → `ralplan` → `execute`, adds a closeout, and asks nothing. `ocs state fsd` records where the run stands. The hooks this skill arms catch a stage transition that was announced but not taken, keep a turn from ending while the run is still live — only an interactive stage, the interview among them, may end one, since waiting on the user is its job. A ralplan or execute run joins the flow through the pointer its own `start` writes; only the interview is linked by a hook.
 
 ## At entry
 
@@ -35,7 +35,7 @@ The user takes part once, at the front, in the interview and its approval, and o
 
 ## References
 
-- Read [decision-policy.md](references/decision-policy.md) before taking or leaving any decision after the interview's approval, and when `ralplan` reaches its diagnostic trigger.
+- Read [decision-policy.md](references/decision-policy.md) before taking or leaving any decision after the last interactive stage's approval, and when `ralplan` reaches its diagnostic trigger.
 - Read [closeout.md](references/closeout.md) when `execute`'s last plan task is accepted.
 - Read [state-schema.md](references/state-schema.md) only when a command's output does not say enough to act on.
 
@@ -45,9 +45,9 @@ The user takes part once, at the front, in the interview and its approval, and o
 2. If `start` refuses because a run for this worktree is still open, it names that run. When the run is paused and the arguments answer its questions (`Q1=<answer>`), record each with `ocs state fsd answer <state> Q1 --text <answer>`, then run `ocs state fsd resume <state>`. Otherwise read `ocs state fsd status <state>` and continue from where it stands.
 3. Invoke the stage `ocs state fsd gap <state>` names.
 
-## After the interview, ask nothing
+## After the last interactive stage, ask nothing
 
-Once the interview's requirements are approved, do not ask the user anything until the final report. This outranks `ralplan`'s "Ask the user immediately" and `execute`'s "ask the one question that would unblock it". A decision either of them would have asked is taken as an assumption or parked as a question, as [decision-policy.md](references/decision-policy.md) directs, and the report carries both. Nobody is watching the run: a question asked mid-run waits until the user comes back, and everything after it waits with it.
+Once the last interactive stage's output is approved, do not ask the user anything until the final report. This outranks `ralplan`'s "Ask the user immediately" and `execute`'s "ask the one question that would unblock it". A decision either of them would have asked is taken as an assumption or parked as a question, as [decision-policy.md](references/decision-policy.md) directs, and the report carries both. Nobody is watching the run: a question asked mid-run waits until the user comes back, and everything after it waits with it.
 
 ## Between stages
 
@@ -65,7 +65,6 @@ A hook reads only the first of these:
 
 - Validate the interview ledger with `ocs validate interview ledger <path>` while the ledger is active, as its own Bash call with the path written out literally.
 - Pass `--input <the requirements path>` to `ocs state ralplan start`, so `connected` can be checked.
-- Run `ocs state execute dispatch <state> <task>` before starting that task's executor.
 
 When `status` shows a stage with no association, its `association_reason` names a newer run with no pointer and the `attach` that pins it, or how one joins. `ocs state fsd attach <state> <stage> <run>` pins a ralplan or execute run without testing what it started over, replacing any earlier pin, a live one included. On `connected: false`, `connected_reason` names what it started over and what the flow expects (`diagnosis` too while `gap` is false).
 
