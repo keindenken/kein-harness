@@ -151,3 +151,20 @@ Writes outside a task's declared scope were never tracked, before or after.
 A lane resumed with `--resume` leaves one run directory per invocation in the same worktree. `ocs team close` reads the dispatch from the run directory it is given, so closing an earlier one passes the live-dispatch guard while a later resume may still be working there. Since dc05249, `--discard` then removes the tree under that worker and closes the earlier, already-finished terminal rather than the live one. This predates dc05249; before it, a plain close of a merged lane had the same gap. The occupancy roster in `ocs-team` (the loop over sibling `command.txt` files with the same `cwd=`) already finds such workers and could be reused by close.
 
 **Reopen when** a resumed lane is closed by its first run directory, or a worker is found running in a tree that close removed.
+
+## Reaching a hibernated Orca pane needs a guarded `ocs wake`, and raw `orca terminal close` is open to every agent — raised 2026-11-21
+
+Measured in `findings/261121-orca-pane-hibernation-ends-the-claude-process.md` (orca 1.4.266, claude-code 2.1.330). Orca's pane hibernation ends the Claude process. While a pane sleeps, SendMessage, `orca terminal send` and `orca terminal switch` all fail. `orca orchestration send` mail is kept and nudged in only when someone clicks the pane. A sleeping session can be woken without a click: `orca terminal close` on the hibernated handle, then `orca terminal create --worktree path:<dir> --command "claude --resume <session id>"`. After that SendMessage reached it, the old tab disappeared from Orca's window, and only one process held the session.
+
+Doing that by hand is easy to get wrong:
+
+- `orca terminal close` checks no ownership. Any agent with the CLI can close any pane by handle, from any directory, including a live one mid-turn. Closing an already-closed handle also answers `ok`, so a wrong close gives no signal.
+- If the hibernated pane is left open, clicking it later starts a second `claude --resume` on the same session.
+- `claude --resume <id>` looks for the transcript under the directory it starts in. It is not measured whether it finds a session started elsewhere, or where a session that moved with EnterWorktree has to be resumed. Orca records the pane where it was first opened.
+
+Two candidate pieces, neither built:
+
+1. `ocs wake <session name>`. It takes a session name, never a handle, and acts only when the session's pane is hibernated (`connected: false`, `exitCause: operator_close`) and no live claude process holds the session id. It closes that pane and resumes the session in its recorded directory.
+2. A hook in the `git-guard`/`spawn-guard` style that blocks an agent's raw `orca terminal close` on a connected pane. `ocs team` and `ocs team close` close the terminals they launched, so they have to be exempt.
+
+**Next step** is `/kein:deliberate` on whether the hook is worth its exemptions, then a measurement of `claude --resume` from a directory other than the session's own.
