@@ -73,7 +73,8 @@ usage: ocs team <provider> [--agent <role>] [--worktree new|<path>] [--branch B]
   close:     remove a worktree this command created, once its branch is merged
              into the branch it was created from and nothing is left uncommitted.
              The lane's report and run directory are kept in the caller's state
-             directory. --discard removes it regardless and loses what is there.
+             directory. --discard removes it regardless, stops a worker still
+             attached, and loses what is there.
   --model:   override the model the role's tier resolves to
   --effort:  override the reasoning effort (default: $DEFAULT_EFFORT;
              $TIER_STANDARD_EFFORT for a standard-tier role)
@@ -261,8 +262,15 @@ if [ -n "$branch" ]; then
 fi
 
 # A lane worktree that is created and then orphaned by a later refusal is the leak this guards: every exit after creation names it and how to close it.
+lane_closed_said=0
 lane_worktree_notice() {
   [ -n "$created_worktree" ] || return 0
+  # A caller can run `ocs team close --discard` while this command still waits, and a notice that tells them to close a tree that is gone would be wrong.
+  if [ ! -d "$created_worktree" ]; then
+    [ "$lane_closed_said" -eq 1 ] || printf 'ocs team: the lane was closed while this command waited.\n' >&2
+    lane_closed_said=1
+    return 0
+  fi
   # A resume that stopped before recording anything holds a tree an earlier invocation made and still records; nothing new is orphaned.
   [ -z "$resume" ] || [ -s "${dir:-/nonexistent}/command.txt" ] || return 0
   if [ -s "${dir:-/nonexistent}/command.txt" ]; then
@@ -735,6 +743,7 @@ while [ "$elapsed" -lt "$timeout" ]; do
         printf 'ocs team: the resumed worker has taken no turn after %ss: its session file has not been written since launch.\n' "$elapsed"
         printf '  its screen is saved to %s; read it live with orca terminal read --terminal %s --screen\n' "$dir/stalled-screen.txt" "$handle"
         printf '  a stuck one can be stopped with orca terminal close --terminal %s, then resumed again or replaced by a fresh worker.\n' "$handle"
+        [ -z "$created_worktree" ] || printf '  to drop the lane instead, with its worktree and its branch (branch -D): ocs team close %s --discard; running it ends this wait.\n' "$dir"
       } | tee -a "$dir/command.txt" >&2
       # Kept beside the run: the terminal is usually closed before anyone reads it, and its screen is the only account of what the resumed TUI was showing (2026-10-01: a fork notice, a usage warning and an empty prompt).
       orca terminal read --terminal "$handle" --screen --json 2>/dev/null | python3 -c 'import json,sys
@@ -787,6 +796,12 @@ print(r.get("deliveryId") or "" if msgs and all(own(m) for m in msgs) else "")' 
 esac
 
 if [ "$status" != "completed" ]; then
+  # A caller who ran `ocs team close --discard` while this waited has removed the tree, the terminal and the record inside it; writing to the run directory or recording a session now would recreate or name things that are gone.
+  if [ -n "$created_worktree" ] && [ ! -d "$created_worktree" ]; then
+    printf 'ocs team: the lane was closed while this command waited.\n' >&2
+    lane_closed_said=1
+    exit 1
+  fi
   # A failed worker's terminal is already gone, and it is the likeliest one to need a correction. A timed-out one is still live, and resuming its session under it would put two processes in one rollout.
   [ "$status" != "failed" ] || record_session
   [ -n "$status" ] || status='unknown'
@@ -798,7 +813,11 @@ if [ "$status" != "completed" ]; then
   {
     printf 'ocs team: worker did not complete (status=%s after %ss)\n' "$status" "$elapsed"
     [ -z "$last_failure" ] || printf '  orca: %s\n' "$last_failure"
-    printf '  terminal=%s is now yours to close: orca terminal close --terminal %s\n' "$handle" "$handle"
+    if [ -n "$created_worktree" ]; then
+      printf '  terminal=%s is now yours to close: ocs team close %s --discard stops the worker and removes the lane worktree and deletes its branch (branch -D), or orca terminal close --terminal %s keeps the worktree\n' "$handle" "$dir" "$handle"
+    else
+      printf '  terminal=%s is now yours to close: orca terminal close --terminal %s\n' "$handle" "$handle"
+    fi
     printf '  dispatch=%s -- inspect: orca orchestration worker-read --dispatch %s --json\n' "$dispatch" "$dispatch"
   } | tee -a "$dir/command.txt" >&2
   exit 1

@@ -38,16 +38,26 @@ if [ ! -d "$lane_tree" ]; then
   exit 0
 fi
 
-# A worker still under way owns the tree; closing under it is the same accident as dispatching a second one onto it.
-if [ -n "$dispatch" ]; then
-  state=$(worker_show "$dispatch" | python3 -c 'import json,sys
+# A worker still under way owns the tree; closing under it is the same accident as dispatching a second one onto it, so a plain close refuses.
+# `--discard` is the caller saying the worker is not wanted, so it goes on and stops the worker below, before anything is copied.
+# Orca's `worker-stop` cannot be the advice: ocs team created this terminal itself, Orca treats it as external and closes nothing (`stop_unknown`, measured on 1.4.266), so the dispatch stays live until the terminal is closed here.
+dispatch_state() {
+  worker_show "$dispatch" | python3 -c 'import json,sys
 try: print(((json.load(sys.stdin).get("result") or {}).get("dispatch") or {}).get("status") or "")
-except Exception: print("")' 2>/dev/null)
+except Exception: print("")' 2>/dev/null
+}
+live=0
+if [ -n "$dispatch" ]; then
+  state=$(dispatch_state)
   case "$state" in
     ''|completed|failed) ;;
-    *) printf 'ocs team close: dispatch %s is still %s in %s.\n' "$dispatch" "$state" "$lane_tree" >&2
-       printf '  stop it first: orca orchestration worker-stop --dispatch %s\n' "$dispatch" >&2
-       exit 1 ;;
+    *) if [ "$discard" -eq 0 ]; then
+         printf 'ocs team close: dispatch %s is still %s in %s.\n' "$dispatch" "$state" "$lane_tree" >&2
+         printf '  if the worker is stuck or no longer needed, run: ocs team close %s --discard\n' "$run_dir" >&2
+         printf '  that stops it, loses what is in the tree%s.\n' "${lane_branch:+, and deletes the lane branch $lane_branch (branch -D) with it}" >&2
+         exit 1
+       fi
+       live=1 ;;
   esac
 fi
 
@@ -81,6 +91,24 @@ if [ "$discard" -eq 0 ]; then
   fi
 fi
 
+# The worker is stopped before anything is copied, so what a dying worker writes in between is still kept.
+# `worker-stop` on a terminal ocs team launched answers `stop_unknown` and leaves the dispatch `dispatched` (measured 2026-11-21 on 1.4.266), but it does set `capabilityRevokedAt`, so the worker loses its Orca capability even though nothing is closed.
+# The terminal close that follows is what ends the process and settles the dispatch.
+if [ "$live" -eq 1 ]; then
+  orca orchestration worker-stop --dispatch "$dispatch" --json >/dev/null 2>&1 || true
+  closed=0
+  if [ -n "$terminal" ] && orca terminal close --terminal "$terminal" --json >/dev/null 2>&1; then closed=1; fi
+  if [ "$closed" -eq 0 ]; then
+    now=$(dispatch_state)
+    case "$now" in
+      completed|failed) ;;
+      *) printf 'ocs team close: could not close terminal %s; dispatch %s is still %s.\n' "${terminal:-(none recorded)}" "$dispatch" "${now:-unknown}" >&2
+         printf '  the worker was already fenced by worker-stop and can no longer report to Orca; close its terminal or wait for it to settle, then rerun with --discard.\n' >&2
+         exit 1 ;;
+    esac
+  fi
+fi
+
 # Every run directory and report in the tree is kept, not only the one named: a lane resumed for corrections leaves one of each per invocation, and all of them go with the tree otherwise.
 mkdir -p "$keep_root/runs/team" "$keep_root/reports"
 for kept in "$lane_state/runs/team"/*; do
@@ -91,7 +119,7 @@ for kept in "$lane_state/reports"/*.md; do
 done
 [ -d "$keep_root/runs/team/$run_name" ] || cp -R "$run_dir" "$keep_root/runs/team/"
 
-[ -z "$terminal" ] || orca terminal close --terminal "$terminal" --json >/dev/null 2>&1 || true
+[ -z "$terminal" ] || [ "$live" -eq 1 ] || orca terminal close --terminal "$terminal" --json >/dev/null 2>&1 || true
 
 # Read before the tree goes, since the tree is how git is reached.
 common_dir=$(git -C "$lane_tree" rev-parse --path-format=absolute --git-common-dir)
@@ -116,6 +144,13 @@ fi
 
 if [ "$discard" -eq 1 ]; then
   printf 'closed %s and discarded %s.\n' "$lane_tree" "${lane_branch:-its branch}"
+  if [ "$live" -eq 1 ]; then
+    if [ "$closed" -eq 1 ]; then
+      printf 'stopped dispatch %s (was %s) and closed terminal %s.\n' "$dispatch" "$state" "$terminal"
+    else
+      printf 'stopped dispatch %s (was %s); it has settled, so terminal %s was not closed here.\n' "$dispatch" "$state" "${terminal:-(none recorded)}"
+    fi
+  fi
 else
   printf 'closed %s; %s was merged into %s and is deleted.\n' "$lane_tree" "${lane_branch:-its branch}" "$base"
 fi
