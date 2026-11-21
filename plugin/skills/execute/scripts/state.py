@@ -394,30 +394,6 @@ def _scope_collisions(tasks: List[Dict[str, Any]], candidates: List[str]) -> Lis
     return collisions
 
 
-def split_check(payload: Dict[str, Any], task_ids: List[str]) -> Dict[str, Any]:
-    """Whether the named pending tasks could be dispatched now, together, measured on the ledger's own scopes.
-
-    The same rule `checkpoint` enforces when a task becomes write-active, answered before anything is dispatched. It reports; whether two disjoint tasks should be written at once is the lead's call, and a project whose tests hold a machine-global port has a reason no scope list shows.
-    """
-    tasks = payload.get("tasks", [])
-    by_id = {task["id"]: task for task in tasks if isinstance(task, dict) and "id" in task}
-    unknown = [task_id for task_id in task_ids if task_id not in by_id]
-    if unknown:
-        raise ValueError(f"no such task: {', '.join(unknown)}")
-    if len(set(task_ids)) != len(task_ids):
-        raise ValueError("a task is named twice")
-    for task_id in task_ids:
-        if by_id[task_id].get("status") != "pending":
-            raise ValueError(f"{task_id} is {by_id[task_id].get('status')}; only a pending task can be dispatched")
-    collisions = _scope_collisions(tasks, task_ids)
-    return {
-        "dispatch": task_ids,
-        "active": [task_id for task_id, task in by_id.items() if task.get("status") in WRITE_ACTIVE_STATUSES],
-        "disjoint": not collisions,
-        "collisions": collisions,
-    }
-
-
 def _valid_hash(value: Any) -> bool:
     return isinstance(value, str) and len(value) == 64 and all(character in HEX_64 for character in value)
 
@@ -2529,11 +2505,6 @@ def _close_summary(receipt: Dict[str, Any]) -> str:
     return f"ocs: execute run closed after {checkpoints} checkpoints for {tasks} tasks ({tenths // 10}.{tenths % 10} per task)"
 
 
-LEGACY_NOTICES = {
-    "split-check": "legacy: ocs state execute split-check is replaced by dispatch, which refuses the same scope collisions; it will be removed.",
-}
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -2544,10 +2515,6 @@ def main() -> int:
     worktree_parser = commands.add_parser("check-worktree")
     worktree_parser.add_argument("run_root", type=Path)
     worktree_parser.add_argument("worktree", type=Path)
-    # legacy: replaced by dispatch; remove after no real run calls it
-    split_parser = commands.add_parser("split-check")
-    split_parser.add_argument("state", type=Path)
-    split_parser.add_argument("task_ids", nargs="+", metavar="task-id")
     start_parser = commands.add_parser("start", help="first checkpoint of a run; builds the state from its parts")
     start_parser.add_argument("destination", type=Path, nargs="?",
                               help="state.json path; omit and pass --run-root with --slug to have one named for you")
@@ -2623,11 +2590,7 @@ def main() -> int:
     checkpoint_parser = commands.add_parser("checkpoint")
     checkpoint_parser.add_argument("destination", type=Path)
     checkpoint_parser.add_argument("candidate", type=Path)
-    # A legacy parser is added with no `help`, so it has no row in the command list (`help=argparse.SUPPRESS` prints a `==SUPPRESS==` row instead), and the `{...}` choices line is spelled out here because argparse builds it from every registered name.
-    commands.metavar = "{" + ",".join(name for name in commands.choices if name not in LEGACY_NOTICES) + "}"
     args = parser.parse_args()
-    if args.command in LEGACY_NOTICES:
-        print(LEGACY_NOTICES[args.command], file=sys.stderr)
     try:
         if args.command == "validate":
             payload = _load(args.state)
@@ -2641,14 +2604,6 @@ def main() -> int:
             result = reconcile(args.state)
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0 if result["valid"] and result["input_matches"] and result["worktree_matches"] else 1
-        if args.command == "split-check":
-            payload = _load(args.state)
-            errors = validate_state(payload, args.state, _legacy_findings(payload), existing_stamps=_existing_stamps(payload), existing_roles=_existing_roles(payload))
-            if errors:
-                raise ValueError("; ".join(errors))
-            result = split_check(payload, args.task_ids)
-            print(json.dumps(result, indent=2))
-            return 0 if result["disjoint"] else 1
         if args.command == "check-worktree":
             occupant = find_occupying_run(args.run_root, args.worktree)
             print(json.dumps({"occupying_state": str(occupant) if occupant else None}, indent=2))

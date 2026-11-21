@@ -114,3 +114,11 @@ The draft is `.agents/kein/plans/state-simplify-stage2.md`: `ocs state execute r
 - **Size:** the schema cap needs about 8.2 KB, not 7.5 KB, and `review-routes` should split in two.
 
 **Reopen when** a measured run shows leads still writing acceptance wrappers after `submit` and `close`, or the owner asks for it.
+
+## The legacy commands are not deleted
+
+Closed 2026-11-22 on branch `keindenken/state-simplify`: stage 2 of the `ocs state` simplification deleted `ocs state execute split-check` and `ocs state ralplan validate-state`, each now refused by argparse as an invalid choice. The evidence was that no `legacy:` report exists on disk in `.agents/kein/reports/` and no shipped skill, script or library calls either command; `dispatch` and `reconcile` hold the same refusals under their own sections in `check-execute-state` and `check-ralplan-state`. The two edges the bullet listed went with the commands: the invalid-choice error no longer lists a hidden name, and the notice table and the usage-metavar override are gone. What deletion does not change: the owner's user-wide lead layer, `~/.agents/kein/prompts/lead.md`, which is not shipped, still tells a lead to report a `legacy:` line, and no command prints one any more.
+
+The bullet as it stood:
+
+- **The legacy commands are not deleted.** Delete them once the real-use evidence is in: a `legacy:` line a lead reports (the owner's user-wide lead layer, `~/.agents/kein/prompts/lead.md`, which is not shipped, says to send it to the harness session, or to leave a file in `.agents/kein/reports/`) shows a command is still used. Two edges stay by design: an invalid-choice error still lists the hidden names (argparse builds it from `choices`; only the usage metavar was replaced), and the notice prints after a successful parse, so `split-check --help` and a bare `split-check` print none.

@@ -673,13 +673,13 @@ def _section_final_audit_receipt(tmp):
         failures.append(f"the receipt carrying the findings was refused: {result.stderr.strip()}")
 
 
-def _section_split_check_report(tmp):
+def _section_dispatch_collisions(tmp):
     work, _, candidate = _work_paths(tmp)
 
-    # 7 - split-check answers whether pending tasks can be dispatched now, together, on the scopes the
+    # 7 - `dispatch` answers whether pending tasks can be dispatched now, together, on the scopes the
     #     ledger wrote: a directory covers what is under it, a task under way counts, an earlier pending
-    #     task counts, a later pending one does not, and an accepted one never does. It reports; it does
-    #     not decide.
+    #     task counts, a later pending one does not, and an accepted one never does. A refusal writes
+    #     nothing; the one dispatch that succeeds is rolled back so the chain below starts from pending tasks.
     split_root = work / ".agents" / "kein" / "runs" / "execute" / "260101-000001-split"
     split_root.mkdir(parents=True)
     split_tasks = candidate.parent / "split-tasks.json"
@@ -695,21 +695,30 @@ def _section_split_check_report(tmp):
     if result.returncode != 0:
         failures.append(f"the split fixture run did not start: {result.stderr.strip()}")
     else:
-        result = run(work, "split-check", str(split_state), "task-002", "task-004", "task-005")
-        if result.returncode != 0 or not json.loads(result.stdout)["disjoint"]:
-            failures.append("tasks whose scopes meet nothing ahead of them were reported as colliding")
-        result = run(work, "split-check", str(split_state), "task-003", "task-004")
-        report = json.loads(result.stdout) if result.stdout else {}
-        if result.returncode == 0 or not any(sorted(o["tasks"]) == ["task-002", "task-003"] and "src/b/ ~ src/b/x.py" in o["paths"] for o in report.get("collisions", [])):
-            failures.append("a file scope under an earlier pending task's directory scope was not reported as a collision")
-        if any("task-005" in o["tasks"] for o in report.get("collisions", [])):
+        pending_bytes = split_state.read_bytes()
+
+        def dispatch_refused(label, task_ids, *reasons):
+            result = run(work, "dispatch", str(split_state), *task_ids)
+            if result.returncode == 0:
+                failures.append(f"dispatching {label} was accepted and must not be")
+            for reason in reasons:
+                if reason not in result.stderr:
+                    failures.append(f"dispatching {label} was refused without saying {reason!r}: {result.stderr.strip()}")
+            if split_state.read_bytes() != pending_bytes:
+                failures.append(f"dispatching {label} was refused but wrote the state")
+            return result
+
+        result = run(work, "dispatch", str(split_state), "task-002", "task-004", "task-005")
+        if result.returncode != 0:
+            failures.append(f"tasks whose scopes meet nothing ahead of them were refused as colliding, or `src/b/` was read as covering `src/bx.py`: {result.stderr.strip()}")
+        elif [t["status"] for t in json.loads(split_state.read_text())["tasks"]] != ["pending", "implementing", "pending", "implementing", "implementing"]:
+            failures.append("dispatching the three disjoint tasks did not leave exactly those three implementing")
+        split_state.write_bytes(pending_bytes)
+        result = dispatch_refused("a file scope under an earlier pending task's directory scope", ["task-003", "task-004"], "scopes meet at src/b/ ~ src/b/x.py", "task-002", "task-003")
+        if "task-005" in result.stderr:
             failures.append("`src/b/` was read as covering `src/bx.py`, which it does not")
-        result = run(work, "split-check", str(split_state), "task-001", "task-001")
-        if result.returncode == 0:
-            failures.append("naming a task twice was accepted")
-        result = run(work, "split-check", str(split_state), "task-009")
-        if result.returncode == 0:
-            failures.append("an unknown task id was accepted")
+        dispatch_refused("a task named twice", ["task-001", "task-001"], "a task is named twice")
+        dispatch_refused("an unknown task id", ["task-009"], "no such task: task-009")
 
 
 def _section_disjoint_scope_acceptance(tmp):
@@ -1100,7 +1109,7 @@ def _section_park_lifecycle(tmp):
         failures.append(f"entering final_audit with a parked task was refused for the wrong reason: {result.stderr.strip()}")
 
     # (i) an earlier task whose scope meets a parked task's scope can become write-active; a later one cannot.
-    # (j) split-check refuses a parked task. (k) a blocked checkpoint holding a parked task validates, and
+    # (j) dispatch refuses a parked task. (k) a blocked checkpoint holding a parked task validates, and
     # blocked -> task followed by unpark then continues. task-013/014/015 share one directory scope on purpose,
     # so this group needs all three together.
     work = _seeded_repo(tmp, "park-p3")
@@ -1126,11 +1135,11 @@ def _section_park_lifecycle(tmp):
     elif "scopes meet" not in result.stderr:
         failures.append(f"dispatching task-015 over the parked task-014's scope was refused for the wrong reason: {result.stderr.strip()}")
 
-    result = run(work, "split-check", str(split_state), "task-014")
+    result = run(work, "dispatch", str(split_state), "task-014")
     if result.returncode == 0:
-        failures.append("split-check accepted a parked task and must not have")
+        failures.append("dispatch accepted a parked task and must not have")
     elif "only a pending task can be dispatched" not in result.stderr:
-        failures.append(f"split-check on a parked task was refused for the wrong reason: {result.stderr.strip()}")
+        failures.append(f"dispatch on a parked task was refused for the wrong reason: {result.stderr.strip()}")
 
     state = split_current()
     state["revision"] = "auto"; state["worktree"]["observed"] = "auto"
@@ -2255,16 +2264,12 @@ def _section_withdraw(tmp):
                            "verification_path": ["check owner"], "rationale": "withdraw fixture: w-owner, re-appended", "status": "pending", "round": 0,
                            "latest_verification": [], "unresolved_findings": [], "acceptance": None})
     w_checkpoint("appending the owner task again behind the fix", append_owner_again)
-    # `split-check` exits nonzero when the scopes meet; its report is what this reads.
-    result = run(w_root, "split-check", str(w_state), "w-owner-2")
-    try:
-        report = json.loads(result.stdout)
-    except ValueError:
-        report = {}
-    if report.get("disjoint") is not False or [c["tasks"] for c in report.get("collisions", [])] != [["w-owner-2", "w-fix"]]:
+    # `dispatch` refuses the re-appended owner task while the scopes meet, and says which two tasks meet.
+    result = run(w_root, "dispatch", str(w_state), "w-owner-2")
+    if result.returncode == 0 or "w-owner-2 and w-fix cannot both be under way" not in result.stderr or "w-dead" in result.stderr:
         failures.append(f"the re-appended owner task did not wait behind exactly the live fix: {result.stdout.strip()} {result.stderr.strip()}")
     w_refused("withdrawing a task that is under way", run(w_root, "withdraw", str(w_state), "w-fix", "--reason", "r"), "park a task under way first")
-    w_refused("split-checking a withdrawn task", run(w_root, "split-check", str(w_state), "w-dead"), "only a pending task can be dispatched")
+    w_refused("dispatching a withdrawn task", run(w_root, "dispatch", str(w_state), "w-dead"), "only a pending task can be dispatched")
 
     # A hand-authored candidate cannot withdraw a task that holds writes. The live one, w-fix, is implementing, so that is checked through a real checkpoint; the other statuses are checked on the transition table that refuses them.
     def straight_to_withdrawn(s):
@@ -4564,7 +4569,6 @@ EXECUTE_HELP = {
               "[-h] destination", []),
     "checkpoint": (None, "[-h] destination candidate", []),
 }
-SPLIT_CHECK_NOTICE = "legacy: ocs state execute split-check is replaced by dispatch, which refuses the same scope collisions; it will be removed."
 
 
 def _help(*args):
@@ -4575,55 +4579,19 @@ def _help(*args):
 
 
 def _section_legacy_commands(tmp):
-    # `split-check` is replaced by `dispatch`, which refuses the same scope collisions. It still answers exactly as before, says on stderr that it is going, and has left the `--help` a lead reads. This section proves each of those on its own, and that `validate`, which answers a different question than `reconcile`, is not marked.
+    # `validate` answers a different question than `reconcile`, so it stays and prints no notice; the surface a lead reads in `--help` is held whole.
     tasks = [
         {"id": "lc-1", "title": "a", "scope": ["src/a.py"], "completion_condition": "a", "verification_path": ["check a"], "rationale": "legacy fixture"},
         {"id": "lc-2", "title": "b", "scope": ["src/b/"], "completion_condition": "b", "verification_path": ["check b"], "rationale": "legacy fixture"},
-        {"id": "lc-3", "title": "c", "scope": ["src/b/x.py"], "completion_condition": "c", "verification_path": ["check c"], "rationale": "legacy fixture"},
     ]
     repo = _seeded_repo(tmp, "legacy-commands")
     state_path, _ = _start_lane(repo, "260101-000070-legacy-commands", tasks, "legacy commands fixture")
     if not state_path.exists():
         return
 
-    def report(**fields):
-        return json.dumps(fields, indent=2) + "\n"
-
-    def legacy_run(label, args, status, stdout, tail=""):
-        """One split-check call held to four separate properties: its exit status, its stdout byte for byte, the notice as the whole first stderr line, and nothing else on stderr beyond what the command itself printed."""
-        result = run(repo, "split-check", *args)
-        if result.returncode != status:
-            failures.append(f"split-check {label} exited {result.returncode}, expected {status}")
-        if result.stdout != stdout:
-            failures.append(f"split-check {label} printed {result.stdout!r} on stdout, expected {stdout!r}")
-        first = result.stderr.split("\n")[0]
-        if not first.startswith("legacy: "):
-            failures.append(f"split-check {label} did not start its stderr with `legacy: `: {result.stderr!r}")
-        elif first != SPLIT_CHECK_NOTICE:
-            failures.append(f"split-check {label} printed the notice {first!r}, expected {SPLIT_CHECK_NOTICE!r}")
-        if result.stderr != SPLIT_CHECK_NOTICE + "\n" + tail:
-            failures.append(f"split-check {label} printed {result.stderr!r} on stderr, expected the notice line and {tail!r}")
-        if "legacy:" in result.stdout:
-            failures.append(f"split-check {label} put the notice on stdout")
-
-    legacy_run("over two disjoint pending tasks", [str(state_path), "lc-1", "lc-2"], 0,
-               report(dispatch=["lc-1", "lc-2"], active=[], disjoint=True, collisions=[]))
-    legacy_run("over a task under an earlier pending directory scope", [str(state_path), "lc-3"], 1,
-               report(dispatch=["lc-3"], active=[], disjoint=False, collisions=[{"tasks": ["lc-3", "lc-2"], "paths": ["src/b/ ~ src/b/x.py"]}]))
-    legacy_run("over two tasks whose scopes meet", [str(state_path), "lc-2", "lc-3"], 1,
-               report(dispatch=["lc-2", "lc-3"], active=[], disjoint=False, collisions=[{"tasks": ["lc-2", "lc-3"], "paths": ["src/b/ ~ src/b/x.py"]}]))
-    legacy_run("naming an unknown task", [str(state_path), "lc-9"], 1, "", "no such task: lc-9\n")
-    legacy_run("naming a task twice", [str(state_path), "lc-1", "lc-1"], 1, "", "a task is named twice\n")
-    missing = repo / "no-such-state.json"
-    result = run(repo, "split-check", str(missing), "lc-1")
-    if result.returncode != 1 or result.stdout != "" or result.stderr != SPLIT_CHECK_NOTICE + "\n" + f"[Errno 2] No such file or directory: '{missing}'\n":
-        failures.append(f"split-check over a state file that is not there exited {result.returncode} with stdout {result.stdout!r} and stderr {result.stderr!r}")
     result = run(repo, "dispatch", str(state_path), "lc-1")
     if result.returncode != 0:
         failures.append(f"dispatching in the legacy fixture was refused: {result.stderr.strip()}")
-    else:
-        legacy_run("beside a task under way", [str(state_path), "lc-2"], 0,
-                   report(dispatch=["lc-2"], active=["lc-1"], disjoint=True, collisions=[]))
     if "legacy" in result.stderr:
         failures.append(f"dispatch printed a legacy notice: {result.stderr!r}")
 
@@ -4642,13 +4610,10 @@ def _section_legacy_commands(tmp):
     if result.returncode != 1 or result.stdout != "" or not result.stderr:
         failures.append(f"validate over a broken state exited {result.returncode} with stdout {result.stdout!r} and stderr {result.stderr!r}")
 
-    # The surface: neither the list, the usage line nor the choices line names `split-check`, every other command stays, each remaining command keeps its row and its own `--help`.
-    legacy_name = re.compile(r"(?<![\w-])split-check(?![\w-])")
+    # The surface: the list, the usage line and the choices line name every command, each command keeps its row and its own `--help`.
     status, top, errors = _help()
     if status != 0 or errors:
         failures.append(f"--help exited {status} with stderr {errors!r}")
-    if legacy_name.search(top):
-        failures.append("--help still names split-check")
     expected_names = sorted(EXECUTE_HELP)
     choices = re.findall(r"\{([^{}]*)\}", top)
     if not choices or any(sorted(group.split(",")) != expected_names for group in choices):
@@ -4673,13 +4638,9 @@ def _section_legacy_commands(tmp):
         for flag in flags:
             if flag not in text:
                 failures.append(f"{command} --help does not say {flag!r}:\n{text}")
-        if legacy_name.search(text):
-            failures.append(f"{command} --help names split-check")
 
-    # The dispatch command's note about a worker already under way points at `dispatch` for the question of whether two scopes meet, and no longer names the command that is going.
+    # The dispatch command's note about a worker already under way points at `dispatch` for the question of whether two scopes meet.
     team = (ROOT / "libexec" / "ocs-team").read_text()
-    if "split-check" in team:
-        failures.append("ocs-team still names split-check")
     hints = [line for line in team.splitlines() if "a different package is allowed" in line]
     if len(hints) != 1 or "whether the two scopes meet is the ledger'\"'\"'s question, which `dispatch` answers by refusing." not in hints[0]:
         failures.append(f"ocs-team's note about a worker on another package does not point at dispatch: {hints}")
@@ -4695,6 +4656,21 @@ def _section_legacy_commands(tmp):
         want = "  a different package is allowed; whether the two scopes meet is the ledger's question, which `dispatch` answers by refusing.\n"
         if said.returncode != 0 or said.stdout != "" or said.stderr != want:
             failures.append(f"ocs-team's note about a worker on another package, run on its own under `{interpreter} -c`, exited {said.returncode} with stdout {said.stdout!r} and stderr {said.stderr!r}, expected stderr {want!r}")
+
+
+def _section_split_check_removed(tmp):
+    # `split-check` is gone: argparse refuses the name as an invalid choice, with a nonzero exit and nothing written.
+    tasks = [{"id": "sr-1", "title": "a", "scope": ["src/a.py"], "completion_condition": "a", "verification_path": ["check a"], "rationale": "removal fixture"}]
+    repo = _seeded_repo(tmp, "split-check-removed")
+    state_path, _ = _start_lane(repo, "260101-000071-split-check-removed", tasks, "removal fixture")
+    if not state_path.exists():
+        return
+    before = state_path.read_bytes()
+    result = run(repo, "split-check", str(state_path), "sr-1")
+    if result.returncode == 0 or result.stdout != "" or "invalid choice: 'split-check'" not in result.stderr:
+        failures.append(f"split-check was not refused as an invalid choice: exit {result.returncode}, stdout {result.stdout!r}, stderr {result.stderr!r}")
+    if state_path.read_bytes() != before:
+        failures.append("split-check wrote the state")
 
 
 # `review` fixtures shared by `review-input` and `review-routes`: the run, its helpers and the one-case checks, so that the two sections differ only in what they drive.
@@ -5551,8 +5527,8 @@ SECTIONS = [
     ("revision-guard", ("derive-and-reconcile",), _section_revision_guard),
     ("review-and-amend-gate", ("revision-guard",), _section_review_and_amend_gate),
     ("final-audit-receipt", ("review-and-amend-gate",), _section_final_audit_receipt),
-    ("split-check-report", ("final-audit-receipt",), _section_split_check_report),
-    ("disjoint-scope-acceptance", ("split-check-report",), _section_disjoint_scope_acceptance),
+    ("dispatch-collisions", ("final-audit-receipt",), _section_dispatch_collisions),
+    ("disjoint-scope-acceptance", ("dispatch-collisions",), _section_disjoint_scope_acceptance),
     ("initial-checkpoint-seal-bypass", (), _section_initial_checkpoint_seal_bypass),
     ("initial-checkpoint-collision-bypass", (), _section_initial_checkpoint_collision_bypass),
     ("park-lifecycle", (), _section_park_lifecycle),
@@ -5572,6 +5548,7 @@ SECTIONS = [
     ("future-time", (), _section_future_time),
     ("role-normalization", (), _section_role_normalization),
     ("legacy-commands", (), _section_legacy_commands),
+    ("split-check-removed", (), _section_split_check_removed),
     ("flow-pointer", (), _section_flow_pointer),
     ("flow-validation", (), _section_flow_validation),
 ]
