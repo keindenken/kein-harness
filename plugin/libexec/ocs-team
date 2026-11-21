@@ -188,6 +188,7 @@ manifest="$KEIN_ROOT/agents.json"
 . "$KEIN_ROOT/libexec/lib/role-prompt.sh"
 . "$KEIN_ROOT/libexec/lib/agent-layers.sh"
 . "$KEIN_ROOT/libexec/lib/vendor-home.sh"
+. "$KEIN_ROOT/libexec/lib/orca-view.sh"
 
 # The five write-capable roles, and the exact complement of what `ocs ask` serves.
 # A read-only role reached through here would spend a supervised session and a worktree on work a one-shot already does more cheaply and with guaranteed freshness.
@@ -484,9 +485,14 @@ launch="CODEX_HOME=$codex_home KEIN_STATE_ROOT=$worktree $codex_verb -m $model -
 json_field() { python3 -c 'import json,sys
 try: d=json.load(sys.stdin)
 except Exception: d={}
-v=d.get("result") or {} if isinstance(d, dict) else {}
-for k in sys.argv[1].split("."):
+r=d.get("result") or {} if isinstance(d, dict) else {}
+keys=sys.argv[1].split(".")
+v=r
+for k in keys:
     v = (v or {}).get(k) if isinstance(v, dict) else None
+# Orca 1.4.246 answers `run-create` and `task-create` with the concise view `{"runId": ...}`, where the full record nests the same value as `run.id`; read either.
+if not v and len(keys) == 2 and keys[1] == "id" and isinstance(r, dict):
+    v = r.get(keys[0] + "Id")
 print(v or "")' "$1"; }
 
 # The one accident measured here was the same package dispatched twice: the first measured run made the second one while the first still held its terminal. That is what this refuses, and only that.
@@ -504,7 +510,7 @@ for prior in "$(dirname "$dir")"/*/command.txt; do
   grep -qxF "cwd=$worktree" "$prior" || continue
   prior_dispatch=$(sed -n 's/^dispatch=//p' "$prior" | tail -1)
   [ -n "$prior_dispatch" ] || continue
-  prior_status=$(orca orchestration worker-show --dispatch "$prior_dispatch" --json 2>/dev/null | json_field dispatch.status)
+  prior_status=$(worker_show "$prior_dispatch" | json_field dispatch.status)
   case "$prior_status" in
     ''|completed|failed) continue ;;
   esac
@@ -709,7 +715,7 @@ said_no_turn=0
 draft_seen=0
 nudges=0
 while [ "$elapsed" -lt "$timeout" ]; do
-  shown=$(orca orchestration worker-show --dispatch "$dispatch" --json 2>/dev/null)
+  shown=$(worker_show "$dispatch")
   status=$(printf '%s' "$shown" | json_field dispatch.status)
   case "$status" in
     completed|failed) break ;;

@@ -4,6 +4,8 @@
 # `orca worktree rm` refuses a tree with uncommitted tracked changes but deletes the branch with it even when that branch holds commits merged nowhere, measured 2026-09-19 on orca 1.4.205: an unmerged commit was gone after a plain `rm` with no `--force`.
 # So the check that makes removal safe is the merge, and it is made here because nothing downstream makes it.
 
+. "$KEIN_ROOT/libexec/lib/orca-view.sh"
+
 run_dir=''
 discard=0
 while [ $# -gt 0 ]; do
@@ -38,7 +40,7 @@ fi
 
 # A worker still under way owns the tree; closing under it is the same accident as dispatching a second one onto it.
 if [ -n "$dispatch" ]; then
-  state=$(orca orchestration worker-show --dispatch "$dispatch" --json 2>/dev/null | python3 -c 'import json,sys
+  state=$(worker_show "$dispatch" | python3 -c 'import json,sys
 try: print(((json.load(sys.stdin).get("result") or {}).get("dispatch") or {}).get("status") or "")
 except Exception: print("")' 2>/dev/null)
   case "$state" in

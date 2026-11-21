@@ -31,8 +31,11 @@ command -v orca >/dev/null 2>&1 || quit 'orca is not on PATH.'
 run_field() { python3 -c 'import json,sys
 try: d=json.load(sys.stdin)
 except Exception: print(""); raise SystemExit
-v=(d.get("result") or {}).get("run") or {}
-print(v.get(sys.argv[1]) or "" if d.get("ok") else ("!" + ((d.get("error") or {}).get("code") or "") if sys.argv[1] == "id" else ""))' "${1:-id}"; }
+r=d.get("result") or {}
+v=r.get("run") or {}
+# Orca 1.4.246 answers with the concise view, `{"runId": ..., "objective": ...}`, and only `--full` nests the record under `run`; read either.
+f=sys.argv[1]
+print((v.get(f) or r.get("runId" if f == "id" else f)) or "" if d.get("ok") else ("!" + ((d.get("error") or {}).get("code") or "") if f == "id" else ""))' "${1:-id}"; }
 
 # The record lives outside any repository: a pane outlives the worktree a lead happens to be in, and EnterWorktree moves the session without moving the pane.
 store=${XDG_STATE_HOME:-$HOME/.local/state}/kein/orca-home
