@@ -2285,6 +2285,162 @@ def submit(destination: Path, task_id: str, verification_path: Path, next_action
     _promote(destination, candidate)
 
 
+def _load_review_lanes(path: Path) -> List[Dict[str, Any]]:
+    """One lane's output per entry, as `review` takes it: a non-empty JSON array of lanes carrying exactly `role`, `verdict`, `fresh`, `independent` and `findings`, each finding carrying exactly the lane's seven finding keys plus optionally `carried_because` and `fixed: true`. Everything else a verdict or finding record carries is derived by `_lane_records`, so the lead types none of it. Two lanes whose normalized roles are equal are refused, because the coherence check judges a role's verdict against all of that role's findings."""
+    lane_fields = frozenset({"role", "verdict", "fresh", "independent", "findings"})
+    finding_fields = FINDING_FIELDS - {"reviewer_role"}
+    finding_optional = FINDING_OPTIONAL | {"fixed"}
+    payload = json.loads(path.read_text())
+    if not isinstance(payload, list) or not payload:
+        raise ValueError("The lanes file must be a non-empty JSON array of lanes")
+    roles: Dict[str, int] = {}
+    for index, lane in enumerate(payload):
+        if not isinstance(lane, dict) or set(lane) != lane_fields:
+            raise ValueError(_field_set_error(f"Lane {index} must carry exactly role, verdict, fresh, independent and findings", lane, lane_fields))
+        if not isinstance(lane["role"], str) or not lane["role"].strip():
+            raise ValueError(f"Lane {index} requires a non-empty role")
+        if not isinstance(lane["verdict"], str) or lane["verdict"] not in VERDICT_VALUES:
+            raise ValueError(f"Lane {index} ({lane['role']}) verdict must be one of {', '.join(sorted(VERDICT_VALUES))}")
+        for key in ("fresh", "independent"):
+            if type(lane[key]) is not bool:
+                raise ValueError(f"Lane {index} ({lane['role']}) requires {key} to be true or false, stated and not defaulted")
+        if not isinstance(lane["findings"], list):
+            raise ValueError(f"Lane {index} ({lane['role']}) findings must be a list, empty for a clean lane")
+        for number, finding in enumerate(lane["findings"]):
+            if not isinstance(finding, dict) or set(finding) - finding_optional != finding_fields:
+                raise ValueError(_field_set_error(f"Lane {index} ({lane['role']}) finding {number} must carry exactly the lane finding keys", finding, finding_fields, finding_optional))
+            for key in ("severity", "confidence"):
+                if not isinstance(finding[key], str):
+                    raise ValueError(f"Lane {index} ({lane['role']}) finding {number} {key} must be a string")
+            if finding["blocks"] is not None and not isinstance(finding["blocks"], str):
+                raise ValueError(f"Lane {index} ({lane['role']}) finding {number} blocks must be null or a string")
+            if "fixed" in finding and finding["fixed"] is not True:
+                raise ValueError(f"Lane {index} ({lane['role']}) finding {number} fixed must be true when present")
+        role = _normalize_role(lane["role"])
+        if role in roles:
+            raise ValueError(f"Lanes {roles[role]} and {index} are both the role {role}; give one result per role")
+        roles[role] = index
+    return payload
+
+
+def _lane_records(lanes: List[Dict[str, Any]], task_id: str, round_number: int, fingerprint: str, at: str) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """The verdict and finding records of a round of lanes, with what the lead did not type filled in: each verdict gets the target's `task_id`, `round`, `worktree_fingerprint` and `reviewed_at`, and each finding gets `reviewer_role` from its lane as typed. Takes the target as arguments, so a final audit can reuse it with its own task id, round, fingerprint and time. A finding keeps any `fixed` marker the lane file carried; the caller decides what it means."""
+    verdicts: List[Dict[str, Any]] = []
+    findings: List[Dict[str, Any]] = []
+    for lane in lanes:
+        verdicts.append({
+            "reviewer_role": lane["role"], "verdict": lane["verdict"], "task_id": task_id, "round": round_number,
+            "worktree_fingerprint": fingerprint, "reviewed_at": at, "fresh": lane["fresh"], "independent": lane["independent"],
+        })
+        findings.extend({"reviewer_role": lane["role"], **copy.deepcopy(finding)} for finding in lane["findings"])
+    return verdicts, findings
+
+
+def _finding_label(finding: Dict[str, Any]) -> str:
+    return f"{finding.get('reviewer_role')} {finding.get('severity')}: {finding.get('claim')}"
+
+
+def review(destination: Path, task_id: str, lanes_path: Path, verification_path: Optional[Path], next_action: Optional[str]) -> bool:
+    """`reviewing -> accepted | correcting`, recording the round's reviewer verdicts and findings from a lanes file, as one checkpoint. Returns False when the task did not advance, which is the blocked route below.
+    The route is decided by the words alone: any lane returning `BLOCK` sends the task to correction, because the validator refuses an acceptance that retains one. Verdicts and findings are built by `_lane_records` from the fingerprint in the task's saved `latest_verification[0]`, which `submit` recorded at the tree the lanes were handed, and `reviewed_at` is read once, here, at the start.
+    The findings standing from earlier rounds are the saved list's non-blocking ones whose normalized role is not among the roles of this round's lanes stating `fresh` and `independent`: a later fresh independent judgement of a role supersedes that role's earlier findings, and a role that did not run again keeps them. The saved list's blocking findings are dropped on every accepting route, since the validator requires none retained, and what was superseded or dropped is printed on stderr.
+    An accepting round writes the standing findings and this round's unmarked findings as `unresolved_findings`, moves each finding marked `fixed: true` into `acceptance.fixed` with the marker removed, and with `--verification` replaces the task's `latest_verification` with entries stamped here, the task's round and `"auto"`. A correcting round writes `correcting` at round r+1 with verification cleared, acceptance null and the standing findings plus all of this round's as the correction brief; the verdict words are taken as returned and neither `_validate_verdict` nor `_verdict_coherence` runs on this route. At the `--max-rounds` bound (r+1 not below `max_rounds`) the validator refuses a correcting candidate and refuses a reviewing task left with an open BLOCK unless the run is blocked, so the blocked checkpoint is written instead: `lifecycle` and `phase` `blocked`, the task still `reviewing` at round r with the same list.
+    Refused before writing, and only for what cannot be built without or contradicts the round itself: a terminal run, a lifecycle other than `active`, an unknown task or one not `reviewing`, a lanes file, lane or finding of the wrong shape, two lanes of one normalized role, an empty `latest_verification[0]`, a red or malformed `--verification`, and `fixed` or `--verification` on a BLOCK round. Every verdict-coherence refusal on the accepting route is the validator's own message, with a sentence appended to two of them."""
+    state = _load(destination)
+    at = datetime.now().astimezone().isoformat(timespec="seconds")
+    if state.get("lifecycle") in TERMINAL_LIFECYCLES:
+        raise ValueError("Terminal state cannot transition")
+    if state.get("lifecycle") != "active":
+        raise ValueError(f"The run's lifecycle is {state.get('lifecycle')}, and review needs an active one: clear it with a hand-written checkpoint first")
+    task = _named_tasks(state, [task_id])[task_id]
+    if task.get("status") != "reviewing":
+        raise ValueError(f"{task_id} is {task.get('status')}; only a reviewing task can be reviewed")
+    saved_verification = task.get("latest_verification")
+    fingerprint = saved_verification[0].get("worktree_fingerprint") if isinstance(saved_verification, list) and saved_verification and isinstance(saved_verification[0], dict) else None
+    if not isinstance(fingerprint, str) or not fingerprint:
+        raise ValueError(f"{task_id} has no latest_verification to bind the verdicts to; the lanes' fingerprint is the one submit recorded")
+    try:
+        lanes = _load_review_lanes(lanes_path)
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"The lanes file {lanes_path} could not be read as JSON: {error}") from None
+    try:
+        submitted = _load_submitted_verification(verification_path) if verification_path is not None else None
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"The verification file {verification_path} could not be read as JSON: {error}") from None
+    if submitted is not None:
+        red = [item["command"] for item in submitted if item["exit_code"] != 0]
+        if red:
+            raise ValueError(f"--verification has {len(red)} red command(s), {', '.join(red)}; a red verification does not support an acceptance")
+    round_number = task["round"]
+    verdicts, findings = _lane_records(lanes, task_id, round_number, fingerprint, at)
+    blocked_round = any(verdict["verdict"] == "BLOCK" for verdict in verdicts)
+    if blocked_round and any("fixed" in finding for finding in findings):
+        raise ValueError("A finding marked fixed contradicts a BLOCK round, which opens a correction; a correction clears what was fixed")
+    if blocked_round and submitted is not None:
+        raise ValueError("--verification contradicts a BLOCK round: a correction clears the verification, and submit records the next one")
+    ran = {_normalize_role(verdict["reviewer_role"]) for verdict in verdicts if verdict["fresh"] and verdict["independent"]}
+    saved_findings = [finding for finding in task.get("unresolved_findings") or [] if isinstance(finding, dict)]
+    standing = [finding for finding in saved_findings if finding.get("blocks") is None and _normalize_role(finding.get("reviewer_role")) not in ran]
+    superseded = [finding for finding in saved_findings if finding.get("blocks") is None and _normalize_role(finding.get("reviewer_role")) in ran]
+    dropped = [finding for finding in saved_findings if finding.get("blocks") is not None]
+    candidate = copy.deepcopy(state)
+    candidate["revision"] = AUTO
+    candidate["worktree"]["observed"] = AUTO
+    candidate["phase"] = "task"
+    candidate["current_task_id"] = task_id
+    candidate["current_round"] = round_number
+    target = next(item for item in candidate["tasks"] if item.get("id") == task_id)
+    max_rounds = state.get("max_rounds")
+    if blocked_round:
+        target["unresolved_findings"] = standing + findings
+        for verdict in verdicts:
+            if verdict["verdict"] == "BLOCK" and not any(_normalize_role(finding["reviewer_role"]) == _normalize_role(verdict["reviewer_role"]) and finding.get("blocks") is not None for finding in findings):
+                print(f"warning: {verdict['reviewer_role']} returned BLOCK with no blocking finding of its own, so the round it opens has nothing from that role to close", file=sys.stderr)
+        for finding in findings:
+            if finding.get("severity") in {"critical", "important"} and finding.get("blocks") is None and not finding.get("carried_because"):
+                print(f"warning: {_finding_label(finding)} is important or critical, not blocking and has no carried_because, and one cannot be added in a later round", file=sys.stderr)
+        if type(max_rounds) is int and round_number + 1 >= max_rounds:
+            candidate["lifecycle"] = "blocked"
+            candidate["phase"] = "blocked"
+            candidate["next_action"] = next_action or f"report the open findings of {task_id}: its BLOCK at round {round_number} is past --max-rounds {max_rounds}"
+            _promote(destination, candidate)
+            print(f"{task_id} BLOCK at round {round_number} is past what --max-rounds {max_rounds} allows; the findings are on the task and the run is blocked", file=sys.stderr)
+            return False
+        target["status"] = "correcting"
+        target["round"] = round_number + 1
+        target["latest_verification"] = []
+        target["acceptance"] = None
+        candidate["current_round"] = round_number + 1
+        candidate["next_action"] = next_action or f"correct {task_id} at round {round_number + 1}, then submit"
+        _promote(destination, candidate)
+        print(f"{task_id} blocked at round {round_number}; correcting at round {round_number + 1}", file=sys.stderr)
+        return True
+    fixed = [{key: value for key, value in finding.items() if key != "fixed"} for finding in findings if "fixed" in finding]
+    target["unresolved_findings"] = standing + [finding for finding in findings if "fixed" not in finding]
+    target["status"] = "accepted"
+    target["acceptance"] = {"round": round_number, "worktree_fingerprint": AUTO, "reviewers": verdicts}
+    if fixed:
+        target["acceptance"]["fixed"] = fixed
+    if submitted is not None:
+        target["latest_verification"] = [{"command": item["command"], "exit_code": item["exit_code"], "observed_at": at, "round": round_number, "worktree_fingerprint": AUTO} for item in submitted]
+    candidate["next_action"] = next_action or f"{task_id} accepted at round {round_number}; continue with the next task or finalization"
+    try:
+        _promote(destination, candidate)
+    except ValueError as error:
+        message = str(error)
+        if "Accepted task requires current-round verification" in message:
+            message += ". The tree changed after submit; that is cured by a finding marked fixed: true plus --verification run on the corrected tree, or by a new round, which only a BLOCK opens, and never by --verification alone, because the verdicts keep the old fingerprint."
+        if "returned PASS over its own recorded finding" in message:
+            message += ". A finding of that role stands from an earlier round or is marked fixed or carried in this file; a lane that saw it must answer REVISE."
+        raise ValueError(message) from None
+    for finding in superseded:
+        print(f"superseded by a later fresh independent lane of its role: {_finding_label(finding)}", file=sys.stderr)
+    for finding in dropped:
+        print(f"dropped, a blocking finding of an accepted task: {_finding_label(finding)}", file=sys.stderr)
+    print(f"{task_id} accepted at round {round_number}", file=sys.stderr)
+    return True
+
+
 def abort(destination: Path, reason: str) -> None:
     """`nonterminal -> aborted`, the terminal end of a run that stops without completing. The receipt is built from the saved state alone, so the lead hand-builds no candidate: identity (`schema_version`, `workflow`, `run_id`) and `worktree_root` come from the state, `revision` is filled by the checkpoint, and `aborted_at` is read here, when the checkpoint is made.
     An empty or blank `reason` is refused by the receipt's own non-empty `reason` rule. A run that is already terminal is refused here, before any candidate is built, with the validator's wording, `Terminal state cannot transition`. An aborted receipt has no `worktree` key, so a candidate built from one fails candidate validation first with `Aborted receipt requires non-empty worktree_root`, which is why abort refuses a terminal run itself with the validator's wording. The checkpoint records no occupant for the worktree afterwards, so a new run may claim it."""
@@ -2450,6 +2606,13 @@ def main() -> int:
     submit_parser.add_argument("--verification", type=Path, required=True, help="JSON array of {command, exit_code}, one entry per command that was run")
     submit_parser.add_argument("--next", dest="next_action", default=None)
 
+    review_parser = commands.add_parser("review", help="reviewing -> accepted | correcting for one task, recording the round's verdicts and findings from a lanes file; a BLOCK past --max-rounds blocks the run and exits non-zero")
+    review_parser.add_argument("destination", type=Path)
+    review_parser.add_argument("task_id", metavar="task-id")
+    review_parser.add_argument("--lanes", type=Path, required=True, help="JSON array of lanes, each {role, verdict, fresh, independent, findings}, one lane per role")
+    review_parser.add_argument("--verification", type=Path, default=None, help="JSON array of {command, exit_code} run on the corrected tree, replacing the task's verification on an acceptance")
+    review_parser.add_argument("--next", dest="next_action", default=None)
+
     abort_parser = commands.add_parser("abort", help="any nonterminal run -> aborted; builds the aborted receipt from the saved state and stamps aborted_at itself")
     abort_parser.add_argument("destination", type=Path)
     abort_parser.add_argument("--reason", required=True, help="why the run stops, recorded in the aborted receipt")
@@ -2514,6 +2677,10 @@ def main() -> int:
             submit(args.destination, args.task_id, args.verification, args.next_action)
             print(args.destination)
             return 0
+        if args.command == "review":
+            advanced = review(args.destination, args.task_id, args.lanes, args.verification, args.next_action)
+            print(args.destination)
+            return 0 if advanced else 1
         if args.command == "abort":
             abort(args.destination, args.reason)
             print(args.destination)
