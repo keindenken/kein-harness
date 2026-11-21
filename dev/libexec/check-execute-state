@@ -9,7 +9,7 @@
 # Written because nothing else exercises this file. The one recorded execute run is a compacted
 # receipt, so no leftover candidate shows what a live loop actually costs.
 #
-# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, submit, revision-confirmation, primed-acceptance, max-rounds, future-time, role-normalization, legacy-commands, flow-pointer, and flow-validation -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
+# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, future-time, role-normalization, legacy-commands, flow-pointer, and flow-validation -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
 import concurrent.futures
 import hashlib
 import importlib.util
@@ -230,11 +230,11 @@ def _seeded_repo(tmp, name):
     return repo
 
 
-def _start_lane(repo, run_name, tasks, summary, plan=None, max_rounds=None):
+def _start_lane(repo, run_name, tasks, summary, plan=None, max_rounds=None, primed=False):
     """Start a fresh execute run in `repo` with exactly `tasks` pending, the same `start` call every
     standalone-repo section already makes over its own `tasks.json` -- hoisted for the same reason
     `_seeded_repo` is: many small lanes now make this call where one section used to make it once.
-    `plan` is the path of a plan file to start a plan input from instead of the brief `summary`, and `max_rounds` the `--max-rounds` bound to start the run with."""
+    `plan` is the path of a plan file to start a plan input from instead of the brief `summary`, `max_rounds` the `--max-rounds` bound to start the run with, and `primed` whether it starts `--primed`."""
     run_dir = repo / ".agents" / "kein" / "runs" / "execute" / run_name
     run_dir.parent.mkdir(parents=True, exist_ok=True)
     tasks_path = run_dir.parent / f"{run_name}-tasks.json"
@@ -242,7 +242,7 @@ def _start_lane(repo, run_name, tasks, summary, plan=None, max_rounds=None):
     state_path = run_dir / "state.json"
     input_args = ["--kind", "brief", "--summary", summary] if plan is None else ["--kind", "plan", "--input", str(plan)]
     result = run(repo, "start", str(state_path), *input_args,
-                 "--worktree", str(repo), "--tasks", str(tasks_path), *([] if max_rounds is None else ["--max-rounds", str(max_rounds)]))
+                 "--worktree", str(repo), "--tasks", str(tasks_path), *([] if max_rounds is None else ["--max-rounds", str(max_rounds)]), *(["--primed"] if primed else []))
     if result.returncode != 0:
         failures.append(f"the {run_name} fixture did not start: {result.stderr.strip()}")
     candidate_path = run_dir / "candidate.json"
@@ -4695,6 +4695,854 @@ def _section_legacy_commands(tmp):
         want = "  a different package is allowed; whether the two scopes meet is the ledger's question, which `dispatch` answers by refusing.\n"
         if said.returncode != 0 or said.stdout != "" or said.stderr != want:
             failures.append(f"ocs-team's note about a worker on another package, run on its own under `{interpreter} -c`, exited {said.returncode} with stdout {said.stdout!r} and stderr {said.stderr!r}, expected stderr {want!r}")
+
+
+# `review` fixtures shared by `review-input` and `review-routes`: the run, its helpers and the one-case checks, so that the two sections differ only in what they drive.
+
+REVIEW_CONDITION = "the work holds. Second clause here."
+REVIEW_CLAUSE = "Second clause here."
+REVIEW_GREEN = [{"command": "true", "exit_code": 0}]
+
+
+def _rv_lane(role, word="PASS", *findings, fresh=True, independent=True):
+    """One lane as the lanes file carries it."""
+    return {"role": role, "verdict": word, "fresh": fresh, "independent": independent, "findings": list(findings)}
+
+
+def _rv_finding(claim, severity="minor", blocks=None, **extra):
+    """One finding as a lane returns it, without the role the command fills in."""
+    return {"claim": claim, "evidence": "e", "impact": "i", "required_correction": "r", "severity": severity, "confidence": "high", "blocks": blocks, **extra}
+
+
+def _rv_saved(role, claim, severity="minor", blocks=None, **extra):
+    """The same finding as the state holds it, with the lane's role in front."""
+    return {"reviewer_role": role, **_rv_finding(claim, severity, blocks, **extra)}
+
+
+class _ReviewRun:
+    """One throwaway repository with one run in it, each task's scope a file of its own, and the calls a lead makes around `review`: dispatch, submit, review."""
+
+    def __init__(self, tmp, name, ids=("rv-a",), max_rounds=None, primed=False):
+        self.repo = _seeded_repo(tmp, name)
+        self.inputs = Path(tmp) / f"{name}-inputs"
+        self.inputs.mkdir()
+        self.count = 0
+        rows = [{"id": task_id, "title": task_id, "scope": [f"{task_id}.txt"], "completion_condition": REVIEW_CONDITION, "verification_path": ["true"], "rationale": "review fixture"} for task_id in ids]
+        self.state_path, self.candidate_path = _start_lane(self.repo, f"260101-000080-{name}", rows, f"{name} fixture", max_rounds=max_rounds, primed=primed)
+        self.ok = self.state_path.exists()
+        self.current, self.attempt, self.must, self.refuse = _checkpoint_helpers(self.repo, self.state_path, self.candidate_path)
+
+    def task(self, task_id="rv-a"):
+        return by_id(self.current(), task_id)
+
+    def files(self):
+        return {str(p.relative_to(self.repo)) for p in (self.repo / ".agents").rglob("*") if p.is_file()}
+
+    def write_input(self, payload):
+        self.count += 1
+        path = self.inputs / f"input-{self.count}.json"
+        write(path, payload)
+        return path
+
+    def edit(self, task_id, text="work"):
+        with open(self.repo / f"{task_id}.txt", "a") as handle:
+            handle.write(f"{text}\n")
+
+    def dispatch(self, *ids):
+        result = run(self.repo, "dispatch", str(self.state_path), *ids)
+        if result.returncode != 0:
+            failures.append(f"dispatching {ids} in the {self.repo.name} fixture was refused: {result.stderr.strip()}")
+
+    def submit(self, task_id, text="work"):
+        self.edit(task_id, text)
+        result = run(self.repo, "submit", str(self.state_path), task_id, "--verification", str(self.write_input(REVIEW_GREEN)))
+        if result.returncode != 0:
+            failures.append(f"submitting {task_id} in the {self.repo.name} fixture was refused: {result.stderr.strip()}")
+
+    def reach(self, *ids):
+        """Every named task dispatched and submitted, so each is `reviewing` at round 0."""
+        self.dispatch(*ids)
+        for task_id in ids:
+            self.submit(task_id)
+
+    def review(self, task_id, lanes, verification=None, next_text=None):
+        args = ["review", str(self.state_path), task_id, "--lanes", str(self.write_input(lanes))]
+        if verification is not None:
+            args += ["--verification", str(self.write_input(verification))]
+        if next_text is not None:
+            args += ["--next", next_text]
+        return run(self.repo, *args)
+
+    def checkpoint(self, label, mutate):
+        self.must(label, mutate)
+        self.candidate_path.unlink(missing_ok=True)
+
+
+def _rv_has(label, result, reasons, absent=()):
+    for reason in ([reasons] if isinstance(reasons, str) else reasons):
+        if reason not in result.stderr:
+            failures.append(f"{label} did not say {reason!r}: {result.stderr.strip()}")
+    for reason in absent:
+        if reason in result.stderr:
+            failures.append(f"{label} said {reason!r} and must not: {result.stderr.strip()}")
+
+
+def _rv_refused(rv, label, task_id, lanes, reasons, verification=None):
+    """A `review` that must exit 1 with the reason named, write nothing and leave no candidate; the state file, the run directory's file list and the revision are compared byte for byte."""
+    before, files = rv.state_path.read_bytes(), rv.files()
+    result = rv.review(task_id, lanes, verification)
+    if result.returncode != 1:
+        failures.append(f"{label} exited {result.returncode}, expected 1: {result.stderr.strip()}")
+    _rv_has(label, result, reasons)
+    if "Traceback" in result.stderr:
+        failures.append(f"{label} raised a traceback: {result.stderr.strip()}")
+    if result.stdout != "":
+        failures.append(f"{label} printed on stdout: {result.stdout!r}")
+    if rv.state_path.read_bytes() != before:
+        failures.append(f"{label} changed the saved state")
+    if rv.files() != files or rv.candidate_path.exists():
+        failures.append(f"{label} added or removed files under the run directory: {sorted(rv.files() ^ files)}")
+    return result
+
+
+def _rv_accepted(rv, label, task_id, lanes, verification=None, restore=True):
+    """The accepted twin: exit 0, the state path on stdout, a state that validates and no candidate left; returns the saved state and the result, and puts the state back as it was unless `restore` is false."""
+    before, files = rv.state_path.read_bytes(), rv.files()
+    result = rv.review(task_id, lanes, verification)
+    if result.returncode != 0:
+        failures.append(f"{label} was refused and should not be: {result.stderr.strip()}")
+        return None, result
+    if result.stdout.strip() != str(rv.state_path):
+        failures.append(f"{label} did not print the state path: {result.stdout!r}")
+    if rv.files() != files or rv.candidate_path.exists():
+        failures.append(f"{label} added or removed files under the run directory: {sorted(rv.files() ^ files)}")
+    validated = run(rv.repo, "validate", str(rv.state_path))
+    if validated.returncode != 0:
+        failures.append(f"the state {label} wrote failed to validate: {validated.stderr.strip()}")
+    after = rv.current()
+    if restore:
+        rv.state_path.write_bytes(before)
+    return after, result
+
+
+def _rv_pair(rv, label, bad, reasons, good, task_id="rv-a", bad_task=None, bad_verification=None, good_verification=None):
+    """Bad first, then the twin that differs from it in the one thing refused, both against the same saved state."""
+    _rv_refused(rv, f"{label} (bad)", bad_task or task_id, bad, reasons, bad_verification)
+    return _rv_accepted(rv, f"{label} (twin)", task_id, good, good_verification)
+
+
+def _rv_driven(rv, label, task_id, lanes, verification=None, status=0, next_text=None):
+    """One `review` from the repository, the state file's last write put far behind it so that a stamp taken from its modification time cannot pass for one taken from the clock; returns the saved state, the result and the clock window around the call."""
+    backdated = time.time() - 60
+    os.utime(rv.state_path, (backdated, backdated))
+    files = rv.files()
+    started = datetime.now().astimezone()
+    result = rv.review(task_id, lanes, verification, next_text)
+    finished = datetime.now().astimezone()
+    if result.returncode != status:
+        failures.append(f"{label} exited {result.returncode}, expected {status}: {result.stderr.strip()}")
+    if result.stdout.strip() != str(rv.state_path):
+        failures.append(f"{label} did not print the state path: {result.stdout!r}")
+    if rv.files() != files or rv.candidate_path.exists():
+        failures.append(f"{label} added or removed files under the run directory: {sorted(rv.files() ^ files)}")
+    reconciled = json.loads(run(rv.repo, "reconcile", str(rv.state_path)).stdout or "{}")
+    if reconciled.get("valid") is not True:
+        failures.append(f"{label} left a state that does not reconcile as valid: {reconciled}")
+    return rv.current(), result, started, finished
+
+
+def _rv_in_window(value, started, finished):
+    stamped = datetime.fromisoformat(value)
+    return stamped.tzinfo is not None and started - timedelta(seconds=1) <= stamped <= finished + timedelta(seconds=1)
+
+
+def _rv_line(label, result, task_id, outcome, round_number):
+    """The one stderr line a `review` ends with, held to its task, its outcome and its round and not to its wording."""
+    last = result.stderr.strip().splitlines()[-1] if result.stderr.strip() else ""
+    if task_id not in last or outcome not in last or f"round {round_number}" not in last:
+        failures.append(f"{label}'s last stderr line does not name {task_id}, {outcome} and round {round_number}: {last!r}")
+
+
+def _rv_unstamped(state):
+    """A state with the clock's stamps taken out, so a `review` and the hand-written checkpoint over the same saved state can be compared in everything else."""
+    state = json.loads(json.dumps(state))
+    for task in state["tasks"]:
+        for entry in task.get("latest_verification") or []:
+            entry.pop("observed_at", None)
+        for verdict_record in (task.get("acceptance") or {}).get("reviewers", []):
+            verdict_record.pop("reviewed_at", None)
+    return state
+
+
+def _rv_finish(rv, label, summaries):
+    """The run finished by hand and closed: a final audit checkpoint, the hand-written receipt put through `checkpoint` as the oracle over the same saved state, and `close`, whose receipt must equal it in everything but `completed_at`; returns the receipt."""
+    verification = {"command": "true", "exit_code": 0, "observed_at": STAMP, "round": 0, "worktree_fingerprint": "auto"}
+
+    def to_final_audit(state):
+        state["phase"] = "final_audit"
+        state["latest_verification"] = [dict(verification, round=state["current_round"])]
+        state["final_audit"] = [dict(split_verdict("whole-change", "PASS", state["current_round"]), reviewer_role="architect")]
+
+    rv.checkpoint(f"entering final audit in the {label} fixture", to_final_audit)
+    ready = rv.current()
+    saved = rv.state_path.read_bytes()
+    write(rv.candidate_path, _hand_receipt(ready, summaries))
+    result = run(rv.repo, "checkpoint", str(rv.state_path), str(rv.candidate_path))
+    rv.candidate_path.unlink(missing_ok=True)
+    if result.returncode != 0:
+        failures.append(f"the hand-built receipt, the oracle for close in the {label} fixture, was refused: {result.stderr.strip()}")
+        return None
+    oracle = rv.current()
+    rv.state_path.write_bytes(saved)
+    result = run(rv.repo, "close", str(rv.state_path))
+    if result.returncode != 0:
+        failures.append(f"closing the {label} fixture was refused: {result.stderr.strip()}")
+        return None
+    receipt = rv.current()
+    if {k: v for k, v in receipt.items() if k != "completed_at"} != {k: v for k, v in oracle.items() if k != "completed_at"}:
+        differing = sorted(k for k in set(receipt) | set(oracle) if k != "completed_at" and receipt.get(k) != oracle.get(k))
+        failures.append(f"close's receipt differs from the hand-built one in {differing} in the {label} fixture")
+    return receipt
+
+
+def _section_review_input(tmp):
+    # `review` refuses, before writing, what it cannot build without or what contradicts the round itself, and passes through the validator's own message for everything else. Each refusal here is bad-first and is followed by the accepted twin that differs from it in the one thing refused, both run against the same saved state (put back after the twin), so a refusal that is too wide fails on its twin and one that is missing fails on the bad case. Every refusal asserts the exit status, the message, and that the state file, the run directory's file list and the revision are unchanged and no candidate is left.
+    rv = _ReviewRun(tmp, "review-input", ids=("rv-a", "rv-b"))
+    if not rv.ok:
+        return
+    rv.dispatch("rv-a")
+    rv.submit("rv-a")
+    module = state_module()
+    clean = [_rv_lane("critic")]
+    scope_fingerprint = lambda: module.worktree_fingerprint(rv.repo, ["rv-a.txt"])["fingerprint"]
+
+    def pair(label, bad, reasons, good=None, **kwargs):
+        return _rv_pair(rv, label, bad, reasons, clean if good is None else good, **kwargs)
+
+    # The file.
+    pair("a lanes file that is not an array", {"role": "critic"}, "non-empty JSON array of lanes")
+    pair("an empty lanes file", [], "non-empty JSON array of lanes")
+    for key in ("findings", "fresh", "independent", "verdict", "role"):
+        pair(f"a lane missing {key}", [{k: v for k, v in clean[0].items() if k != key}], ["Lane 0 must carry exactly", f"missing ['{key}']"])
+    for key in ("reviewer_role", "task_id"):
+        pair(f"a lane carrying {key}", [dict(clean[0], **{key: "x"})], [f"unexpected ['{key}']"])
+    pair("a verdict word outside the three", [dict(clean[0], verdict="APPROVE")], "verdict must be one of")
+    pair("a verdict word in the wrong case", [dict(clean[0], verdict="pass")], "verdict must be one of")
+    pair("a fresh that is a string", [dict(clean[0], fresh="true")], "requires fresh to be true or false")
+    pair("an independent that is a number", [dict(clean[0], independent=1)], "requires independent to be true or false")
+    pair("findings that is not a list", [dict(clean[0], findings={})], "findings must be a list")
+    revise = lambda *findings: [_rv_lane("critic", "REVISE", *findings)]
+    for key in ("claim", "evidence", "impact", "required_correction", "severity", "confidence", "blocks"):
+        pair(f"a finding missing {key}", revise({k: v for k, v in _rv_finding("x").items() if k != key}), ["finding 0 must carry exactly", f"missing ['{key}']"], revise(_rv_finding("x")))
+    pair("a finding carrying reviewer_role", revise(dict(_rv_finding("x"), reviewer_role="critic")), "unexpected ['reviewer_role']", revise(_rv_finding("x")))
+    pair("fixed that is false", revise(_rv_finding("x", fixed=False)), "fixed must be true when present", revise(_rv_finding("x")))
+    pair("a severity that is a list", revise(_rv_finding("x", severity=["minor"])), "severity must be a string", revise(_rv_finding("x")))
+    pair("a blocks that is a list", revise(_rv_finding("x", blocks=["a"])), "blocks must be null or a string", revise(_rv_finding("x")))
+    pair("a verdict that is a list", [dict(clean[0], verdict=["PASS"])], "verdict must be one of")
+    pair("a role that is a list", [dict(clean[0], role=["critic"])], "requires a non-empty role")
+    pair("a role that is a number", [dict(clean[0], role=5)], "requires a non-empty role")
+    pair("a confidence that is an object", revise(_rv_finding("x", confidence={})), "confidence must be a string", revise(_rv_finding("x")))
+    for blank in ("", "  "):
+        pair(f"a role that is blank ({blank!r})", [dict(clean[0], role=blank)], "requires a non-empty role")
+    # The same shape checks hold at every position and not only the first.
+    other = _rv_lane("code-reviewer")
+    for label, bad, reason in (
+        ("a second lane missing findings", {k: v for k, v in other.items() if k != "findings"}, ["Lane 1 must carry exactly", "missing ['findings']"]),
+        ("a second lane carrying task_id", dict(other, task_id="x"), "unexpected ['task_id']"),
+        ("a second lane with a bad verdict", dict(other, verdict="APPROVE"), "Lane 1 (code-reviewer) verdict must be one of"),
+        ("a second lane with a string fresh", dict(other, fresh="true"), "Lane 1 (code-reviewer) requires fresh to be true or false"),
+        ("a second lane with a list role", dict(other, role=["x"]), "Lane 1 requires a non-empty role"),
+        ("a second lane with a blank role", dict(other, role=" "), "Lane 1 requires a non-empty role"),
+        ("a second lane with findings that is not a list", dict(other, findings={}), "Lane 1 (code-reviewer) findings must be a list"),
+    ):
+        pair(label, [clean[0], bad], reason, [clean[0], other])
+    sound = _rv_finding("x")
+    lane_one = lambda *findings: [clean[0], _rv_lane("code-reviewer", "REVISE", *findings)]
+    for label, bad, reason in (
+        ("a missing blocks in lane 1", {k: v for k, v in sound.items() if k != "blocks"}, ["Lane 1 (code-reviewer) finding 0 must carry exactly", "missing ['blocks']"]),
+        ("an extra reviewer_role in lane 1", dict(sound, reviewer_role="code-reviewer"), ["Lane 1 (code-reviewer) finding 0 must carry exactly", "unexpected ['reviewer_role']"]),
+        ("fixed false in lane 1", dict(sound, fixed=False), "Lane 1 (code-reviewer) finding 0 fixed must be true when present"),
+        ("a list severity in lane 1", dict(sound, severity=["minor"]), "Lane 1 (code-reviewer) finding 0 severity must be a string"),
+        ("a list blocks in lane 1", dict(sound, blocks=["a"]), "Lane 1 (code-reviewer) finding 0 blocks must be null or a string"),
+    ):
+        pair(label, lane_one(bad), reason, lane_one(sound))
+    pair("a duplicate role at lane 2", [_rv_lane("critic"), _rv_lane("code-reviewer"), _rv_lane("kein:critic")], "Lanes 0 and 2 are both the role critic", [_rv_lane("critic"), _rv_lane("code-reviewer"), _rv_lane("architect")])
+    pair("a red second --verification entry", clean, ["1 red command", "second check"], bad_verification=[{"command": "first check", "exit_code": 0}, {"command": "second check", "exit_code": 3}], good_verification=[{"command": "first check", "exit_code": 0}, {"command": "second check", "exit_code": 0}])
+    for label, bad, reason in (
+        ("a second finding missing blocks", {k: v for k, v in sound.items() if k != "blocks"}, ["finding 1 must carry exactly", "missing ['blocks']"]),
+        ("a second finding with fixed false", dict(sound, fixed=False), "finding 1 fixed must be true when present"),
+        ("a second finding with a list severity", dict(sound, severity=["minor"]), "finding 1 severity must be a string"),
+        ("a second finding with a list blocks", dict(sound, blocks=["a"]), "finding 1 blocks must be null or a string"),
+    ):
+        pair(label, revise(_rv_finding("w"), bad), reason, revise(_rv_finding("w"), sound))
+
+    # A lanes file or a --verification file that cannot be read says which of the two it is and names it: missing, a directory, and not JSON, each against the twin that reads.
+    def unreadable(label, which, path, reason):
+        lanes_path = rv.write_input(clean) if which == "verification" else path
+        args = ["review", str(rv.state_path), "rv-a", "--lanes", str(lanes_path)] + (["--verification", str(path)] if which == "verification" else [])
+        before, files = rv.state_path.read_bytes(), rv.files()
+        result = run(rv.repo, *args)
+        if result.returncode != 1:
+            failures.append(f"{label} exited {result.returncode}, expected 1: {result.stderr.strip()}")
+        _rv_has(label, result, [f"The {which} file {path} could not be read as JSON", reason])
+        if "Traceback" in result.stderr or result.stdout != "" or rv.state_path.read_bytes() != before or rv.files() != files or rv.candidate_path.exists():
+            failures.append(f"{label} printed a traceback, wrote on stdout or changed the state, the run directory or left a candidate: {result.stderr.strip()}")
+    notjson = rv.inputs / "not-json.txt"
+    notjson.write_text("{")
+    for which in ("lanes", "verification"):
+        unreadable(f"a missing {which} file", which, rv.inputs / "missing.json", "No such file")
+        unreadable(f"a {which} file that is a directory", which, rv.inputs, "directory")
+        unreadable(f"a {which} file that is not JSON", which, notjson, "Expecting")
+    _rv_accepted(rv, "readable lanes and verification files (twin of the unreadable ones)", "rv-a", clean, REVIEW_GREEN)
+
+    # Two lanes of one normalized role, in both spellings, against two lanes of two vendor roles.
+    pair("two lanes of the role critic spelled kein:critic and critic", [_rv_lane("kein:critic"), _rv_lane("critic")], ["are both the role critic", "give one result per role"], [_rv_lane("critic@claude"), _rv_lane("critic@codex")])
+    pair("two lanes spelled critic and kein:critic", [_rv_lane("critic"), _rv_lane("kein:critic")], "are both the role critic", [_rv_lane("kein:critic"), _rv_lane("code-reviewer")])
+
+    # The verification file.
+    pair("a red --verification entry", clean, ["red command", "does not support an acceptance"], bad_verification=[{"command": "true", "exit_code": 1}], good_verification=REVIEW_GREEN)
+    pair("a negative --verification exit code", clean, "red command", bad_verification=[{"command": "true", "exit_code": -1}], good_verification=REVIEW_GREEN)
+    pair("a --verification entry without exit_code", clean, ["Verification 0 must carry exactly", "missing ['exit_code']"], bad_verification=[{"command": "true"}], good_verification=REVIEW_GREEN)
+    pair("a --verification entry carrying observed_at", clean, "unexpected ['observed_at']", bad_verification=[{"command": "true", "exit_code": 0, "observed_at": STAMP}], good_verification=REVIEW_GREEN)
+    pair("a --verification exit code that is a string", clean, "requires an integer exit_code", bad_verification=[{"command": "true", "exit_code": "0"}], good_verification=REVIEW_GREEN)
+    pair("a --verification file that is not an array", clean, "non-empty JSON array", bad_verification={"command": "true", "exit_code": 0}, good_verification=REVIEW_GREEN)
+    pair("an empty --verification file", clean, "non-empty JSON array", bad_verification=[], good_verification=REVIEW_GREEN)
+
+    # The task and the run.
+    pair("a task that is not reviewing", clean, "only a reviewing task can be reviewed", bad_task="rv-b")
+    pair("an unknown task", clean, "no such task: rv-z", bad_task="rv-z")
+    saved = rv.state_path.read_bytes()
+    emptied = rv.current()
+    by_id(emptied, "rv-a")["latest_verification"] = []
+    write(rv.state_path, emptied)
+    _rv_refused(rv, "a task with an empty latest_verification (bad)", "rv-a", clean, "no latest_verification to bind the verdicts to")
+    rv.state_path.write_bytes(saved)
+    _rv_accepted(rv, "a task with its latest_verification (twin)", "rv-a", clean)
+    blanked = json.loads(saved)
+    by_id(blanked, "rv-a")["latest_verification"][0]["worktree_fingerprint"] = ""
+    write(rv.state_path, blanked)
+    _rv_refused(rv, "a task whose latest_verification has a blank fingerprint (bad)", "rv-a", clean, "no latest_verification to bind the verdicts to")
+    rv.state_path.write_bytes(saved)
+    doubled = json.loads(saved)
+    first = by_id(doubled, "rv-a")["latest_verification"][0]
+    by_id(doubled, "rv-a")["latest_verification"].append(dict(first, command="second", worktree_fingerprint="0" * 64))
+    write(rv.state_path, doubled)
+    after, _ = _rv_accepted(rv, "a saved verification list with a second entry at another fingerprint", "rv-a", clean)
+    if after is not None and [v["worktree_fingerprint"] for v in by_id(after, "rv-a")["acceptance"]["reviewers"]] != [first["worktree_fingerprint"]]:
+        failures.append(f"the verdicts did not take the fingerprint of the first saved verification entry: {by_id(after, 'rv-a')['acceptance']['reviewers']}")
+    rv.state_path.write_bytes(saved)
+    for lifecycle in ("blocked", "interrupted"):
+        rv.checkpoint(f"resting the run {lifecycle}", lambda state, lifecycle=lifecycle: state.update({"lifecycle": lifecycle, "phase": lifecycle}))
+        _rv_refused(rv, f"a {lifecycle} run (bad)", "rv-a", clean, [f"The run's lifecycle is {lifecycle}", "clear it with a hand-written checkpoint first"])
+        rv.state_path.write_bytes(saved)
+        _rv_accepted(rv, f"an active run (twin of the {lifecycle} one)", "rv-a", clean)
+
+    # A round of one: the same refusals at round 1, where nothing may be defaulted either, and `fixed` or `--verification` on a BLOCK round.
+    blocking = _rv_finding("it breaks the second clause", "important", REVIEW_CLAUSE)
+    pair("fixed on a BLOCK round", [_rv_lane("critic", "BLOCK", dict(blocking, fixed=True))], ["fixed contradicts a BLOCK round", "a correction clears what was fixed"], [_rv_lane("critic", "BLOCK", blocking)])
+    pair("fixed in a REVISE lane beside a separate BLOCK lane", [_rv_lane("critic", "REVISE", _rv_finding("x", fixed=True)), _rv_lane("code-reviewer", "BLOCK", blocking)], "fixed contradicts a BLOCK round", [_rv_lane("critic", "REVISE", _rv_finding("x")), _rv_lane("code-reviewer", "BLOCK", blocking)])
+    pair("--verification on a BLOCK round", [_rv_lane("critic", "BLOCK", blocking)], ["--verification contradicts a BLOCK round"], [_rv_lane("critic", "BLOCK", blocking)], bad_verification=REVIEW_GREEN)
+    rv.state_path.write_bytes(saved)
+
+    one = _ReviewRun(tmp, "review-input-round-one")
+    if one.ok:
+        one.reach("rv-a")
+        opened, _ = _rv_accepted(one, "opening round 1", "rv-a", [_rv_lane("critic", "BLOCK", blocking)], restore=False)
+        one.submit("rv-a", "correction")
+        if one.task()["status"] != "reviewing" or one.task()["round"] != 1:
+            failures.append(f"the round-one fixture is not reviewing at round 1: {one.task()['status']} {one.task()['round']}")
+        for key in ("fresh", "independent"):
+            _rv_pair(one, f"a round 1 lane missing {key}", [{k: v for k, v in clean[0].items() if k != key}], [f"missing ['{key}']"], clean)
+        _rv_pair(one, "a round 1 lane with a string fresh", [dict(clean[0], fresh="yes")], "requires fresh to be true or false", clean)
+
+    # A terminal run.
+    done = _ReviewRun(tmp, "review-input-terminal")
+    if done.ok:
+        done.reach("rv-a")
+        saved_done = done.state_path.read_bytes()
+        aborted = run(done.repo, "abort", str(done.state_path), "--reason", "the fixture ends the run")
+        if aborted.returncode != 0:
+            failures.append(f"aborting the terminal fixture was refused: {aborted.stderr.strip()}")
+        _rv_refused(done, "a terminal run (bad)", "rv-a", clean, "Terminal state cannot transition")
+        done.state_path.write_bytes(saved_done)
+        _rv_accepted(done, "a run not yet terminal (twin)", "rv-a", clean)
+
+    # Every status but reviewing is refused, each against the reviewing twin of the same run.
+    st = _ReviewRun(tmp, "review-input-status", ids=("rv-a", "rv-b", "rv-c", "rv-d", "rv-e"))
+    if st.ok:
+        st.dispatch("rv-a", "rv-b", "rv-c", "rv-d", "rv-e")
+        for task_id in ("rv-a", "rv-d", "rv-e"):
+            st.submit(task_id)
+        run(st.repo, "submit", str(st.state_path), "rv-c", "--verification", str(st.write_input([{"command": "true", "exit_code": 1}])))
+        _rv_accepted(st, "sending rv-d into correction", "rv-d", [_rv_lane("critic", "BLOCK", blocking)], restore=False)
+        _rv_accepted(st, "accepting rv-e", "rv-e", clean, restore=False)
+        statuses = {t["id"]: t["status"] for t in st.current()["tasks"]}
+        if statuses != {"rv-a": "reviewing", "rv-b": "implementing", "rv-c": "verifying", "rv-d": "correcting", "rv-e": "accepted"}:
+            failures.append(f"the status fixture is not in the shape its proof needs: {statuses}")
+        for task_id in ("rv-b", "rv-c", "rv-d", "rv-e"):
+            _rv_pair(st, f"{statuses.get(task_id)} task {task_id}", clean, f"{task_id} is {statuses.get(task_id)}; only a reviewing task can be reviewed", clean, bad_task=task_id)
+
+    # Pass-throughs on the accepting route: the validator's own message, unchanged, with nothing written.
+    own = _rv_finding("a defect", "minor")
+    pair("PASS over its own finding", [_rv_lane("critic", "PASS", own)], ["returned PASS over its own recorded finding", "a lane that saw it must answer REVISE"], revise(own))
+    pair("REVISE over its own blocking finding", revise(_rv_finding("a defect", "important", REVIEW_CLAUSE)), "returned REVISE over its own blocking finding", revise(own))
+    pair("REVISE with no finding of its own", revise(), "returned REVISE with no finding of its own", revise(own))
+    pair("no fresh independent PASS or REVISE (fresh false)", [_rv_lane("critic", fresh=False)], "Accepted task requires a fresh independent PASS or REVISE", clean)
+    pair("no fresh independent PASS or REVISE (independent false)", [_rv_lane("critic", independent=False)], "Accepted task requires a fresh independent PASS or REVISE", clean)
+    pair("an important finding without carried_because", revise(_rv_finding("a defect", "important")), "must record carried_because", revise(_rv_finding("a defect", "important", carried_because="out of scope here")))
+    pair("an unknown role", [_rv_lane("not-a-real-role")], "is not in plugin/agents.json", clean)
+    pair("a blocks clause that is not in the condition", [_rv_lane("critic", "BLOCK", _rv_finding("it breaks", "important", "a clause nobody wrote"))], "blocks cites a clause that is not in this task's completion condition", [_rv_lane("critic", "BLOCK", blocking)])
+
+    # A fixed finding with a tree nobody moved is refused, and so is every acceptance after the tree moved without a fixed finding; the tree moves here and stays moved.
+    fixed_lanes = lambda **extra: [_rv_lane("critic", "REVISE", _rv_finding("it was wrong", **extra))]
+    _rv_refused(rv, "a fixed finding over an unmoved tree (bad)", "rv-a", fixed_lanes(fixed=True), "nothing was fixed", REVIEW_GREEN)
+    rv.edit("rv-a", "the corrected tree")
+    old_fingerprint = by_id(rv.current(), "rv-a")["latest_verification"][0]["worktree_fingerprint"]
+    if scope_fingerprint() == old_fingerprint:
+        failures.append("editing rv-a did not move its scope's fingerprint")
+    _rv_refused(rv, "an acceptance over a moved tree with no fixed finding (bad)", "rv-a", clean, ["Review verdict fingerprint does not match", "requires current-round verification", "The tree changed after submit", "never by --verification alone"])
+    _rv_refused(rv, "--verification alone over a moved tree (bad)", "rv-a", clean, "Review verdict fingerprint does not match", REVIEW_GREEN)
+    pair("a fixed finding that blocks", fixed_lanes(blocks=REVIEW_CLAUSE, fixed=True), "cannot be fixed under the same review", fixed_lanes(fixed=True), bad_verification=REVIEW_GREEN, good_verification=REVIEW_GREEN)
+    pair("a fixed finding that carries carried_because", fixed_lanes(carried_because="out of scope here", fixed=True), "carries no carried_because", fixed_lanes(fixed=True), bad_verification=REVIEW_GREEN, good_verification=REVIEW_GREEN)
+    after, _ = _rv_accepted(rv, "a fixed finding with --verification over the moved tree (twin)", "rv-a", fixed_lanes(fixed=True), REVIEW_GREEN, restore=False)
+    if after is not None:
+        task = by_id(after, "rv-a")
+        corrected = scope_fingerprint()
+        if [v["worktree_fingerprint"] for v in task["acceptance"]["reviewers"]] != [old_fingerprint]:
+            failures.append(f"the verdicts do not keep the fingerprint the lanes read ({old_fingerprint}): {[v['worktree_fingerprint'] for v in task['acceptance']['reviewers']]}")
+        if task["acceptance"]["worktree_fingerprint"] != corrected or [e["worktree_fingerprint"] for e in task["latest_verification"]] != [corrected]:
+            failures.append(f"the acceptance and its verification are not at the corrected tree ({corrected}): {task['acceptance']['worktree_fingerprint']}, {task['latest_verification']}")
+
+
+def _section_review_routes(tmp):
+    # `review` lands a reviewing task in `accepted`, `correcting` or, at the `--max-rounds` bound, a blocked run with the task still `reviewing`, and every state it writes is one a hand-written checkpoint could have written. This section drives the runs: the first-pass acceptance against the hand-written oracle over the same saved state, a REVISE that carries findings, a fixed finding with a verification, a BLOCK into round 1 and the four ways a closing round treats the findings standing from the round before, a primed run, the bound at three settings and none, and a run in which one task is accepted by hand and another by `review`, finished by hand and closed. Stamps are asserted against a clock window around the command with the state file's mtime put far behind it, as the `submit` section does, and the stderr line and the stdout path are pinned for task, outcome and round and not for their wording.
+    # The mutants this pair was proven against, each of which turns at least one of the two sections red on a scratch copy of the plugin with `KEIN_ROOT` pointed at it, while the unmutated copy stays green:
+    # the verdict fingerprint taken as `"auto"`; `fresh` or `independent` defaulted to true when missing; `reviewed_at` taken from a constant or from the state file's mtime, and `observed_at` of `--verification` likewise;
+    # earlier findings replaced wholesale instead of superseded per role; earlier findings kept wholesale; supersession keyed on a lane's role regardless of `fresh` or `independent`; supersession keyed on the raw role string instead of the normalized one;
+    # the same-role duplicate check removed; the route decided by the first lane's word instead of any BLOCK; the bound compared with the wrong operator or ignored; the lifecycle refusal removed;
+    # `fixed` findings left in `unresolved_findings` or the marker left in the state; blocking findings of the saved list kept on an accepting round; `--verification` entries not stamped or red entries recorded.
+    module = state_module()
+    clean = lambda *roles: [_rv_lane(role) for role in roles]
+    blocking = lambda claim="it breaks the second clause": _rv_finding(claim, "important", REVIEW_CLAUSE)
+
+    def current_at(label, after, round_number, task_id="rv-a"):
+        if (after["current_task_id"], after["current_round"]) != (task_id, round_number):
+            failures.append(f"{label} left current_task_id {after['current_task_id']} and current_round {after['current_round']}, expected {task_id} and {round_number}")
+
+    def unflagged(state, task_id="rv-a"):
+        """No finding of the task, nor of its acceptance, still carries the `fixed` marker."""
+        task = by_id(state, task_id)
+        return not any("fixed" in item for item in task["unresolved_findings"] + (task.get("acceptance") or {}).get("fixed", []))
+
+    # A first-pass PASS is the hand-written acceptance over the same saved state: the lane spelled `kein:code-reviewer` is recorded as typed.
+    rv = _ReviewRun(tmp, "review-pass")
+    if rv.ok:
+        rv.reach("rv-a")
+        saved = rv.state_path.read_bytes()
+        fingerprint = rv.task()["latest_verification"][0]["worktree_fingerprint"]
+        after, result, started, finished = _rv_driven(rv, "a first-pass PASS", "rv-a", clean("critic", "kein:code-reviewer"))
+        _rv_line("a first-pass PASS", result, "rv-a", "accepted", 0)
+        task = by_id(after, "rv-a")
+        if task["status"] != "accepted" or task["unresolved_findings"] != [] or task["round"] != 0:
+            failures.append(f"a first-pass PASS did not land accepted at round 0 with no findings: {task['status']} {task['round']} {task['unresolved_findings']}")
+        reviewers = (task["acceptance"] or {}).get("reviewers", [])
+        if [(v["reviewer_role"], v["verdict"], v["task_id"], v["round"], v["worktree_fingerprint"], v["fresh"], v["independent"]) for v in reviewers] != [(role, "PASS", "rv-a", 0, fingerprint, True, True) for role in ("critic", "kein:code-reviewer")]:
+            failures.append(f"the verdict records of a first-pass PASS are not what the lanes returned plus the fills: {reviewers}")
+        if not all(_rv_in_window(v["reviewed_at"], started, finished) for v in reviewers):
+            failures.append(f"reviewed_at is not the time of the command ({started.isoformat()} .. {finished.isoformat()}): {[v['reviewed_at'] for v in reviewers]}")
+        if after["phase"] != "task" or after["current_task_id"] != "rv-a" or after["current_round"] != 0:
+            failures.append(f"phase, current_task_id and current_round are {after['phase']}, {after['current_task_id']}, {after['current_round']}")
+        if after["next_action"] != "rv-a accepted at round 0; continue with the next task or finalization":
+            failures.append(f"the default next_action is {after['next_action']!r}")
+        if result.stderr.count("superseded") or result.stderr.count("dropped"):
+            failures.append(f"a first-pass PASS listed findings it did not supersede or drop: {result.stderr.strip()}")
+        rv.state_path.write_bytes(saved)
+        hand_reviewers = [{"reviewer_role": role, "verdict": "PASS", "task_id": "rv-a", "round": 0, "worktree_fingerprint": fingerprint, "reviewed_at": STAMP, "fresh": True, "independent": True} for role in ("critic", "kein:code-reviewer")]
+        rv.checkpoint("the hand-written acceptance, the oracle for review", both(set_round("rv-a", "accepted", 0, unresolved_findings=[], acceptance={"round": 0, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": hand_reviewers}), lambda state: state.update({"next_action": after["next_action"]})))
+        if _rv_unstamped(rv.current()) != _rv_unstamped(after):
+            failures.append("a first-pass PASS differs from the hand-written acceptance over the same saved state in more than its stamps")
+        # `--next` replaces the default.
+        rv.state_path.write_bytes(saved)
+        after, result, _, _ = _rv_driven(rv, "a first-pass PASS with --next", "rv-a", clean("critic"), next_text="start the next task")
+        if after["next_action"] != "start the next task":
+            failures.append(f"--next did not replace the default next_action: {after['next_action']!r}")
+        rv.state_path.write_bytes(saved)
+        mixed_flags = [_rv_lane("critic"), _rv_lane("code-reviewer", fresh=False), _rv_lane("architect", independent=False)]
+        after, _, _, _ = _rv_driven(rv, "an acceptance from lanes whose flags differ", "rv-a", mixed_flags)
+        flags = [(v["reviewer_role"], v["fresh"], v["independent"]) for v in (by_id(after, "rv-a")["acceptance"] or {}).get("reviewers", [])]
+        if flags != [("critic", True, True), ("code-reviewer", False, True), ("architect", True, False)]:
+            failures.append(f"the verdicts do not carry their own lane's fresh and independent: {flags}")
+
+    # A fixed finding with its verification: the verdicts keep the fingerprint the lanes read, the acceptance and the verification are at the corrected tree, and the marker is in no finding the state holds.
+    rv = _ReviewRun(tmp, "review-fixed")
+    if rv.ok:
+        rv.reach("rv-a")
+        old = rv.task()["latest_verification"][0]["worktree_fingerprint"]
+        rv.edit("rv-a", "the corrected tree")
+        corrected = module.worktree_fingerprint(rv.repo, ["rv-a.txt"])["fingerprint"]
+        lanes = [_rv_lane("critic", "REVISE", _rv_finding("fix me", fixed=True), _rv_finding("keep me", "important", carried_because="outside this task's scope"), _rv_finding("fix me too", fixed=True)), _rv_lane("code-reviewer")]
+        after, result, started, finished = _rv_driven(rv, "a fixed finding with --verification", "rv-a", lanes, REVIEW_GREEN)
+        _rv_line("a fixed finding with --verification", result, "rv-a", "accepted", 0)
+        task = by_id(after, "rv-a")
+        if (task["acceptance"] or {}).get("fixed") != [_rv_saved("critic", "fix me"), _rv_saved("critic", "fix me too")] or task["unresolved_findings"] != [_rv_saved("critic", "keep me", "important", carried_because="outside this task's scope")]:
+            failures.append(f"the fixed finding did not move into acceptance.fixed, or the carried one was not kept: {(task['acceptance'] or {}).get('fixed')} {task['unresolved_findings']}")
+        if not unflagged(after) or '"fixed": true' in json.dumps(after["tasks"][0]["unresolved_findings"]):
+            failures.append("the fixed marker is still in the state")
+        accepted_with = task["acceptance"] or {}
+        if {v["worktree_fingerprint"] for v in accepted_with.get("reviewers", [])} != {old} or accepted_with.get("worktree_fingerprint") != corrected:
+            failures.append(f"the verdicts are not at {old} and the acceptance at {corrected}: {task['acceptance']}")
+        entries = task["latest_verification"]
+        if [(e["command"], e["exit_code"], e["round"], e["worktree_fingerprint"]) for e in entries] != [("true", 0, 0, corrected)] or not all(_rv_in_window(e["observed_at"], started, finished) for e in entries):
+            failures.append(f"the verification is not the submitted command stamped by the command's own clock at round 0 and the corrected tree: {entries}")
+
+    # A BLOCK into round 1, with the BLOCK lane second in the file, and the warnings it prints without refusing.
+    rv = _ReviewRun(tmp, "review-block")
+    if rv.ok:
+        rv.reach("rv-a")
+        saved = rv.state_path.read_bytes()
+        round_zero = rv.task()
+        reviewers_lane = _rv_lane("code-reviewer", "REVISE", _rv_finding("cr minor"), _rv_finding("cr important", "important", carried_because="a docblock the next task rewrites"))
+        blocker_lane = _rv_lane("critic", "BLOCK", blocking(), _rv_finding("critic minor"))
+        after, result, _, _ = _rv_driven(rv, "a BLOCK in the second lane", "rv-a", [reviewers_lane, blocker_lane])
+        _rv_line("a BLOCK in the second lane", result, "rv-a", "correcting", 1)
+        task = by_id(after, "rv-a")
+        expected = [_rv_saved("code-reviewer", "cr minor"), _rv_saved("code-reviewer", "cr important", "important", carried_because="a docblock the next task rewrites"), _rv_saved("critic", blocking()["claim"], "important", REVIEW_CLAUSE), _rv_saved("critic", "critic minor")]
+        if (task["status"], task["round"], task["latest_verification"], task["acceptance"], task.get("blocking_roles")) != ("correcting", 1, [], None, ["critic"]):
+            failures.append(f"a BLOCK did not open round 1 with verification cleared, acceptance null and blocking_roles ['critic']: {task['status']} {task['round']} {task['latest_verification']} {task['acceptance']} {task.get('blocking_roles')}")
+        if task["unresolved_findings"] != expected:
+            failures.append(f"a BLOCK's correction brief is not every finding of the round in file order: {task['unresolved_findings']}")
+        if after["current_round"] != 1 or after["current_task_id"] != "rv-a" or after["phase"] != "task" or after["lifecycle"] != "active":
+            failures.append(f"a BLOCK left current_round {after['current_round']}, current_task_id {after['current_task_id']}, phase {after['phase']}, lifecycle {after['lifecycle']}")
+        if after["next_action"] != "correct rv-a at round 1, then submit":
+            failures.append(f"the default next_action after a BLOCK is {after['next_action']!r}")
+        if after["latest_verification"] != [] or after["final_audit"] != []:
+            failures.append(f"a BLOCK touched the run-level lists: {after['latest_verification']} {after['final_audit']}")
+        _rv_has("a BLOCK with a blocking finding of its own and nothing to warn of", result, [], absent=["warning:"])
+        rv.state_path.write_bytes(saved)
+        after, _, _, _ = _rv_driven(rv, "a BLOCK in the third lane", "rv-a", [reviewers_lane, _rv_lane("architect"), blocker_lane])
+        if (by_id(after, "rv-a")["status"], by_id(after, "rv-a")["round"]) != ("correcting", 1):
+            failures.append(f"a BLOCK in the third lane did not open round 1: {by_id(after, 'rv-a')['status']} {by_id(after, 'rv-a')['round']}")
+        rv.state_path.write_bytes(saved)
+        after, _, _, _ = _rv_driven(rv, "a BLOCK with --next", "rv-a", [reviewers_lane, blocker_lane], next_text="fix it now")
+        if after["next_action"] != "fix it now":
+            failures.append(f"--next did not replace the default next_action of a BLOCK: {after['next_action']!r}")
+        rv.state_path.write_bytes(saved)
+        # Each warning opens the round all the same, and its twin prints none.
+        for label, bad, twin, warning in (
+            ("a BLOCK lane with no blocking finding of its own", [_rv_lane("critic", "BLOCK", _rv_finding("only a note"))], [_rv_lane("critic", "BLOCK", blocking())], "returned BLOCK with no blocking finding of its own"),
+            ("a second BLOCK lane with no blocking finding of its own beside a lane that has one", [_rv_lane("critic", "BLOCK", blocking()), _rv_lane("code-reviewer", "BLOCK", _rv_finding("only a note"))], [_rv_lane("critic", "BLOCK", blocking()), _rv_lane("code-reviewer", "BLOCK", blocking("its own"))], "warning: code-reviewer returned BLOCK with no blocking finding of its own"),
+            ("a non-fresh BLOCK lane with no blocking finding of its own", [_rv_lane("critic", "BLOCK", _rv_finding("only a note"), fresh=False)], [_rv_lane("critic", "BLOCK", blocking(), fresh=False)], "warning: critic returned BLOCK with no blocking finding of its own"),
+            ("a critical finding that does not block and has no carried_because", [_rv_lane("critic", "BLOCK", blocking(), _rv_finding("a defect", "critical"))], [_rv_lane("critic", "BLOCK", blocking(), _rv_finding("a defect", "critical", carried_because="out of scope here"))], "warning: critic critical: a defect is important or critical, not blocking and has no carried_because, and one cannot be added in a later round"),
+            ("an important finding that does not block and has no carried_because", [_rv_lane("critic", "BLOCK", blocking(), _rv_finding("a defect", "important"))], [_rv_lane("critic", "BLOCK", blocking(), _rv_finding("a defect", "important", carried_because="out of scope here"))], "warning: critic important: a defect is important or critical, not blocking and has no carried_because, and one cannot be added in a later round"),
+        ):
+            after, result, _, _ = _rv_driven(rv, label, "rv-a", bad)
+            _rv_has(label, result, warning, absent=["warning: critic returned BLOCK"] if label.startswith("a second BLOCK lane") else [])
+            if by_id(after, "rv-a")["status"] != "correcting":
+                failures.append(f"{label} did not open the round: {by_id(after, 'rv-a')['status']}")
+            rv.state_path.write_bytes(saved)
+            after, result, _, _ = _rv_driven(rv, f"the twin of {label}", "rv-a", twin)
+            _rv_has(f"the twin of {label}", result, [], absent=[warning, "warning:"])
+            rv.state_path.write_bytes(saved)
+        # An empty carried_because counts as missing for the warning, and the validator then refuses the round for it, with the saved state untouched.
+        _rv_refused(rv, "a BLOCK with an empty carried_because", "rv-a", [_rv_lane("critic", "BLOCK", blocking(), _rv_finding("a defect", "important", carried_because=""))], ["carried_because must be non-empty text when present", "has no carried_because, and one cannot be added in a later round"])
+        # The verdict words are taken as returned: a BLOCK from a lane that stated fresh false opens a round all the same.
+        after, result, _, _ = _rv_driven(rv, "a BLOCK from a non-fresh lane", "rv-a", [_rv_lane("critic", "BLOCK", blocking(), fresh=False)])
+        if by_id(after, "rv-a")["status"] != "correcting":
+            failures.append(f"a non-fresh BLOCK did not open a round: {by_id(after, 'rv-a')['status']}")
+        rv.state_path.write_bytes(saved)
+        after, result, _, _ = _rv_driven(rv, "a BLOCK from a lane stating independent false", "rv-a", [_rv_lane("critic", "BLOCK", blocking(), independent=False)])
+        if (by_id(after, "rv-a")["status"], by_id(after, "rv-a")["round"]) != ("correcting", 1):
+            failures.append(f"a BLOCK stating independent false did not open round 1: {by_id(after, 'rv-a')['status']} {by_id(after, 'rv-a')['round']}")
+        rv.state_path.write_bytes(saved)
+
+        # Then `submit` and a closing PASS, four ways. The round-0 lanes leave code-reviewer's two findings and critic's blocking and minor ones on the task; the state at round 1 reviewing is put back between the variants.
+        _rv_driven(rv, "the BLOCK that opens round 1", "rv-a", [reviewers_lane, blocker_lane])
+        rv.submit("rv-a", "correction")
+        if rv.task()["status"] != "reviewing" or rv.task()["round"] != 1:
+            failures.append(f"the block fixture is not reviewing at round 1: {rv.task()['status']} {rv.task()['round']}")
+        round_one = rv.state_path.read_bytes()
+        cr_findings = [_rv_saved("code-reviewer", "cr minor"), _rv_saved("code-reviewer", "cr important", "important", carried_because="a docblock the next task rewrites")]
+
+        # Every role runs again, so the earlier findings are superseded and the blocking one dropped, each listed with its role and severity.
+        after, result, _, _ = _rv_driven(rv, "a closing PASS from every role", "rv-a", clean("critic", "code-reviewer"))
+        _rv_line("a closing PASS from every role", result, "rv-a", "accepted", 1)
+        current_at("a closing PASS from every role", after, 1)
+        task = by_id(after, "rv-a")
+        if task["status"] != "accepted" or task["round"] != 1 or task["unresolved_findings"] != []:
+            failures.append(f"a closing PASS from every role did not accept with nothing carried: {task['status']} {task['round']} {task['unresolved_findings']}")
+        lines = result.stderr.splitlines()
+        for role, severity, kind in (("code-reviewer", "minor", "superseded"), ("code-reviewer", "important", "superseded"), ("critic", "minor", "superseded"), ("critic", "important", "dropped")):
+            if not any(line.startswith(kind) and f"{role} {severity}" in line for line in lines):
+                failures.append(f"the stderr does not list the {kind} {role} {severity} finding: {result.stderr.strip()}")
+        # The blocking finding of a role that ran again is dropped and is not also reported as superseded.
+        if sum(line.startswith("superseded") for line in lines) != 3 or any(line.startswith("superseded") and blocking()["claim"] in line for line in lines) or sum(line.startswith("dropped") for line in lines) != 1:
+            failures.append(f"the stderr does not list three superseded findings and one dropped blocking finding: {result.stderr.strip()}")
+        rv.state_path.write_bytes(round_one)
+
+        # A role that did not run again keeps its non-blocking findings, and they reach the receipt.
+        after, result, _, _ = _rv_driven(rv, "a closing PASS from the blocking role alone", "rv-a", clean("critic"))
+        task = by_id(after, "rv-a")
+        current_at("a closing PASS from the blocking role alone", after, 1)
+        if task["status"] != "accepted" or task["unresolved_findings"] != cr_findings:
+            failures.append(f"a closing PASS from critic alone did not carry code-reviewer's findings: {task['status']} {task['unresolved_findings']}")
+        if any("code-reviewer" in line for line in result.stderr.splitlines() if line.startswith(("superseded", "dropped"))) or not any(line.startswith("superseded") and "critic minor" in line for line in result.stderr.splitlines()):
+            failures.append(f"the stderr lists what it must not or misses critic's superseded finding: {result.stderr.strip()}")
+        receipt = _rv_finish(rv, "the carried-findings", [{"id": "rv-a", "title": "rv-a", "completion_condition": REVIEW_CONDITION, "carried_findings": cr_findings}])
+        if receipt is not None and receipt["accepted_tasks"][0]["carried_findings"] != cr_findings:
+            failures.append(f"the receipt does not carry the standing findings: {receipt['accepted_tasks'][0]['carried_findings']}")
+        rv.state_path.write_bytes(round_one)
+
+        # A lane spelled `kein:critic` supersedes the standing findings of the role `critic`.
+        after, result, _, _ = _rv_driven(rv, "a closing PASS from kein:critic", "rv-a", clean("kein:critic"))
+        task = by_id(after, "rv-a")
+        current_at("a closing PASS from kein:critic", after, 1)
+        if task["status"] != "accepted" or task["unresolved_findings"] != cr_findings:
+            failures.append(f"a lane spelled kein:critic did not supersede critic's findings: {task['status']} {task['unresolved_findings']}")
+        rv.state_path.write_bytes(round_one)
+
+        # A role that did not run again keeps its findings while the blocking role's own are replaced: a closing REVISE from a lane spelled `kein:critic` writes the standing findings first and then its own, with its role as typed.
+        after, result, _, _ = _rv_driven(rv, "a closing REVISE from kein:critic", "rv-a", [_rv_lane("kein:critic", "REVISE", _rv_finding("k new"))])
+        task = by_id(after, "rv-a")
+        current_at("a closing REVISE from kein:critic", after, 1)
+        if task["status"] != "accepted" or task["unresolved_findings"] != cr_findings + [_rv_saved("kein:critic", "k new")]:
+            failures.append(f"a closing REVISE from kein:critic did not write the standing findings first and its own as typed: {task['status']} {task['unresolved_findings']}")
+        rv.state_path.write_bytes(round_one)
+
+        # Only code-reviewer runs again: its findings are superseded, critic's non-blocking one stands, and critic's blocking one is dropped, each listed as what it is and the blocking one never as superseded.
+        after, result, _, _ = _rv_driven(rv, "a closing PASS from code-reviewer alone", "rv-a", clean("code-reviewer"))
+        task = by_id(after, "rv-a")
+        current_at("a closing PASS from code-reviewer alone", after, 1)
+        if task["status"] != "accepted" or task["unresolved_findings"] != [_rv_saved("critic", "critic minor")]:
+            failures.append(f"a closing PASS from code-reviewer alone did not carry critic's non-blocking finding alone: {task['status']} {task['unresolved_findings']}")
+        lines = result.stderr.splitlines()
+        if not any(line.startswith("dropped") and "critic important" in line and blocking()["claim"] in line for line in lines):
+            failures.append(f"the stderr does not list critic's blocking finding as dropped: {result.stderr.strip()}")
+        if any(line.startswith("superseded") and blocking()["claim"] in line for line in lines):
+            failures.append(f"the stderr lists a blocking finding as superseded: {result.stderr.strip()}")
+        for severity in ("minor", "important"):
+            if not any(line.startswith("superseded") and f"code-reviewer {severity}" in line for line in lines):
+                failures.append(f"the stderr does not list code-reviewer's {severity} finding as superseded: {result.stderr.strip()}")
+        if any(line.startswith("superseded") and "critic" in line for line in lines):
+            failures.append(f"the stderr lists critic's standing finding as superseded: {result.stderr.strip()}")
+        rv.state_path.write_bytes(round_one)
+
+        # A BLOCK at round 1: the standing findings of the role that is not in the file are kept, the saved blocking finding and critic's superseded one are gone, and this round's follow in file order.
+        after, result, _, _ = _rv_driven(rv, "a BLOCK at round 1", "rv-a", [_rv_lane("critic", "BLOCK", blocking("it breaks again"), _rv_finding("critic minor again"))], next_text="fix it now")
+        task = by_id(after, "rv-a")
+        expected = cr_findings + [_rv_saved("critic", "it breaks again", "important", REVIEW_CLAUSE), _rv_saved("critic", "critic minor again")]
+        if (task["status"], task["round"], task["unresolved_findings"], task.get("blocking_roles"), after["next_action"]) != ("correcting", 2, expected, ["critic"], "fix it now"):
+            failures.append(f"a BLOCK at round 1 did not write the standing findings and this round's: {task['status']} {task['round']} {task['unresolved_findings']} {task.get('blocking_roles')} {after['next_action']!r}")
+        _rv_line("a BLOCK at round 1", result, "rv-a", "correcting", 2)
+        current_at("a BLOCK at round 1", after, 2)
+        rv.state_path.write_bytes(round_one)
+
+        # A BLOCK from the other role: critic's saved blocking finding is not carried by a role that did not run again, whatever the role.
+        after, result, _, _ = _rv_driven(rv, "a BLOCK at round 1 from code-reviewer", "rv-a", [_rv_lane("code-reviewer", "BLOCK", blocking("cr blocks"))])
+        task = by_id(after, "rv-a")
+        current_at("a BLOCK at round 1 from code-reviewer", after, 2)
+        expected = [_rv_saved("critic", "critic minor"), _rv_saved("code-reviewer", "cr blocks", "important", REVIEW_CLAUSE)]
+        if (task["status"], task["unresolved_findings"], task.get("blocking_roles")) != ("correcting", expected, ["code-reviewer"]):
+            failures.append(f"a BLOCK from code-reviewer at round 1 did not drop critic's saved blocking finding: {task['status']} {task['unresolved_findings']} {task.get('blocking_roles')}")
+        rv.state_path.write_bytes(round_one)
+
+        # A same-role PASS over a standing finding is refused when the lane states fresh false or independent false, because that lane supersedes nothing, and accepted once the role is absent from the file.
+        for flag in ("fresh", "independent"):
+            stale = _rv_lane("critic", **{flag: False})
+            _rv_refused(rv, f"a critic PASS stating {flag} false over critic's standing finding", "rv-a", [stale, _rv_lane("code-reviewer")], ["returned PASS over its own recorded finding", "A finding of that role stands from an earlier round or is marked fixed or carried in this file", "a lane that saw it must answer REVISE"])
+            after, _ = _rv_accepted(rv, f"the same file without the {flag} false critic lane", "rv-a", clean("code-reviewer"))
+            if after is not None and by_id(after, "rv-a")["unresolved_findings"] != [_rv_saved("critic", "critic minor")]:
+                failures.append(f"without the {flag} false lane the standing critic finding is not carried alone: {by_id(after, 'rv-a')['unresolved_findings']}")
+
+    # A primed run: a non-fresh PASS from the role that blocked closes a correction, from a role that never blocked it is refused, at round 0 it is refused, and a non-fresh BLOCK opens a round.
+    rv = _ReviewRun(tmp, "review-primed", primed=True)
+    if rv.ok:
+        rv.reach("rv-a")
+        round_zero = rv.state_path.read_bytes()
+        _rv_pair(rv, "a primed non-fresh PASS at round 0", [_rv_lane("critic", fresh=False)], "Accepted task requires a fresh independent PASS or REVISE", clean("critic"))
+        _rv_driven(rv, "the BLOCK that opens round 1 in the primed run", "rv-a", [_rv_lane("critic", "BLOCK", blocking())])
+        rv.submit("rv-a", "correction")
+        round_one = rv.state_path.read_bytes()
+        _rv_pair(rv, "a primed non-fresh PASS from a role that never blocked", [_rv_lane("architect", fresh=False)], "Accepted task requires a fresh independent PASS or REVISE", [_rv_lane("critic", fresh=False)])
+        after, _ = _rv_accepted(rv, "a primed non-fresh PASS from the role that blocked", "rv-a", [_rv_lane("critic", fresh=False)])
+        if after is not None and by_id(after, "rv-a")["status"] != "accepted":
+            failures.append("a primed closure check from the blocking role did not accept")
+        after, result, _, _ = _rv_driven(rv, "a primed non-fresh BLOCK", "rv-a", [_rv_lane("critic", "BLOCK", blocking(), fresh=False)])
+        if (by_id(after, "rv-a")["status"], by_id(after, "rv-a")["round"]) != ("correcting", 2):
+            failures.append(f"a primed non-fresh BLOCK did not open round 2: {by_id(after, 'rv-a')['status']} {by_id(after, 'rv-a')['round']}")
+
+    # The bound: the comparison of the round with `--max-rounds` is the validator's own, copied by the command, so both sides of it are driven at 1, 2, 3 and none.
+    def blocked_at(rv, label, round_number, bound, lanes, expected, next_text=None):
+        before = rv.task()
+        after, result, _, _ = _rv_driven(rv, label, "rv-a", lanes, status=1, next_text=next_text)
+        task = by_id(after, "rv-a")
+        if (after["lifecycle"], after["phase"], task["status"], task["round"]) != ("blocked", "blocked", "reviewing", round_number):
+            failures.append(f"{label} did not write lifecycle and phase blocked with the task still reviewing at round {round_number}: {after['lifecycle']} {after['phase']} {task['status']} {task['round']}")
+        if task["latest_verification"] != before["latest_verification"] or task["acceptance"] is not None:
+            failures.append(f"{label} touched the task's verification or acceptance")
+        expected_next = next_text or f"report the open findings of rv-a: its BLOCK at round {round_number} is past --max-rounds {bound}"
+        if after["next_action"] != expected_next:
+            failures.append(f"{label}'s next_action is {after['next_action']!r}, expected {expected_next!r}")
+        if task["unresolved_findings"] != expected:
+            failures.append(f"{label} did not leave the standing findings and every finding of the round on the task: {task['unresolved_findings']}")
+        _rv_line(label, result, "rv-a", "blocked", round_number)
+        _rv_has(label, result, f"--max-rounds {bound}")
+        current_at(label, after, round_number)
+        return after
+
+    def opens(rv, label, round_number, lanes):
+        after, result, _, _ = _rv_driven(rv, label, "rv-a", lanes)
+        task = by_id(after, "rv-a")
+        if (after["lifecycle"], task["status"], task["round"]) != ("active", "correcting", round_number):
+            failures.append(f"{label} did not open round {round_number}: {after['lifecycle']} {task['status']} {task['round']}")
+        _rv_line(label, result, "rv-a", "correcting", round_number)
+        current_at(label, after, round_number)
+
+    lanes = [_rv_lane("critic", "BLOCK", blocking())]
+    # A round that returns a non-blocking finding beside the blocking one, so a route that keeps only the blocking findings is told from one that keeps what the round returned.
+    mixed_lanes = [_rv_lane("code-reviewer", "REVISE", _rv_finding("cr minor")), _rv_lane("critic", "BLOCK", blocking(), _rv_finding("critic minor"))]
+    mixed_saved = [_rv_saved("code-reviewer", "cr minor"), _rv_saved("critic", blocking()["claim"], "important", REVIEW_CLAUSE), _rv_saved("critic", "critic minor")]
+    rv = _ReviewRun(tmp, "review-bound-1", ids=("rv-a", "rv-b"), max_rounds=1)
+    if rv.ok:
+        rv.reach("rv-a", "rv-b")
+        saved_bound = rv.state_path.read_bytes()
+        for label, bad, twin, warning in (
+            ("a BLOCK lane with no blocking finding of its own at the bound", [_rv_lane("critic", "BLOCK", _rv_finding("only a note"))], [_rv_lane("critic", "BLOCK", blocking())], "warning: critic returned BLOCK with no blocking finding of its own"),
+            ("an important finding with no carried_because at the bound", [_rv_lane("critic", "BLOCK", blocking(), _rv_finding("a defect", "important"))], [_rv_lane("critic", "BLOCK", blocking(), _rv_finding("a defect", "important", carried_because="out of scope here"))], "warning: critic important: a defect is important or critical, not blocking and has no carried_because"),
+        ):
+            _, result, _, _ = _rv_driven(rv, label, "rv-a", bad, status=1)
+            _rv_has(label, result, warning)
+            rv.state_path.write_bytes(saved_bound)
+            _, result, _, _ = _rv_driven(rv, f"the twin of {label}", "rv-a", twin, status=1)
+            _rv_has(f"the twin of {label}", result, [], absent=["warning:"])
+            rv.state_path.write_bytes(saved_bound)
+        blocked_at(rv, "a BLOCK at --max-rounds 1 with --next", 0, 1, mixed_lanes, mixed_saved, next_text="tell the owner")
+        rv.state_path.write_bytes(saved_bound)
+        blocked_at(rv, "a BLOCK at --max-rounds 1", 0, 1, mixed_lanes, mixed_saved)
+        _rv_refused(rv, "a second task's review after the run was blocked", "rv-b", clean("critic"), "The run's lifecycle is blocked")
+
+    rv = _ReviewRun(tmp, "review-bound-2", max_rounds=2)
+    if rv.ok:
+        rv.reach("rv-a")
+        opens(rv, "a BLOCK at --max-rounds 2, round 0", 1, mixed_lanes)
+        # The documented hand-written clearing: the correction's blocking findings leave the task before its `submit`, which the validator refuses at the bound otherwise; the non-blocking ones stay.
+        rv.edit("rv-a", "correction")
+        rv.checkpoint("clearing the blocking findings at the last allowed round", lambda state: by_id(state, "rv-a").update({"unresolved_findings": [item for item in by_id(state, "rv-a")["unresolved_findings"] if item["blocks"] is None]}))
+        rv.submit("rv-a", "more correction")
+        if rv.task()["status"] != "reviewing" or rv.task()["round"] != 1:
+            failures.append(f"the bound-2 fixture is not reviewing at round 1: {rv.task()['status']} {rv.task()['round']}")
+        # The standing code-reviewer finding is kept and critic's own earlier one is superseded by its later lane, so the list is the standing one followed by this round's.
+        blocked_at(rv, "a BLOCK at --max-rounds 2, round 1", 1, 2, [_rv_lane("critic", "BLOCK", blocking("it still breaks"), _rv_finding("critic minor again"))], [_rv_saved("code-reviewer", "cr minor"), _rv_saved("critic", "it still breaks", "important", REVIEW_CLAUSE), _rv_saved("critic", "critic minor again")])
+
+    rv = _ReviewRun(tmp, "review-bound-3", max_rounds=3)
+    if rv.ok:
+        rv.reach("rv-a")
+        opens(rv, "a BLOCK at --max-rounds 3, round 0", 1, lanes)
+        rv.submit("rv-a", "correction")
+        opens(rv, "a BLOCK at --max-rounds 3, round 1", 2, lanes)
+
+    rv = _ReviewRun(tmp, "review-bound-none")
+    if rv.ok:
+        rv.reach("rv-a")
+        for round_number in range(3):
+            opens(rv, f"a BLOCK at round {round_number} with no --max-rounds", round_number + 1, lanes)
+            rv.submit("rv-a", f"correction {round_number}")
+            if rv.task()["status"] != "reviewing":
+                failures.append(f"the unbounded fixture is not reviewing after correction {round_number}: {rv.task()['status']}")
+                break
+
+    # A finding saved through a lane spelled `kein:critic` is superseded by a plain `critic` lane, and kept by a role that did not run, whatever its spelling; `critic@claude` is a role of its own.
+    rv = _ReviewRun(tmp, "review-spelling")
+    if rv.ok:
+        rv.reach("rv-a")
+        _rv_driven(rv, "a BLOCK from a lane spelled kein:critic", "rv-a", [_rv_lane("kein:critic", "BLOCK", blocking(), _rv_finding("critic minor")), _rv_lane("critic@claude", "REVISE", _rv_finding("vendor note"))])
+        rv.submit("rv-a", "correction")
+        spelled = rv.state_path.read_bytes()
+        after, result, _, _ = _rv_driven(rv, "a closing PASS from a plain critic lane", "rv-a", clean("critic"))
+        current_at("a closing PASS from a plain critic lane", after, 1)
+        if by_id(after, "rv-a")["unresolved_findings"] != [_rv_saved("critic@claude", "vendor note")]:
+            failures.append(f"a plain critic lane did not supersede the findings saved as kein:critic, or touched critic@claude's: {by_id(after, 'rv-a')['unresolved_findings']}")
+        if not any(line.startswith("superseded") and "kein:critic minor" in line for line in result.stderr.splitlines()):
+            failures.append(f"the stderr does not list the superseded kein:critic minor finding: {result.stderr.strip()}")
+        rv.state_path.write_bytes(spelled)
+        after, result, _, _ = _rv_driven(rv, "a closing PASS from a role that did not run", "rv-a", clean("code-reviewer"))
+        if by_id(after, "rv-a")["unresolved_findings"] != [_rv_saved("kein:critic", "critic minor"), _rv_saved("critic@claude", "vendor note")] or any(line.startswith("superseded") for line in result.stderr.splitlines()):
+            failures.append(f"a role that did not run did not keep its findings as spelled: {by_id(after, 'rv-a')['unresolved_findings']} {result.stderr.strip()}")
+
+    # A BLOCK round supersedes a role's earlier non-blocking finding by the same rule an acceptance does: a fresh independent lane of the role, in any spelling and with any verdict, and not one that states fresh false or independent false.
+    rv = _ReviewRun(tmp, "review-block-supersede")
+    if rv.ok:
+        rv.reach("rv-a")
+        _rv_driven(rv, "the BLOCK that leaves a critic finding standing", "rv-a", [_rv_lane("critic", "BLOCK", blocking(), _rv_finding("critic minor"))])
+        rv.submit("rv-a", "correction")
+        standing_round = rv.state_path.read_bytes()
+        again = blocking("it breaks again")
+        for label, lanes_, expected in (
+            ("a BLOCK from a lane spelled kein:critic", [_rv_lane("kein:critic", "BLOCK", again)], [_rv_saved("kein:critic", "it breaks again", "important", REVIEW_CLAUSE)]),
+            ("a BLOCK from a kein:critic lane stating fresh false", [_rv_lane("kein:critic", "BLOCK", again, fresh=False)], [_rv_saved("critic", "critic minor"), _rv_saved("kein:critic", "it breaks again", "important", REVIEW_CLAUSE)]),
+            ("a BLOCK from a kein:critic lane stating independent false", [_rv_lane("kein:critic", "BLOCK", again, independent=False)], [_rv_saved("critic", "critic minor"), _rv_saved("kein:critic", "it breaks again", "important", REVIEW_CLAUSE)]),
+            ("a REVISE from critic beside a BLOCK from another role", [_rv_lane("critic", "REVISE", _rv_finding("critic new")), _rv_lane("code-reviewer", "BLOCK", again)], [_rv_saved("critic", "critic new"), _rv_saved("code-reviewer", "it breaks again", "important", REVIEW_CLAUSE)]),
+        ):
+            after, _, _, _ = _rv_driven(rv, label, "rv-a", lanes_)
+            if by_id(after, "rv-a")["unresolved_findings"] != expected:
+                failures.append(f"{label} did not write {[(f['reviewer_role'], f['claim']) for f in expected]}: {[(f['reviewer_role'], f['claim']) for f in by_id(after, 'rv-a')['unresolved_findings']]}")
+            rv.state_path.write_bytes(standing_round)
+
+    # The verification the command records is stamped with the task's own round, in the file's order, and every entry.
+    rv = _ReviewRun(tmp, "review-fixed-round-one")
+    if rv.ok:
+        rv.reach("rv-a")
+        _rv_driven(rv, "the BLOCK that opens round 1 before a fix", "rv-a", [_rv_lane("critic", "BLOCK", blocking())])
+        rv.submit("rv-a", "correction")
+        rv.edit("rv-a", "the corrected tree")
+        corrected = module.worktree_fingerprint(rv.repo, ["rv-a.txt"])["fingerprint"]
+        two = [{"command": "first check", "exit_code": 0}, {"command": "second check", "exit_code": 0}]
+        after, result, started, finished = _rv_driven(rv, "a fixed finding with two verification entries at round 1", "rv-a", [_rv_lane("critic", "REVISE", _rv_finding("fix me", fixed=True))], two)
+        task = by_id(after, "rv-a")
+        entries = task["latest_verification"]
+        if [(e["command"], e["exit_code"], e["round"], e["worktree_fingerprint"]) for e in entries] != [("first check", 0, 1, corrected), ("second check", 0, 1, corrected)] or not all(_rv_in_window(e["observed_at"], started, finished) for e in entries):
+            failures.append(f"the two verification entries are not the submitted ones, in order, at round 1, the corrected tree and the command's clock: {entries}")
+        if (task["acceptance"] or {}).get("round") != 1:
+            failures.append(f"the acceptance is not at round 1: {task['acceptance']}")
+        current_at("a fixed finding at round 1", after, 1)
+
+    # A task reviewed while the run's current round is another task's: the verdicts, the acceptance and the run take the reviewed task's own round.
+    rv = _ReviewRun(tmp, "review-current", ids=("rv-a", "rv-b"))
+    if rv.ok:
+        rv.reach("rv-a", "rv-b")
+        _rv_driven(rv, "a BLOCK of rv-a", "rv-a", [_rv_lane("critic", "BLOCK", blocking())])
+        rv.submit("rv-a", "correction")
+        if (rv.current()["current_task_id"], rv.current()["current_round"]) != ("rv-a", 1):
+            failures.append(f"the current-round fixture is not on rv-a at round 1: {rv.current()['current_task_id']} {rv.current()['current_round']}")
+        after, _, _, _ = _rv_driven(rv, "a review of rv-b while the run is at rv-a's round 1", "rv-b", clean("critic"))
+        current_at("a review of rv-b", after, 0, "rv-b")
+        accepted_with = by_id(after, "rv-b")["acceptance"] or {}
+        if accepted_with.get("round") != 0 or [v["round"] for v in accepted_with.get("reviewers", [])] != [0]:
+            failures.append(f"rv-b was not accepted at its own round 0: {accepted_with}")
+
+    # One task accepted by a hand-written checkpoint and another by `review`, finished by a hand-written final audit and closed: the receipt is the hand-written one.
+    rv = _ReviewRun(tmp, "review-mixed", ids=("rv-a", "rv-b"))
+    if rv.ok:
+        rv.reach("rv-a", "rv-b")
+        if rv.current()["current_task_id"] != "rv-b":
+            failures.append(f"the mixed fixture's current task is {rv.current()['current_task_id']}, not the last one submitted")
+        rv.checkpoint("accepting rv-b by hand", set_round("rv-b", "accepted", 0, acceptance={"round": 0, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [split_verdict("rv-b", "PASS", 0)]}))
+        carried = [_rv_finding("a note", "minor"), _rv_finding("a larger note", "important", carried_because="outside this task's scope")]
+        # rv-a is not the task the run was last on, so the command has to move `current_task_id` to it.
+        after, result, _, _ = _rv_driven(rv, "a REVISE with a carried minor and a carried important finding", "rv-a", [_rv_lane("critic", "REVISE", *carried), _rv_lane("code-reviewer")])
+        if (after["current_task_id"], after["current_round"]) != ("rv-a", 0):
+            failures.append(f"review of a task other than the run's current one left current_task_id {after['current_task_id']} and current_round {after['current_round']}")
+        task = by_id(after, "rv-a")
+        carried_saved = [{"reviewer_role": "critic", **item} for item in carried]
+        if task["status"] != "accepted" or task["unresolved_findings"] != carried_saved:
+            failures.append(f"a REVISE with two carried findings did not accept with them on the task: {task['status']} {task['unresolved_findings']}")
+        receipt = _rv_finish(rv, "the mixed", [
+            {"id": "rv-a", "title": "rv-a", "completion_condition": REVIEW_CONDITION, "carried_findings": carried_saved},
+            {"id": "rv-b", "title": "rv-b", "completion_condition": REVIEW_CONDITION, "carried_findings": []},
+        ])
+        if receipt is not None and [t["carried_findings"] for t in receipt["accepted_tasks"]] != [carried_saved, []]:
+            failures.append(f"the receipt's carried_findings are not the ones review kept: {[t['carried_findings'] for t in receipt['accepted_tasks']]}")
+
+
 # ---------------------------------------------------------------------------
 # Section registry and CLI driver -- `--list` prints the section names below in the order they run; `--only <name>[,<name>...]` runs just those sections together with whatever earlier ones the declared dependency map names (a shared fixture an earlier section built -- the first run's own checkpoint chain, or the split run's -- is rebuilt exactly as it would be on a full run); neither flag runs every section in order exactly as running this file always has.
 
@@ -4719,6 +5567,8 @@ SECTIONS = [
     ("revision-confirmation", (), _section_revision_confirmation),
     ("primed-acceptance", (), _section_primed_acceptance),
     ("max-rounds", (), _section_max_rounds),
+    ("review-input", (), _section_review_input),
+    ("review-routes", (), _section_review_routes),
     ("future-time", (), _section_future_time),
     ("role-normalization", (), _section_role_normalization),
     ("legacy-commands", (), _section_legacy_commands),
