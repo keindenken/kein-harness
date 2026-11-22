@@ -185,36 +185,15 @@ must start "$ST4" --plan "$PLAN" --summary "Lower task" --lanes architect@claude
 header "In Review" "" "lower body v0"
 refuse "lowering --max-rounds" open "$ST4" --max-rounds 2
 
-# `validate-state` is replaced by `reconcile`. It still answers as before, says on stderr that it is going, and has left the `--help` a lead reads; each of those is held on its own, over a valid state and over states that are not.
-# `reconcile` also checks the plan and input hashes, which `validate-state` never did.
 fail() { printf 'check-ralplan-state: %s\n' "$1" >&2; failures=$((failures + 1)); }
-VS_NOTICE='legacy: ocs state ralplan validate-state is replaced by reconcile, which validates the saved state and also checks the plan and input hashes; it will be removed.'
-BROKEN_TAIL='State schema_version must be 1
-State workflow must be ralplan
-State requires a run_id
-State lifecycle is invalid'
-printf '{}' > "$WORK/broken.json"
-printf '[1]' > "$WORK/array.json"
 # The status, stdout and stderr of one call, left in $status, $WORK/out and $WORK/err.
 capture() { status=0; $CMD "$@" >"$WORK/out" 2>"$WORK/err" || status=$?; }
-# A validate-state call held to four separate properties: its exit status, an empty stdout, the notice as the whole first stderr line, and nothing else on stderr beyond what the command itself printed.
-legacy_validate_state() {
-  label=$1; want_status=$2; want_tail=$3; shift 3
-  capture validate-state "$@"
-  [ "$status" -eq "$want_status" ] || fail "validate-state $label exited $status, expected $want_status"
-  [ ! -s "$WORK/out" ] || fail "validate-state $label printed on stdout: $(cat "$WORK/out")"
-  first=$(sed -n 1p "$WORK/err")
-  case $first in "legacy: "*) ;; *) fail "validate-state $label did not start its stderr with 'legacy: ': $first" ;; esac
-  [ "$first" = "$VS_NOTICE" ] || fail "validate-state $label printed the notice '$first', expected '$VS_NOTICE'"
-  printf '%s\n' "$VS_NOTICE" > "$WORK/want"
-  if [ -n "$want_tail" ]; then printf '%s\n' "$want_tail" >> "$WORK/want"; fi
-  cmp -s "$WORK/want" "$WORK/err" || fail "validate-state $label printed this on stderr: $(cat "$WORK/err")"
-}
-legacy_validate_state "over a completed receipt" 0 "" "$ST"
-legacy_validate_state "over a live run" 0 "" "$ST4"
-legacy_validate_state "over a state missing its fields" 1 "$BROKEN_TAIL" "$WORK/broken.json"
-legacy_validate_state "over a state that is not an object" 1 "State must be a JSON object" "$WORK/array.json"
-legacy_validate_state "over a file that is not there" 1 "[Errno 2] No such file or directory: '$WORK/absent.json'" "$WORK/absent.json"
+
+# `validate-state` is gone: argparse refuses the name as an invalid choice, with a nonzero exit and nothing written.
+cp "$ST4" "$WORK/removed-before.json"
+capture validate-state "$ST4"
+{ [ "$status" -ne 0 ] && [ ! -s "$WORK/out" ] && grep -qF "invalid choice: 'validate-state'" "$WORK/err"; } || fail "validate-state was not refused as an invalid choice: exit $status, stdout $(cat "$WORK/out"), stderr $(cat "$WORK/err")"
+cmp -s "$WORK/removed-before.json" "$ST4" || fail "validate-state wrote the state"
 
 # `validate-plan` and `reconcile` are not legacy.
 capture validate-plan "$PLAN"
@@ -222,15 +201,13 @@ if grep -q 'legacy' "$WORK/out" "$WORK/err"; then fail "validate-plan printed a 
 capture reconcile "$ST"
 if grep -q 'legacy' "$WORK/out" "$WORK/err"; then fail "reconcile printed a legacy notice"; fi
 
-# The surface: neither the list, the usage line nor the choices line names `validate-state`, every other command stays, each remaining command keeps its row and its own `--help`.
+# The surface: the list, the usage line and the choices line name every command, each command keeps its row and its own `--help`.
 # It is compared as words, never as a layout: every run of whitespace is collapsed to one space, so argparse's wrapping, columns and heading wording, which differ between Python versions, are not what is held, and the width is set far past any help text so that argparse has nothing to wrap, hyphenated words included.
 # The status of one `--help` is left in $status, its normalized stdout in $WORK/help.norm and its stderr in $WORK/err.
 help_norm() { status=0; COLUMNS=1000 NO_COLOR=1 $CMD "$@" --help >"$WORK/help.out" 2>"$WORK/err" || status=$?; tr -s ' \t\n' ' ' <"$WORK/help.out" >"$WORK/help.norm"; }
-LEGACY_NAME='(^|[^[:alnum:]_-])validate-state($|[^[:alnum:]_-])'
 help_norm
 cp "$WORK/help.norm" "$WORK/help.top"
 if [ "$status" -ne 0 ] || [ -s "$WORK/err" ]; then fail "--help exited $status with stderr: $(cat "$WORK/err")"; fi
-if grep -Eq "$LEGACY_NAME" "$WORK/help.top"; then fail "--help still names validate-state"; fi
 want_names=$(printf '%s\n' validate-plan reconcile checkpoint start open block revised approve fix close abort | sort | tr '\n' ' ')
 got_names=$(grep -o '{[^{}]*}' "$WORK/help.top" | tr -d '{}' | while read -r group; do printf '%s\n' "$group" | tr ',' '\n' | sort | tr '\n' ' '; printf '\n'; done | sort -u || true)
 [ "$got_names" = "$want_names" ] || fail "--help lists the names '$got_names' in its usage and choices lines, expected '$want_names' in each"
@@ -245,7 +222,6 @@ while IFS='|' read -r name row usage; do
   help_norm "$name"
   if [ "$status" -ne 0 ] || [ -s "$WORK/err" ]; then fail "$name --help exited $status with stderr: $(cat "$WORK/err")"; fi
   case $(cat "$WORK/help.norm") in "usage: state.py $name $usage "*) ;; *) fail "$name --help does not open with the usage line '$name $usage': $(cat "$WORK/help.norm")" ;; esac
-  if grep -Eq "$LEGACY_NAME" "$WORK/help.norm"; then fail "$name --help names validate-state"; fi
 done <<'EOF'
 validate-plan||[-h] path
 reconcile||[-h] path
@@ -482,12 +458,12 @@ fcapture "$FPD" start "$NOPLAN" --plan "$FPD/absent.md" --summary "Flow task" --
 for pair in "nonterminal:$NOINPUT" "completed:$JOIN" "aborted:$ABORT"; do
   kind=${pair%%:*}
   base=${pair#*:}
-  capture validate-state "$base"
-  [ "$status" -eq 0 ] || fail "flow-pointer: validation: the $kind state with its own pointer was refused: $(cat "$WORK/err")"
+  capture reconcile "$base"
+  [ "$status" -eq 0 ] || fail "flow-pointer: validation: the $kind state with its own pointer was refused: $(cat "$WORK/out") $(cat "$WORK/err")"
   while IFS='|' read -r shape json want; do
     jflow "$base" "$WORK/bad-flow.json" "$json"
-    capture validate-state "$WORK/bad-flow.json"
-    { [ "$status" -ne 0 ] && grep -qF "$want" "$WORK/err"; } || fail "flow-pointer: validation: a $kind state with $shape exited $status and said: $(cat "$WORK/err")"
+    capture reconcile "$WORK/bad-flow.json"
+    { [ "$status" -ne 0 ] && grep -qF "$want" "$WORK/out"; } || fail "flow-pointer: validation: a $kind state with $shape exited $status and said: $(cat "$WORK/out") $(cat "$WORK/err")"
   done <<'EOF'
 an extra key|{"extra": 1, "input": null, "run": "260101-000000-flow", "stage": "ralplan"}|flow has unknown keys extra
 a missing key|{"input": null, "stage": "ralplan"}|flow is missing run
