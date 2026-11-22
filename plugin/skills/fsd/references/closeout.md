@@ -39,7 +39,7 @@ In this order:
 
 ## Bringing the run to rest
 
-The Stop hook's no-gap block fires on every no-gap Stop over an active run whose running stage is not an interactive one (the interview is). `ocs state fsd gap <state>` carries a diagnosis naming any entered stage that still has no run linked yet -- not only the stage this run is currently running -- and reports no gap regardless, since `gap()` never raises a row for a stage that is merely still going. This section is what to do once a run in that shape should stop rather than keep going -- waiting on the user, or on a lead's own judgment that it should not continue.
+The Stop hook's no-gap block fires on every no-gap Stop over an active run whose running stage is not an interactive one (the interview is), unless the Stop payload lists a still-running background subagent or `ocs team`/`ocs ask` shell, which the lead is waiting on. `ocs state fsd gap <state>` carries a diagnosis naming any entered stage that still has no run linked yet -- not only the stage this run is currently running -- and reports no gap regardless, since `gap()` never raises a row for a stage that is merely still going. This section is what to do once a run in that shape should stop rather than keep going -- waiting on the user, or on a lead's own judgment that it should not continue.
 
 There are two exits, sharing one tail, differing only in whether a question is recorded first:
 

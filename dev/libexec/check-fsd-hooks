@@ -1547,6 +1547,114 @@ def _section_paused_lifecycle():
         assert_pretool_allows("paused-case: lifecycle paused allows Write regardless of the evidence underneath", work, "Write")
 
 # ---------------------------------------------------------------------------
+# Case: the no-gap block lets a turn end while the Stop payload's `background_tasks` lists a running subagent or a running `ocs team`/`ocs ask` shell, which the lead is waiting on; any other shell (a dev server), an empty, missing or malformed list is not evidence and still blocks, and the gap block is never lifted. Payload shape measured in the wiki finding 261122-stop-hook-payload-lists-running-background-tasks.
+
+def _section_stop_background_tasks():
+    def stop_with(work, tasks, missing=False):
+        payload = stop_payload(work)
+        if not missing:
+            payload["background_tasks"] = tasks
+        return run_hook(work, "stop", payload)
+
+    def shell(command):
+        return {"id": "b1", "type": "shell", "status": "running", "description": "d", "command": command}
+
+    def blocked(label, result, substring=""):
+        try:
+            out = json.loads(result.stdout) if result.stdout.strip() else None
+        except ValueError:
+            out = None
+        if result.returncode != 0 or out is None or out.get("decision") != "block" or substring not in out.get("reason", ""):
+            failures.append(f"background-tasks: {label}: expected a block containing {substring!r}: exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}")
+
+    spec = importlib.util.spec_from_file_location("fsd_hook_under_test", HOOK)
+    hook_module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook_module)
+
+    def lane_true(label, tasks):
+        # An exception inside the hook reads as an allow, so the allow cases also call the function itself.
+        try:
+            ok = hook_module._lane_still_running({"background_tasks": tasks}) is True
+        except Exception as error:
+            ok = False
+            label = f"{label} (raised {error!r})"
+        if not ok:
+            failures.append(f"background-tasks: {label}: _lane_still_running did not return True")
+
+    def allowed_tasks(label, work, tasks):
+        lane_true(label, tasks)
+        allowed(label, stop_with(work, tasks))
+
+    def allowed(label, result):
+        if result.returncode != 0 or result.stdout.strip():
+            failures.append(f"background-tasks: {label}: expected an allow: exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}")
+
+    subagent = {"id": "a1", "type": "subagent", "status": "running", "description": "d", "agent_type": "general-purpose"}
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        run_root = work / ".agents" / "kein" / "runs" / "fsd"
+        approved_plan = work / "plan-background-tasks.md"
+        write_plan(approved_plan, "Approved")
+        state_path = fsd_start(work, run_root, "background-tasks", str(approved_plan))
+        must("entering execute for background-tasks", fsd(work, "enter", str(state_path), "execute"))
+
+        blocked("no background_tasks key", stop_with(work, None, missing=True), "execute is the stage running")
+        allowed_tasks("a running subagent", work, [subagent])
+        allowed_tasks("a running ocs team behind cd and &&", work, [shell('cd /x && ocs team codex --agent executor "t"')])
+        allowed_tasks("a running absolute-path ocs ask behind an assignment", work, [shell("FOO=1 /abs/plugin/bin/ocs ask codex 'q'")])
+        allowed_tasks("a malformed entry before a running subagent", work, ["junk", 3, None, subagent])
+        blocked("a dev server only", stop_with(work, [shell("pnpm dev")]), "execute is the stage running")
+        blocked("sleep and tail -f only", stop_with(work, [shell("sleep 40"), shell("tail -f x.log")]), "execute is the stage running")
+        blocked("ocs with another subcommand", stop_with(work, [shell("ocs state fsd gap x")]), "execute is the stage running")
+        blocked("ocs team named only in an argument", stop_with(work, [shell("echo ocs team")]), "execute is the stage running")
+        for label, command in (
+            ("a trailing ampersand", "ocs team codex x &"),
+            ("redirections", "ocs team codex x > out.log 2>&1"),
+            ("a glued redirection", "ocs team codex x>out"),
+            ("a tee segment", "cd /x && ocs team codex y | tee log"),
+            ("a trailing ampersand after a redirection", "ocs team codex x 2>&1 &"),
+            ("an ampersand redirection", "ocs team codex x &>log"),
+            ("a leading assignment before a chain", "FOO=1 && ocs team codex x"),
+        ):
+            allowed_tasks(f"ocs team with {label}", work, [shell(command)])
+        for label, command in (
+            ("bare ocs", "ocs"),
+            ("ocs alone behind cd", "cd /x && ocs"),
+            ("a dev server then ocs team", "pnpm dev; ocs team codex x"),
+            ("ocs team then a dev server", "ocs team codex x && pnpm dev"),
+            ("a dev server backgrounded before ocs team", "pnpm dev & ocs team codex x"),
+            ("ocs team backgrounded before a dev server", "ocs team codex x & pnpm dev"),
+            ("only cd and tee", "cd /x && tee log"),
+            ("an assignment then a dev server", "X=1; pnpm dev"),
+            ("a bare assignment", "FOO=1"),
+            ("an assignment line then a dev server line", "PORT=3000\npnpm dev"),
+            ("a lone ampersand in a cd segment", "cd /x & pnpm dev; ocs team y"),
+            ("a lone ampersand in a tee segment", "tee log & pnpm dev; ocs team y"),
+            ("a pipe-ampersand token", "ocs team x |& pnpm dev"),
+            ("an ampersand-semicolon token", "ocs team x &;pnpm dev"),
+            ("a command substitution", "ocs team x $(pnpm dev)"),
+        ):
+            blocked(label, stop_with(work, [shell(command)]), "execute is the stage running")
+        blocked("a running entry with no type", stop_with(work, [{"status": "running", "command": "ocs team x"}]), "execute is the stage running")
+        blocked("a completed ocs team shell", stop_with(work, [dict(shell("ocs team x"), status="completed")]), "execute is the stage running")
+        blocked("an empty list", stop_with(work, []), "execute is the stage running")
+        blocked("a string value", stop_with(work, "running"), "execute is the stage running")
+        blocked("a dict value", stop_with(work, {"status": "running", "type": "subagent"}), "execute is the stage running")
+        blocked("a list holding a non-dict", stop_with(work, ["subagent"]), "execute is the stage running")
+        blocked("an entry with no status", stop_with(work, [{"type": "subagent"}]), "execute is the stage running")
+        blocked("a finished subagent", stop_with(work, [dict(subagent, status="completed")]), "execute is the stage running")
+        blocked("a shell with a non-string command", stop_with(work, [shell(["ocs", "team"])]), "execute is the stage running")
+        blocked("a shell with no command", stop_with(work, [{"type": "shell", "status": "running"}]), "execute is the stage running")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        run_root = work / ".agents" / "kein" / "runs" / "fsd"
+        fsd_start(work, run_root, "background-tasks-gap", "an idea")
+        blocked("a gap state with a running subagent", stop_with(work, [subagent]), "invoke /kein:interview")
+
+
 # Case: the active-no-gap block itself, isolated from the fixtures above that exercise it along the way. An active run with `execute` entered and no association at all (so `gap()` reports no gap, with a `diagnosis`) blocks Stop exactly once: the block itself, naming the running stage rather than the run's own stale `next_action` or `gap`'s own diagnosis, the demand to keep it moving with its lane-liveness check, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives (`closeout.md`'s "Bringing the run to rest"); the machine-wide off-switch is deliberately not offered, since it silently disables every hook mode for every fsd run -- then the identical payload with `stop_hook_active: true` allows, which is the guarantee that keeps the block from looping (`mode_stop` checks `stop_hook_active` before either block, and a comment beside this one says so). The off-switch marker allows outright too, over the same no-gap active state. `halted` and `aborted` -- the two terminal lifecycles `paused-lifecycle` above does not already cover -- allow regardless of which stage is entered, the same as `completed` (proved in postbash-ordinary-path-joins-by-pointer) and `paused` (proved just above): all four are `_find_nonterminal_fsd_run`'s job to keep out of `_resolve` in the first place, `paused` aside, which is why this block's own `lifecycle == "active"` guard never even has cause to fire for them. Three further fixtures below walk the real CLI to rest along that shared tail: a structural refusal (a task scoped to AGENTS.md) where `close` refuses and `halt` succeeds, ending `halted`; a fixable refusal (a retrospective missing an id) where `halt` itself answers that `close` would succeed, and fixing the retrospective -- not halting -- is what actually pauses the run; and the end exit with no question at all, where `close` refuses because execute is still live and `halt` ends it.
 
 def _section_active_no_gap_block():
@@ -2744,6 +2852,7 @@ SECTIONS = [
     ("postbash-heredoc-indented-false-terminator-not-attached", (), _section_postbash_heredoc_indented_false_terminator_not_attached),
     ("paused-lifecycle", (), _section_paused_lifecycle),
     ("active-no-gap-block", (), _section_active_no_gap_block),
+    ("stop-background-tasks", (), _section_stop_background_tasks),
     ("pipeline-running-stage", (), _section_pipeline_running_stage),
     ("pipeline-stop", (), _section_pipeline_stop),
     ("document-postskill", (), _section_document_postskill),
@@ -2817,7 +2926,7 @@ def main():
     if mode == "only":
         print(f"{SCRIPT_NAME}: ran {', '.join(run_order)}")
     else:
-        print("check-fsd-hooks: stop blocks on every gap row -- both flavors of the closeout row, execute completed and execute blocked with a parked task -- with the resolved state path substituted into the reason; once a run is active with no gap, stop blocks again on whichever stage is genuinely running -- ralplan, execute, or closeout -- naming that running stage, the demand to keep it moving and check a waited-on lane is still alive, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives in closeout.md's own \"Bringing the run to rest\", never the run's own stale next_action or gap's own diagnosis, except while interview is the one running, which still allows outright, the same as a freshly entered stage still pending, a paused lifecycle, and a completed, halted, or aborted one, regardless of the evidence underneath; stop_hook_active and the off-switch both allow through either block, and neither block ever loops; unparseable or non-object stdin allows outright rather than falling through to an under-specified payload; pre-write denies only the write tools on the existing gap and names the same gap action the paired Stop assertion does, is never touched by the active-no-gap block, and its own off-switch allows a Write despite a real gap; post-skill records both the qualified and bare skill-name forms for both the entry stage and a downstream one, never blocks including through a skipped stage, and its own off-switch leaves state.json untouched; the pause -> answer -> resume -> post-skill(execute) sequence, with the run still blocked, also blocks Stop, naming execute as the stage running; and a chained state's own ralplan-pending row blocks Stop and denies pre-write, both naming the ordinary ralplan invocation and the requirements path, with every remaining acceptance criterion appearing as its own exact list line, an already-covered one appearing in neither, and `<state>` substituted only in the part of the action before the chain suffix separator; and a session moved into a linked worktree, whose hook process still names the launch checkout, has every hook read the run under the payload cwd first and fall back to CLAUDE_PROJECT_DIR when the cwd holds none; and a document stage is entered by post-skill under its skill's full or short name only, Stop lets a turn end while an interactive document stage or the interview runs and blocks while a non-interactive one does, and pre-write allows only the output of the document that completed the firing row, by resolved path, and says that document is Approved or Aborted and that writes stop until the next stage is entered")
+        print("check-fsd-hooks: stop blocks on every gap row -- both flavors of the closeout row, execute completed and execute blocked with a parked task -- with the resolved state path substituted into the reason; once a run is active with no gap, stop blocks again on whichever stage is genuinely running -- ralplan, execute, or closeout -- naming that running stage, the demand to keep it moving and check a waited-on lane is still alive, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives in closeout.md's own \"Bringing the run to rest\", never the run's own stale next_action or gap's own diagnosis, except while interview is the one running, which still allows outright, the same as a freshly entered stage still pending, a paused lifecycle, and a completed, halted, or aborted one, regardless of the evidence underneath; the no-gap block lets a turn end while background_tasks lists a running subagent or an ocs team/ocs ask shell made only of those calls with cd and tee segments, and still blocks on any other shell, a mixed chain, a finished or malformed entry, and every gap row; stop_hook_active and the off-switch both allow through either block, and neither block ever loops; unparseable or non-object stdin allows outright rather than falling through to an under-specified payload; pre-write denies only the write tools on the existing gap and names the same gap action the paired Stop assertion does, is never touched by the active-no-gap block, and its own off-switch allows a Write despite a real gap; post-skill records both the qualified and bare skill-name forms for both the entry stage and a downstream one, never blocks including through a skipped stage, and its own off-switch leaves state.json untouched; the pause -> answer -> resume -> post-skill(execute) sequence, with the run still blocked, also blocks Stop, naming execute as the stage running; and a chained state's own ralplan-pending row blocks Stop and denies pre-write, both naming the ordinary ralplan invocation and the requirements path, with every remaining acceptance criterion appearing as its own exact list line, an already-covered one appearing in neither, and `<state>` substituted only in the part of the action before the chain suffix separator; and a session moved into a linked worktree, whose hook process still names the launch checkout, has every hook read the run under the payload cwd first and fall back to CLAUDE_PROJECT_DIR when the cwd holds none; and a document stage is entered by post-skill under its skill's full or short name only, Stop lets a turn end while an interactive document stage or the interview runs and blocks while a non-interactive one does, and pre-write allows only the output of the document that completed the firing row, by resolved path, and says that document is Approved or Aborted and that writes stop until the next stage is entered")
 
 
 if __name__ == "__main__":
