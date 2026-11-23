@@ -24,8 +24,8 @@ import sys
 
 LOOKUP_TYPES = {"Explore", "kein:explore", "kein:document-specialist", "claude-code-guide"}
 # Every kein skill is in exactly one of these; `check-spawn-guard` fails otherwise. Only the first is read at runtime.
-NON_DISPATCHING_SKILLS = {"deliberate", "instructions", "interview", "handoff", "onboard", "ping"}
-DISPATCHING_SKILLS = {"execute", "ralplan", "plan", "fsd", "research"}
+NON_DISPATCHING_SKILLS = {"deliberate", "instructions", "interview", "handoff", "onboard", "ping", "role-prompts"}
+DISPATCHING_SKILLS = {"execute", "ralplan", "plan", "fsd", "research", "dispatch"}
 KEIN_SKILLS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skills")
 
 
