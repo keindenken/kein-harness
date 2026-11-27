@@ -9,6 +9,8 @@ What it renders, left to right:
 
     [<model> <effort>] | <project> git:(<branch>*) | ctx <n>% | 5h <n>% (<reset>) | wk <n>% (<reset>)
 
+Which segments appear is the `segments` list in `<config home>/kein/hud.json`, written by `onboard.sh apply --hud-segments`. The order is fixed and the list only selects. `git` belongs to the project segment and is shown beside it, or alone when `project` is off. With no file, or one that does not parse, every segment is on.
+
 A segment whose data is absent is dropped, separators included. The whole line is one line:
 Claude Code will render more, but every additional element claude-hud offers is off in its
 own defaults, and the setup this replaces ran on those defaults.
@@ -32,6 +34,22 @@ MAGENTA = "\x1b[35m"
 CYAN = "\x1b[36m"
 BRIGHT_BLUE = "\x1b[94m"
 BRIGHT_MAGENTA = "\x1b[95m"
+
+
+SEGMENTS = ("model", "project", "git", "ctx", "5h", "wk")
+
+
+def enabled_segments():
+    """The segments the user chose, or all of them when nothing usable says otherwise."""
+    home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    try:
+        with open(os.path.join(home, "kein", "hud.json"), encoding="utf-8") as handle:
+            chosen = json.load(handle)["segments"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return set(SEGMENTS)
+    if not isinstance(chosen, list):
+        return set(SEGMENTS)
+    return {name for name in chosen if name in SEGMENTS}
 
 
 def paint(text, colour):
@@ -162,29 +180,36 @@ def window_segment(label, window):
 
 
 def render(data):
+    on = enabled_segments()
     segments = []
 
-    model = (data.get("model") or {}).get("display_name") or "Claude"
-    effort = effort_level(data.get("effort"))
-    segments.append(paint(f"[{model} {effort}]" if effort else f"[{model}]", CYAN))
+    if "model" in on:
+        model = (data.get("model") or {}).get("display_name") or "Claude"
+        effort = effort_level(data.get("effort"))
+        segments.append(paint(f"[{model} {effort}]" if effort else f"[{model}]", CYAN))
 
-    workspace = data.get("workspace") or {}
-    cwd = workspace.get("current_dir") or data.get("cwd") or os.getcwd()
-    project = paint(os.path.basename(os.path.normpath(cwd)), YELLOW)
-    git = git_segment(cwd)
-    segments.append(f"{project} {git}" if git else project)
+    if "project" in on or "git" in on:
+        workspace = data.get("workspace") or {}
+        cwd = workspace.get("current_dir") or data.get("cwd") or os.getcwd()
+        project = paint(os.path.basename(os.path.normpath(cwd)), YELLOW) if "project" in on else ""
+        git = git_segment(cwd) if "git" in on else ""
+        beside = " ".join(part for part in (project, git) if part)
+        if beside:
+            segments.append(beside)
 
     percent = context_percent(data.get("context_window"))
-    if percent is not None:
+    if "ctx" in on and percent is not None:
         segments.append("ctx " + paint(f"{percent}%", context_colour(percent)))
 
     limits = data.get("rate_limits") or {}
     for label, key in (("5h", "five_hour"), ("wk", "seven_day")):
+        if label not in on:
+            continue
         segment = window_segment(label, limits.get(key))
         if segment:
             segments.append(segment)
 
-    return RESET + " | ".join(segments)
+    return RESET + " | ".join(segments) if segments else ""
 
 
 def main():

@@ -29,6 +29,8 @@ So `remove --step rules` refuses without `--yes` and says what would be lost. Tw
 
 Relay the refusal to the user rather than re-running with `--yes` on their behalf. It is a question about what they want loading in every project, and the script has no way to know the answer.
 
+`<config home>/kein/hud.json` stays after `remove`: it is the user's choice of segments rather than machine setup, and applying again picks it up.
+
 ## What removal cannot do
 
 Nothing here uninstalls the plugin, and nothing restores a hand-made setup that onboarding replaced. Orca's statusline script comes back from the backup under `<config home>/kein/onboard/`, and that backup is Orca's own version — refreshed whenever the hook found the file unwrapped, so it tracks Orca's updates rather than freezing at first install.

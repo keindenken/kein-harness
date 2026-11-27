@@ -13,13 +13,15 @@ set -eu
 
 usage() {
   cat <<'EOF'
-usage: onboard.sh <status|apply|remove> [--step rules|hud] [--yes]
+usage: onboard.sh <status|apply|remove> [--step rules|hud] [--hud-segments LIST] [--yes]
 
   status          what is in place, what is not, and what came undone on its own
   apply           put the missing pieces in place
   remove          take them out, with the plugin left enabled
 
   --step <name>   act on one step only. Default: every step
+  --hud-segments  with apply: the HUD segments to show, comma-separated, from
+                  model,project,git,ctx,5h,wk. Default: leave the choice as it is
   --yes           consent to a removal that takes away more than onboarding added
 EOF
 }
@@ -33,13 +35,21 @@ esac
 
 step=all
 consent=no
+segments=
 while [ $# -gt 0 ]; do
   case "$1" in
     --step) step=${2:-}; shift 2 || { printf 'onboard: --step wants a name\n' >&2; exit 1; } ;;
+    --hud-segments) segments=${2-}; shift 2 || { printf 'onboard: --hud-segments wants a list\n' >&2; exit 1; } ;;
     --yes) consent=yes; shift ;;
     *) printf 'onboard: unknown option %s\n' "$1" >&2; exit 1 ;;
   esac
 done
+HUD_SEGMENTS='model project git ctx 5h wk'
+if [ -n "$segments" ]; then
+  for name in $(printf '%s' "$segments" | tr ',' ' '); do
+    case " $HUD_SEGMENTS " in *" $name "*) ;; *) printf "onboard: no HUD segment '%s' (choose from: %s)\n" "$name" "$HUD_SEGMENTS" >&2; exit 1 ;; esac
+  done
+fi
 case "$step" in all | rules | hud) ;; *) printf "onboard: no step '%s'\n" "$step" >&2; exit 1 ;; esac
 
 # CLAUDE_PLUGIN_ROOT is set when a session runs this. The fallback is for running it by hand
@@ -55,6 +65,7 @@ LEGACY_RULES_LINK="$CONFIG_HOME/rules/kein"
 # writing to the statusline the running session is using.
 ORCA_STATUSLINE=${KEIN_ORCA_STATUSLINE:-$HOME/.orca/agent-hooks/claude-statusline.sh}
 MARKER='# >>> kein hud wrapper'
+HUD_CONFIG="$CONFIG_HOME/kein/hud.json"
 
 say() { printf '  %-8s %-7s %s\n' "$1" "$2" "$3"; }
 
@@ -130,9 +141,26 @@ hud_skipped() {
 
 hud_wrapped() { [ -f "$ORCA_STATUSLINE" ] && grep -q "$MARKER" "$ORCA_STATUSLINE"; }
 
+hud_segments_now() {
+  if [ -f "$HUD_CONFIG" ]; then
+    python3 -c 'import json,sys; print(",".join(json.load(open(sys.argv[1]))["segments"]))' "$HUD_CONFIG" 2>/dev/null || echo "unreadable ($HUD_CONFIG)"
+  else
+    echo "all (no $HUD_CONFIG)"
+  fi
+}
+
+# Written before the "already rendering" shortcut, because a user changing what the HUD shows is re-running apply on a machine that is otherwise done.
+hud_write_segments() {
+  [ -n "$segments" ] || return 0
+  mkdir -p "$(dirname "$HUD_CONFIG")"
+  python3 -c 'import json,sys; json.dump({"segments": [s for s in sys.argv[2].split(",") if s]}, open(sys.argv[1], "w")); open(sys.argv[1], "a").write("\n")' "$HUD_CONFIG" "$segments"
+  say hud applied "segments: $segments ($HUD_CONFIG)"
+}
+
 hud_status() {
   if [ ! -f "$ORCA_STATUSLINE" ]; then hud_skipped; return 0; fi
   if [ -f "$STATE/hud-enabled" ]; then
+    say hud segments "$(hud_segments_now)"
     if hud_wrapped; then say hud already "rendering, and the hook will keep it that way"
     else say hud pending "enabled; the wrapper goes back on the next prompt"; fi
   else
@@ -149,6 +177,7 @@ hud_apply() {
     say hud blocked "$ORCA_STATUSLINE already carries a claude-hud wrapper; remove that first"
     return 1
   fi
+  hud_write_segments
   if [ -f "$STATE/hud-enabled" ] && hud_wrapped; then say hud already "rendering"; return 0; fi
   mkdir -p "$STATE"
   : > "$STATE/hud-enabled"

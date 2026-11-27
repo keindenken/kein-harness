@@ -1,7 +1,7 @@
 ---
 name: onboard
 description: Use to set up a machine for this harness, to report what of that setup is in place, or to take it back out. Covers the rules link and the Orca statusline HUD.
-argument-hint: "[status | apply | remove] [--step rules|hud]"
+argument-hint: "[status | apply | remove] [--step rules|hud] [--hud-segments LIST]"
 disable-model-invocation: true
 ---
 
@@ -18,6 +18,8 @@ sh "${CLAUDE_PLUGIN_ROOT}/skills/onboard/scripts/onboard.sh" apply
 
 Start with `status` and show the user what it printed, whatever they asked for. It names each step's state and reason, and a machine that is already set up is the common case — `apply` on it changes nothing, but knowing that beforehand is what stops a report claiming work that did not happen.
 
+**Ask what the HUD should show before the first `apply` of the hud step**, and again whenever the user wants it changed. Use one multi-select question over the six segments, with all of them preselected as the recommendation: `model` (name and effort), `project`, `git` (branch, shown beside the project), `ctx` (context percent), `5h` and `wk` (usage windows; each drops itself when the plan has no such limit). The order is fixed, so the question is only which to include. Pass the answer as `--hud-segments model,project,ctx,wk`. `status` prints the current choice, and a re-run of `apply` with a new list changes it without touching anything else. If the user asked for no particular HUD, apply without the flag and every segment shows.
+
 Report what the script printed rather than restating it as success. A step can report `skipped` (its precondition is absent — no Orca, for instance) or `blocked` (something is in the way), and both are outcomes to relay, not failures to retry. Nothing here is worth a second attempt: the script is idempotent, so a step that did not take will not take on a re-run either.
 
 **Two things are worth saying to the user once `apply` has run**, because neither is visible from the report: the HUD appears at the next prompt rather than immediately, and Orca strips it at every launch until the plugin's hook puts it back — which it does within one message.
@@ -28,11 +30,12 @@ Read [removal.md](references/removal.md) before removing anything. Removal is no
 
 ## What it writes
 
-Three places, and no edit that cannot be undone. `~/.claude/settings.json` is never written.
+Four places, and no edit that cannot be undone. `~/.claude/settings.json` is never written.
 
 | | |
 | :--- | :--- |
 | `<config home>/rules/kein-standing-prompt.md` | symlink to the plugin's `prompts/standing-prompt.md` |
+| `<config home>/kein/hud.json` | the HUD segments the user chose, written only when `--hud-segments` is given |
 | `<config home>/kein/onboard/` | the marker that arms the hook, the resolved plugin path, and a backup of Orca's statusline script |
 | `~/.orca/agent-hooks/claude-statusline.sh` | a block prepended in front of Orca's own relay |
 
