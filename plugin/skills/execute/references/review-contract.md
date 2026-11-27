@@ -24,7 +24,7 @@ FINDINGS:
   Impact: <realistic consequence>
   Required correction: <specific correction or missing proof>
   Severity: critical | important | minor
-  Confidence: high | medium | low
+  Confidence: 1 | 2 | 3 | 4 | 5
   Blocks: <the clause of this task's completion condition it defeats, quoted — or `regression: <what>`, or `instruction: <which>` — or None>
 
 UNCERTAINTY:
@@ -34,6 +34,8 @@ UNCERTAINTY:
 The verdict follows the findings. `PASS` carries none; `REVISE` carries findings that all read `Blocks: None`; `BLOCK` carries at least one that cites something. The state refuses each way those can disagree, so the word is a summary of the findings rather than a second judgement about them. Every verdict binds to the supplied task, round, and fingerprint.
 
 **`Severity` and `Blocks` answer different questions, and only the second decides acceptance.** Severity is how bad the defect is — the role's own calibration, kept. `Blocks` is whether *this task* is done, and it is a citation rather than a weight: quote the clause of the completion condition the finding defeats, verbatim, and the state checks that the clause is there. A `critical` defect outside this task's completion condition does not block this task; it becomes a task of its own. A `minor` one that defeats a clause blocks, because the task is not done.
+
+**`Confidence` is the furthest step you took the claim:** 1 you said so; 2 you pointed at the line (`file:line`); 3 you walked the failure step by step; 4 you ran it, a script or test against the real code; 5 you reproduced it in the running app. `Evidence` shows that step — the line, the walk, or the command and what it printed — so a reader can check the rung against it. In this response the rung replaces the role's own confidence scale. Like severity it decides nothing: a rung-2 finding that defeats a clause blocks.
 
 `REVISE` accepts. The word means "accept, and disposition each of these", not "revise and review again": a finding fixed in place is checked by the lead reading the diff, with no fresh lane. Its findings are real, carried on the task and into the receipt, and none of them says the task is incomplete. That channel is why a lane never has to inflate a finding to keep it from evaporating — and why a `PASS` that lists findings in prose is a contradiction the state now refuses.
 

@@ -9,7 +9,7 @@
 # Written because nothing else exercises this file. The one recorded execute run is a compacted
 # receipt, so no leftover candidate shows what a live loop actually costs.
 #
-# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, future-time, role-normalization, legacy-commands, flow-pointer, and flow-validation -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
+# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, confidence-rungs, future-time, role-normalization, legacy-commands, flow-pointer, and flow-validation -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
 import concurrent.futures
 import hashlib
 import importlib.util
@@ -91,7 +91,7 @@ _INITIAL_VERIFICATION = {"command": "run the check", "exit_code": 0, "observed_a
 
 def finding(role, severity, blocks, **extra):
     return {"reviewer_role": role, "claim": "c", "evidence": "e", "impact": "i", "required_correction": "r",
-            "severity": severity, "confidence": "high", "blocks": blocks, **extra}
+            "severity": severity, "confidence": 3, "blocks": blocks, **extra}
 
 
 def verdict(role, word):
@@ -4687,7 +4687,7 @@ def _rv_lane(role, word="PASS", *findings, fresh=True, independent=True):
 
 def _rv_finding(claim, severity="minor", blocks=None, **extra):
     """One finding as a lane returns it, without the role the command fills in."""
-    return {"claim": claim, "evidence": "e", "impact": "i", "required_correction": "r", "severity": severity, "confidence": "high", "blocks": blocks, **extra}
+    return {"claim": claim, "evidence": "e", "impact": "i", "required_correction": "r", "severity": severity, "confidence": 3, "blocks": blocks, **extra}
 
 
 def _rv_saved(role, claim, severity="minor", blocks=None, **extra):
@@ -4917,7 +4917,11 @@ def _section_review_input(tmp):
     pair("a verdict that is a list", [dict(clean[0], verdict=["PASS"])], "verdict must be one of")
     pair("a role that is a list", [dict(clean[0], role=["critic"])], "requires a non-empty role")
     pair("a role that is a number", [dict(clean[0], role=5)], "requires a non-empty role")
-    pair("a confidence that is an object", revise(_rv_finding("x", confidence={})), "confidence must be a string", revise(_rv_finding("x")))
+    # `confidence` enters as a rung from 1 to 5 and nothing else: the three words it replaced, a rung out of range, a bool that Python counts as an int, and a rung spelled as a string are each refused against the same finding at rung 3.
+    for label, bad in (("an object", {}), ("the replaced word high", "high"), ("the replaced word low", "low"), ("rung 0", 0), ("rung 6", 6), ("true", True), ("the string 3", "3")):
+        pair(f"a confidence that is {label}", revise(_rv_finding("x", confidence=bad)), "confidence must be a rung from 1 to 5", revise(_rv_finding("x")))
+    for rung in (1, 5):
+        _rv_accepted(rv, f"a confidence at rung {rung}", "rv-a", revise(_rv_finding("x", confidence=rung)))
     for blank in ("", "  "):
         pair(f"a role that is blank ({blank!r})", [dict(clean[0], role=blank)], "requires a non-empty role")
     # The same shape checks hold at every position and not only the first.
@@ -5088,6 +5092,37 @@ def _section_review_input(tmp):
             failures.append(f"the verdicts do not keep the fingerprint the lanes read ({old_fingerprint}): {[v['worktree_fingerprint'] for v in task['acceptance']['reviewers']]}")
         if task["acceptance"]["worktree_fingerprint"] != corrected or [e["worktree_fingerprint"] for e in task["latest_verification"]] != [corrected]:
             failures.append(f"the acceptance and its verification are not at the corrected tree ({corrected}): {task['acceptance']['worktree_fingerprint']}, {task['latest_verification']}")
+
+
+def _section_confidence_rungs(tmp):
+    # A state written before `confidence` became a rung must still load: its accepted tasks and receipt are re-validated on every later checkpoint, so refusing the three words there would wedge the run. The stored finding is rewritten in place to each value, `validate` is asked, and the state is put back; a later `review` over a state holding a replaced word must also go through.
+    rv = _ReviewRun(tmp, "confidence-rungs", ids=("rv-a", "rv-b"))
+    if not rv.ok:
+        return
+    rv.reach("rv-a", "rv-b")
+    after, _ = _rv_accepted(rv, "accepting rv-a over a carried finding", "rv-a", [_rv_lane("critic", "REVISE", _rv_finding("a defect"))], restore=False)
+    if after is None or [f["confidence"] for f in by_id(after, "rv-a")["unresolved_findings"]] != [3]:
+        failures.append(f"the carried finding did not keep its rung: {None if after is None else by_id(after, 'rv-a')['unresolved_findings']}")
+        return
+    saved = rv.state_path.read_bytes()
+
+    def stored(value):
+        state = json.loads(saved)
+        by_id(state, "rv-a")["unresolved_findings"][0]["confidence"] = value
+        write(rv.state_path, state)
+        return run(rv.repo, "validate", str(rv.state_path))
+
+    for word in ("high", "medium", "low"):
+        result = stored(word)
+        if result.returncode != 0:
+            failures.append(f"a stored finding at the replaced word {word} no longer validates: {result.stderr.strip()}")
+    for label, bad in (("an unknown word", "certain"), ("rung 0", 0), ("rung 6", 6), ("true", True), ("the string 3", "3"), ("null", None)):
+        result = stored(bad)
+        if result.returncode != 1 or "confidence is invalid" not in result.stderr:
+            failures.append(f"a stored finding whose confidence is {label} was not refused as invalid: exit {result.returncode}, {result.stderr.strip()}")
+    stored("high")
+    _rv_accepted(rv, "a review of rv-b over a state holding a replaced word", "rv-b", [_rv_lane("critic")], restore=False)
+    rv.state_path.write_bytes(saved)
 
 
 def _section_review_routes(tmp):
@@ -5545,6 +5580,7 @@ SECTIONS = [
     ("max-rounds", (), _section_max_rounds),
     ("review-input", (), _section_review_input),
     ("review-routes", (), _section_review_routes),
+    ("confidence-rungs", (), _section_confidence_rungs),
     ("future-time", (), _section_future_time),
     ("role-normalization", (), _section_role_normalization),
     ("legacy-commands", (), _section_legacy_commands),
