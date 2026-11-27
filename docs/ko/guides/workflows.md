@@ -1,0 +1,122 @@
+# 워크플로
+
+[English](../../en/guides/workflows.md) | **한국어**
+
+이 가이드는 스킬들이 어떻게 맞물리는지 보여 줍니다. 스킬은 플러그인이 켜진 Claude Code 세션에서 쓰는 슬래시 명령입니다. 각 스킬의 모든 인자와 출력은 [스킬 레퍼런스](../reference/skills.md)를 참고하세요.
+
+큰 흐름은 세 단계이며, 각 단계는 따로 써도 됩니다.
+
+```
+interview  ->  plan or ralplan  ->  execute
+requirements      a plan            a reviewed change
+```
+
+각 단계는 프로젝트의 `.agents/kein/` 아래에 파일을 남기고, 다음 단계가 그것을 읽습니다. 디렉터리에 대해서는 [개념](../concepts.md#상태-디렉터리)을 참고하세요.
+
+## 인터뷰: 아이디어에서 요구사항으로
+
+```
+/kein:interview "add a --json flag to the export command"
+```
+
+아이디어가 막연하거나, 상충하거나, 경계가 빠져 있을 때 씁니다. 먼저 저장소를 읽고, 한 번에 질문 하나씩 던지며, 항상 답에 따라 결과가 가장 크게 달라지는 질문을 고릅니다. 계획하거나 구현하지 않습니다. 충분히 정리되면 통합된 요약을 한 번 보여 주고 사용자의 명시적 승인을 구한 뒤, 요구사항 문서를 `.agents/kein/requirements/YYMMDD-<slug>.md`에 쓰고 멈춥니다. 승인받지 못한 초안은 대신 blocked 초안으로 쓰입니다. 인터뷰의 작업 장부는 `.agents/kein/runs/interview/`에 있으므로, 중단된 인터뷰는 재개할 수 있습니다.
+
+## 계획: 플래너가 쓰는 계획 하나
+
+```
+/kein:plan "export --json flag, per .agents/kein/requirements/260101-export-json.md"
+```
+
+`/kein:plan`은 구현 계획 하나를 `.agents/kein/plans/<slug>.md`에 쓰는 플래너를 디스패치하고, 리드가 그 계획을 계획 템플릿에 맞춰 점검합니다. 접근 방식이 대부분 정해졌을 때 쓰세요. 계획은 `Draft`로 쓰입니다. `--planner codex`를 쓰면 Codex가 대신 씁니다([크로스 벤더 워커](cross-vendor.md) 참고).
+
+## Ralplan: 검증을 거친 계획
+
+```
+/kein:ralplan "export --json flag"
+/kein:ralplan --reviewer claude,codex --max-rounds 3
+```
+
+RALPLAN은 합의 게이트를 거치는 `/kein:plan`입니다. 계획 초안이 나오면, 새 아키텍트와 새 크리틱이 서로도 이전 라운드도 보지 않은 채 각자 계획 전체를 리뷰합니다. 둘 중 하나라도 `BLOCK`을 내면 계획은 수정을 위해 플래너에게 돌아가고, 새 리뷰어들이 다시 봅니다. 승인된 계획 또는 명시적인 미승인 상태로 끝나며, 실행할 권한은 부여하지 않습니다.
+
+게이트가 실제로 `BLOCK`을 낼 수 있는 곳에 쓰세요. 아키텍처에 이견이 있거나, 독립된 독자가 동의하지 않을 것 같거나, 틀린 계획을 늦게 발견하면 비용이 큰 경우입니다. 아무도 막을 것 같지 않은 계획이라면 `/kein:plan`만으로 리뷰 라운드 없이 같은 산출물을 얻습니다. `--max-rounds <n>`은 라운드 수를 제한하고, `--primed`는 block을 낸 리뷰어가 자기 수정본을 직접 확인하게 합니다.
+
+## Execute: 계획에서 리뷰를 거친 변경으로
+
+```
+/kein:execute .agents/kein/plans/export-json.md
+/kein:execute "rename the config key `foo` to `bar` in src/" --max-rounds 2
+```
+
+Execute는 계획 또는 범위가 정해진 작업 브리프를 받습니다. 계획이 승인되어 있을 필요는 없고, 실행할 수 있어야 합니다. 즉 결과, 범위, 순서, 검증에서 execute가 지어내야 하는 결정이 없어야 합니다. 결정이 빠져 있으면 멈추고, 그것을 풀어 줄 질문 하나만 묻습니다.
+
+작업마다 executor가 구현하고 자신의 새 검증을 기록한 뒤, 독립된 리뷰어가 최소 한 명 결과를 판단합니다. `BLOCK`이 나오면 수정 라운드가 열리고, 다른 블라인드 리뷰어가 수정된 결과를 봅니다. 모든 작업이 통과하면, 동작을 보존하는 단순화 패스가 선택적으로 실행되고, 이어서 최종 리뷰어들이 변경 전체를 감사합니다. 결과는 승인된 작업, 바뀐 위치, 최종 증거, 남은 위험을 담은 짧은 영수증입니다. 기본적으로는 다른 보고서를 만들지 않습니다.
+
+`--reviewer claude|codex`와 `--executor claude|codex`는 레인을 Codex로 옮기고, `--max-rounds <n>`은 수정 라운드를 제한합니다. 상한에 이르렀는데도 `BLOCK`이 열려 있는 작업은 승인되지 않고 사용자에게 보고됩니다.
+
+## fsd: 전체 흐름을 무인으로
+
+```
+/kein:fsd "add a --json flag to the export command"
+/kein:fsd .agents/kein/requirements/260101-export-json.md
+/kein:fsd .agents/kein/plans/export-json.md
+```
+
+`/kein:fsd`("full self driving")는 인터뷰, ralplan, execute, 마무리 순으로 실행합니다. 사용자는 두 지점에서 참여합니다. 앞쪽의 인터뷰와 그 승인, 그리고 끝의 최종 요약입니다. 그 사이에는 아무것도 묻지 않습니다. 물었을 결정은 기록된 가정으로 처리되거나 질문으로 보류되며, 둘 다 최종 메시지와 회고에 나타납니다. 회고는 런이 완료되면 `.agents/kein/retros/`로 옮겨지고, 일시 중지된 런은 런 디렉터리에 둡니다.
+
+인자가 시작 지점을 정합니다. 아이디어는 인터뷰에서, 승인된 요구사항은 ralplan에서, 승인된 계획은 execute에서 시작합니다. 앞 단계는 반복하지 않고 건너뜁니다.
+
+`/kein:fsd`는 사용자만 시작할 수 있고, 모델이 스스로 호출하지 않습니다. 런이 질문에서 일시 중지된 채 끝나면 같은 세션에서 답하세요. 그러면 재개됩니다. 훅이 오작동하면 [커스터마이징](customizing.md#fsd-훅-끄기)을 참고하세요.
+
+## fsd-handoff: 새 워크트리에서 fsd
+
+```
+/kein:fsd-handoff .agents/kein/requirements/260101-export-json.md export-json
+```
+
+`/kein:fsd-handoff <requirements or plan path> [worktree name]`은 새 Orca 워크트리를 만들고, 문서를 그곳에 복사하고, 그 안에서 `/kein:fsd <path>`로 Claude 세션을 시작하고, 어디로 갔는지 보고한 뒤 멈춥니다. 런을 기다릴 필요가 없으며, 런이 살아 있는 동안 이 세션은 그 워크트리를 건드리면 안 됩니다. 새 세션은 그 문서만 보므로, 문서가 브리프 전체를 담고 있어야 합니다.
+
+Orca가 설치되어 실행 중이어야 합니다. 세션은 `orca agent launch`로 시작하며 Orca의 오케스트레이션 설정은 필요하지 않습니다. Orca가 `ready`인지는 `ocs doctor`가 알려 줍니다. 아이디어만 주면 먼저 그것을 요구사항 파일로 씁니다.
+
+## handoff: 대화를 다른 에이전트에 넘기기
+
+```
+/kein:handoff "the next session will fix the failing export test"
+```
+
+`/kein:handoff`는 현재 대화의 요약을 `.agents/kein/handoff/YYMMDD-<slug>.md`에 써서, 어느 벤더의 새 에이전트든 이어갈 수 있게 합니다. 명세, 계획, 이슈, 커밋은 복사하지 않고 경로로 참조하며, 비밀은 가립니다. 사용자만 시작할 수 있습니다.
+
+## research: 출처로 답하는 질문
+
+```
+/kein:research "how does Orca deliver mail between panes"
+```
+
+이미 아는 것만으로는 답할 수 없고, 답이 인용이 달린 산출물로 남아야 하는 질문에 쓰세요. 계획용이 아니며, 저장소만으로 풀 수 있는 질문에도 맞지 않습니다. 먼저 기존 리서치에 답이 있는지 훑고, 어떤 출처에 물을지 계획하고, 병렬 레인에서 조사하고, 결과를 서로 대조해 평가하고, 새 크리틱에게 사각지대를 감사받습니다. 추가 라운드는 그 감사가 사각지대와 그것을 채울 수 있는 레인을 둘 다 짚을 때만 열립니다. 산출물은 `.agents/kein/research/` 아래에 쓰입니다.
+
+## 프롬프트를 건강하게 유지하기
+
+에이전트가 읽는 지침을 관리할 때 도움이 되는 스킬이 셋 있습니다.
+
+```
+/kein:deliberate "add a rule: always run the formatter before committing"
+/kein:instructions
+/kein:instructions --check AGENTS.md
+/kein:role-prompts worker
+```
+
+- `/kein:deliberate <rule to add | file or skill to audit>`는 규칙이 존재해야 하는지를 판단합니다. 판정과 그것을 가른 근거를 돌려주며, 파일은 절대 편집하지 않습니다.
+- `/kein:instructions`는 저장소의 에이전트 지침을 `AGENTS.md`에 쓰고 `CLAUDE.md`는 한 줄 `@AGENTS.md`로 줄여, 모든 벤더가 파일 하나를 읽게 합니다. 먼저 저장소를 살펴보고, 확인하지 못한 것만 묻습니다. `--check [path]`를 주면 지침 파일을 하네스의 상시 프롬프트 규칙에 비추어 리뷰하고, 아무것도 편집하지 않은 채 finding을 보고합니다.
+- `/kein:role-prompts [lead | worker]`는 리드와 워커의 프롬프트가 어디서 오는지, 역할의 규칙이 어디에 속하는지 알려 줍니다.
+
+## 경로 고르기
+
+| 상황 | 쓸 것 |
+| :--- | :--- |
+| 막연한 아이디어를 다듬고 싶다 | `/kein:interview` |
+| 요구사항이 있고 접근 방식이 분명하다 | `/kein:plan`, 그다음 `/kein:execute` |
+| 요구사항이 있고, 접근 방식에 이견이 있거나 틀리면 비용이 크다 | `/kein:ralplan`, 그다음 `/kein:execute` |
+| 작고 범위가 정해진 변경 | `/kein:execute "<brief>"` |
+| 자리를 비운 동안 만들어 두었으면 하는 아이디어 | `/kein:fsd` |
+| 격리된 워크트리에서 만들 문서 | `/kein:fsd-handoff` |
+| 새 세션이나 다른 벤더의 에이전트에서 이어갈 작업 | `/kein:handoff` |
+| 외부 출처가 필요한 질문 | `/kein:research` |

@@ -1,0 +1,174 @@
+# 스킬
+
+[English](../../en/reference/skills.md) | **한국어**
+
+하네스는 스킬 열다섯 개를 제공합니다. `kein` 플러그인에 열네 개(`plugin/skills/`), `kein-findings` 플러그인에 한 개(`plugin-findings/skills/`)가 있습니다. 이 페이지는 각 스킬을 어떻게 호출하는지, 무엇을 하는지, 무엇을 쓰는지 정리합니다. 스킬이 호출하는 명령은 [CLI 레퍼런스](cli.md)를, 스킬이 디스패치하는 역할은 [에이전트 레퍼런스](agents.md)를 참고하십시오.
+
+스킬은 `/<plugin>:<name>` 형태로 호출합니다. 그래서 `kein` 스킬은 `/kein:<name>`이고 findings 스킬은 `/kein-findings:findings`입니다. 스킬에는 두 종류가 있습니다. 모델 호출 가능 스킬은 `description`이 작업과 맞으면 Claude가 스스로 불러올 수 있습니다. 사용자 전용 스킬은 frontmatter에 `disable-model-invocation: true`를 설정하므로, 사용자가 슬래시 명령을 직접 입력할 때만 실행됩니다.
+
+아래의 `requirements/`, `plans/` 같은 경로는 `ocs state-dir`이 출력하는 상태 디렉터리, 즉 `<repo>/.agents/kein/` 기준입니다. 전체 구성은 [설정](configuration.md#상태-디렉터리)을 참고하십시오.
+
+## 요약
+
+| 스킬 | 호출 | 인자 힌트 | 호출 주체 | 쓰는 것 |
+| :--- | :--- | :--- | :--- | :--- |
+| [deliberate](#deliberate) | `/kein:deliberate` | `<rule to add \| file or skill to audit>` | 모델 또는 사용자 | 없음 |
+| [dispatch](#dispatch) | `/kein:dispatch` | `[ask \| team \| model]` | 모델 또는 사용자 | 없음 |
+| [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `runs/execute/` 아래의 런 상태와 코드 변경 자체 |
+| [findings](#findings) | `/kein-findings:findings` | 없음 | 모델 또는 사용자 | 기록할 때 findings 루트에 finding 파일 하나 |
+| [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path>` | 사용자 전용 | `runs/fsd/` 아래의 런 상태, `retros/` 아래의 회고, 각 단계가 쓰는 모든 것 |
+| [fsd-handoff](#fsd-handoff) | `/kein:fsd-handoff` | `<requirements or plan path> [worktree name]` | 사용자 전용 | 새 Orca 워크트리, 아이디어만 받았을 때는 `requirements/`도 |
+| [handoff](#handoff) | `/kein:handoff` | `What will the next session be used for?` | 사용자 전용 | `handoff/YYMMDD-<slug>.md` |
+| [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | 모델 또는 사용자 | `AGENTS.md`와 `CLAUDE.md`. `--check`일 때는 없음 |
+| [interview](#interview) | `/kein:interview` | `[idea or problem to clarify]` | 모델 또는 사용자 | `runs/interview/` 아래의 원장, 그리고 `requirements/YYMMDD-<slug>.md` |
+| [onboard](#onboard) | `/kein:onboard` | `[status \| apply \| remove] [--step python\|rules\|hud] [--hud-segments LIST]` | 사용자 전용 | 머신의 네 곳. 아래를 참고하십시오 |
+| [ping](#ping) | `/kein:ping` | 없음 | 사용자 전용 | 없음 |
+| [plan](#plan) | `/kein:plan` | `<what to plan> [--planner codex]` | 모델 또는 사용자 | `plans/<slug>.md` |
+| [ralplan](#ralplan) | `/kein:ralplan` | `[what to plan] [--reviewer claude\|codex] [--planner codex] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `plans/<slug>.md`, 그리고 `runs/ralplan/` 아래의 런 상태 |
+| [research](#research) | `/kein:research` | `<what to find out>` | 모델 또는 사용자 | `research/<YYMMDD>-<slug>.md` |
+| [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | 모델 또는 사용자 | 없음 |
+
+## deliberate
+
+`/kein:deliberate <rule to add | file or skill to audit>`
+
+상시 프롬프트나 스킬에 규칙이 있어야 하는지 판단합니다. 모드는 둘입니다. 규칙을 추가하기 전, 그리고 프롬프트에 이미 있는 규칙을 다시 따질 때입니다. 두 모드 모두 추가와 제거를 다루며, 각각 판정과 그것을 결정한 증거로 끝납니다.
+
+아무것도 쓰지 않습니다. 판정은 나중에 누군가가, 줄을 쓰는 방식을 규정하는 상시 프롬프트 규칙에 따라 실행합니다. 언제 쓰는지는 [기여하기](../contributing.md)를 참고하십시오.
+
+## dispatch
+
+`/kein:dispatch [ask | team | model]`
+
+다른 벤더의 CLI에 작업을 넘기는 방법을 안내합니다. 다음을 다룹니다. `ocs ask`(읽기 전용 질문이나 리뷰 한 번)와 `ocs team`(감독받는 쓰기 가능 워커)을 각각 언제 쓰는지, 중요한 플래그, 주의점(`ask`는 리포지토리 지침을 주입하지 않고, Codex 워커는 커밋·스태시·체크아웃을 할 수 없으며, 다른 벤더의 워커는 사용자 전체 및 프로젝트 워커 프롬프트만 받습니다), 그리고 역할의 티어에서 워커의 모델이 정해지는 방식입니다.
+
+아무것도 쓰지 않습니다.
+
+## execute
+
+`/kein:execute [plan path or task brief] [--reviewer claude|codex] [--executor claude|codex] [--primed] [--max-rounds <n>]`
+
+범위가 정해진 코드 변경이나 실행 가능한 계획을 구현, 검증, 독립 리뷰, 수정, 변경 전체에 대한 최종 감사까지 끌고 가는, 리드가 소유하는 루프입니다. 진입 조건은 승인 상태가 아니라 실행 가능성입니다. 승인된 계획, 초안 계획, 범위가 정해진 브리프는 중요한 결정을 새로 지어낼 필요가 없으면 모두 자격이 있습니다.
+
+리드는 작업마다 범위를 확정하고, `kein:executor` 하나를 디스패치하고, executor의 새로운 자체 검증을 기록한 뒤, 위험도에 따라 고른 독립 리뷰어를 최소 한 명 실행합니다. `BLOCK` 판정이 나오면 수정 라운드가 열리고 다음 리뷰는 블라인드로 진행됩니다. `--reviewer`와 `--executor`는 레인에 다른 벤더를 지정합니다. `--primed`는 수정 결과를 BLOCK을 낸 리뷰어에게 되돌려 보내게 합니다. `--max-rounds`는 리뷰 라운드 수의 상한입니다. 상태 머신은 `ocs state execute`입니다.
+
+`runs/execute/` 아래에 런 상태를 쓰고, executor가 리뷰 대상 코드를 변경합니다. `ralplan`은 호출하지 않습니다.
+
+## findings
+
+`/kein-findings:findings`
+
+별도 플러그인인 `kein-findings`의 일부입니다. 에이전트가 에이전트 런타임(Claude Code, Codex, Orca, 서브에이전트, 훅, 샌드박스)의 동작에 대한 믿음을 근거로 답하거나 결정하거나 설계하기 전에, 이 스킬은 `findings list`를 실행하고 질문과 관련된 기록된 측정만 읽습니다. 기록된 것이 없거나 findings 루트가 없으면 finding에 대해 아무 말도 하지 않습니다. finding은 그것이 명시한 버전에 대해서만 증거입니다.
+
+이 스킬은 새 측정도 기록합니다. `findings check`가 강제하는 고정 형식으로 `$(findings where)/YYMMDD-<slug>.md`를 씁니다. 명령은 [CLI 레퍼런스](cli.md#findings)를, findings 루트는 [설정](configuration.md#환경-변수)을 참고하십시오.
+
+## fsd
+
+`/kein:fsd <idea | requirements path | plan path>` (사용자 전용)
+
+"Full self-driving"입니다. 사용자는 두 번 참여합니다. 앞쪽의 인터뷰와 그 승인, 그리고 끝의 최종 요약입니다. 그 사이에 이 흐름은 `interview`, `ralplan`, `execute`를 차례로 실행하고 마무리 단계를 더하며, 사용자에게 아무것도 묻지 않습니다. 안전하게 내릴 수 없는 결정은 가정이나 보류된 질문으로 기록되어 최종 메시지로 전달됩니다.
+
+시작 단계는 입력에 따라 다릅니다. 아이디어는 `interview`에서, 승인된 요구사항은 `ralplan`에서, 승인된 계획은 `execute`에서 시작합니다. 흐름의 상태는 `ocs state fsd`이고, 질문에 답이 달린 런은 `ocs state fsd resume`으로 이어갑니다.
+
+이 스킬은 실행되는 동안 자신의 훅을 스스로 켭니다. 훅은 `hooks.json`이 아니라 `SKILL.md` frontmatter에 있습니다. Stop 훅, `Write|Edit|MultiEdit|NotebookEdit`에 대한 PreToolUse 훅, `Skill`과 `Bash`에 대한 PostToolUse 훅입니다. 이 훅들은 예고만 하고 실행하지 않은 단계 전환을 잡아내고, 런이 살아 있는 동안 턴이 끝나지 않게 합니다. [설정](configuration.md#훅)과 이 훅들을 끄는 방법을 참고하십시오.
+
+`runs/fsd/` 아래의 런 상태, `close`가 `retros/`로 옮기는 회고, 각 단계가 쓰는 모든 것(요구사항, 계획, 각 단계의 런 상태)을 씁니다. 마무리 단계는 `AGENTS.md`에 넣을 제안 줄도 런 상태에 교훈으로 기록하며, `AGENTS.md` 자체는 절대 편집하지 않습니다.
+
+## fsd-handoff
+
+`/kein:fsd-handoff <requirements or plan path> [worktree name]` (사용자 전용)
+
+요구사항 또는 계획 문서에 대해 새 Orca 워크트리에서 `/kein:fsd`를 시작하고, 런을 기다리지 않고 멈춥니다. Orca가 설치되어 실행 중이어야 하며, 먼저 `ocs doctor`로 확인합니다. `orca worktree create`로 워크트리를 만들고, 문서를 그곳의 같은 리포지토리 상대 경로로 복사하고(새 워크트리는 리포지토리의 기준에서 갈라지므로, 커밋하지 않은 문서는 그대로는 없을 것입니다), 한 줄 프롬프트 `/kein:fsd <path>`로 Claude 세션을 시작합니다. 아이디어만 받았을 때는 먼저 아이디어를 `requirements/YYMMDD-<slug>.md`에 씁니다.
+
+워크트리 경로, 에이전트 핸들, 프롬프트 결과를 보고합니다. 사용자가 이 체크아웃에서 실행해 달라고 하면 워크트리 생성을 건너뛰고 `--worktree active`로 시작합니다. 이 경우 런이 살아 있는 동안 이 세션은 체크아웃을 건드리지 말아야 합니다. 워크트리 하나는 열린 fsd 런 하나와 작성자 하나만 담을 수 있기 때문입니다.
+
+## handoff
+
+`/kein:handoff <what the next session will be used for>` (사용자 전용)
+
+현재 대화를 새 에이전트가 이어받을 수 있는 문서로 요약합니다. 기존 명세, 계획, 이슈, 커밋, diff는 복사하지 않고 경로나 URL로 참조하며, 비밀과 개인정보는 가립니다. 인자는 다음 세션이 집중할 내용에 대한 설명으로 받아들입니다.
+
+상태 디렉터리 아래에 `handoff/YYMMDD-<slug>.md`를 씁니다. 그래서 다음 에이전트는 어느 벤더에서 실행되든 그것을 찾을 수 있습니다.
+
+## instructions
+
+`/kein:instructions [--check [path]]`
+
+`--check`가 없으면 리포지토리의 에이전트 지침을 `AGENTS.md`에 쓰고, `CLAUDE.md`는 한 줄 `@AGENTS.md`로 둡니다. Claude Code는 `CLAUDE.md`를 읽고 그 줄을 통해 `AGENTS.md`를 가져오며, Codex와 다른 벤더는 `AGENTS.md`를 직접 읽습니다. 먼저 두 파일을 정리하고(`CLAUDE.md`만 내용이 있으면 `AGENTS.md`로 옮기고, 둘 다 있으면 사용자에게 묻습니다), 묻기 전에 리포지토리를 살펴보고, 살펴봐서는 알 수 없는 것을 한 번에 한 질문씩 묻고, 답을 상시 프롬프트 규칙에 따라 씁니다.
+
+`--check`가 있으면 지침 파일을 상시 프롬프트 규칙에 비추어 리뷰하고, 어긴 조항과 고칠 내용을 담은 finding을 보고합니다. 리뷰 중에는 아무것도 편집하지 않습니다. 경로는 규칙 frontmatter의 `paths:` 목록과 일치할 때만 리뷰합니다.
+
+## interview
+
+`/kein:interview [idea or problem to clarify]`
+
+자유로운 형식의 아이디어를, 중요한 결정이 명시된 요구사항 문서로 바꿉니다. 메시지당 질문은 최대 하나이고, 리포지토리 조사로 답할 수 없는 것만 묻고, 중요한 결정이 가정에 기대고 있을 때만 답변을 압박 검증하며, 문서를 `Approved`로 표시하기 전에 통합 승인을 한 번 요청합니다. 계획, 구현, 커밋은 하지 않습니다.
+
+`runs/interview/<YYMMDD-HHMMSS>-<slug>/ledger.md`에 활성 원장을 쓰며, 이를 통해 어느 벤더든 중단된 인터뷰를 이어갈 수 있습니다. 요구사항 문서는 `requirements/YYMMDD-<slug>.md`에 씁니다. 대상 프로젝트에 요구사항 문서에 대한 자체 관례가 있으면 그것을 따릅니다. `ocs validate interview requirements|ledger <path>`가 두 산출물을 검사합니다.
+
+## onboard
+
+`/kein:onboard [status | apply | remove] [--step python|rules|hud] [--hud-segments LIST]` (사용자 전용)
+
+`scripts/onboard.sh`로 머신을 하네스에 맞게 설정합니다. 단계는 셋이며, 각각 멱등입니다.
+
+- `python`은 버전 3.9 이상의 `python3`가 PATH에 있는지 확인하며, 아무것도 설치하지 않습니다. 하네스의 Python 훅(프롬프트 레이어, git 가드, 스폰 가드, 백그라운드 셸 감시기)은 이것이 없으면 조용히 실패하므로, `blocked` 결과에는 설치 안내가 따라옵니다.
+- `rules`는 상시 프롬프트 규칙을 config home에 링크해, Claude Code가 모든 프로젝트에서 그것을 읽게 합니다.
+- `hud`는 Orca의 것 앞에 상태 표시줄 HUD를 놓고, HUD를 유지하는 플러그인의 이미 등록된 `UserPromptSubmit` 훅을 켭니다(훅을 켜는 것은 마커 파일 `hud-enabled`입니다). 세그먼트는 `model`, `project`, `git`, `ctx`, `5h`, `wk`입니다. `--hud-segments model,project,ctx,wk`로 표시할 것을 고르며, 순서는 고정입니다. 스킬은 이 단계의 첫 `apply` 전에 사용자에게 어떤 세그먼트를 원하는지 묻습니다.
+
+`status`는 현재 갖춰진 것을 출력하며 스킬이 가장 먼저 실행하는 명령입니다. `remove`는 설정을 걷어내고 플러그인은 켜진 채로 둡니다. `rules` 단계를 제거하면 온보딩이 추가한 것보다 많은 것이 사라지므로 `--yes` 없이는 거부합니다.
+
+네 곳에 쓰며, `~/.claude/settings.json`은 그중에 절대 들어 있지 않습니다. `<config home>`은 `$CLAUDE_CONFIG_DIR`, 없으면 `~/.claude`입니다.
+
+| 위치 | 내용 |
+| :--- | :--- |
+| `<config home>/rules/kein-standing-prompt.md` | 플러그인의 `prompts/standing-prompt.md`에 대한 심볼릭 링크 |
+| `<config home>/kein/hud.json` | 사용자가 고른 HUD 세그먼트. `--hud-segments`가 주어질 때만 씁니다 |
+| `<config home>/kein/onboard/` | 훅을 켜는 마커, 확인된 플러그인 경로, Orca 상태 표시줄 스크립트의 백업 |
+| `~/.orca/agent-hooks/claude-statusline.sh` | Orca 자체 릴레이 앞에 덧붙인 블록 |
+
+마지막 파일은 Orca의 것이며 Orca는 실행할 때마다 이것을 다시 씁니다. 플러그인의 `UserPromptSubmit` 훅이 메시지 한 번 안에 블록을 되돌려 놓으므로, HUD는 `apply` 다음 프롬프트에 나타납니다.
+
+## ping
+
+`/kein:ping` (사용자 전용)
+
+세션에 하네스가 로드되었는지 확인하기 위해 정확히 한 줄 `kein: pong (skills-dir, loaded in place)`로 응답합니다. 응답 텍스트는 스킬에 고정되어 있습니다. 아무것도 쓰지 않습니다.
+
+## plan
+
+`/kein:plan <what to plan> [--planner codex]`
+
+구현 계획 하나를 지속되는 산출물로 만듭니다. 리드가 경로를 정하고 Planner가 건드릴 수 있는 범위를 제한하면, 새 `kein:planner`가 계획 템플릿에 맞춰 계획을 쓰고, 리드가 결과를 그 템플릿에 비추어 검증한 뒤 경로를 보고합니다. Planner는 계획 산출물만 쓸 수 있습니다. 리드는 계획 노력의 크기를 작업에 맞추고 어떤 크기를 골랐는지 밝힙니다.
+
+`--planner codex`는 `ocs team codex --agent planner`로 Planner를 실행합니다. `ocs ask`는 읽기 전용이라 쓰기를 하는 역할을 거부하기 때문입니다. 이 경우 스킬은 `git status`에서 계획 외에 바뀐 것이 없는지도 확인합니다.
+
+`plans/<slug>.md`를 쓰며, 프로젝트에 계획 산출물에 대한 자체 관례가 있으면 그것을 따릅니다. 계획은 `Status: Draft`로 시작합니다.
+
+## ralplan
+
+`/kein:ralplan [what to plan] [--reviewer claude|codex] [--planner codex] [--primed] [--max-rounds <n>]`
+
+합의 게이트 아래의 `/kein:plan`입니다. Planner는 계획 본문을, 리드는 워크플로 상태를 소유하며, 새 Architect와 새 Critic이 완전한 현재 계획이 승인하기에 충분히 안전하고 구체적인지 독립적으로 판단합니다. 아키텍처가 논쟁 중이거나 잘못된 계획을 늦게 발견하는 비용이 클 때처럼 게이트가 실제로 `BLOCK`을 낼 수 있을 때 사용하십시오. 실패할 수 없는 게이트는 라운드만 늘리며, `/kein:plan`만 쓰면 같은 산출물을 그것 없이 얻습니다.
+
+공식 라운드마다 새 `kein:planner`, `kein:architect`, `kein:critic` 에이전트를 디스패치하며, 블라인드 리뷰어 둘은 한 메시지에 담아 동시에 실행합니다. `--primed`는 `BLOCK` 수정 결과를 그것을 낸 리뷰어에게 되돌려 보내게 합니다. `--max-rounds`가 없으면 실패한 라운드가 대략 다섯 번 쌓인 것은 한도가 아니라 진단 신호입니다. 스킬은 승인된 계획 또는 명시적인 미승인 상태로 끝나며, 실행 권한은 주지 않습니다. 상태 머신은 `ocs state ralplan`입니다.
+
+`plans/<slug>.md`와 `runs/ralplan/` 아래의 런 상태를 씁니다.
+
+## research
+
+`/kein:research <what to find out>`
+
+이미 알려진 것 밖의 출처가 필요한 질문에 답하고, 인용이 달린 산출물을 남깁니다. 먼저 방법(어떤 출처를 어떤 레인에서)을 정하고, 결과에 대해 사각지대 감사를 실행합니다. 레인은 셋이며 각 출처가 보지 못하는 것에 따라 나뉩니다. 명세된 것(공식 문서, 레퍼런스, 논문), 일어난 일(코드, 커밋 이력, 이슈, 리포지토리), 말해지는 것(토론, 뉴스, 블로그)입니다. 감사가 사각지대와 그것을 메울 수 있는 레인을 둘 다 지목할 때만 다음 라운드가 열립니다.
+
+작성자는 리드뿐입니다. 문서 레인은 `kein:document-specialist`에, 감사는 `kein:critic`에 가며, 나머지 레인은 리드가 직접 실행합니다. 레인을 다른 벤더에 보내는 런은 그 레인들을 차례로 실행합니다.
+
+`research/<YYMMDD>-<slug>.md`를 쓰며, 프로젝트에 리서치 문서에 대한 자체 관례가 있으면 그것을 따릅니다. 일반적인 `docs/` 트리는 그 관례로 치지 않습니다.
+
+## role-prompts
+
+`/kein:role-prompts [lead | worker]`
+
+리드와 워커의 상시 프롬프트가 어디서 오는지, 역할에 대한 사용자 전체 규칙이나 프로젝트 규칙을 어디에 두는지, 세션에서 어느 프롬프트가 적용 중인지 설명합니다. 세 파일이 순서대로 이어 붙습니다. 플러그인의 기본 프롬프트(`plugin/prompts/<role>.md`), 그다음 `~/.agents/kein/prompts/<role>.md`, 그다음 `<project>/.agents/kein/prompts/<role>.md`입니다. 뒤의 둘은 선택입니다. `KEIN_LEAD_PROMPT`와 `KEIN_WORKER_PROMPT`는 기본 프롬프트를 교체하며, `none`으로 설정하면 그 역할의 모든 프롬프트를 끕니다. [설정](configuration.md#프롬프트-레이어)을 참고하십시오.
+
+아무것도 쓰지 않습니다.

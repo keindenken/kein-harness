@@ -1,6 +1,6 @@
 # kein-harness
 
-Claude Code용 `kein` 하네스를 만드는 리포다. 설치 방법, 로딩 방식, 설계 이유처럼 사람이 읽을 설명은 README.md에 있고, 이 파일에는 여기서 작업할 때 지켜야 하는 것만 둔다.
+Claude Code용 `kein` 하네스를 만드는 리포다. 사람이 읽을 소개와 빠른 시작은 README.md(영어)와 README.ko.md에, 설치 방법·가이드·레퍼런스·설계 이유는 `docs/en/`과 `docs/ko/`에 있고, 이 파일에는 여기서 작업할 때 지켜야 하는 것만 둔다.
 
 ## 무엇이 배포되는가
 
@@ -18,7 +18,7 @@ Claude Code용 `kein` 하네스를 만드는 리포다. 설치 방법, 로딩 �
 
 - 런 상태와 작업 산출물은 `ocs state-dir`이 가리키는 `.agents/kein/` 아래에 둔다. `runs/`는 임시이고, `requirements/`, `plans/`, `handoff/`는 남기는 기록이다.
 - `.agents/kein/reports/`에는 `ocs team`이 워커 런마다 남기는 `<run_name>.md`와, 다른 프로젝트의 세션이 하네스에 남기는 `YYMMDD-<slug>.md` 보고서가 하나씩 쌓인다. 보고서가 문제를 일으키면(이 체크아웃에서 실행 중인 런의 fingerprint가 움직이거나 `git status`가 더러워지면) 이 디렉터리를 `.gitignore`에 넣는다.
-- 에이전트가 꾸준히 읽는 문서는 `.agents/docs/`에 두고, 루트 `docs/`는 사람이 읽을 문서만 둔다(지금은 없다). 스킬별 측정 결과는 `.agents/docs/skills/<skill>/YYMMDD-<주제>.md`, 보류한 일은 같은 폴더의 `open.md`, 스킬에 묶이지 않는 보류 건은 `.agents/docs/open-threads.md`에 둔다. 보류 항목이 닫히면 지우지 않고 같은 폴더의 `closed.md`, 또는 `.agents/docs/closed-threads.md`로 옮긴다.
+- 에이전트가 꾸준히 읽는 문서는 `.agents/docs/`에 두고, 루트 `docs/`는 사람이 읽을 문서만 둔다. 영어 원문은 `docs/en/`에, 한국어 번역은 같은 상대 경로로 `docs/ko/`에 두고, 한쪽을 고치면 다른 쪽도 같은 커밋에서 고친다. README.md와 README.ko.md도 같다. 스킬별 측정 결과는 `.agents/docs/skills/<skill>/YYMMDD-<주제>.md`, 보류한 일은 같은 폴더의 `open.md`, 스킬에 묶이지 않는 보류 건은 `.agents/docs/open-threads.md`에 둔다. 보류 항목이 닫히면 지우지 않고 같은 폴더의 `closed.md`, 또는 `.agents/docs/closed-threads.md`로 옮긴다.
 
 ## 스킬과 프롬프트 개선
 

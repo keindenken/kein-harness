@@ -1,0 +1,90 @@
+# 커스터마이징
+
+[English](../../en/guides/customizing.md) | **한국어**
+
+이 가이드는 사용자가 동작하는 설치본에 가하는 변경을 다룹니다. 리드와 워커를 위한 자기만의 규칙 추가, 하네스를 실행할 프로젝트 선택, oh-my-claudecode와 분리하기, HUD 변경, fsd 훅 끄기, 환경 변수 설정입니다. 변수와 파일의 전체 목록은 [설정 레퍼런스](../reference/configuration.md)에 있습니다.
+
+## 리드나 워커를 위한 규칙 추가하기
+
+리드와 워커의 상시 프롬프트는 각각 플러그인 코어와 사용자가 소유하는 선택 파일 둘로 만들어집니다. 프롬프트가 둘인 이유는 [개념](../concepts.md#프롬프트-레이어)을 참고하세요.
+
+| 규칙이 적용되는 곳 | 파일 |
+| :--- | :--- |
+| 모든 프로젝트, 리드용 | `~/.agents/kein/prompts/lead.md` |
+| 모든 프로젝트, 워커용 | `~/.agents/kein/prompts/worker.md` |
+| 한 프로젝트, 리드용 | `<project>/.agents/kein/prompts/lead.md` |
+| 한 프로젝트, 워커용 | `<project>/.agents/kein/prompts/worker.md` |
+
+파일을 만들고 규칙을 평문으로 쓰세요. 워커 레이어는 다음 서브에이전트 시작부터 적용됩니다. 리드 레이어는 다음 세션 시작, `/clear`, 컴팩션, 재개부터 적용됩니다. 파일은 플러그인의 코어 뒤에, 사용자 전역이 먼저고 프로젝트가 그다음으로 이어 붙습니다. 없는 파일은 메시지 없이 건너뜁니다. 각 레이어는 자기 경로를 적은 주석 아래에 도착하므로, 규칙이 어디서 왔는지 알 수 있습니다.
+
+개인 규칙을 플러그인 자체의 `prompts/` 디렉터리에 넣지 마세요. 그곳은 플러그인과 함께 배포되는 기본 프롬프트입니다.
+
+이 파일들, 특히 워커 파일은 Claude에 한정된 표현 없이 쓰세요. `ocs ask`나 `ocs team`으로 시작한 다른 벤더의 워커는 두 워커 레이어는 받지만 플러그인의 코어는 받지 않습니다.
+
+이 레이어들은 대화형 세션과 그 서브에이전트에만 적용됩니다. 헤드리스 `claude -p` 실행은 아무것도 받지 못합니다.
+
+어떤 프롬프트가 적용 중인지 보거나 규칙이 어디에 속하는지 물으려면 `/kein:role-prompts lead` 또는 `/kein:role-prompts worker`를 실행하세요. 규칙을 아예 추가하기 전에는, 그 규칙이 존재해야 하는지 `/kein:deliberate "<rule>"`로 확인합니다.
+
+역할의 코어 파일을 자기 파일로 바꾸거나 역할의 프롬프트를 통째로 끄려면 다음과 같이 합니다.
+
+```json
+{ "env": { "KEIN_WORKER_PROMPT": "none" } }
+```
+
+`KEIN_LEAD_PROMPT`와 `KEIN_WORKER_PROMPT`는 절대 경로, `~/`로 시작하는 경로, 또는 `none`을 받습니다. `none`이면 그 역할의 레이어도 꺼집니다. 지정한 코어 파일이 없으면 조용히 건너뛰지 않고 사용자에게 보고됩니다.
+
+## 프로젝트에서 하네스 켜기
+
+하네스는 기본적으로 꺼져 있고, 원하는 프로젝트마다 켜도록 설계되어 있습니다. 프로젝트의 `.claude/settings.json`에, 사용자만 쓰려면 `.claude/settings.local.json`에 다음을 추가하세요.
+
+```json
+{ "enabledPlugins": { "kein@kein": true } }
+```
+
+심볼릭 링크로 설치한 개발용 설치본의 id는 `kein@skills-dir`입니다. 다른 모든 곳에서 끄는 사용자 수준 설정과 그 기본값을 쓰는 이유는 [시작하기](../getting-started.md#프로젝트별로-활성화하기)에서 설명합니다.
+
+## oh-my-claudecode와 함께 쓰기
+
+oh-my-claudecode(omc)는 `executor`처럼 이 하네스와 같은 이름의 에이전트를 정의합니다. 플러그인 네임스페이스가 `kein:executor`와 `oh-my-claudecode:executor`를 구분해 주지만, 위임을 이끄는 산문에는 네임스페이스가 붙지 않습니다. "코드는 `executor`로 보내라"라고 쓴 저장소 지침은 두 플러그인이 모두 켜져 있으면 모호합니다.
+
+그러니 프로젝트별로 둘을 떼어 놓으세요. 각 프로젝트에서 그 프로젝트의 `.claude/settings.json`에 둘 중 하나만 켜고 다른 하나는 꺼 두며, 네임스페이스에 기대지 마세요.
+
+## HUD 바꾸기
+
+HUD 세그먼트는 `model`, `project`, `git`, `ctx`, `5h`, `wk`입니다. 원하는 목록으로 hud 단계의 `apply`를 다시 실행하면 되고, 다른 것은 건드리지 않습니다.
+
+```
+/kein:onboard apply --step hud --hud-segments model,project,ctx
+```
+
+선택은 `~/.claude/kein/hud.json`에 저장됩니다(`CLAUDE_CONFIG_DIR`을 설정했다면 그 아래). `/kein:onboard status`는 현재 선택을 출력합니다. 세그먼트의 순서는 고정이며 목록은 고르기만 합니다. `git`은 `project` 옆에 표시되고, `project`가 꺼져 있으면 혼자 표시됩니다. `hud.json`이 없으면 모든 세그먼트가 표시됩니다. HUD를 걷어내려면 `/kein:onboard remove --step hud`를 실행하세요. 단계는 [시작하기](../getting-started.md#머신-온보딩)를 참고하세요.
+
+## fsd 훅 끄기
+
+`/kein:fsd`는 실행되는 동안 훅을 작동시킵니다. 훅은 런이 아직 살아 있는 동안 턴이 끝나지 않게 막고, 알리고서 실행하지 않은 단계 전환을 잡아냅니다. 하나가 오작동하면 빈 파일을 만드세요.
+
+```sh
+mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd" && touch "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd/hooks-off"
+```
+
+`${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd/hooks-off`가 있는 동안 fsd 훅은 아무것도 하지 않습니다. 흐름은 계속 실행되지만 단계 사이의 푸시는 없습니다. 파일을 지우면 다시 켜집니다.
+
+이 파일은 fsd의 훅만 다룹니다. 백그라운드 셸 감시는 `KEIN_BG_WATCH_MIN`으로 조정할 수 있습니다.
+
+## 설정할 수 있는 환경 변수
+
+설정 파일의 `env` 블록(어디서나 사용자에게 적용되는 `~/.claude/settings.json`, 프로젝트용 `.claude/settings.json`, 프로젝트 안에서 사용자에게만 적용되는 `.claude/settings.local.json`)이나 `claude`를 시작하기 전의 `export`로 설정합니다.
+
+| 변수 | 효과 |
+| :--- | :--- |
+| `KEIN_LEAD_PROMPT`, `KEIN_WORKER_PROMPT` | 역할의 코어 프롬프트를 파일로 바꾸거나, `none`으로 그 역할의 프롬프트를 끔 |
+| `KEIN_BG_WATCH_MIN` | 백그라운드 셸이 알림을 받기 전까지 실행될 수 있는 분. 기본값 15 |
+| `KEIN_STATE_ROOT` | `.agents/kein/`을 프로젝트가 아니라 이 디렉터리 아래에 둠 |
+| `KEIN_CODEX_HOME` | `ocs ask`와 `ocs team`이 고정하는 Codex 홈. 기본값 `~/.codex` |
+| `KEIN_CODEX_VANILLA` | `off`는 플러그인, 앱, MCP 서버, 메모리, 알리미를 끄지 않고 Codex를 홈 그대로 실행 |
+| `KEIN_FINDINGS_DIR` | `kein-findings` 플러그인이 저장소를 읽는 위치. 기본값 `~/.agents/findings` |
+| `CLAUDE_CONFIG_DIR` | Claude Code 자신의 변수. 하네스는 설정 홈 파일에 대해 이것을 따름 |
+
+## 호스팅되는 MCP 서버
+
+플러그인은 호스팅되는 MCP 서버 `context7`과 `exa`를 선언하며, 둘 다 공개 티어에서는 키가 필요 없습니다. Claude Code는 플러그인의 MCP 서버를 이름이 아니라 엔드포인트로 사용자의 것과 대응시킵니다. 같은 URL의 사용자 또는 프로젝트 서버가 플러그인의 것을 대체하며, 이것이 키를 제공하는 방법입니다. URL이 다르면 플러그인의 것 옆에 추가됩니다.

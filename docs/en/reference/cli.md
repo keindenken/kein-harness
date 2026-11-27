@@ -1,0 +1,179 @@
+# CLI
+
+**English** | [한국어](../../ko/reference/cli.md)
+
+Two commands ship with the harness: `ocs`, which the `kein` plugin puts on the Bash tool's PATH while the plugin is enabled, and `findings`, which the `kein-findings` plugin puts there. The commands that build and test the harness itself answer to `dev/kein-dev` and are not documented here; see [Contributing](../contributing.md#development-commands).
+
+## ocs
+
+`ocs` is the single entry point. Each subcommand is an executable at `plugin/libexec/ocs-<name>`, kept off PATH so that a subcommand is not also a bare shell command. The first `#:` comment line in a subcommand file is its summary in `ocs help`.
+
+```sh
+ocs help          # also: ocs -h, ocs --help
+ocs version       # also: ocs -v, ocs --version
+ocs <command> [args...]
+```
+
+`ocs help` lists the commands from the files it finds. The summaries below are shortened from what `ocs help` prints today:
+
+| Command | Summary |
+| :--- | :--- |
+| [`ask`](#ocs-ask) | Ask another vendor's CLI a question as a canonical role. Advisory only. |
+| [`doctor`](#ocs-doctor) | Report how the harness resolved itself in the current session. |
+| [`home-run`](#ocs-home-run) | Bind this Orca pane to its own home Run, creating it once, so mail reaches the lead before its first lane and after every one. |
+| [`state`](#ocs-state) | Run a workflow's state machine. |
+| [`state-dir`](#ocs-state-dir) | Print (and create) a kein state directory for the current project. |
+| [`team`](#ocs-team) | Add one supervised teammate from another vendor's CLI as a canonical role. |
+| [`validate`](#ocs-validate) | Validate a workflow artifact. |
+
+An unknown command prints the usage text to stderr and exits 1.
+
+If more than one kein harness has a `bin/` on PATH, `ocs` refuses to run. It prints the root it belongs to and the others it found, and exits 1. This happens when a session pinned with `--plugin-dir` is launched from a shell that already had a harness on PATH, because the session's skills then come from one tree and `ocs` from another. Launch the session from a shell whose PATH has no kein `bin/`.
+
+### ocs ask
+
+```sh
+ocs ask <provider> [--agent <role>] [--trace] [--model M] [--effort E] (<task...> | --task-file <path>)
+```
+
+A one-shot, advisory question to another vendor's CLI, answered under a canonical role. The response is printed to stdout. The prompt it assembles is the role prompt, then the user-wide and project worker layers, then the task, each separated by a blank line. It injects no repository instructions, because only the caller knows whether a repository's conventions bear on the question; put them in the task.
+
+| Argument | Meaning |
+| :--- | :--- |
+| `<provider>` | `codex` or `antigravity`. |
+| `--agent <role>` | A read-only role. A write-capable role is refused, and an unknown role is refused with the list of accepted ones. Without it, the task goes with only the worker layers, at the `deep` tier's model. |
+| `--trace` | Record the assembled prompt, the invocation, the response and stderr under `runs/ask/<YYMMDD-HHMMSS>-<role or general>/` in the state directory, and print `trace: <dir>` to stderr. Without it nothing is written anywhere. |
+| `--model M` | Replace the model the role's tier resolves to. |
+| `--effort E` | Replace the reasoning effort. Codex defaults to `medium`. For Antigravity the model name sets the effort, and `--effort` is passed only when given. |
+| `--task-file <path>` | Read the task from a file, or from stdin when the path is `-`. Pass a task or `--task-file`, not both. |
+
+The tier-to-model table is in [Agents](agents.md#model-tiers).
+
+Codex runs as `codex exec --ephemeral --sandbox read-only` with `CODEX_HOME` pinned to `$KEIN_CODEX_HOME`, else `~/.codex`, and with plugins, apps, memories, the notifier and every MCP server the home declares switched off (see [`KEIN_CODEX_VANILLA`](configuration.md#environment-variables)).
+
+Antigravity runs `agy -p`, which has no read-only mode of its own and approves edits by default in print mode. `ocs ask` therefore runs it under a macOS seatbelt profile that denies every write except agy's own state and temp directories. This needs `sandbox-exec` and `agy` on PATH, so it works on macOS only, and it refuses to run in a directory under `~/.gemini`, `~/Library/Caches` or `/private/var/folders`, which the profile leaves writable. The measurements behind these settings are recorded in the comments of `plugin/libexec/ocs-ask`.
+
+The command exits with the provider's status on failure, and exits 1 when the provider returns no final message.
+
+### ocs team
+
+```sh
+ocs team <provider> [--agent <role>] [--worktree new|<path>] [--branch B] [--check] [--model M] [--effort E] [--timeout S] (<task...> | --task-file <path>)
+ocs team <provider> --resume <run-dir> [--model M] [--effort E] [--timeout S] (<task...> | --task-file <path>)
+ocs team close <run-dir> [--discard]
+```
+
+The write-capable half of the bridge. It composes a Codex terminal with the harness's own launch arguments, hands it to Orca as a supervised worker, and blocks until Orca's completion signal arrives. One invocation is one worker. To run several lanes, background several invocations and give each `--worktree new`, because lanes that share a worktree share every file in it.
+
+The provider is `codex`; `antigravity` is not accepted by `ocs team`. Orca must be installed and running (`ocs doctor` reports it).
+
+| Argument | Meaning |
+| :--- | :--- |
+| `--agent <role>` | A role that is not read-only. A read-only role is refused with a pointer to `ocs ask`. Without it, the worker gets only the worker layers and runs at the `deep` tier's model. |
+| `--worktree new\|current\|<path>` | Where the worker writes. The default, `current` (or `.`), is the current directory. `new` creates an Orca-managed worktree for this lane through `orca worktree create`, which runs the project's setup hook. An absolute path reuses an existing git worktree. A relative path is refused. |
+| `--branch B` | With `--worktree new`, the lane's branch name. The default is Orca's. The name must be valid and not already exist. |
+| `--check` | Run every precondition, print what would be sent, and stop before a worker, an Orca Run or a worktree is created. It still creates `runs/team/` and `reports/` in the state directory, because resolving a path through `ocs state-dir` creates it. It is refused with `--resume` and with `--worktree new`. |
+| `--model M`, `--effort E` | Replace the model and effort the tier would give. The default effort is `high`, and `medium` for a standard-tier role whose model comes from the tier (no `--model`). |
+| `--timeout S` | Seconds to wait for the worker. The default is 3600. |
+| `--resume <run-dir>` | Continue the worker of a previous invocation, in its session and worktree, with a new task. Role, model and effort default to that invocation's, and the role cannot change. `--worktree` and `--branch` are refused. The run directory must have recorded a session, which an invocation records when it completes or fails but not when it times out. The worktree must still exist. |
+| `--task-file <path>` | As for `ocs ask`. |
+| `close <run-dir> [--discard]` | Remove a worktree this command created, once its branch is merged into the branch it was created from and nothing is uncommitted. The lane's report and run directory are kept in the caller's state directory. `--discard` removes the worktree regardless, stops a worker still attached, and loses what is there. |
+
+What the command owns is the execution environment, because Orca's own agent launch takes one global command per vendor. The model comes from the role's tier. The Codex home is pinned as for `ocs ask`. The sandbox is `workspace-write` with network access enabled, which is the narrowest setting measured to let the worker both write in the worktree and reach Orca to report, plus the worktree's `.agents/` directory as an extra writable root, so the worker can write its report. Git state stays unwritable under this sandbox, so a Codex worker cannot commit, stash or check out; git stays with the lead.
+
+Before any worker or Orca Run is created, the command refuses when the worktree has no trust record in the pinned Codex home, because an untrusted directory stops the agent at a prompt that the brief would be typed into. The error prints the `[projects."<path>"]` entry to add to `config.toml`. It does not edit the operator's config. It also refuses when the Codex build no longer accepts the `developer_instructions` field that carries the role prompt.
+
+It writes, under the state directory of the worker's worktree:
+
+- `runs/team/<YYMMDD-HHMMSS>-<role or general>/`, the run directory, which holds the role prompt (`role.md`), the task and output contract (`spec.txt`), and the launch record (`command.txt`), which also carries the Orca run, task, dispatch and terminal handles and the Codex session. Lanes started in the same second take a numeric suffix, so the name becomes `<stamp>-<n>-<role>`.
+- `reports/<run name>.md`, the report the worker writes and the command prints the path of. That file is the deliverable. A lane's report is a record worth keeping, which is why it is not under the transient `runs/`.
+
+Unlike `ocs ask`, `ocs team` has no trace flag: it always records the run directory.
+
+### ocs doctor
+
+```sh
+ocs doctor
+```
+
+Prints how the harness resolved itself in the current session: the plugin root, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_CONFIG_DIR`, `CLAUDE_PROJECT_DIR` and the current directory, the number of entries in each component directory (`agents/`, `skills/`, `libexec/`, `workflows/`, `hooks/`), and an `orca:` line. The `orca:` line says `ready` when Orca is reachable, `down` when it is installed but not running (start it with `orca open`), or `missing` when it is not installed. Skills such as `fsd-handoff` run this first.
+
+### ocs home-run
+
+```sh
+ocs home-run [--hook]
+```
+
+Binds this Orca terminal to its own home Run, creating it once, so that mail addressed to the terminal reaches the lead before its first lane and after every one. The record of the terminal's home Run is kept outside any repository, in `${XDG_STATE_HOME:-~/.local/state}/kein/orca-home/<terminal handle>`, because a pane outlives the worktree a lead happens to be in. Outside Orca (no `ORCA_TERMINAL_HANDLE`) there is nothing to bind and it exits 0.
+
+`--hook` is how the `SessionStart` hook calls it. With `--hook` it prints nothing, acts only for an interactive session (`CLAUDE_CODE_ENTRYPOINT` is `cli`), and rebinds only a pane that is unbound or left on a kein Run, so it does not take the binding from a Run that Orca's own orchestration loop is coordinating. `ocs team` calls it without `--hook` to rebind the pane after the dispatch attaches, after it acknowledges the lane's completion, and on exit after the lane's Run was created. `-h` prints the usage.
+
+### ocs state
+
+```sh
+ocs state <workflow> <args...>
+```
+
+Runs a workflow's state machine, which owns that workflow's durable run state. It dispatches to `plugin/skills/<workflow>/scripts/state.py` and exits 1 with `no state machine for workflow '<workflow>'` when there is none. The workflows with a state machine are `execute`, `ralplan` and `fsd`. Run `ocs state <workflow> --help` for the transition commands of each; the `execute` and `ralplan` skills embed that help when they load. The state files live under `runs/<workflow>/` in the state directory.
+
+Skill text calls the scripts through `ocs state` and `ocs validate` because `CLAUDE_PLUGIN_ROOT` is not in the Bash tool's environment, so a script path written into a skill would resolve only by accident.
+
+### ocs state-dir
+
+```sh
+ocs state-dir [<sub>]
+```
+
+Prints, and creates, the project's kein state directory, or a subdirectory `<sub>` of it, for example `ocs state-dir runs/interview`. The base is resolved in this order:
+
+1. `$KEIN_STATE_ROOT/.agents/kein`, the explicit pin.
+2. `$CLAUDE_PROJECT_DIR/.agents/kein`, the session's own answer. It beats the current directory because a lead that steps into the plugin's own directory would otherwise make `git rev-parse` name the harness repository, and the run ledger would land there instead of in the project being worked on.
+3. `<git top level>/.agents/kein`.
+4. With no repository in scope, `${CLAUDE_CONFIG_DIR:-~/.claude}/kein`.
+
+State lives in the repository and not in a vendor's config home, so that a run started from Claude can be resumed from Codex and the reverse. See [Configuration](configuration.md#state-directory) for what goes where.
+
+### ocs validate
+
+```sh
+ocs validate <workflow> <args...>
+```
+
+Checks the shape of a workflow's artifact. It dispatches to `plugin/skills/<workflow>/scripts/validate_artifacts.py` and exits 1 when there is none. Today only `interview` has one:
+
+```sh
+ocs validate interview requirements <path>
+ocs validate interview ledger <path>
+```
+
+## findings
+
+`findings` is the one command of the `kein-findings` plugin. It locates, lists and checks recorded measurements of how agent runtimes behave.
+
+```sh
+findings where
+findings list [--all]
+findings check [<file>...]
+```
+
+| Subcommand | Behavior |
+| :--- | :--- |
+| `where` | Prints the findings root. Exits 3 when there is none. |
+| `list` | Prints one line per finding, with tab-separated fields: file name, `measured` date, `status` and `claim`. `superseded` findings are left out unless `--all` is given. Exits 3 with no output when there is no root. |
+| `check [<file>...]` | Validates the named files, or every file in the root when none is named. Prints one line per problem and exits 1 if there is any, 3 if there is no root. A field marked `unrecorded` is allowed and is counted in a stderr note. |
+
+The root is the directory `$KEIN_FINDINGS_DIR` names, else `~/.agents/findings`, and it must exist. It lives outside the plugin because the plugin ships to everyone and the findings are one person's.
+
+A finding is a file named `YYMMDD-<slug>.md` (lowercase slug) directly in the root, with a frontmatter of one-line `key: value` pairs:
+
+| Key | Rule |
+| :--- | :--- |
+| `claim` | Required. At most 200 characters. |
+| `measured` | Required. A `YYYY-MM-DD` date that matches the date in the file name. |
+| `versions` | Required. The tool versions measured, or `unrecorded`. |
+| `reproduce` | Required. The command to rerun, or `unrecorded`. |
+| `status` | Required. `current`, `superseded` or `disputed`. |
+| `superseded_by` | Optional, and required exactly when `status` is `superseded`. It must name another finding in the root. |
+| `project` | Optional. |
+
+Any other key is rejected, subdirectories and non-`.md` files in the root are rejected, two files with the same body are rejected, and the body must have exactly one top-level heading. These limits keep the store from growing an index or a taxonomy. `findings` with no arguments prints its usage line and exits 2, and an unknown subcommand exits 2.

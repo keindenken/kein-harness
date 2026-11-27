@@ -1,0 +1,122 @@
+# Workflows
+
+**English** | [한국어](../../ko/guides/workflows.md)
+
+This guide shows how the skills fit together. The skills are slash commands in a Claude Code session where the plugin is enabled. For every argument and output of each skill, see the [skills reference](../reference/skills.md).
+
+The main line is three stages, each of which can be used alone:
+
+```
+interview  ->  plan or ralplan  ->  execute
+requirements      a plan            a reviewed change
+```
+
+Each stage leaves a file under `.agents/kein/` in your project, and the next stage reads it. See [Concepts](../concepts.md#the-state-directory) for the directory.
+
+## Interview: from an idea to requirements
+
+```
+/kein:interview "add a --json flag to the export command"
+```
+
+Use it when an idea is vague, conflicting or missing its boundaries. It reads the repository first, then asks one question at a time, always the one whose answer would most change the result. It does not plan or implement. When enough is settled it shows one consolidated summary and asks for your explicit approval, then writes the requirements document to `.agents/kein/requirements/YYMMDD-<slug>.md` and stops. A draft that could not be approved is written as a blocked draft instead. The interview's working ledger is in `.agents/kein/runs/interview/`, so an interrupted interview can be resumed.
+
+## Plan: one plan, written by a planner
+
+```
+/kein:plan "export --json flag, per .agents/kein/requirements/260101-export-json.md"
+```
+
+`/kein:plan` dispatches a planner that writes one implementation plan to `.agents/kein/plans/<slug>.md`, and the lead checks it against the plan template. Use it when the approach is mostly settled. The plan is written as a `Draft`. `--planner codex` has Codex write it instead (see [Cross-vendor workers](cross-vendor.md)).
+
+## Ralplan: a plan that has been challenged
+
+```
+/kein:ralplan "export --json flag"
+/kein:ralplan --reviewer claude,codex --max-rounds 3
+```
+
+RALPLAN is `/kein:plan` under a consensus gate. After the plan is drafted, a fresh architect and a fresh critic each review the whole plan without seeing each other or earlier rounds. A `BLOCK` from either sends the plan back to the planner for revision, and fresh reviewers look again. It ends with an approved plan or an explicit unapproved state, and it grants no authority to execute.
+
+Use it where the gate could really return `BLOCK`: the architecture is contested, an independent reader would plausibly disagree, or a wrong plan is expensive to discover late. For a plan nobody is likely to block, `/kein:plan` alone produces the same artifact without the review rounds. `--max-rounds <n>` bounds the rounds; `--primed` lets the reviewer who raised a block check its own correction.
+
+## Execute: from a plan to a reviewed change
+
+```
+/kein:execute .agents/kein/plans/export-json.md
+/kein:execute "rename the config key `foo` to `bar` in src/" --max-rounds 2
+```
+
+Execute takes a plan or a bounded task brief. It does not need the plan to be approved; it needs the plan to be executable, meaning the outcome, scope, order and verification need no decision it would have to invent. If a decision is missing, it stops and asks the one question that would unblock it.
+
+For each task, an executor implements it and records its own fresh verification, then at least one independent reviewer judges the result. A `BLOCK` opens a correction round, and a different, blind reviewer looks at the corrected result. After all tasks pass, an optional behavior-preserving simplification pass runs and then final reviewers audit the whole change. The result is a short receipt of accepted tasks, changed locations, final evidence and residual risk. It does not create another report by default.
+
+`--reviewer claude|codex` and `--executor claude|codex` move lanes to Codex; `--max-rounds <n>` caps correction rounds, and a task that reaches the cap with a `BLOCK` still open is reported to you rather than accepted.
+
+## fsd: the whole flow, unattended
+
+```
+/kein:fsd "add a --json flag to the export command"
+/kein:fsd .agents/kein/requirements/260101-export-json.md
+/kein:fsd .agents/kein/plans/export-json.md
+```
+
+`/kein:fsd` ("full self driving") runs interview, then ralplan, then execute, then a closeout. You take part at two points: the interview and its approval at the front, and the final summary at the end. Between them it asks nothing. A decision it would have asked about is taken as a recorded assumption, or parked as a question, and both appear in the final message and in a retrospective. The retrospective moves to `.agents/kein/retros/` when the run completes; a paused run keeps it in its run directory.
+
+The argument decides where it starts: an idea starts at the interview, approved requirements start at ralplan, and an approved plan starts at execute. Earlier stages are skipped, not repeated.
+
+Only you can start `/kein:fsd`; the model does not invoke it on its own. If a run ends paused on a question, answer in the same session and it resumes. If a hook misfires, see [Customizing](customizing.md#turning-off-the-fsd-hooks).
+
+## fsd-handoff: fsd in a fresh worktree
+
+```
+/kein:fsd-handoff .agents/kein/requirements/260101-export-json.md export-json
+```
+
+`/kein:fsd-handoff <requirements or plan path> [worktree name]` creates a new Orca worktree, copies the document there, starts a Claude session in it with `/kein:fsd <path>`, reports where it went, and stops. You do not wait for the run, and this session must not touch that worktree while the run lives. The document has to carry the whole brief, because the new session sees only that document.
+
+It needs Orca installed and running; it launches the session with `orca agent launch` and does not need Orca's orchestration setting. `ocs doctor` tells you whether Orca is `ready`. If you give only an idea, it first writes it into a requirements file.
+
+## handoff: pass the conversation to another agent
+
+```
+/kein:handoff "the next session will fix the failing export test"
+```
+
+`/kein:handoff` writes a summary of the current conversation to `.agents/kein/handoff/YYMMDD-<slug>.md`, so a fresh agent from any vendor can continue. It refers to specs, plans, issues and commits by path instead of copying them, and redacts secrets. Only you can start it.
+
+## research: a question answered from sources
+
+```
+/kein:research "how does Orca deliver mail between panes"
+```
+
+Use it for a question you cannot answer from what you already know, where the answer should survive as a cited artifact. It is not for planning, and not for a question the repository alone can settle. It starts by sweeping existing research for an answer, plans which sources to ask, investigates in parallel lanes, evaluates the results against each other, and has a fresh critic audit the blind spots. A further round opens only when that audit names both a blind spot and a lane that can fill it. The artifact is written under `.agents/kein/research/`.
+
+## Keeping prompts healthy
+
+Three skills help when you maintain the instructions that agents read.
+
+```
+/kein:deliberate "add a rule: always run the formatter before committing"
+/kein:instructions
+/kein:instructions --check AGENTS.md
+/kein:role-prompts worker
+```
+
+- `/kein:deliberate <rule to add | file or skill to audit>` decides whether a rule should exist. It returns a verdict and what settled it, and never edits a file.
+- `/kein:instructions` writes a repository's agent instructions into `AGENTS.md`, with `CLAUDE.md` reduced to the single line `@AGENTS.md` so every vendor reads one file. It inspects the repository first and asks only about what it could not establish. With `--check [path]` it reviews an instruction file against the harness's standing-prompt rule and reports findings without editing anything.
+- `/kein:role-prompts [lead | worker]` tells you where the lead's and worker's prompts come from and where a rule for a role belongs.
+
+## Choosing a path
+
+| You have | Use |
+| :--- | :--- |
+| A vague idea and you want to shape it | `/kein:interview` |
+| Requirements, and the approach is clear | `/kein:plan`, then `/kein:execute` |
+| Requirements, and the approach is contested or costly to get wrong | `/kein:ralplan`, then `/kein:execute` |
+| A small, bounded change | `/kein:execute "<brief>"` |
+| An idea you want built while you are away | `/kein:fsd` |
+| A document to build in an isolated worktree | `/kein:fsd-handoff` |
+| Work to continue in a new session or another vendor's agent | `/kein:handoff` |
+| A question that needs outside sources | `/kein:research` |

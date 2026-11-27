@@ -1,0 +1,155 @@
+# Configuration
+
+**English** | [한국어](../../ko/reference/configuration.md)
+
+This page lists what the harness reads, what it writes, which environment variables it responds to, and which hooks it registers. `<config home>` means `$CLAUDE_CONFIG_DIR` when set, else `~/.claude`. `<repo>` means the root of the project being worked on.
+
+## Environment variables
+
+Variables you or an operator may set:
+
+| Variable | Read by | Effect |
+| :--- | :--- | :--- |
+| `KEIN_LEAD_PROMPT` | `SessionStart` hook | Replaces the core file of the lead prompt. Give an absolute path or one starting with `~/`. The value `none` turns off all of the lead's prompts, layers included. |
+| `KEIN_WORKER_PROMPT` | `SubagentStart` hook | The same for the worker prompt. |
+| `KEIN_STATE_ROOT` | `ocs state-dir`, prompt layers, the fsd hooks | Pins the project root: state resolves to `$KEIN_STATE_ROOT/.agents/kein`, and the project's prompt layer is read from there. It beats `CLAUDE_PROJECT_DIR` and the git top level. `ocs team` sets it for the worker it launches, to the worker's worktree. |
+| `KEIN_CODEX_HOME` | `ocs ask`, `ocs team` | The Codex home that lanes run under, for its credentials. Default `~/.codex`. It is pinned and never inherited from the environment, so that a one-shot call does not pick up whatever lead tuning lives in another Codex home. |
+| `KEIN_CODEX_VANILLA` | `ocs ask`, `ocs team` | Set to `off` to launch Codex with its home as it is. By default the launch turns off plugins, apps, memories, the notifier and every MCP server that the home's `config.toml` declares. The `hooks.json` of the home and its `AGENTS.md` still reach the worker, because Orca needs the hooks to see a worker go idle and no config key separates the `AGENTS.md` from the repository's. |
+| `KEIN_FINDINGS_DIR` | `findings` | The findings root. Default `~/.agents/findings`. With neither present, `findings where` exits 3. |
+| `KEIN_BG_WATCH_MIN` | `bg-shell-watch.py` | Minutes a background shell may run before the user is told. Default 15. |
+| `KEIN_ORCA_STATUSLINE` | `hud/repair.sh`, `onboard.sh` | The Orca statusline script to wrap. Default `~/.orca/agent-hooks/claude-statusline.sh`. It exists so the HUD setup can be exercised without writing to the statusline of a running session. |
+| `CLAUDE_CONFIG_DIR` | several | Claude Code's own variable. The harness follows it for `<config home>`, so that separated environments keep separated state. |
+| `CLAUDE_PROJECT_DIR` | `ocs state-dir`, prompt layers | Claude Code's own variable. It is the session's answer for the project root. |
+
+Set `KEIN_LEAD_PROMPT` and `KEIN_WORKER_PROMPT` in the `env` block of a `settings.json` (`~/.claude/settings.json` for you, `.claude/settings.json` for a project, or `.claude/settings.local.json` for a project and only you), or with `export` before launching `claude`. A changed value takes effect from the next session start.
+
+```json
+{ "env": { "KEIN_WORKER_PROMPT": "none" } }
+```
+
+Internal variables, which the harness sets for its own scripts and which you should not set: `KEIN_ROOT` (the plugin root, set by `ocs`), `KEIN_VERSION` (set by `ocs` from `plugin.json`), and `KEIN_HUD_WRAPPED` (a re-entry guard in the statusline wrapper). The development tools use `KEIN_REPO_ROOT`, `KEIN_DEV_ROOT`, `KEIN_ROLE_LIBRARY`, `KEIN_ROLE_MANIFEST`, `KEIN_TIER_MODEL` and `KEIN_EVAL_ROOT`; see [Contributing](../contributing.md#development-environment-variables). The home-run record also honors `XDG_STATE_HOME`.
+
+## Files the harness reads
+
+### Prompt layers
+
+The lead and the workers get a standing prompt assembled from three files, in this order:
+
+| Order | Path | Notes |
+| :--- | :--- | :--- |
+| 1 | `plugin/prompts/<role>.md` | The core that ships with the plugin. `<role>` is `lead` or `worker`. |
+| 2 | `~/.agents/kein/prompts/<role>.md` | User-wide layer. Optional. |
+| 3 | `<repo>/.agents/kein/prompts/<role>.md` | Project layer. Optional. |
+
+A missing layer is skipped silently. Each layer arrives under a comment naming its path. A missing core file is reported to the user, because a session without the prompt looks the same as one with it. A layer's project root is resolved in the order `KEIN_STATE_ROOT`, `CLAUDE_PROJECT_DIR`, then git, without `ocs state-dir`'s config-home fallback.
+
+The layers sit under `.agents/` because they are meant to be vendor-neutral. They apply to interactive sessions and their subagents only: a headless `claude -p` run gets none, because the hook acts only when `CLAUDE_CODE_ENTRYPOINT` is `cli`. A worker from another vendor started by `ocs ask` or `ocs team` receives layers 2 and 3 but not the plugin's core, which describes the Claude runtime and the plugin's hooks. Write those two layers without Claude-specific wording.
+
+Put a rule that applies to every project in the user-wide layer and a rule for one project in that project's layer. Do not put personal rules in `plugin/prompts/`.
+
+### Standing-prompt rule
+
+`plugin/prompts/standing-prompt.md` is the rule for editing any agent instruction file. A plugin cannot ship rules, so `/kein:onboard` links it to `<config home>/rules/kein-standing-prompt.md`. It applies to the files its `paths:` frontmatter lists: `**/CLAUDE.md`, `**/CLAUDE.local.md`, `**/AGENTS.md`, `**/SKILL.md`, `**/.claude/rules/**`, `**/prompts/**/*.md` and `**/prompt/**/*.md`.
+
+### HUD segments
+
+`<config home>/kein/hud.json` holds `{"segments": [...]}`, a subset of `model`, `project`, `git`, `ctx`, `5h` and `wk`. The order of the rendered segments is fixed, and the list only selects. With no file, or one that does not parse, every segment shows. A segment with no data is dropped. `onboard.sh apply --hud-segments` writes the file.
+
+### Enabling the plugin
+
+Whether the harness is active in a project is decided by `enabledPlugins`. A project opts in with `.claude/settings.json`:
+
+```json
+{ "enabledPlugins": { "kein@skills-dir": true } }
+```
+
+The plugin id depends on how it was installed: `kein@skills-dir` for the symlink install, `kein@kein` for a marketplace install. See [Architecture](../architecture.md#how-the-plugin-is-loaded) for the loading modes, and [Getting started](../getting-started.md) for installing.
+
+### MCP servers
+
+`plugin/.mcp.json` declares two hosted MCP servers that the harness expects, both keyless at their public tier:
+
+| Server | URL |
+| :--- | :--- |
+| `context7` | `https://mcp.context7.com/mcp` |
+| `exa` | `https://mcp.exa.ai/mcp?tools=web_search_exa,web_fetch_exa` |
+
+Claude Code matches a plugin's MCP server against the user's and the project's by endpoint, not by name. A server you declare at the same URL replaces the plugin's, which is how to supply a key for it. A server at a different URL is added beside the plugin's and does not replace it.
+
+## Files the harness writes
+
+### State directory
+
+`ocs state-dir` resolves `<repo>/.agents/kein/`, falling back to `<config home>/kein` when no repository is in scope. Loading a skill resolves its subdirectory through `ocs state-dir`, which creates it, so empty `runs/<x>` directories can appear without a run.
+
+| Path | Written by | Kept? |
+| :--- | :--- | :--- |
+| `runs/` | state machines and lanes: `runs/interview/`, `runs/ralplan/`, `runs/execute/`, `runs/fsd/`, `runs/ask/` (with `--trace`), `runs/team/` | Transient. Worth adding to a project's `.gitignore`. |
+| `requirements/` | `/kein:interview` | Record. Files are `YYMMDD-<slug>.md`. |
+| `plans/` | `/kein:plan`, `/kein:ralplan` | Record. |
+| `research/` | `/kein:research` | Record. |
+| `handoff/` | `/kein:handoff` | Record. |
+| `retros/` | `/kein:fsd` closeout, when `close` moves a completed run's retrospective here | Record. |
+| `reports/` | `ocs team`, one `<run name>.md` per worker run. Other projects' sessions may also leave `YYMMDD-<slug>.md` reports in a harness checkout | Record. |
+
+A skill follows the project's own convention instead when the project has one for that kind of document.
+
+Under `.agents/`, this repository's own `.gitignore` excludes only `.agents/kein/runs/`. `reports/` is not excluded, so each `ocs team` run leaves an untracked file there unless you ignore it.
+
+Project documentation that agents keep reading is a separate tree, `.agents/docs/`, which `ocs` does not write to.
+
+### Onboarding
+
+`/kein:onboard` writes four places on the machine. It never edits `~/.claude/settings.json`.
+
+| Location | Content |
+| :--- | :--- |
+| `<config home>/rules/kein-standing-prompt.md` | A symlink to the plugin's `prompts/standing-prompt.md`. It is at the home level so that the rule fires in every project, and not only where `kein` is enabled. |
+| `<config home>/kein/hud.json` | The chosen HUD segments, written only when `--hud-segments` is given. |
+| `<config home>/kein/onboard/` | The marker file `hud-enabled` that arms the repair hook, the resolved plugin path (`plugin-root`), and a backup of Orca's statusline script. |
+| `~/.orca/agent-hooks/claude-statusline.sh` | A block prepended to Orca's own script, between the lines `# >>> kein hud wrapper >>>` and its closing marker. Orca reverts this file at every launch, and the repair hook restores the block on the next prompt while the marker file exists. |
+
+`remove` takes the HUD off before the rules and clears the marker before restoring Orca's script. The order matters: reversed, the hook would put the wrapper back on the next prompt. `<config home>/kein/hud.json` stays after `remove`, since it is the user's choice and not machine setup.
+
+### Other files
+
+- `${XDG_STATE_HOME:-~/.local/state}/kein/orca-home/<terminal handle>` records a pane's home Run, and `kein/orca-bind/<terminal handle>` is a lock file that serializes lanes backgrounded from one pane. `ocs home-run` writes the first, which `ocs team` also calls; only `ocs team` writes the lock file.
+- `<temp dir>/kein-bg-shell-watch/<session id>.json` holds the background-shell watcher's per-session state.
+
+## Hooks
+
+`plugin/hooks/hooks.json` registers these hooks. The Python hooks read the hook payload from stdin. The guards block with exit status 2, and the reason is handed back to the model.
+
+| Event | Matcher | Script | What it does |
+| :--- | :--- | :--- | :--- |
+| `SessionStart` | all | `hooks/prompt-layers.py lead` | Hands the lead prompt (core plus layers) to an interactive main session. It runs again on resume, clear and compact, because the prompt is gone after clear and compact. A headless session gets nothing. |
+| `SessionStart` | `startup\|resume` | `libexec/ocs-home-run --hook` | In an Orca pane, binds the pane to its home Run. Silent outside Orca. |
+| `SubagentStart` | all | `hooks/prompt-layers.py worker` | Hands the worker prompt (core plus layers) to a subagent of an interactive session. |
+| `UserPromptSubmit` | all | `hud/repair.sh` | When onboarding armed the marker, puts the HUD wrapper back into Orca's statusline script. Silent on every path, because its stdout would enter the model's context. |
+| `PreToolUse` | `Bash` | `hooks/git-guard.py` | Refuses a subagent's Bash call that changes git state. A worker's git call passes only when every `git` invocation in it is read-only. The lead is not affected. |
+| `PreToolUse` | `Agent\|Task\|Skill\|Workflow\|Bash` | `hooks/spawn-guard.py` | Refuses a subagent starting a worker of its own: an `Agent` or `Task` call for anything but a lookup role (`Explore`, `kein:explore`, `kein:document-specialist`, `claude-code-guide`), any kein skill not classified as non-dispatching (so a new unclassified skill is refused), `Workflow`, and any Bash command with a token whose basename is `ocs-team` or `ocs-ask`, or `ocs` followed by `team` or `ask`. A command such as `cat plugin/libexec/ocs-ask` is therefore refused; read the file with the Read tool. The lead is not affected. |
+| `PostToolUse` | `Bash` | `hooks/bg-shell-watch.py start` | Records the start time of a background shell. |
+| `Stop` | all | `hooks/bg-shell-watch.py stop` | Tells the user about a background shell that has run longer than `KEIN_BG_WATCH_MIN` minutes (default 15), again at double its age, and so on. It leaves a subagent and shells running `ocs team` or `ocs ask` alone, because the lead is waiting on those on purpose. It never blocks. |
+
+Both guards tell a worker's call from the lead's by the `agent_id` field that a subagent's tool events carry. Neither covers a worker on another vendor, since no Claude hook runs there. Codex workers rely on their sandbox for git instead, and `spawn-guard.py` does not cover a worker that starts an agent through another CLI.
+
+### fsd hooks
+
+The `/kein:fsd` skill declares its own hooks in its `SKILL.md` frontmatter, and they are armed only while that skill runs. All four call `skills/fsd/scripts/hook.py`:
+
+| Event | Matcher | Mode | What it does |
+| :--- | :--- | :--- | :--- |
+| `Stop` | all | `stop` | Blocks the end of a turn when a stage transition was announced but not taken, or while a non-interactive stage is still running. It lets the turn end when a background subagent or `ocs team` or `ocs ask` lane is running. |
+| `PreToolUse` | `Write\|Edit\|MultiEdit\|NotebookEdit` | `pre-write` | Denies a file write while `fsd`'s own gap check reports that a stage transition is still owed, and the denial names the next step. It lets the stage's own finished document be written. |
+| `PostToolUse` | `Skill` | `post-skill` | Records a stage entry when a stage skill is invoked. |
+| `PostToolUse` | `Bash` | `post-bash` | Records the interview stage's association when its ledger is first validated with `ocs validate interview ledger <path>`. |
+
+Every mode allows by default and acts only on positive evidence. A corrupt or unreadable state, or any exception, is a silent success.
+
+**The fsd hooks-off file.** The fsd hooks do nothing while the file `<config home>/kein/fsd/hooks-off` exists. Create it when a hook misfires; the flow still runs, without the push between stages.
+
+```sh
+mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd" && touch "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd/hooks-off"
+```
+
+Delete the file to arm the hooks again.
