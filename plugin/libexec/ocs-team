@@ -190,6 +190,7 @@ manifest="$KEIN_ROOT/agents.json"
 . "$KEIN_ROOT/libexec/lib/agent-layers.sh"
 . "$KEIN_ROOT/libexec/lib/vendor-home.sh"
 . "$KEIN_ROOT/libexec/lib/orca-view.sh"
+. "$KEIN_ROOT/libexec/lib/orca-preflight.sh"
 
 # The five write-capable roles, and the exact complement of what `ocs ask` serves.
 # A read-only role reached through here would spend a supervised session and a worktree on work a one-shot already does more cheaply and with guaranteed freshness.
@@ -417,8 +418,7 @@ if [ "$trusted" != "yes" ]; then
   exit 1
 fi
 
-command -v orca >/dev/null 2>&1 || { printf 'ocs team: `orca` is not on PATH.\n' >&2; exit 1; }
-orca status --json >/dev/null 2>&1 || { printf 'ocs team: the Orca app is not reachable. Start it with `orca open`.\n' >&2; exit 1; }
+orca_require 'ocs team' || exit 1
 
 # Resolved from the worker's worktree, not the lead's: `workspace-write` is scoped to the tree the worker
 # holds, so a report path anywhere else is one the worker cannot write and the lane would complete silently.

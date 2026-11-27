@@ -26,6 +26,8 @@ Every lane blocks.
 ocs team codex --agent executor --task-file <the task package>
 ```
 
+This lane needs Orca installed and running, and `ocs team` refuses with the cause (`missing` or `down`) when it is not; `ocs doctor` reports the same state beforehand.
+
 Run it with `--check` first: it answers whether the preconditions hold and whether a worker already holds the worktree, and spends nothing, creating no worktree, no Orca run and no worker. `ocs team --help` carries the rest of the flags.
 
 A task that runs beside others in its own worktree takes `--worktree new --branch <type>/<slug>`, not a worktree the lead made with `git worktree add`: Orca addresses terminals by worktrees it knows, so a tree it did not create cannot host a vendor worker. A codex worker cannot commit, so its changes stay uncommitted on that branch; the lead verifies and commits them there. The tree stays until the task is accepted or abandoned, because a correction round resumes the worker in it; then merge the branch into the one the lane was created from and run `ocs team close <run-dir>` with any run directory the lane printed; `close` keeps every run directory and report the tree holds, one per invocation when the worker was resumed. `close` refuses while anything is uncommitted or unmerged, because removing the tree deletes its branch, and it moves the lane's report and record into the lead's state directory first. `--discard` removes the tree regardless.

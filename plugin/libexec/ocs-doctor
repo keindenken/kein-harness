@@ -18,3 +18,8 @@ for d in agents skills libexec workflows hooks; do
     printf '  %-12s %s\n' "$d/" "absent"
   fi
 done
+
+printf '\norca:\n'
+. "${KEIN_ROOT}/libexec/lib/orca-preflight.sh"
+state=$(orca_state)
+printf '  %-12s %s\n' "$state" "$(orca_advice "$state")"

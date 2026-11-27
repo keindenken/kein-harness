@@ -119,10 +119,19 @@ rules_remove() {
 # The marker file is the hook's off-switch. With it absent the repair hook returns before
 # doing anything, which is what lets the wrapper stay off while the plugin stays enabled.
 
+# A missing statusline file says nothing about why, and the two causes have different next steps: Orca is not installed, or it is installed and has not written its hooks yet because it never ran.
+hud_skipped() {
+  if [ -d "$(dirname "$ORCA_STATUSLINE")" ] || command -v orca >/dev/null 2>&1; then
+    say hud skipped "no Orca statusline at $ORCA_STATUSLINE; open Orca once so it writes its hooks, then run apply again"
+  else
+    say hud skipped "Orca is not installed (no \`orca\` on PATH and no $(dirname "$ORCA_STATUSLINE")); the HUD lives in Orca's statusline, so install Orca and run apply again"
+  fi
+}
+
 hud_wrapped() { [ -f "$ORCA_STATUSLINE" ] && grep -q "$MARKER" "$ORCA_STATUSLINE"; }
 
 hud_status() {
-  if [ ! -f "$ORCA_STATUSLINE" ]; then say hud skipped "no Orca statusline at $ORCA_STATUSLINE"; return 0; fi
+  if [ ! -f "$ORCA_STATUSLINE" ]; then hud_skipped; return 0; fi
   if [ -f "$STATE/hud-enabled" ]; then
     if hud_wrapped; then say hud already "rendering, and the hook will keep it that way"
     else say hud pending "enabled; the wrapper goes back on the next prompt"; fi
@@ -133,7 +142,7 @@ hud_status() {
 }
 
 hud_apply() {
-  if [ ! -f "$ORCA_STATUSLINE" ]; then say hud skipped "no Orca statusline at $ORCA_STATUSLINE"; return 0; fi
+  if [ ! -f "$ORCA_STATUSLINE" ]; then hud_skipped; return 0; fi
   # Another wrapper in the same file renders its own line and ours, which reads as the HUD
   # having duplicated rather than as two programs both being installed.
   if grep -q '>>> claude-hud wrapper' "$ORCA_STATUSLINE" 2>/dev/null; then

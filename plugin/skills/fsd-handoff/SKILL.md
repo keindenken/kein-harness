@@ -7,6 +7,8 @@ disable-model-invocation: true
 
 Start `/kein:fsd` on the given document in a new Orca worktree, then stop. This is a full handoff: report where it went and do not wait for the run. Resolve the Orca executable as the `orca-cli` skill says.
 
+This needs Orca installed and running. Run `ocs doctor` first: its `orca:` line says `missing` (install it), `down` (start it with `orca open`) or `ready`, and on anything but `ready` tell the user which and stop.
+
 1. **The document carries the brief.** Anything the new session should know beyond the document goes into the document itself, not into the prompt. If the user gave only an idea, write it to `$(ocs state-dir requirements)/YYMMDD-<slug>.md` first.
 2. **Create the worktree without an agent:** `orca worktree create --name <slug> --no-parent --json`, and keep the returned `id`. Name it from the second argument, or from the document's slug.
 3. **Make the document exist there.** The new worktree branches from the repository's base, so a document that is uncommitted here, or committed only on this branch, is missing from it. Copy it to the same repository-relative path in the new worktree.
