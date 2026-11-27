@@ -47,7 +47,7 @@ the counter-argument is that a renderer is machinery for 14 lines.
 
 - `docs/purpose.md` — why the harness exists, scope, non-goals, operating rules, order,
   and the open questions with their gates.
-- `docs/prompt-porting-notes.md` — what the Codex port did to the omc/omx prompts and where
+- `.agents/docs/prompt-porting-notes.md` — what the Codex port did to the omc/omx prompts and where
   it went too far.
 - `.agents/kein/requirements/260803-kein-ask-bridge.md` — approved requirements for
   `ocs ask`, produced by `kein:interview`.

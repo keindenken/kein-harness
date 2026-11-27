@@ -26,9 +26,9 @@ None.
 
 - The test-engineer lane. It found a real oracle hole in nearly every task by weakening a rule in a scratch copy and watching the suite still pass: an unasserted conjunct, a quantifier tested with one element, a receipt never tied to its own slice. task-002 alone took three correction rounds for it. Each find was real; the cost was that executors did not hold their own oracles to that standard until the brief said so explicitly and asked for self-mutation.
 - Comment conventions. Executors hard-wrapped comments and wrote plan labels and history into them in five tasks despite the brief. A prose instruction did not hold; a small wrap detector the executor had to run to zero did. That is the source of L1.
-- The worktree move. After EnterWorktree the fsd hooks never saw the run, so every stage was entered and attached by hand, and the Stop hook never guarded a turn end. Recorded in `docs/skills/fsd/open.md`.
+- The worktree move. After EnterWorktree the fsd hooks never saw the run, so every stage was entered and attached by hand, and the Stop hook never guarded a turn end. Recorded in `.agents/docs/skills/fsd/open.md`.
 - One review lane ran for about ten hours of wall clock before returning, which is most of the gap between the run's start and its close.
-- The lead read the clock before every checkpoint to avoid invented times; the user questioned it, and it is recorded in `docs/skills/execute/open.md`.
+- The lead read the clock before every checkpoint to avoid invented times; the user questioned it, and it is recorded in `.agents/docs/skills/execute/open.md`.
 
 ## Lessons proposed
 

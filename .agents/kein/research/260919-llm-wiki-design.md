@@ -47,7 +47,7 @@ LLM wiki(개인용 LLM 지식/기억 저장소) 설계 방향. 이전 시도는 
 
 - **먼저 판정할 것 — 컴파일 층이 필요한가:** **의견.** (2′)에서 살아남은 것은 raw 층(외부 소스, 측정 노트)과 규칙뿐이다. 에이전트가 wiki를 꺼내 쓴 경로는 kein-harness 하나였다. 사람이 Obsidian으로 읽은 흔적은 있다. 그래서 먼저 raw 층만 운영하고, 컴파일(`wiki/` 페이지 생성)은 "같은 주제를 여러 번 다시 찾는다"는 수요가 보일 때 붙이는 편이 낫다. 이 판정은 왜 멈췄는지(미해결 D3-a)에 따라 뒤집힐 수 있다.
 - **범위:** wiki는 지식저장소 하나로 좁힌다. 기억은 새로 만들지 않고 이미 있는 저장소를 쓴다(auto memory, `.agents/kein/`). `claude-obsidian`의 `hot.md` 같은 세션 이월 층은 넣지 않는다. — 근거: 위 (2), 그리고 Karpathy 원문에 그 층이 없다는 점
-- **측정 발견은 wiki가 아니라 그것을 낳은 리포에 둔다:** 하네스 측정은 `docs/skills/...`에, 다른 프로젝트의 측정은 그 프로젝트에 둔다. wiki는 외부 소스만 받는다. — 근거: (2′). 옛 note 18개가 모두 한 리포의 작업에서 나왔고, 소비도 그 리포에서 일어났다. 라운드 1의 "소스 두 종류" 안을 이것으로 대체한다.
+- **측정 발견은 wiki가 아니라 그것을 낳은 리포에 둔다:** 하네스 측정은 `.agents/docs/skills/...`에, 다른 프로젝트의 측정은 그 프로젝트에 둔다. wiki는 외부 소스만 받는다. — 근거: (2′). 옛 note 18개가 모두 한 리포의 작업에서 나왔고, 소비도 그 리포에서 일어났다. 라운드 1의 "소스 두 종류" 안을 이것으로 대체한다.
 - **규칙은 산문이 아니라 검사기로 강제한다:** 링크, frontmatter, index 동기화, "숫자·인용은 raw에 그대로 있어야 한다"는 검사를 스크립트로 둔다. — 근거: 6개월 운영 후기(terryli.hm, 2026-04-09) "Convention doesn't survive context loss ... The fix isn't a better schema — it's enforcement", `Astro-Han`의 check_evidence.py. 메모리 [[delete-rules-rather-than-reword]]와도 같은 방향이다.
 - **lint는 다른 모델이 돈다:** 의미 점검(모순, 낡은 주장)은 `ocs ask codex`처럼 다른 벤더에 맡긴다. — 근거: proudfrog.com 글 "Claude on Wednesday is likely to read it, find it internally consistent, and certify it", ranjankumar.in 사례(요약이 원문을 대체한 뒤 lint 세 번이 서로 일관된 오류를 통과시킴)
 - **감쇠 대신 대체:** 지식 페이지에는 망각 곡선을 넣지 않는다. 새 소스가 낡은 주장을 뒤집으면 `Status: Outdated`나 `Disputed`로 표시하고 지우지 않는다(`Astro-Han` 방식). 대신 `index.md`에 줄 수 상한을 둬서 정리를 강제한다. — 근거: arXiv 2604.11364, terryli.hm "Set budgets (max 80 lines for the index)"

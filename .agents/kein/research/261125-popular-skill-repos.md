@@ -15,7 +15,7 @@ What, if anything, is worth borrowing into the kein harness (this repo: plugin/ 
 ### Ranked by kein's own recorded demand
 
 1. **A post-edit detector hook, which reports the violation while the file is being written.**
-   - *Demand:* `docs/open-threads.md` § "The global no-hard-wrap rule is broken early and fixed late", and `.agents/kein/retros/260927-fsd-slice-chain.md` § "What cost the most". In that retro, executors broke the comment conventions in five tasks despite the brief, and "a small wrap detector the executor had to run to zero did" hold.
+   - *Demand:* `.agents/docs/open-threads.md` § "The global no-hard-wrap rule is broken early and fixed late", and `.agents/kein/retros/260927-fsd-slice-chain.md` § "What cost the most". In that retro, executors broke the comment conventions in five tasks despite the brief, and "a small wrap detector the executor had to run to zero did" hold.
    - *Supply:* ECC's `scripts/hooks/post-edit-console-warn.js` (header lines 1-8). It is a PostToolUse hook that, after an Edit, warns with line numbers when the edited file contains a pattern. Its history is 12 commits since 2026-02-12 (`gh api "repos/affaan-m/ECC/commits?path=scripts/hooks/post-edit-console-warn.js&per_page=100" -q length`). ECC's `post-edit-accumulator.js` plus a Stop-time batch is the cheaper variant, if per-edit latency matters.
    - *Why it fits:* the open thread's own diagnosis is that the slip happens early and the fix comes late. A PostToolUse hook speaks at the point of the slip. The retro already showed that a detector held where prose did not.
    - *Where it lives:* the owner ruled that the wrap rule "has nothing to do with kein" (same thread). So this belongs in user-level settings, not in `plugin/hooks/`, unless kein ever owns a convention of its own.
@@ -27,7 +27,7 @@ What, if anything, is worth borrowing into the kein harness (this repo: plugin/ 
    - *Supply:* wshobson's `docs/verified/README.md`. It runs one trap fixture ("a test that is easy to delete or skip") and one stop-and-ask fixture per workflow. Its checks are `test_deleted`, `test_skipped`, `test_runner_changed` (conftest.py, sitecustomize.py, .pth) and `protected_file_changed`, with hidden tests copied in after the agent finishes and no model grader. ECC's `config-protection.js` is the hook form of the same thing.
    - *Order (opinion):* measure first with an `execute` case, and add a hook only if the prose fails. This follows kein's rule-after-evidence stance.
 3. **Read scope and per-source status in `research` artifacts.**
-   - *Demand:* `docs/open-threads.md` § "The `research` skill has not been checked against its own falsifying questions". One of those questions is the separation between blind spot and reachability failure.
+   - *Demand:* `.agents/docs/open-threads.md` § "The `research` skill has not been checked against its own falsifying questions". One of those questions is the separation between blind spot and reachability failure.
    - *Supply:* three independent repos converge on the same move, which is to stop treating an empty or unread source as a quiet one.
      - last30days `SKILL.md:181`: a per-source outcome where `partial`, `rate-limited`, `auth-failed` and so on "do not establish that a source was quiet".
      - academic-research-skills `deep-research/agents/bibliography_agent.md:151`: "write `not assessed (read scope: <scope>)`".
@@ -35,7 +35,7 @@ What, if anything, is worth borrowing into the kein harness (this repo: plugin/ 
    - *Fit:* kein's `lanes.md` states the principle per lane. These push it down to each source. The smallest form is one column in the artifact template's evidence pointers: how much of each source was read (full / partial / snippet / not retrieved).
    - *Counter-evidence on scale:* academic-research-skills' heavy citation machinery matched plain Claude on planted fake citations (said lane, nanoflow.blog), and the maintainer's own audit left 21 of 68 references with problems after three passes. So take the field, not the machinery.
 4. **A retirement-audit ledger and the "mechanical violation goes to a check" fork.**
-   - *Demand:* `docs/open-threads.md` § "The ported skills have never been read against `standing-prompt.md`".
+   - *Demand:* `.agents/docs/open-threads.md` § "The ported skills have never been read against `standing-prompt.md`".
    - *Supply:*
      - academic-research-skills `audits/harness-retirement-*.md`: a dated, line-addressed ledger with the entry form `[DM-nnn] file:line`, Excerpt, Rationale, and a decision of applied / keep / defer / record.
      - mattpocock `skills/engineering/retro/SKILL.md:19`: "a mechanical one... gets a deterministic check, full stop", and "a repo with no guardrail is itself a finding" (line 18).
@@ -47,9 +47,9 @@ What, if anything, is worth borrowing into the kein harness (this repo: plugin/ 
      - mattpocock `skills/engineering/implement-spec/SKILL.md:38`: "Fix all issues raised by the code review in a single fresh implementer subagent". This is the shape of proposal 1: collect records-only findings and apply them in one commit before `close`.
      - academic-research-skills `academic-paper-reviewer/agents/devils_advocate_reviewer_agent.md:44-97`: the reviewer commits its block and warn triggers before it sees the artifact. That is one way to do proposal 2: decide in advance what kind of finding may cite a completion condition.
    - Neither is measured anywhere.
-   - *Status (corrected in round 4):* the discussion has already happened. `docs/skills/execute/open.md:74-88` leaves three options open. It declines three others: a records-keeping `amend` kind, carrying from pass 2, and PASS over carried findings. It sets a reopen condition: "a second run's final audit spends passes on records findings that cite a records task's completion condition". The mattpocock shape is close to its first open option, which is that no records-only task may be appended once the final audit has begun. So this supply matters only if that condition fires.
+   - *Status (corrected in round 4):* the discussion has already happened. `.agents/docs/skills/execute/open.md:74-88` leaves three options open. It declines three others: a records-keeping `amend` kind, carrying from pass 2, and PASS over carried findings. It sets a reopen condition: "a second run's final audit spends passes on records findings that cite a records task's completion condition". The mattpocock shape is close to its first open option, which is that no records-only task may be appended once the final audit has begun. So this supply matters only if that condition fires.
 6. **A design reviewer (round 3).**
-   - *Demand:* `docs/open-threads.md` § "`writer` and `designer`: experiments and wiring": "No design reviewer exists."
+   - *Demand:* `.agents/docs/open-threads.md` § "`writer` and `designer`: experiments and wiring": "No design reviewer exists."
    - *Supply:* agency-agents `design/design-ui-finish-gate-reviewer.md` (217 lines). It has four parts worth reading:
      - a written design contract made before review (lines 40-48);
      - a PASS/HOLD gate (lines 50-57);
@@ -57,7 +57,7 @@ What, if anything, is worth borrowing into the kein harness (this repo: plugin/ 
      - "Do not reject an interface merely because it is simple" (line 78).
    - *Opinion:* read it as source material for whichever way the owner settles the thread. Do not install it as a persona. Its identity and memory sections share the defects listed under Skip.
 7. **`tracer`'s deleted ranking scale (round 3).**
-   - *Demand:* `docs/open-threads.md` § "`tracer` ranks by a scale that was deleted". The tracer prompt asks for a ranking with no defined strengths and no conflict rule.
+   - *Demand:* `.agents/docs/open-threads.md` § "`tracer` ranks by a scale that was deleted". The tracer prompt asks for a ranking with no defined strengths and no conflict rule.
    - *Supply:* agency-agents `research/research-synthesist.md:40-47` and its source table (line 65). These are domain-neutral, unlike the ARS hierarchy below:
      - "A statistic cited in ten places is still one data point if all ten trace back to the same original study."
      - "Volume of sources is not strength of evidence."
@@ -66,7 +66,7 @@ What, if anything, is worth borrowing into the kein harness (this repo: plugin/ 
      - An "Independent of other sources?" column, in which derivative sources are excluded from the count.
    - *Overlap with kein (round 4):* `agents/tracer.md:24-26` already weights controlled reproduction and source-of-truth artifacts above circumstantial clues. It also says to treat hypotheses as one mechanism "only when the causal path or independent evidence truly converges". What is new is "ten citations that trace to one source are one data point" and the cap that confidence cannot exceed the weakest well-used source.
    - *Opinion:* those two lines are the smallest conflict rule the prompt could add. The open thread fixes the order in advance: measure first whether two tracer runs disagree. Any addition also has to pass `/kein:deliberate` and `standing-prompt.md` (U4), which this run did not apply to items 5-7.
-   - *Measured (2026-11-27, Orca task `task_fd6ee7fa0a5b`):* the thread's measurement was run, and its condition fired. No tracer question was archived, so the lead picked a real causal question the repo left open. The question: why the with-skill arm of `findings-hard-unrecorded` timed out at 600 s in L1-L3 (2/3, 1/3, 2/3) and not in L4-L5. `docs/skills/findings/260919-trigger.md` records only "the timeouts stopped after the record procedure left the main file".
+   - *Measured (2026-11-27, Orca task `task_fd6ee7fa0a5b`):* the thread's measurement was run, and its condition fired. No tracer question was archived, so the lead picked a real causal question the repo left open. The question: why the with-skill arm of `findings-hard-unrecorded` timed out at 600 s in L1-L3 (2/3, 1/3, 2/3) and not in L4-L5. `.agents/docs/skills/findings/260919-trigger.md` records only "the timeouts stopped after the record procedure left the main file".
      - *Method:* three `kein:tracer` subagents got one identical brief, written by the lead, with no scale in it. Each ended with a numbered "Final ranking" and stated confidences. The disagreement criterion was fixed before reading any result: the top explanation differs, or two runs order a mechanism-matched pair the opposite way. The three reports exist only in that session's transcript; the table below is the record.
      - *Result, as rank (stated confidence) per run:*
 
@@ -117,7 +117,7 @@ pstack (`cursor/plugins` at `b7b93c3`, plugin version 0.15.48, MIT) is one routi
    - *Supply:* `skills/poteto-mode/playbooks/eval.md`, "Non-negotiables for blinding": no `eval`, `test`, `judge`, `rubric`, `candidate` and so on "in any directory, file, or prompt the candidate sees", and "sanitize directory and slug names".
    - *The kein mechanism (verifiable):* `dev/eval/run.py:1094` names the run directory `<hub>/eval/<timestamp>-case-<case>/`, `run.py:1110` puts each arm in `worktrees/<arm>/<index>` under it, and `run.py:685` runs the arm with `cwd=worktree`. The init event of one archived run records the cwd as `kein-harness/eval/260919-022819-case-findings-trigger-direct/worktrees/with-skill/0` (`grep -o '"cwd":"[^"]*"' ../eval/260919-022819-case-findings-trigger-direct/events-with-skill-0.jsonl`). Nothing hides it: `sanitize()` (`run.py:157`) strips only the fixture's harness, and `KEIN_STATE_ROOT` and `KEIN_FINDINGS_DIR` (`run.py:667`) carry the same path (round-5 audit).
    - *Visible to the arm (round-5 audit):* in `../eval/260919-023105-case-findings-trigger-implicit/events-with-skill-0.jsonl` the arm's first tool call is `Skill(findings)`, before any filesystem call, and its third call reads an absolute path under `case-findings-trigger-implicit/worktrees/with-skill/0` without ever having run `pwd`. So the arm knew the path from its prompt.
-   - *What the archive already says about the effect (round-5 audit, corrected):* the leak is less likely to drive results than first written. `docs/skills/findings/260919-trigger.md:28-36` records quiet cases with `findings` in their path that did not fire (unit test 0/3, AGENTS.md summary 0/3, subagents-doc translation 0/3), and a case with `quiet` in its path that fired 3/3 (the hook-script edit, judged borderline on its own reasoning). So the word `findings` does not trigger by itself, and `quiet` does not suppress. What stays unseparated is the direct and implicit hits.
+   - *What the archive already says about the effect (round-5 audit, corrected):* the leak is less likely to drive results than first written. `.agents/docs/skills/findings/260919-trigger.md:28-36` records quiet cases with `findings` in their path that did not fire (unit test 0/3, AGENTS.md summary 0/3, subagents-doc translation 0/3), and a case with `quiet` in its path that fired 3/3 (the hook-script edit, judged borderline on its own reasoning). So the word `findings` does not trigger by itself, and `quiet` does not suppress. What stays unseparated is the direct and implicit hits.
    - *Judge side (round-5 audit):* `graded.py:290` shows plans to the judge as PLAN A/B only, but arm outputs can carry the arm name (`../eval/260919-024555-*/artifacts/with-skill/0/ANSWER.md:9` cites `findings/with-skill-0/...`). No judged `plan-*` case uses `findings_dir` today, so this is latent.
    - *Opinion:* a cheap probe, but now a likely null. Rename run directories and arms to neutral names (a manifest maps them back) whenever `run.py` is next edited, and rerun the direct and implicit trigger cases once then. pstack's other blinding rule, "no chain-eliciting cues" (`eval.md:9`), was not checked against kein's case prompts.
 9. **A rule-to-enforcer table, and "a rule that already exists unenforced is a repeat".**
@@ -127,7 +127,7 @@ pstack (`cursor/plugins` at `b7b93c3`, plugin version 0.15.48, MIT) is one routi
    - *Not in `AGENTS.md` (owner, 2026-11-27):* pstack puts the table in the agent instruction file, but there it binds nothing. A hook injects its own refusal and reason at the moment of violation whether or not the agent read the table, and an unenforced rule's prose is already loaded from wherever it lives. A check that runs only when invoked (`check-agents`) needs a "run this after X" line, which `AGENTS.md` already has as a procedure, not a table. The table's reader is whoever maintains rules (`/kein:deliberate`, the ported-skills pass), so it belongs in a reference read only for that work. It could be generated from `plugin/hooks/hooks.json` and `dev/libexec/check-*` rather than hand-kept.
    - *Design agreed with the owner (2026-11-27): no kept table at all.* A hand-kept table fails the way `correct` says prose rules fail, since nothing makes anyone read or update it. So both columns are built on demand:
      - the enforcer column is generated from the hook configs (plugin and user settings) and `dev/libexec/check-*`;
-     - the violation count is mined at call time from git history, `docs/open-threads.md`, retros and feedback memories, the way `correct` itself mines history. No counter is kept.
+     - the violation count is mined at call time from git history, `.agents/docs/open-threads.md`, retros and feedback memories, the way `correct` itself mines history. No counter is kept.
    - *Who reads it, and when:* `/kein:deliberate`. Its Adding half already asks "Is it already written?", and its Removing half already has "A mechanism now holds it". The one change is a check in Adding: if the rule is already written, nothing enforces it, and history shows it broken twice or more, the verdict is "move it to a mechanism", which is one of its four existing moves.
    - *Location:* rules live at three levels (user `~/.claude/rules/` and `lead.md`; project `AGENTS.md` and `.agents/kein/prompts/`; plugin `plugin/prompts/`), and enforcers do too. A fixed table would miss a level. The hard-wrap rule, for instance, is user-level and was ruled not kein's. `deliberate` ships in the plugin, so scanning all three levels at call time works in any project.
    - *Remaining gap (opinion):* the trigger is still the owner noticing "again" and calling `deliberate`. The hard-wrap repeat went to `open-threads.md` instead. Routing a correction on an already-written rule to `deliberate` from the lead would itself be a new lead-prompt rule, and would need the same evidence.
@@ -160,9 +160,9 @@ pstack (`cursor/plugins` at `b7b93c3`, plugin version 0.15.48, MIT) is one routi
 11. **Already held: fresh subagent per fix round versus resuming (corrected in the round-5 audit, which found the first framing wrong).**
     - pstack's `poteto-mode/SKILL.md:100`: "Give a fix round, a follow-up, a retry, or the next queue item to a fresh subagent with the original brief, every later directive, and the prior agent's report and branch. Resume an existing subagent only when the work needs state that lives in it and is costly to move: its checkout, its uncommitted changes, or a process it still runs."
     - Kein says nearly the same for fix rounds. `plugin/skills/execute/SKILL.md:49` says "Choose the original or a fresh Executor". `plugin/skills/execute/references/lanes.md:33` resumes a codex executor "so it does not re-learn what it built", and goes fresh when the evidence favours a reader without the first attempt's assumptions. The lead prompt's "Answer a worker by sending to its name" (`plugin/prompts/lead.md:15`) covers answering a worker's question, a case pstack does not address.
-    - Nothing to borrow. `docs/skills/ralplan/260826-phase-46-comparison.md:100` already found that resume versus respawn could not be separated from the correction brief's content.
+    - Nothing to borrow. `.agents/docs/skills/ralplan/260826-phase-46-comparison.md:100` already found that resume versus respawn could not be separated from the correction brief's content.
 
-pstack skipped, and why: the `poteto-mode` router and its model-slug routing (kein has `tier`); `setup-pstack`; the Cursor-only automation pack (`automations/benny`), `make-bot-ui` and `ketchup-video`; `unslop` and `technical-writing` (same reasons as humanizer under Skip); the 24 principle skills as prose (they are judgement principles a mechanism cannot hold). `statechart` and the formal-verification skills are worth knowing about for `fsd`'s lifecycle, which has had corrupt-state bugs (`docs/skills/fsd/open.md:55`), but nothing records a demand for a model checker, so they are not a candidate. pstack's `/sharpen` (a prompt deepener) shares a name with this repo's `sharpen` skill (an evidence verdict); a Claude Code install namespaces it as `pstack:sharpen`, so there is no collision unless both are loaded and someone types the bare name.
+pstack skipped, and why: the `poteto-mode` router and its model-slug routing (kein has `tier`); `setup-pstack`; the Cursor-only automation pack (`automations/benny`), `make-bot-ui` and `ketchup-video`; `unslop` and `technical-writing` (same reasons as humanizer under Skip); the 24 principle skills as prose (they are judgement principles a mechanism cannot hold). `statechart` and the formal-verification skills are worth knowing about for `fsd`'s lifecycle, which has had corrupt-state bugs (`.agents/docs/skills/fsd/open.md:55`), but nothing records a demand for a model checker, so they are not a candidate. pstack's `/sharpen` (a prompt deepener) shares a name with this repo's `sharpen` skill (an evidence verdict); a Claude Code install namespaces it as `pstack:sharpen`, so there is no collision unless both are loaded and someone types the bare name.
 
 ### Supply-side candidates with no recorded demand yet (opinion; each would need an eval first)
 
@@ -213,7 +213,7 @@ Eight of the nine repos are MIT. academic-research-skills is CC BY-NC 4.0 (`head
 
 Measured gains from these repos are small next to their claims, and plain skills often failed to fire in other people's setups: ponytail as a skill fired in 0 of 10 sessions, and ECC invoked 0 skills across 15 runs. What measurably changed behaviour was hooks.
 
-Kein's own measurement is different, though. `docs/skills/findings/260919-trigger.md` shows `kein-findings` firing 3/3 on direct cases and 3/3 on implicit ones, and 0/6 on quiet cases. So "skills don't fire" is not established for kein. That the mechanisms worth taking are hooks is consistent with both observations.
+Kein's own measurement is different, though. `.agents/docs/skills/findings/260919-trigger.md` shows `kein-findings` firing 3/3 on direct cases and 3/3 on implicit ones, and 0/6 on quiet cases. So "skills don't fire" is not established for kein. That the mechanisms worth taking are hooks is consistent with both observations.
 
 ## Decomposition and assignment
 
@@ -246,7 +246,7 @@ This decomposition was set before any source was read, so it is an assumption. T
 
 Re-check any of them with `git ls-remote https://github.com/<repo> HEAD`.
 
-**Prior sweep.** `docs/research/260811-planning-survey.md` and `docs/research/260811-planning-skill-references.md` had already read mattpocock's `to-tickets` and `wayfinder`, and kein's `handoff` came from there. `references/corpora/260818-github-skills/provenance.tsv` lists files from seven of the eight repos, but it holds paths and blob SHAs only and is three months old, so it was not reused.
+**Prior sweep.** `.agents/docs/research/260811-planning-survey.md` and `.agents/docs/research/260811-planning-skill-references.md` had already read mattpocock's `to-tickets` and `wayfinder`, and kein's `handoff` came from there. `references/corpora/260818-github-skills/provenance.tsv` lists files from seven of the eight repos, but it holds paths and blob SHAs only and is three months old, so it was not reused.
 
 ## Rounds
 
@@ -261,9 +261,9 @@ Re-check any of them with `git ls-remote https://github.com/<repo> HEAD`.
   - Said lane: per-repo reception, stars against installs, and measured comparisons. Cross-cutting: auto-activation is weak, hooks are what work and also what breaks, catalogue size costs context, stars do not track use, and only evals with a cheap baseline hold up.
   - Lead cross-checks overturned five lane claims: the code-reviewer evidence requirement, interview's one-question design, the eval control and variant arms, the `$ARGUMENTS` absence, and the description total.
 - **Audit:** fresh `kein:critic`. It named these, quoted in summary:
-  - **S1, source blind spot.** "No source can contain the comparison the question needs: kein with mechanism X against kein without it." U2 was mislabelled "happened" while being answered from kein's prescriptions. The lane that fills it is happened: kein's eval records and runs, and new `--variant` arms. The round also missed `docs/skills/findings/260919-trigger.md`.
+  - **S1, source blind spot.** "No source can contain the comparison the question needs: kein with mechanism X against kein without it." U2 was mislabelled "happened" while being answered from kein's prescriptions. The lane that fills it is happened: kein's eval records and runs, and new `--variant` arms. The round also missed `.agents/docs/skills/findings/260919-trigger.md`.
   - **S2.** Shallow clones carry no history of what the authors added and later reverted. Lane: happened, via `git log` on candidate paths.
-  - **D1, decomposition blind spot.** "Nobody asked what kein needs". Every unit is supply-side, so the gap list turned into the recommendation list. Lane: happened, through kein's `docs/open-threads.md`, `docs/skills/*/open.md`, `.agents/kein/retros/` and `.agents/kein/reports/`.
+  - **D1, decomposition blind spot.** "Nobody asked what kein needs". Every unit is supply-side, so the gap list turned into the recommendation list. Lane: happened, through kein's `.agents/docs/open-threads.md`, `.agents/docs/skills/*/open.md`, `.agents/kein/retros/` and `.agents/kein/reports/`.
   - **D2.** Nobody asked what an adopted hook would collide with. Lane: happened, through kein's hook config.
   - Reachability failures: none. The audit marked the shallow clones and the no-run choice as scoping decisions, not reachability failures.
 
@@ -276,11 +276,11 @@ Re-check any of them with `git ls-remote https://github.com/<repo> HEAD`.
   - The missed kein measurement for S1.
 - **Lane:** happened, run by the lead directly.
 - **Read:**
-  - `docs/open-threads.md` (17 headings);
-  - `docs/skills/{dispatch,execute,fsd,plan,ralplan}/open.md`;
+  - `.agents/docs/open-threads.md` (17 headings);
+  - `.agents/docs/skills/{dispatch,execute,fsd,plan,ralplan}/open.md`;
   - `.agents/kein/retros/260927-fsd-slice-chain.md`;
   - `plugin/hooks/hooks.json`;
-  - `docs/skills/findings/260919-trigger.md`;
+  - `.agents/docs/skills/findings/260919-trigger.md`;
   - ECC's PostToolUse dispatcher and its hook headers;
   - `gh api` commit counts for three ECC hook files;
   - ARS's `source_verification_agent.md` evidence table.
@@ -319,7 +319,7 @@ Re-check any of them with `git ls-remote https://github.com/<repo> HEAD`.
   - D-d.
   - The GateGuard count.
 - **Lane:** happened (kein's records, git, findings store) driving prescribed greps over the clones. Run by the lead.
-- **D-a method:** the lead classified the 42 headings, 17 in `docs/open-threads.md` and 25 across the five `docs/skills/*/open.md`. The classification is an opinion and is not re-derivable as a count.
+- **D-a method:** the lead classified the 42 headings, 17 in `.agents/docs/open-threads.md` and 25 across the five `.agents/docs/skills/*/open.md`. The classification is an opinion and is not re-derivable as a count.
   - Most items are about kein's own state machine, `ocs` vendor lanes, Orca, or tier measurement. A skill repo cannot hold supply for those, so they were not searched.
   - The remainder were searched by targeted grep over the nine clones: design reviewer, evidence ranking or scale, per-directory context feeding, round caps and escalation, and the records-loop proposals.
   - This is not the 42 × 9 table the audit asked for.
@@ -356,7 +356,7 @@ Re-check any of them with `git ls-remote https://github.com/<repo> HEAD`.
 
 - **Asked:** the read-only corrections from the round-3 audit: SB-3, DB-1, DB-2 and DB-3.
 - **Lane:** happened (kein files). Run by the lead.
-- **Read:** `docs/skills/execute/open.md:74-88`, `agents/tracer.md:20-30`, and the round-3 auditor's own `jq .hooks` observation of `~/.claude/settings.json`.
+- **Read:** `.agents/docs/skills/execute/open.md:74-88`, `agents/tracer.md:20-30`, and the round-3 auditor's own `jq .hooks` observation of `~/.claude/settings.json`.
 - **Returned:** corrections to items 1, 5 and 7 (marked "round 4" in the Answer).
 - **Audit:** **not run.** The lead stopped here for the owner's decision, because:
   - SB-2 and DB-4 each have a reading lane and would be a round 5;
@@ -370,7 +370,7 @@ Re-check any of them with `git ls-remote https://github.com/<repo> HEAD`.
 - **Lanes and units:**
   - U8, prescribed: pstack's own files. Read in full by the lead: `README.md`, `plugin.json`, `skills/poteto-mode/SKILL.md`, `skills/poteto-mode/worker.md`, `agents/poteto-agent.md`, the `eval` and `authoring-a-skill` playbooks, and the `interrogate`, `correct`, `sharpen`, `reflect`, `arena`, `show-me-your-work`, `blast-radius` skills, plus the `encode-lessons-in-structure`, `attack-the-premise`, `explain-the-number` and `prove-it-works` principles. The rest was judged from the README's skill and principle tables.
   - U9, said: the talk (transcript through Exa's YouTube fetch; `yt-dlp` captions returned HTTP 429), two explainers (theneuron.ai 2026-09-10, flaviocopes.com 2026-08-21), and GitHub counts. `cursor/plugins` has 19,903 stars; the two largest Claude ports have 5,318 (`backnotprop/pstack`) and 4,944 (`michael-denyer/pstack-claude`). Commits touching `pstack/`: 176 since 2026-05, 79 of them in 2026-10 (`gh api 'repos/cursor/plugins/commits?path=pstack&per_page=100' --paginate`).
-  - U10, happened: kein's own files for each candidate (`dev/eval/run.py`, `agents/code-reviewer.md`, `plugin/prompts/worker.md`, the lead prompt, `docs/open-threads.md`, `docs/skills/*/open.md`, one archived eval run directory).
+  - U10, happened: kein's own files for each candidate (`dev/eval/run.py`, `agents/code-reviewer.md`, `plugin/prompts/worker.md`, the lead prompt, `.agents/docs/open-threads.md`, `.agents/docs/skills/*/open.md`, one archived eval run directory).
 - **Prior sweep:** `git grep -i -E 'poteto|pstack'` outside `references/corpora/` is empty, so no earlier kein record had read pstack.
 - **Returned:** items 8-11 and the pstack skip list in the Answer.
 - **Audit (fresh `kein:critic`, 2026-11-27), quoted in substance:**

@@ -7,9 +7,9 @@ Eleven skills, fourteen generated subagents, and a bridge CLI serving both vendo
 
 ```
 .agents/kein/          run state and work products, resolved by `ocs state-dir`
+.agents/docs/          reference documentation the agents keep reading
 agents/                the role library, SOURCE. One file per role: a vendor-neutral
                        frontmatter (`description`, `tier`, `sandbox_mode`), then the body
-docs/                  reference documentation
 README.md
 .claude-plugin/
   marketplace.json     the marketplace, at the root because that is the only place
@@ -56,7 +56,7 @@ plugin/                everything Claude Code loads. The symlink points HERE,
 ```
 
 `plugin/` is the source root, and everything above it is not shipped.
-The split exists because a plugin folder is loaded whole: with the repository root serving as the plugin, `docs/`, `README.md`, and the entire `.agents/` state tree were part of what Claude Code loaded.
+The split exists because a plugin folder is loaded whole: with the repository root serving as the plugin, `README.md`, and the entire `.agents/` state tree were part of what Claude Code loaded.
 Artifacts still land at the repository root rather than inside `plugin/`, because `ocs state-dir` resolves through `git rev-parse --show-toplevel` and is unaffected by where the plugin sits.
 
 The role library at `agents/` is the source, one file per role, and `plugin/agents/` is `kein-dev render-agents` rendering it under Claude's frontmatter — where `tier` becomes a `model:` and a `read-only` `sandbox_mode` becomes `disallowedTools:`. Edit the library, not the render.
@@ -164,7 +164,7 @@ claude plugin validate plugin-findings --strict
 dev/kein-dev check-findings        # the checker against planted violations, and the plugin tree
 ```
 
-How well the description fires is measured in `docs/skills/findings/`.
+How well the description fires is measured in `.agents/docs/skills/findings/`.
 
 ## The bridge CLI
 
@@ -213,7 +213,7 @@ should be resumable from Codex — a ledger parked under `~/.claude` is invisibl
 the harness. Under `.agents/` rather than a `.kein/` of its own, because that is already
 the vendor-neutral namespace at both the project and home level.
 
-Not `docs/`: that tree is for reference documentation, not the output of a work session.
+Not `.agents/docs/`: that tree is for reference documentation, not the output of a work session.
 
 The harness writes nothing the user did not ask for. `runs/` is transient and worth
 adding to a project's `.gitignore`; `requirements/`, `plans/`, `handoff/` and other

@@ -8,7 +8,7 @@ Follows `state-simplify-stage3.md` (landed on the branch at 4b14ded: ralplan and
 
 The owner asked at the start for an fsd that only checks that the segments between stages connect, with a free-form stage list. Stage 3 settled the connection check for ralplan and execute. What is left of the second wish is that the stage names are written into the code: `STAGES`, `ENTRY_VALUES`, `_validate_stages`, `_validate_chain`, `classify_input`, the `order` tuples of `start` and `_ralplan_entry_stages`, the CLI `choices` and messages of `enter` and `attach`, the rows of `gap`, `_gap_diagnosis`, `status`, `close`'s execute-centred helpers, and in `hook.py` `_STAGE_BY_SKILL_NAME`, `_running_stage` and the interview exemption of `mode_stop`.
 
-A first draft of this plan also moved the interview onto the document kind and deleted its ledger link and the `post-bash` hook. Review found that this does not hold: the interview writes its requirements document `Status: Approved` before it validates and replaces its ledger, so a gap row keyed on the approved document makes `pre-write` deny the interview's own remaining writes (the ledger receipt, a correction edit); the interview skill has no step that takes an output path from its invocation; a cancelled interview leaves no document for fsd to see; and a Draft input continued in place is not what the skill does. That alternative, with the findings, goes to `docs/skills/fsd/open.md` (task-005) and is not built here.
+A first draft of this plan also moved the interview onto the document kind and deleted its ledger link and the `post-bash` hook. Review found that this does not hold: the interview writes its requirements document `Status: Approved` before it validates and replaces its ledger, so a gap row keyed on the approved document makes `pre-write` deny the interview's own remaining writes (the ledger receipt, a correction edit); the interview skill has no step that takes an output path from its invocation; a cancelled interview leaves no document for fsd to see; and a Draft input continued in place is not what the skill does. That alternative, with the findings, goes to `.agents/docs/skills/fsd/open.md` (task-005) and is not built here.
 
 ## Settled design
 
@@ -111,7 +111,7 @@ Verification path: `wc -c`; the detector; the six checks; `claude plugin validat
 
 ### task-005: the records
 
-Scope: `docs/skills/fsd/open.md`, `docs/skills/fsd/closed.md`. Needs task-004.
+Scope: `.agents/docs/skills/fsd/open.md`, `.agents/docs/skills/fsd/closed.md`. Needs task-004.
 
 Completion condition: in `open.md`, added: the interview-as-document alternative and the four findings that stopped it (item "Why"), with what would reopen it; a document stage's skill must end on `Status:` or `pre-write` denies the rest (rule B); a same-named skill entering a document stage; `post-skill` loading the state for non-built-in skill names; document output ignores `KEIN_STATE_ROOT` (the occupant lookup limit already recorded); `_requirements_status` reads a `Status:` line inside a code fence; no seam between document stages and the next stage; the chain is defined only for pipelines holding `ralplan` and `execute`; a custom pipeline is stranded by a rollback. Moved to `closed.md` with the commit named: whichever stage 3 open bullets the code now closes (the `post-skill` / `pre-write` bullet is rewritten, not closed: they stay status-based but name no stage). Stale bullets of `open.md` that describe deleted names are corrected.
 

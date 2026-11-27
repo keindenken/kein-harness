@@ -1,6 +1,6 @@
 # `kein-findings:findings` — 측정 발견을 필요할 때만 읽히는 별도 플러그인으로
 
-Status: Draft — 잠정 실행 가능. 막는 질문은 없다. 이 설계가 기대는 사실 하나("정적 description이 관련 주제에서는 뜨고 무관한 주제에서는 조용하다")는 아직 측정하지 않았고, S3 안의 Gate G1이 이것을 판정한다. G1의 1차·2차 결과마다 갈 길은 S3의 판정표에 정해 두었다. 사용자 선호로 바뀔 수 있는 기본값(이 리포 `docs/skills/`와의 경계, Codex 노출, `kein-findings`의 버전 이동)은 Open Questions에 두고 기본값으로 진행한다.
+Status: Draft — 잠정 실행 가능. 막는 질문은 없다. 이 설계가 기대는 사실 하나("정적 description이 관련 주제에서는 뜨고 무관한 주제에서는 조용하다")는 아직 측정하지 않았고, S3 안의 Gate G1이 이것을 판정한다. G1의 1차·2차 결과마다 갈 길은 S3의 판정표에 정해 두었다. 사용자 선호로 바뀔 수 있는 기본값(이 리포 `.agents/docs/skills/`와의 경계, Codex 노출, `kein-findings`의 버전 이동)은 Open Questions에 두고 기본값으로 진행한다.
 
 ## 출처와 범위
 
@@ -62,7 +62,7 @@ Status: Draft — 잠정 실행 가능. 막는 질문은 없다. 이 설계가 �
   - 모든 note는 옛 frontmatter(`source`, `source_type`, `date`, `captured`, `type`, `status: ingested|uningested`)를 쓴다.
 - 옛 스킬: `wiki-record`는 `~/Documents/wiki/_raw/note/`에 쓰고 vault에 커밋한다. `wiki-collect`는 `_raw/<type>/`에 쓰고 `scripts/`와 `evals/`를 갖는다. 둘 다 git 밖의 `~/.claude/skills/`에 있다. `~/.agents/skills/`에는 wiki 스킬이 없다. (확인)
 - 근거 계약(`plugin/rules/standing-prompt.md` 23행): 사실 주장은 자기 확인 수단을 달아야 한다. 받아들이는 형태 중 하나는 "a fact pinned to a version with the probe that re-checks it"(버전에 고정한 사실과 그것을 다시 확인하는 프로브)이다. (확인)
-- `docs/open-threads.md`는 스킬에 묶이지 않는 보류 건을 두는 곳이다(AGENTS.md). (확인)
+- `.agents/docs/open-threads.md`는 스킬에 묶이지 않는 보류 건을 두는 곳이다(AGENTS.md). (확인)
 
 ## 결정 1 — 배포 단위와 그 기계 장치
 
@@ -254,7 +254,7 @@ G1 판정표. 표기: D는 direct 발화 수(/3), I는 implicit(/3), Q는 quiet 
 
 목적: R4와 R6이다. inbox를 비우고, 옛 스킬이 다시 inbox를 채우는 경로를 끊는다.
 
-위치: 리포 밖의 개인 파일은 `~/.claude/skills/wiki-collect`, `~/.claude/skills/wiki-record`, `~/.agents/disabled-skills/`, `~/Documents/wiki/`, `~/.agents/findings`(symlink)다. 리포 안에서는 `docs/open-threads.md`(승격 후보가 있을 때만)가 바뀐다.
+위치: 리포 밖의 개인 파일은 `~/.claude/skills/wiki-collect`, `~/.claude/skills/wiki-record`, `~/.agents/disabled-skills/`, `~/Documents/wiki/`, `~/.agents/findings`(symlink)다. 리포 안에서는 `.agents/docs/open-threads.md`(승격 후보가 있을 때만)가 바뀐다.
 
 순서와 요구 동작. 순서가 중요하다.
 
@@ -262,7 +262,7 @@ G1 판정표. 표기: D는 direct 발화 수(/3), I는 implicit(/3), Q는 quiet 
 2. **스냅샷을 커밋한다.** `~/Documents/wiki`의 커밋되지 않은 현재 상태 전체를 먼저 한 커밋으로 남긴다(`.gitignore`가 거르는 것은 제외). 이후 모든 이동과 삭제를 `git mv`나 `git rm` 커밋으로 하고, 이 스냅샷으로 되돌릴 수 있게 하려는 것이다. 저장소에 remote가 없으므로, 이 스냅샷 이후로는 이력을 다시 쓰는 명령(amend, rebase, gc prune)을 쓰지 않는다.
 3. **drain 규칙을 적용한다.** 대상은 note 20개(`wiki_deprecated` 18개와 `wiki` 2개)와 외부 글 4개, 합쳐 24개다. 항목마다 목적지는 셋 중 하나다. 판정은 에이전트가 한다. 모든 삭제는 스냅샷 커밋 뒤의 `git rm`이다. `wiki_deprecated` 쪽 항목은 원본이 거기 그대로 남는다. 그래서 되찾을 수 없는 손실이 없고, 실행 중에 사람 승인이 필요하지 않다(메모리 [[unattended-runs-no-mid-run-approval]]).
    - **발견**: 무언가를 돌리거나 관측한 결과를 담은 note. 예상 대상은 `wiki_deprecated/_raw/note/`의 서로 다른 17개 가운데 측정인 것과 `wiki/_raw/note/` 2개다. 각 파일은 같은 basename으로 `~/Documents/wiki/findings/`에 둔다(`wiki` 쪽은 `git mv`, `wiki_deprecated` 쪽은 복사). 옛 frontmatter는 새 스키마로 바꾼다. `measured`는 옛 `date`에서 가져온다. `claim`은 본문에서 한 문장을 뽑는다. `versions`와 `reproduce`는 본문에 버전 줄이나 재현 명령이 있을 때만 채우고, 없으면 `unrecorded`로 둔다. `project`는 옛 값을 유지한다. 본문은 바꾸지 않는다. `2026-08-06-…` 형식의 이름은 `YYMMDD-`로 맞춘다.
-   - **승격 후보**: 외부 글이나 note 중 규칙이나 스킬의 행동을 바꿀 내용이 있는 것(예: `260819-Extend Claude with skills.md`). `docs/open-threads.md`에 한 항목을 적는다. 항목에는 무엇을 바꿀 후보인지 한 줄, 그리고 되찾을 위치(`~/Documents/wiki` 스냅샷 커밋 해시와 원래 경로, `wiki_deprecated`에서 온 것이면 그 경로)를 적는다. 이 항목은 `/kein:deliberate`에 넘길 대상이다. 파일 자체는 삭제한다. 이번에 규칙을 편집하지는 않는다.
+   - **승격 후보**: 외부 글이나 note 중 규칙이나 스킬의 행동을 바꿀 내용이 있는 것(예: `260819-Extend Claude with skills.md`). `.agents/docs/open-threads.md`에 한 항목을 적는다. 항목에는 무엇을 바꿀 후보인지 한 줄, 그리고 되찾을 위치(`~/Documents/wiki` 스냅샷 커밋 해시와 원래 경로, `wiki_deprecated`에서 온 것이면 그 경로)를 적는다. 이 항목은 `/kein:deliberate`에 넘길 대상이다. 파일 자체는 삭제한다. 이번에 규칙을 편집하지는 않는다.
    - **삭제**: 나머지 전부. 측정이 아닌 note(판정 기준: 돌린 명령이나 관측값이 없고 질문 목록이나 메모인 것. 예상 후보는 `260718-open-questions-to-discuss.md`), 행동을 바꾸지 않는 외부 글, 바이트가 같은 중복(`2026-08-06-a-red-gate-…`)이 여기 들어간다. 빈 `_rules/`와 `.agent/`, 옛 장치 `~/Documents/wiki/.claude/`도 지운다. `.claude/`는 이 저장소에서 작업하는 에이전트에게 옛 wiki 명령과 스킬을 로드한다.
    - **건드리지 않음**: `무제*.md` 4개, `.obsidian/`, `.gitignore`(U2). 이것들은 24개 집계에 넣지 않는다.
    - 분류표(파일, 목적지, 한 줄 사유)는 drain 커밋 메시지 본문에 적는다. 별도 파일은 만들지 않는다.
@@ -272,12 +272,12 @@ G1 판정표. 표기: D는 direct 발화 수(/3), I는 implicit(/3), Q는 quiet 
 수용 기준(플러그인을 켜기 전이므로 bin은 리포 경로로 부른다):
 
 - `<repo>/plugin-findings/bin/findings check`가 exit 0으로 끝나야 한다. 이때 `<repo>/plugin-findings/bin/findings where`는 `~/.agents/findings`를 내야 한다. `unrecorded` 개수는 보고에 싣는다.
-- 개수가 맞아야 한다: 24 = 발견 n + 승격 후보 k + 삭제 m. 커밋 메시지의 분류표와 `docs/open-threads.md`의 새 항목 k개로 대조한다. 삭제 m에는 중복 1이 들어 있다.
+- 개수가 맞아야 한다: 24 = 발견 n + 승격 후보 k + 삭제 m. 커밋 메시지의 분류표와 `.agents/docs/open-threads.md`의 새 항목 k개로 대조한다. 삭제 m에는 중복 1이 들어 있다.
 - `ls ~/.claude/skills`에 `wiki-collect`와 `wiki-record`가 없어야 한다. `grep -rln "Documents/wiki/_raw" ~/.claude/skills ~/.agents/skills ~/.codex/AGENTS.md 2>/dev/null`가 아무것도 내지 않아야 한다.
 - `~/Documents/wiki/_raw`, `.claude`, `_rules`, `.agent`, `memory`가 없어야 한다. `무제*.md` 4개는 스냅샷 커밋과 바이트가 같아야 한다(`git -C ~/Documents/wiki diff <snapshot> -- '무제*.md'`가 비어 있음). `git -C ~/Documents/wiki status --short`가 비어 있어야 한다.
 - `<repo>/plugin-findings/bin/findings list`가 `260808-subagent-capabilities-without-agent-teams.md`의 claim 줄을 보여야 한다.
 
-실패 시: 개수가 맞지 않거나 `check`를 통과시킬 수 없는 note가 있으면 그 파일을 옮기지 않고 원래 자리에 둔다. 그리고 `_raw/` 제거(4번)를 하지 않는다. 남은 파일 목록을 보고한다. 되돌리기는 스냅샷 커밋으로 `git -C ~/Documents/wiki reset --hard <snapshot>` 하고, 은퇴한 스킬 디렉터리를 원래 자리로 옮기고, `docs/open-threads.md`의 새 항목을 되돌리는 것이다.
+실패 시: 개수가 맞지 않거나 `check`를 통과시킬 수 없는 note가 있으면 그 파일을 옮기지 않고 원래 자리에 둔다. 그리고 `_raw/` 제거(4번)를 하지 않는다. 남은 파일 목록을 보고한다. 되돌리기는 스냅샷 커밋으로 `git -C ~/Documents/wiki reset --hard <snapshot>` 하고, 은퇴한 스킬 디렉터리를 원래 자리로 옮기고, `.agents/docs/open-threads.md`의 새 항목을 되돌리는 것이다.
 
 ### S5 — 사용자 범위로 켜기, 측정 기록과 설명
 
@@ -310,7 +310,7 @@ S5는 G1과 S4를 기다린다. G1이 멈춤 경계에서 끝났으면 S5는 시
 - **S2: 개인 발견이나 개인 경로가 배포되는 트리(`plugin/`, `plugin-findings/`)에 들어간다.** Caught by: S1의 `check-findings` 트리 단언(`Documents/wiki` 금지), S5의 두 트리 diff 확인 · Prevented by: 루트를 런타임에 플러그인 밖에서 정하는 것(결정 2), 그리고 합성 eval fixture · Acts on: `findings`의 루트 탐지(`KEIN_FINDINGS_DIR`, 다음 `$HOME/.agents/findings`)와 `dev/eval/cases/findings-trigger-*/`의 fixture 파일 · Residual: 개인 발견을 인용한 문장을 누군가 스킬 본문에 직접 쓰는 경우는 grep으로 못 잡는다. 이것은 리뷰가 맡는다.
 - **S3: eval arm이 운영자의 실제 발견이나 사용자 범위 플러그인을 본다.** 그러면 G1이 합성 fixture가 아닌 것으로 통과하고, 기존 `plan-*` 케이스의 arm에도 개인 발견이 섞인다. 사용자 범위로 켠 `kein-findings`가 control arm에 들어가면 control이 control이 아니게 된다. Caught by: S3 수용 기준의 `check-eval-launch` 단언 (1)–(4), G1 Evidence method의 control arm init inventory 확인과 Unexpected result (c) · Prevented by: `run.py`가 모든 arm에 `KEIN_FINDINGS_DIR`를 명시적으로 설정하는 것, 새로 만드는 config home, 케이스가 고른 플러그인만 `--plugin-dir`로 넣는 것 · Acts on: `run.py` `launch`가 만드는 `environment` dict(운영자 `os.environ`의 값을 덮어씀)와 `launch_command`가 붙이는 `--plugin-dir` 목록 · Residual: arm의 `HOME`은 운영자와 같다. 스킬을 거치지 않고 `~/.agents/findings`를 직접 여는 arm은 막지 못한다. 합성 fixture의 표지가 이 경우를 드러낸다(실제 발견에는 표지가 없다).
 - **S4: 장치가 다시 자란다.** index 파일, 설정, frontmatter 필드, 하위 디렉터리, 두 번째 bin이 조금씩 붙어 옛 wiki의 76% 패턴을 반복한다. Caught by: S5의 `plugin-findings/` diff 확인(파일 셋), S1 `check`의 1·4번 위반, `check-findings`의 bin 단일 단언 · Prevented by: `check`의 닫힌 키 집합과 flat 루트 규칙, `bin/`에 `findings` 하나 · Acts on: 발견 루트 최상위의 항목 목록과 각 파일의 frontmatter 키(`check`가 매 기록 뒤 읽음), `plugin-findings/bin/`의 항목 목록(`check-findings`가 읽음) · Residual: `check` 자체를 넓히는 변경은 막지 못한다. 그런 변경은 `/kein:deliberate`를 거치게 되어 있다.
-- **S5: 이행이 note를 잃거나 바꾸거나, 사용자 파일을 건드린다.** Caught by: S4 수용 기준의 24개 대조, `findings check`, `무제*.md`의 스냅샷 대비 무변경, 빈 `git status` · Prevented by: 스냅샷 커밋을 먼저 하는 것, 모든 삭제를 스냅샷 뒤의 `git rm`으로 하는 것, 스냅샷 뒤 이력을 다시 쓰지 않는 것, 본문 무변경 · Acts on: `~/Documents/wiki` git 저장소의 커밋과 `git mv`/`git rm`. 원본 경로는 basename으로 맞추고, 승격 후보는 `docs/open-threads.md`에 스냅샷 해시와 경로로 남긴다 · Residual: `claim` 한 줄 요약이 note의 주장을 잘못 옮길 수 있다. 사람이 읽지 않으므로(U2) 이것은 에이전트가 claim으로 파일을 골라 본문을 읽을 때만 드러난다. 잘못 고르지 않은 파일은 드러나지 않는다.
+- **S5: 이행이 note를 잃거나 바꾸거나, 사용자 파일을 건드린다.** Caught by: S4 수용 기준의 24개 대조, `findings check`, `무제*.md`의 스냅샷 대비 무변경, 빈 `git status` · Prevented by: 스냅샷 커밋을 먼저 하는 것, 모든 삭제를 스냅샷 뒤의 `git rm`으로 하는 것, 스냅샷 뒤 이력을 다시 쓰지 않는 것, 본문 무변경 · Acts on: `~/Documents/wiki` git 저장소의 커밋과 `git mv`/`git rm`. 원본 경로는 basename으로 맞추고, 승격 후보는 `.agents/docs/open-threads.md`에 스냅샷 해시와 경로로 남긴다 · Residual: `claim` 한 줄 요약이 note의 주장을 잘못 옮길 수 있다. 사람이 읽지 않으므로(U2) 이것은 에이전트가 claim으로 파일을 골라 본문을 읽을 때만 드러난다. 잘못 고르지 않은 파일은 드러나지 않는다.
 - **S6: 은퇴가 불완전해 옛 경로로 계속 쓰인다.** 다른 곳에 사본이 있거나, 이미 열린 세션에 옛 스킬이 로드돼 있는 경우다. Caught by: S4 수용 기준의 `ls`와 `grep -rln "Documents/wiki/_raw"`, 그리고 `_raw/` 부재 확인 · Prevented by: 은퇴를 drain보다 먼저 하는 순서 · Acts on: `~/.claude/skills/wiki-{collect,record}` 디렉터리 이동 · Residual: S4 실행 중에 이미 열려 있던 세션은 옛 스킬을 계속 가진다. 그 세션이 쓰면 `_raw/`가 다시 생긴다. 그러면 다음 `git status`에 보인다.
 - **S7: description이 너무 넓어 에이전트 관련 작업마다 뜬다.** 사용자 범위로 켜므로 모든 프로젝트에 비용이 든다. Caught by: G1의 quiet 케이스 두 개와 판정표의 넘침 행 · Prevented by: 조회 절차 1단계. 목록 한 번으로 끝나고 무관하면 본문을 읽지 않는다 · Acts on: 스킬 본문의 조회 절차. 에이전트가 `findings list` 출력의 claim 줄로 파일을 고른다 · Residual: 영역 안의 무관한 작업에서 뜨는 목록 호출 한 번은 받아들인다.
 - **S8: `kein-findings`는 켜져 있는데 이 리포의 도구가 그것을 보지 않는다.** `claude plugin validate plugin --strict`와 `check-agents`는 `kein`만 본다. 누군가 `plugin-findings/`를 고친 뒤 kein 쪽 검사만 돌리면 깨진 manifest나 `ocs`를 부르는 bin이 그대로 배포된다. Caught by: S1·S2 수용 기준의 `claude plugin validate plugin-findings --strict`와 `dev/kein-dev check-findings`, S3의 `check-eval-launch` 단언 (2) · Prevented by: AGENTS.md 명령 블록에 두 명령을 더한 것, `check-findings`의 트리 단언(`ocs` 금지, bin 단일) · Acts on: `dev/libexec/check-findings`가 `$KEIN_REPO_ROOT/plugin-findings/` 트리를 grep하고 bin을 실행하는 것 · Residual: 두 플러그인을 한 번에 검사하는 단일 명령은 없다. AGENTS.md 명령 블록을 읽고 둘 다 돌리는지에 기댄다.
@@ -319,7 +319,7 @@ S5는 G1과 S4를 기다린다. G1이 멈춤 경계에서 끝났으면 S5는 시
 
 ## Open Questions
 
-- 이 리포 AGENTS.md의 "스킬별 측정 결과는 `docs/skills/<skill>/`" 줄과 R1의 관계. 기본값(추론): `docs/skills/`는 이 리포 스킬의 eval 보고로 남긴다. 외부 런타임(Claude Code, Codex, Orca)의 동작 측정은 발견 루트로 보낸다. S5의 G1 기록도 이 기본값을 따라 `docs/skills/findings/`에 둔다. 사용자가 skill eval 보고까지 발견 루트로 옮기길 원하면 AGENTS.md 한 줄과 기존 `docs/skills/*` 파일의 처리가 새 범위로 생긴다.
+- 이 리포 AGENTS.md의 "스킬별 측정 결과는 `.agents/docs/skills/<skill>/`" 줄과 R1의 관계. 기본값(추론): `.agents/docs/skills/`는 이 리포 스킬의 eval 보고로 남긴다. 외부 런타임(Claude Code, Codex, Orca)의 동작 측정은 발견 루트로 보낸다. S5의 G1 기록도 이 기본값을 따라 `.agents/docs/skills/findings/`에 둔다. 사용자가 skill eval 보고까지 발견 루트로 옮기길 원하면 AGENTS.md 한 줄과 기존 `.agents/docs/skills/*` 파일의 처리가 새 범위로 생긴다.
 - Codex 노출. 지금은 발견이 고정 경로의 평범한 파일이라서 경로를 들은 Codex만 읽는다. `~/.agents/skills/`에 조회 스킬을 둘지는 Codex 쪽에서 `findings`가 PATH에 있는지에 달려 있다. `findings`는 Claude Code 플러그인의 bin이라 Codex의 PATH에는 없다. 그리고 R6가 Codex용 스킬을 범위 밖으로 두었으므로 이번에는 하지 않는다.
 - 대화형 세션의 실제 발화율. G1은 헤드리스, 단독 플러그인만 잰다. 몇 주 뒤 세션 기록(`~/.claude/projects/*/*.jsonl`)에서 `kein-findings:findings` 호출과 그 세션의 주제를 세 보는 사후 관측을 할지, 한다면 언제 할지 정해야 한다. 이 관측이 결정 2의 "뒤집을 증거"의 실제 공급원이다.
 - `kein-findings`의 버전 이동. 기본값: plugin.json의 `0.1.0`은 사람이 필요할 때 손으로 올린다. `bump-version`은 `kein`만 다룬다. skills-dir 방식으로 쓰는 동안에는 버전이 로드에 영향이 없다(README의 version trap). marketplace로 설치하는 사람이 생기면 선택지가 생긴다. `bump-version`이 두 플러그인을 함께 올리게 하거나, 플러그인별 인자를 받게 하거나, `kein-findings` plugin.json에서 version을 빼고 커밋 SHA를 쓰는 것이다. 마지막 안은 strict 검사와 충돌한다(위 사실). 어느 쪽이든 `bump-version` 스킬과 `dev/libexec/bump-version`을 바꾸는 별도 작업이다.

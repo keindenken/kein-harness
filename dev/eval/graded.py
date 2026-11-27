@@ -17,7 +17,7 @@ assistant's reply passes a run that described the work without doing it, which
 
 The classification is the output that matters. An assertion passing in both arms is not a
 pass — it is evidence that that part of the skill is doing nothing, which is the deletion
-evidence `docs/prompt-revision.md` says nobody collects.
+evidence `.agents/docs/project/prompt-edit-rules/prompt-revision.md` says nobody collects.
 """
 
 import json

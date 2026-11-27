@@ -759,7 +759,7 @@ def _section_occupant_block_action_runs_with_space_in_repository_path():
             failures.append("occupant-block-action-space: the worktree still reports an occupant after the printed action ran")
 
 # ---------------------------------------------------------------------------
-# Case: post-skill for `kein:ralplan` records the stage entry, and the next Stop blocks again -- ralplan, not interview, is the stage running, so the active-no-gap block picks the run right back up and names ralplan as the stage running, not the fixture's own `next_action`. Run twice -- the qualified form and the bare form -- since a real Skill-tool call was measured to leave either one verbatim in the hook's `tool_input.skill` (docs/skills/fsd/260919-hook-probe.md).
+# Case: post-skill for `kein:ralplan` records the stage entry, and the next Stop blocks again -- ralplan, not interview, is the stage running, so the active-no-gap block picks the run right back up and names ralplan as the stage running, not the fixture's own `next_action`. Run twice -- the qualified form and the bare form -- since a real Skill-tool call was measured to leave either one verbatim in the hook's `tool_input.skill` (.agents/docs/skills/fsd/260919-hook-probe.md).
 
 def _section_postskill_ralplan_forms():
     for slug, skill_name in (("ps-ralplan-qualified", "kein:ralplan"), ("ps-ralplan-bare", "ralplan")):

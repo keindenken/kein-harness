@@ -5,7 +5,7 @@ Date: 2026-09-26
 
 ## Context
 
-On 2026-09-26 the open-item files (`docs/open-threads.md`, `docs/skills/*/open.md`) were triaged. Closed and explanatory sections moved to `closed.md` / `docs/closed-threads.md` (ce2c3da), and stale references were fixed. About twenty-five live items remained, of mixed kinds: small fixes, owner decisions, measurements, Orca integration, and items already parked with their own reopen triggers. This document settles a disposition for every one of them and specifies the ones to be done now.
+On 2026-09-26 the open-item files (`.agents/docs/open-threads.md`, `.agents/docs/skills/*/open.md`) were triaged. Closed and explanatory sections moved to `closed.md` / `.agents/docs/closed-threads.md` (ce2c3da), and stale references were fixed. About twenty-five live items remained, of mixed kinds: small fixes, owner decisions, measurements, Orca integration, and items already parked with their own reopen triggers. This document settles a disposition for every one of them and specifies the ones to be done now.
 
 ## Desired outcome
 
@@ -96,7 +96,7 @@ On 2026-09-26 the open-item files (`docs/open-threads.md`, `docs/skills/*/open.m
 - R7.2 execute state normalises `reviewer_role` (`kein:critic` ≡ `critic`) before every role comparison, and refuses a role not in `plugin/agents.json`.
 - R7.3 The eval default with-skill/without-skill pair records the harness commit in its manifest beside the plugin path.
 - R7.4 eval writes `record["visited_outside"]` from `sessions_outside` against each replicate's permitted worktrees, including `--case` mode, so `check_plumbing` can fail.
-- R7.5 The four fsd items from the 2026-09-23 run (`docs/skills/fsd/open.md`):
+- R7.5 The four fsd items from the 2026-09-23 run (`.agents/docs/skills/fsd/open.md`):
   - the mid-stage Stop block tells a waiting lead it may end the turn for the lane's notification;
   - `report` stops inviting an answer on a halted run;
   - whether `claude --resume` re-arms frontmatter hooks is measured and recorded;
@@ -139,7 +139,7 @@ On 2026-09-26 the open-item files (`docs/open-threads.md`, `docs/skills/*/open.m
 - [ ] `plan --planner codex` produces a plan written by a codex Planner. `ralplan --planner codex` uses it for round one and resumes the same Planner for a revision.
 - [ ] execute state refuses a future `reviewed_at` and a `reviewer_role` not in `plugin/agents.json`, and treats `kein:critic` and `critic` as one role.
 - [ ] A default eval run's manifest names the harness commit. A replicate that opens a session outside its worktree fails `check_plumbing`.
-- [ ] The four fsd items are closed in `docs/skills/fsd/open.md` with evidence. The `--resume` hook measurement is recorded in findings.
+- [ ] The four fsd items are closed in `.agents/docs/skills/fsd/open.md` with evidence. The `--resume` hook measurement is recorded in findings.
 - [ ] `dev/kein-dev check-execute-state` finishes in under two minutes on this machine, with no section removed.
 - [ ] A lead that has started no lane receives and is nudged for mail from another session. After starting an `ocs team` lane it still receives mail on its home Run.
 - [ ] `ocs` refuses with a message when a second kein harness tree's `bin/ocs` is on PATH, and runs normally with one tree, however many times its `bin/` appears.
@@ -163,17 +163,17 @@ On 2026-09-26 the open-item files (`docs/open-threads.md`, `docs/skills/*/open.m
 
 - `plugin/skills/ralplan/references/plan-gate.md:19`: the reason half carries workflow phase and why approval is absent.
 - `plugin/skills/ralplan/scripts/state.py:116`: `STATUS_LINE_PATTERN` requires `<state> — <non-empty reason>`.
-- `docs/skills/ralplan/open.md` "Raised 2026-09-24": the e3-v4 lane read the plan file from disk and printed the `Status` line through `sed` and `git diff`. The round-6 package was 463 lines, mostly the plan.
+- `.agents/docs/skills/ralplan/open.md` "Raised 2026-09-24": the e3-v4 lane read the plan file from disk and printed the `Status` line through `sed` and `git diff`. The round-6 package was 463 lines, mostly the plan.
 - `plugin/skills/ralplan/references/review-contract.md:43` and `plugin/skills/execute/references/review-contract.md`: `PASS` carries no findings, and the state refuses a `PASS` over the lane's own finding.
 - `plugin/skills/execute/SKILL.md` step 7: `REVISE` findings may be fixed before acceptance with the verification path re-run and no fresh lane.
-- `docs/open-threads.md` "A plan correction ends the run": `amend --reason` (3841bc2) keeps every accepted task accepted, including one whose condition the amendment touched.
+- `.agents/docs/open-threads.md` "A plan correction ends the run": `amend --reason` (3841bc2) keeps every accepted task accepted, including one whose condition the amendment touched.
 - `plugin/libexec/ocs-team`: launches the interactive `codex` TUI, so the session persists under the pinned `CODEX_HOME`. It records no session id.
 - `plugin/skills/ralplan/references/lanes.md:21`: refuses `--planner <vendor>`.
 - `dev/eval/run.py:1032`, `:412`: `visited_outside` is read but never written, and `sessions_outside` is unused.
 - `dev/eval/run.py:720-722`: the default pair records a plugin path and no commit.
-- `docs/skills/execute/open.md`: `reviewer_role` is spelled both `kein:critic` and `critic` on disk, and `check-execute-state` takes about 4.5 minutes.
-- `docs/open-threads.md` "A lead that never started an `ocs team` lane cannot be nudged by mail": an unbound pane got no nudge in twelve minutes, and Orca 1.4.207 has no unbind, only `run-use`.
-- `docs/open-threads.md` "A pinned `--plugin-dir` loses `ocs`…": measured 2026-08-20.
+- `.agents/docs/skills/execute/open.md`: `reviewer_role` is spelled both `kein:critic` and `critic` on disk, and `check-execute-state` takes about 4.5 minutes.
+- `.agents/docs/open-threads.md` "A lead that never started an `ocs team` lane cannot be nudged by mail": an unbound pane got no nudge in twelve minutes, and Orca 1.4.207 has no unbind, only `run-use`.
+- `.agents/docs/open-threads.md` "A pinned `--plugin-dir` loses `ocs`…": measured 2026-08-20.
 
 ## Assumptions and risks
 

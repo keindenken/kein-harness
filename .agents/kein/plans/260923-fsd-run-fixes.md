@@ -1,10 +1,10 @@
 # fsd and execute: the fixes the first live run earned
 
-Status: Approved — a bounded correction plan written by the lead from a diagnosed run record, not through ralplan. Each story below is traceable to a numbered item in `docs/fsd-test-run-260922-descvi-ki.md`, which is the evidence.
+Status: Approved — a bounded correction plan written by the lead from a diagnosed run record, not through ralplan. Each story below is traceable to a numbered item in `.agents/docs/fsd-test-run-260922-descvi-ki.md`, which is the evidence.
 
 ## Source and scope
 
-Evidence: `docs/fsd-test-run-260922-descvi-ki.md`, the descvi remaining-KI batch run (2026-09-22), twelve recorded issues. The owner triaged them on 2026-09-23 and chose five. This plan covers exactly those five.
+Evidence: `.agents/docs/fsd-test-run-260922-descvi-ki.md`, the descvi remaining-KI batch run (2026-09-22), twelve recorded issues. The owner triaged them on 2026-09-23 and chose five. This plan covers exactly those five.
 
 Classification: a correction. It changes one hook mode, two diagnostics, one state-machine refusal, and two standing prompts.
 
@@ -95,7 +95,7 @@ Change (the lead writes this prose, not an executor):
 - The audit brief asks for substantive findings first and the convention sweep as an appendix.
 - Carried over from the fsd plan's U2, in the same edit because it is the same file: delete "Then advance serially." from Task Loop step 7, name `dispatch` in step 1, and say that a task parks rather than blocking the run.
 
-Completion condition: `review-contract.md`'s Final Audit section states the per-pass contract, the carrying default and its two exceptions (corrected in the run from 'registration' and 'one exception'); `SKILL.md`'s Finalization names it; `SKILL.md` no longer says "Then advance serially."; `docs/skills/execute/open.md` §1 no longer quotes a sentence that is not in `SKILL.md`.
+Completion condition: `review-contract.md`'s Final Audit section states the per-pass contract, the carrying default and its two exceptions (corrected in the run from 'registration' and 'one exception'); `SKILL.md`'s Finalization names it; `SKILL.md` no longer says "Then advance serially."; `.agents/docs/skills/execute/open.md` §1 no longer quotes a sentence that is not in `SKILL.md`.
 
 Verification path: `claude plugin validate plugin --strict`; `/kein:instructions --check` over both files; a grep that "Then advance serially" is gone.
 

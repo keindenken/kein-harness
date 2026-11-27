@@ -19,7 +19,7 @@ Meanwhile the document is not uniformly old. `## Naming and surfaces` was revise
 
 `docs/purpose.md` states what this harness is for, what it deliberately is not, and how to tell when it is done — and nothing else. Every sentence in it either constrains a future decision or is visibly marked as explaining one that was already made. No section in it needs editing because work progressed.
 
-Material that is not a goal has left the file for a home that fits it, or has been dropped because git already holds it. Live open questions are in `docs/open-threads.md`.
+Material that is not a goal has left the file for a home that fits it, or has been dropped because git already holds it. Live open questions are in `.agents/docs/open-threads.md`.
 
 ## Scope
 
@@ -30,7 +30,7 @@ Material that is not a goal has left the file for a home that fits it, or has be
 - Reducing `## Naming and surfaces` to one rule and relocating that rule.
 - Reducing `## Portability` to the fact that a Codex port is planned.
 - Adding `research` to the `Scope` skills list.
-- Moving `## Open`'s four items to `docs/open-threads.md`.
+- Moving `## Open`'s four items to `.agents/docs/open-threads.md`.
 - Making the file distinguish what binds from what explains.
 
 ### Out of scope
@@ -55,7 +55,7 @@ Material that is not a goal has left the file for a home that fits it, or has be
 - `## Portability` becomes the statement that a Codex port is planned for later. The `~/.codex-orca/foundation/prompts/` machinery goes. "Vendor-specific detail may differ" is reworded — as written it invites a reading the user does not intend.
 - `## v1 done` is reproduced verbatim, including "Needing to re-enable OMC at any point means not done."
 - `## Order` is deleted in full. Its argument for `ocs team` is not carried forward.
-- `## Open`'s four items are moved to `docs/open-threads.md`. Item four is restated against the fact that `ocs ask` no longer requires the Codex home.
+- `## Open`'s four items are moved to `.agents/docs/open-threads.md`. Item four is restated against the fact that `ocs ask` no longer requires the Codex home.
 
 ## Constraints
 
@@ -75,13 +75,13 @@ Material that is not a goal has left the file for a home that fits it, or has be
 
 ## Acceptance criteria
 
-- [ ] `docs/project/prompt-edit-rules/prompt-revision.md`, `docs/project/prompt-edit-rules/rule-md-distillation.md` and `docs/research/260811-planning-skill-references.md` still resolve their references to `docs/purpose.md`.
+- [ ] `.agents/docs/project/prompt-edit-rules/prompt-revision.md`, `.agents/docs/project/prompt-edit-rules/rule-md-distillation.md` and `.agents/docs/research/260811-planning-skill-references.md` still resolve their references to `docs/purpose.md`.
 - [ ] No section of `docs/purpose.md` requires editing as a consequence of work progressing. Specifically: no `Done` marker, no per-item completion status, no progress table.
 - [ ] No sentence claims a skill exists that is absent from `plugin/skills/`, and no sentence claims a skill is finished.
 - [ ] Reading only `docs/purpose.md`, a first-time reader can state which of its sentences they are expected to comply with.
 - [ ] `## v1 done` is byte-identical to its previous text.
 - [ ] `docs/purpose.md` contains no path under `~/Documents/wiki/` and no `gdr`.
-- [ ] `docs/open-threads.md` carries the four items formerly under `## Open`, and `docs/purpose.md` carries none.
+- [ ] `.agents/docs/open-threads.md` carries the four items formerly under `## Open`, and `docs/purpose.md` carries none.
 - [ ] `kein-dev check-prompts` and `ocs help` are unaffected — this change touches documentation only.
 
 ## Decisions and rationale
@@ -101,9 +101,9 @@ Material that is not a goal has left the file for a home that fits it, or has be
 
 - `docs/purpose.md`: 246 lines. Line 4 states the revision rule that `## Order` and `## v1 done` contradict.
 - No `CLAUDE.md`, no `AGENTS.md` at any level of this repository. `grep` over `.claude/`, `plugin/skills/`, `plugin/prompts/`, `plugin/agents/` finds no reference to `purpose.md`.
-- 17 files cite `purpose.md`. Live: `docs/project/prompt-edit-rules/prompt-revision.md`, `docs/project/prompt-edit-rules/rule-md-distillation.md`, `docs/research/260811-planning-skill-references.md`. The remainder are records under `.agents/kein/{research,requirements,plans,handoff}/`.
+- 17 files cite `purpose.md`. Live: `.agents/docs/project/prompt-edit-rules/prompt-revision.md`, `.agents/docs/project/prompt-edit-rules/rule-md-distillation.md`, `.agents/docs/research/260811-planning-skill-references.md`. The remainder are records under `.agents/kein/{research,requirements,plans,handoff}/`.
 - `plugin/skills/` holds `execute handoff interview ping plan ralplan`. `Scope` lists `interview plan ralplan execute handoff ralph autopilot` plus orca orchestration.
-- `docs/open-threads.md` is 19 lines and already holds live threads; one of its three closed on 2026-08-16.
+- `.agents/docs/open-threads.md` is 19 lines and already holds live threads; one of its three closed on 2026-08-16.
 - Commits `93994a0`, `9ec1616` and `5f587ab` revised `## Naming and surfaces` on 2026-08-16, so the document is not uniformly stale.
 - `9ec1616` removed `ocs ask`'s dependency on the Codex home, which is the gate named by `## Open`'s fourth item.
 
@@ -120,4 +120,4 @@ Material that is not a goal has left the file for a home that fits it, or has be
 - **Slimming `README.md` to its core, moving detail out.** Boundary that stays fixed: this work does not enlarge `README.md` beyond what is genuinely its right home. Later gate: a separate pass with `README.md`'s audience question answered first.
 - **`ping`'s fate.** It exists only to confirm the plugin loaded, which it no longer needs to do. Options are deletion or repurposing it as a skill that exercises other skill mechanics — scripts, progressive disclosure. Boundary that stays fixed: it is not added to `Scope` and is not treated as one of the harness's skills. Later gate: the choice between those two.
 - **Expansion beyond engineering** into documentation, writing, design and planning. Stated as a direction and deliberately not concrete. Boundary that stays fixed: `Scope` commits to no non-engineering skill and nothing is built for it. Later gate: when one such use is concrete enough to name its own outcome.
-- **Restating `## Open`'s fourth item** — extracting the canonical prompt library from `~/.codex-orca` — against what `9ec1616` settled. Boundary that stays fixed: it moves to `docs/open-threads.md` as-is if the restatement is not done at move time.
+- **Restating `## Open`'s fourth item** — extracting the canonical prompt library from `~/.codex-orca` — against what `9ec1616` settled. Boundary that stays fixed: it moves to `.agents/docs/open-threads.md` as-is if the restatement is not done at move time.

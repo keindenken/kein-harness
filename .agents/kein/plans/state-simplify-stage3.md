@@ -6,7 +6,7 @@ Follows `state-simplify-stage1.md`, `state-simplify-stage1b.md` and `state-simpl
 
 ## Why
 
-A stage's run reaches fsd's file through `stages.<stage>.run`, written by `attach` or by the `post-bash` hook after a belonging test (`plugin/skills/fsd/scripts/state.py:596-1116`, `plugin/skills/fsd/scripts/hook.py:372-412`). The path failed in three worktree sessions where the hook did not see the run (`docs/skills/fsd/closed.md:37-45`), it needs a content test per stage because a finished child's receipt drops the fields the test reads (ralplan `COMPLETED_FIELDS`, `ralplan/scripts/state.py:57-67`; execute `ABORTED_FIELDS`, `execute/scripts/state.py:65-67`), and `check-fsd-state` (5,168 lines) spends 19 sections on the belonging test alone. A child that records its flow at its own `start`, from its own destination path, needs no hook, no content test and no liveness rule, and survives a resumed session whose frontmatter hooks are not armed.
+A stage's run reaches fsd's file through `stages.<stage>.run`, written by `attach` or by the `post-bash` hook after a belonging test (`plugin/skills/fsd/scripts/state.py:596-1116`, `plugin/skills/fsd/scripts/hook.py:372-412`). The path failed in three worktree sessions where the hook did not see the run (`.agents/docs/skills/fsd/closed.md:37-45`), it needs a content test per stage because a finished child's receipt drops the fields the test reads (ralplan `COMPLETED_FIELDS`, `ralplan/scripts/state.py:57-67`; execute `ABORTED_FIELDS`, `execute/scripts/state.py:65-67`), and `check-fsd-state` (5,168 lines) spends 19 sections on the belonging test alone. A child that records its flow at its own `start`, from its own destination path, needs no hook, no content test and no liveness rule, and survives a resumed session whose frontmatter hooks are not armed.
 
 ## What the plan corrects in the design brief
 
@@ -271,7 +271,7 @@ Verification path: `wc -c` against 9000, 5646 and 7204 (a writer who needs more 
 
 ### task-009: the records
 
-Scope: `docs/skills/fsd/open.md`, `docs/skills/fsd/closed.md`. Needs task-008.
+Scope: `.agents/docs/skills/fsd/open.md`, `.agents/docs/skills/fsd/closed.md`. Needs task-008.
 
 Completion condition: moved verbatim into `closed.md` with a one-line note (stage 3, the commit): the accepted-risk bullet that `attach` links a completed ralplan run over requirements on place and time alone. Narrowed in `open.md`, with a `closed.md` entry holding the original text and naming what closed: the `post-bash` spelling list (children are no longer parsed; the interview segment still is) and the unlocked fsd file dropping a link (children no longer write it; `attach`, the interview segment and every other fsd write still do). The "What would reopen the design" section gains a sentence naming the pointer design as the fourth. Added to `open.md`, one bullet each: the interview join and the remaining stored link (`attach`, the interview segment, `checkpoint`'s link guard) for stage 4; `post-skill` and `pre-write` still deriving `entered`; the unmeasured scan cost per Stop and per Write; auto-detect joining a stranger started in the standard place while the flow is live; the DST fall-back stamp; an out-of-place child needing both `--flow` and `attach`; whether any real run started execute before ralplan completed; a `flow.py` load failure breaking every state command (a repo-internal library like the others, accepted).
 

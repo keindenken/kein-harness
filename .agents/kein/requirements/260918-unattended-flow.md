@@ -43,7 +43,7 @@ After one human session at the front, a flow carries work from idea to audited c
 - The final report lists assumptions, parked questions, lesson proposals, and the retrospective's path. An empty list is stated as empty.
 - Re-invoking `fsd` after the user answers parked questions resumes the parked tasks without redoing accepted ones.
 - `fsd` is invoked by slash command only (`disable-model-invocation: true`).
-- `execute`'s `SKILL.md` ("Then advance serially") and `docs/skills/execute/open.md` stop describing the ledger as serial where scopes are disjoint.
+- `execute`'s `SKILL.md` ("Then advance serially") and `.agents/docs/skills/execute/open.md` stop describing the ledger as serial where scopes are disjoint.
 
 ## Constraints
 
@@ -100,7 +100,7 @@ After one human session at the front, a flow carries work from idea to audited c
 - `plugin/skills/execute/scripts/state.py` (commit 2da9b80, 2026-09-12): tasks whose scopes do not meet may be write-active at once, each bound to its own scope fingerprint; `task-ledger-template.md` says the same, while `SKILL.md` Task Loop step 7 still says "Then advance serially".
 - `plugin/skills/execute/SKILL.md`: `blocked` stops the run; "It does not invoke RALPLAN."
 - `plugin/skills/ralplan/SKILL.md`: about five unsuccessful rounds is a re-arming diagnostic trigger, not a maximum; a `BLOCK` reaches approval only with a deferral recorded against its ground.
-- `docs/artifacts/ledgers/260903-p48-run-state/README.md`: kein's phase-48 ralplan closed in 18 rounds.
+- `.agents/docs/artifacts/ledgers/260903-p48-run-state/README.md`: kein's phase-48 ralplan closed in 18 rounds.
 - `plugin/workflows/`: empty except `.gitkeep`.
 - `README.md` "Sharing names with omc": delegation prose is not namespaced, so shared names are ambiguous while both plugins are enabled.
 - Probe on 2026-09-19 (throwaway plugin with a skill declaring PreToolUse on `Write` and a Stop hook in frontmatter, headless sessions): the hooks did not fire before the skill was invoked; after invocation they fired on later turns of the same process and after a `/compact`; they did not fire in a `claude -c` continuation in a new process. The Stop hook saw `stop_hook_active` false on the first stop and true on the stop after its block, and allowing on true ended the sequence after one nudge.

@@ -16,7 +16,7 @@ Throughout, "requirements" means that document, "verified" means read in the rep
 
 - `plugin/skills/execute/scripts/state.py`: `TASK_STATUSES` = pending, implementing, verifying, reviewing, correcting, accepted. `WRITE_ACTIVE_STATUSES` excludes pending and accepted. `_scope_collisions` treats write-active tasks and *earlier pending* tasks as occupying their scope. `validate_transition` refuses any change to an existing task's `scope`/`completion_condition`, and it refuses completion unless every task is `accepted`. `PHASE_TRANSITIONS` lets `blocked` go back to `task`. The `task → simplifying/final_audit` transitions do not check task statuses; only completion does. `_autofill` recomputes `scope_fingerprint` for every task that was not accepted at the previous checkpoint. The completed receipt projects every task as an accepted summary. (verified)
 - `execute`'s transitions are mostly checkpoints the lead writes by hand. Only `start` and `amend` are built by a command. `amend` is the existing way an owner ruling lands in the plan while a run is live. (verified: `references/state-schema.md`, `task-ledger-template.md`)
-- `plugin/skills/execute/SKILL.md` Task Loop step 7 ends "Then advance serially." `docs/skills/execute/open.md` §1 quotes a "serial ledger" sentence that is no longer in `SKILL.md` and ends "Nothing here records why the ledger has to be serial *within* a run". Commit 2da9b80 made disjoint scopes concurrent. Its message also records a rule the project chose: the sentences that read as a prohibition go "rather than reworded", because "a neutral mention still primes". (verified)
+- `plugin/skills/execute/SKILL.md` Task Loop step 7 ends "Then advance serially." `.agents/docs/skills/execute/open.md` §1 quotes a "serial ledger" sentence that is no longer in `SKILL.md` and ends "Nothing here records why the ledger has to be serial *within* a run". Commit 2da9b80 made disjoint scopes concurrent. Its message also records a rule the project chose: the sentences that read as a prohibition go "rather than reworded", because "a neutral mention still primes". (verified)
 - `ralplan` approval: `approve --findings` accepts a finding that names a blocking ground only when it carries `deferral: {reason, caught_by}`. It approves only from an official `reviewing` round at an unchanged review hash, and the receipt keeps the findings. The lead may edit the `Status` line without moving the review hash. `SKILL.md` puts the diagnostic trigger at around five unsuccessful rounds and says a deferred ground's `Caught by` "belongs in the plan's pre-mortem before the approval". (verified: `plugin/skills/ralplan/scripts/state.py` `approve`, `_validate_deferral`, `references/plan-gate.md`)
 - `interview` ends by writing the requirements and collapsing its ledger to `status: completed` with `requirements_path`. Its ledger is at `ocs state-dir runs/interview/<run_id>/ledger.md`. (verified: `references/ledger-template.md`)
 - `ocs state <workflow>` runs `plugin/skills/<workflow>/scripts/state.py`. `ocs validate <workflow>` runs `scripts/validate_artifacts.py`. So a new `plugin/skills/fsd/scripts/state.py` answers to `ocs state fsd` without any new libexec file. (verified: `plugin/libexec/ocs-state`)
@@ -137,7 +137,7 @@ Each case asserts the refusal *reason* where the existing file already does so (
 
 ### U2 — `execute`'s prose stops describing a serial ledger, and names parking
 
-Locations: `plugin/skills/execute/SKILL.md`, `docs/skills/execute/open.md`.
+Locations: `plugin/skills/execute/SKILL.md`, `.agents/docs/skills/execute/open.md`.
 
 Required behaviour:
 - Delete "Then advance serially." from Task Loop step 7 and put no replacement sentence about order there. The project's rule is deletion rather than rewording, and `task-ledger-template.md` already states the scope rule.
@@ -145,7 +145,7 @@ Required behaviour:
 - In `open.md`, rewrite §1 so it no longer quotes a sentence `SKILL.md` does not contain. It should record that since 2da9b80 tasks with disjoint scopes within one run are written at once, and that the per-worktree `flock` still admits one run per worktree, a cross-vendor invariant (keep the §2 reasoning). Delete the claim that nothing records why the ledger is serial within a run.
 
 Acceptance:
-- `grep -rn "serial" plugin/skills/execute docs/skills/execute` prints no line that describes the ledger or task order as serial.
+- `grep -rn "serial" plugin/skills/execute .agents/docs/skills/execute` prints no line that describes the ledger or task order as serial.
 - `grep -n "park" plugin/skills/execute/SKILL.md` prints the new sentence.
 - The sentence names only commands that `ocs state execute --help` lists after U1.
 
@@ -254,7 +254,7 @@ Locations: `plugin/skills/fsd/scripts/hook.py`, the frontmatter of `plugin/skill
   - a second, model-invocable skill does nothing;
   - a `hooks.json` UserPromptSubmit handler and a PostToolUse `Bash` handler log their input too.
 
-  Run headless: `claude -p '/<probe-plugin>:<skill> …' --plugin-dir <plugin>`, whose body tells the model to invoke the second skill, write a file, and stop. Then run `claude -c -p 'write another file' --plugin-dir <plugin>` in a new process. Read the log. Also run `claude plugin validate <plugin> --strict` on the probe plugin. Record the result in `docs/skills/fsd/<YYMMDD>-hook-probe.md`.
+  Run headless: `claude -p '/<probe-plugin>:<skill> …' --plugin-dir <plugin>`, whose body tells the model to invoke the second skill, write a file, and stop. Then run `claude -c -p 'write another file' --plugin-dir <plugin>` in a new process. Read the log. Also run `claude plugin validate <plugin> --strict` on the probe plugin. Record the result in `.agents/docs/skills/fsd/<YYMMDD>-hook-probe.md`.
 - Alternate path:
   - **If (a) or (c) fails:** the three handlers move to `plugin/hooks/hooks.json`, where `${CLAUDE_PLUGIN_ROOT}` is proven, and every handler allows unless its input's `session_id` matches the one armed in `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd/armed/<sha256 of project root>`. Arming follows (e):
     - if UserPromptSubmit receives the raw text, a handler on it arms when the prompt begins `/kein:fsd`;
@@ -333,7 +333,7 @@ Acceptance:
 
 Purpose: the requirements' acceptance criteria that only a real run can show, exercised cheaply in scratch repositories.
 
-Locations: `dev/libexec/fsd-fixture` (builds a named fixture into a given directory outside any CLAUDE.md ancestry, the way `eval` does), `docs/skills/fsd/<YYMMDD>-live-run.md` (the record).
+Locations: `dev/libexec/fsd-fixture` (builds a named fixture into a given directory outside any CLAUDE.md ancestry, the way `eval` does), `.agents/docs/skills/fsd/<YYMMDD>-live-run.md` (the record).
 
 Fixtures:
 - Fixture A has a tiny Python module, a README that describes it, an AGENTS.md, and an **Approved** plan with three stories:
@@ -359,7 +359,7 @@ Every run uses `claude -p --plugin-dir <repo>/plugin --permission-mode bypassPer
 
 AC10 and AC11 are closed by U5, and AC2's post-approval half is independent of the entry stage, so A1 covers it. For the idea path, feed interview answers and the approval through `--input-format stream-json` in one process if that works. If it does not, record that the interview-to-ralplan transition is covered by U4's synthetic case alone.
 
-Acceptance: `docs/skills/fsd/<YYMMDD>-live-run.md` records each run's command, the fixture commit, and the observed facts against its row. Every row passes, or is recorded as inconclusive or unproven under the rule stated in its row, and an unproven AC is listed in the record's first paragraph. A failed row goes back to the story that owns the behaviour. It is never waived here.
+Acceptance: `.agents/docs/skills/fsd/<YYMMDD>-live-run.md` records each run's command, the fixture commit, and the observed facts against its row. Every row passes, or is recorded as inconclusive or unproven under the rule stated in its row, and an unproven AC is listed in the record's first paragraph. A failed row goes back to the story that owns the behaviour. It is never waived here.
 
 ## Pre-mortem
 
@@ -373,7 +373,7 @@ Acceptance: `docs/skills/fsd/<YYMMDD>-live-run.md` records each run's command, t
 
 ## Risks not covered above
 
-- A paused run keeps `execute`'s worktree claim, so a second `execute` in that worktree is refused until resume. The report states the run is paused. Another worktree is unaffected (`docs/skills/execute/open.md` §1).
+- A paused run keeps `execute`'s worktree claim, so a second `execute` in that worktree is refused until resume. The report states the run is paused. Another worktree is unaffected (`.agents/docs/skills/execute/open.md` §1).
 - A user commit while the run is paused moves HEAD. `reconcile` then reports drift and routes through inspection, which is existing behaviour; sealed acceptances are not recomputed.
 - Live runs cost tokens. U6 runs once, at the end, on fixtures of a few files, and B and I are capped with `--max-turns`.
 - Rollback: every story is a separate commit. U1 is additive to the schema (optional fields, legacy states validate), so reverting it strands no existing run. Only a run that parked a task, or dispatched one after U1 landed, would need U1 present.

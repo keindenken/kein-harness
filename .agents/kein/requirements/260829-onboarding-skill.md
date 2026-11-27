@@ -11,7 +11,7 @@ Three things have to be true before this harness is usable on a machine, and non
 - `~/.claude/kein/orca-hud-wrapper/`, three shell files that render the `claude-hud` statusline in front of Orca's relay and re-apply themselves when Orca reverts them.
 - A `UserPromptSubmit` hook in `~/.claude/settings.json` that runs the repair.
 
-This is the state `docs/project/prompt-edit-rules/260810-prompt-revision/ratchet.md` names: a standing configuration outside version control, whose pre-edit form exists nowhere. A second machine reproduces none of it, and neither does anyone who installs the plugin.
+This is the state `.agents/docs/project/prompt-edit-rules/260810-prompt-revision/ratchet.md` names: a standing configuration outside version control, whose pre-edit form exists nowhere. A second machine reproduces none of it, and neither does anyone who installs the plugin.
 
 The harness is otherwise built for distribution — `plugin/` is a source root that ships whole — so the gap is specifically the machine setup around it.
 
@@ -143,5 +143,5 @@ Nothing the skill wrote requires a subsequent manual step, and nothing it wrote 
 ## Deferred items
 
 - **The HUD's exact segment set, order, and colouring.** Gate: implementation, by capturing the current statusline output and matching it. The boundary is fixed by the acceptance criterion — visually the same as today — so the deferral cannot expand into a redesign.
-- **Whether `standing-prompt.md` is revised while it moves.** Gate: a separate pass. `docs/open-threads.md` already carries "The ported skills have never been read against `standing-prompt.md`", and revising the rule and reading the skills against it are the same work; neither belongs in onboarding.
+- **Whether `standing-prompt.md` is revised while it moves.** Gate: a separate pass. `.agents/docs/open-threads.md` already carries "The ported skills have never been read against `standing-prompt.md`", and revising the rule and reading the skills against it are the same work; neither belongs in onboarding.
 - **A Codex-side equivalent.** Gate: the Codex port. Recorded here so that the port does not discover the absence as a surprise.

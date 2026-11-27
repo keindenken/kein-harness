@@ -105,4 +105,4 @@ One `/fsd` invocation can carry work through `interview → ralplan 1 → execut
 
 ## Deferred items
 
-- A live chained run: measured on the next real use that needs one; recorded in `docs/skills/fsd/open.md`.
+- A live chained run: measured on the next real use that needs one; recorded in `.agents/docs/skills/fsd/open.md`.

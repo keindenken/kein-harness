@@ -77,7 +77,7 @@ argument-hint: "<the skill to sharpen, and optionally the phrase in question>"
 
 ## 판정은 규칙이 낸다
 
-**그레이더와 판사는 관측만 뱉고, 채택 여부는 규칙이 낸다.** 리뷰어가 판정까지 하면 같은 아티팩트가 다른 숫자를 받는다 — 이 리포가 이미 값을 치른 것이다(`docs/skills/execute/260831-p47-harness-comparison.md`가 루브릭과 리뷰어를 안 쓴 이유, 그리고 같은 문서를 두 레인이 15/19와 18/21로 센 기록).
+**그레이더와 판사는 관측만 뱉고, 채택 여부는 규칙이 낸다.** 리뷰어가 판정까지 하면 같은 아티팩트가 다른 숫자를 받는다 — 이 리포가 이미 값을 치른 것이다(`.agents/docs/skills/execute/260831-p47-harness-comparison.md`가 루브릭과 리뷰어를 안 쓴 이유, 그리고 같은 문서를 두 레인이 15/19와 18/21로 센 기록).
 
 규칙 자체는 `verdicts.md`에 있다. 여기서 반복하지 않는 이유는 그것이 런마다 바뀔 수 있는 유일한 부분이기 때문이다.
 

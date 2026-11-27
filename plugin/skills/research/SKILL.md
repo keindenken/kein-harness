@@ -61,7 +61,7 @@ argument-hint: "<what to find out>"
 
 감사를 다른 벤더로 돌릴 수 있다 — `ocs ask codex --agent critic --trace --task-file <package>`. 값이 있는 이유는 다른 벤더의 오류가 우리 것과 덜 상관되기 때문이고, 그래서 두 번째 의견이 정보를 더한다. 감사는 읽기 전용이라 `ask`가 서비스하는 역할에 든다.
 
-**벤더를 건너가는 호출은 하나씩 보낸다.** 동시에 뜬 codex 스레드가 매달릴 수 있다는 것은 선행 사례가 `codex`/`codex-reply` 스레드 도구로 부르는 환경에서 적은 것이고, 호출마다 새 프로세스로 뜨는 `ocs ask`에서는 잰 적이 없으므로 이 줄은 보험이다. *(근거: `docs/research/260829-anti-autoresearch.md`)*
+**벤더를 건너가는 호출은 하나씩 보낸다.** 동시에 뜬 codex 스레드가 매달릴 수 있다는 것은 선행 사례가 `codex`/`codex-reply` 스레드 도구로 부르는 환경에서 적은 것이고, 호출마다 새 프로세스로 뜨는 `ocs ask`에서는 잰 적이 없으므로 이 줄은 보험이다. *(근거: `.agents/docs/research/260829-anti-autoresearch.md`)*
 
 ## 브리프가 분해되지 않으면
 
