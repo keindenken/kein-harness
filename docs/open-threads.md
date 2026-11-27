@@ -30,6 +30,8 @@ It is the sharpest of the four siblings `prompt-porting-notes.md` lists under "W
 
 Deferred to a measurement round (`.agents/kein/requirements/260926-open-items.md`), with the rule fixed in advance: run tracer several times on one question; if the rankings disagree, restore a defined strength scale with its conflict rule; otherwise leave the prompt as is.
 
+Measured on 2026-11-27: the rankings disagree. Three `kein:tracer` runs on one question (why `findings-hard-unrecorded` timed out in L1-L3 and not in L4-L5) agree on the top two explanations and reverse three pairs below them. Two of the three also ordered their list against their own stated confidences. The table is in `.agents/kein/research/261125-popular-skill-repos.md` item 7. So the rule above now says to act, and the measurement narrows what acting means. Every reversed pair sat on the same kind of evidence, archive reads with nothing run. A scale that ranks by the kind of evidence, such as pstack's action ladder (item 10 there, declined), ties them. What is needed is a rule that orders hypotheses checked the same way, or the other option above: tell the tracer to report such hypotheses as tied, and stop naming a ranking.
+
 ## The lead prompt can now be an arm's, and no run has used it yet
 
 `kein-dev eval --lead-prompt <path>` appends a standing lead prompt to every arm, which is what a launcher does in real use and what no measured run has ever done. It defaults to `none`, so nothing about the twelve runs on disk changed; the manifest records which side a run was on.
