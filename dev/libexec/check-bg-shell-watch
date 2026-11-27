@@ -1,0 +1,49 @@
+#!/usr/bin/env sh
+#: Feed the background-shell watcher synthetic start and Stop payloads and fail if its notices move.
+#
+# The watcher is two hooks over one state file: PostToolUse records a background shell's start under `backgroundTaskId`, Stop reads `background_tasks` and prints a systemMessage for a shell past its threshold. Both are driven here from synthetic input, with the clock moved by editing the recorded start, because a live probe cannot run inside the session that edits the hook.
+set -eu
+
+HOOK="${KEIN_ROOT:?}/hooks/bg-shell-watch.py"
+TMPD=$(mktemp -d)
+trap 'rm -rf "$TMPD"' EXIT
+export TMPDIR="$TMPD" KEIN_BG_WATCH_MIN=15
+failures=0
+
+start() { printf '{"session_id":"s","tool_name":"Bash","tool_input":{"command":"%s","run_in_background":%s},"tool_response":{"backgroundTaskId":"%s"}}' "$1" "$3" "$2" | python3 "$HOOK" start; }
+stop() { printf '%s' "$1" | python3 "$HOOK" stop; }
+age() { python3 - "$1" "$2" <<'PY'
+import json, sys, tempfile, time
+from pathlib import Path
+path = Path(tempfile.gettempdir()) / "kein-bg-shell-watch" / "s.json"
+state = json.loads(path.read_text())
+state[sys.argv[1]]["started"] = time.time() - float(sys.argv[2]) * 60
+path.write_text(json.dumps(state))
+PY
+}
+expect() { label=$1; want=$2; got=$3
+  case "$want" in
+    quiet) [ -z "$got" ] || { printf 'check-bg-shell-watch: %s printed %s and should be silent\n' "$label" "$got" >&2; failures=$((failures + 1)); } ;;
+    *) printf '%s' "$got" | grep -q "$want" || { printf 'check-bg-shell-watch: %s did not mention %s: %s\n' "$label" "$want" "$got" >&2; failures=$((failures + 1)); } ;;
+  esac; }
+
+SHELLS='{"session_id":"s","background_tasks":[{"id":"b1","type":"shell","status":"running","description":"d","command":"pnpm dev"},{"id":"b2","type":"shell","status":"running","description":"d","command":"cd x && ocs team codex --role executor"},{"id":"a1","type":"subagent","status":"running","description":"d"}]}'
+
+start 'pnpm dev' b1 true
+start 'ocs team codex' b2 true
+start 'ls' b3 false
+age b1 5;  age b2 90
+expect "a shell under the threshold" quiet "$(stop "$SHELLS")"
+age b1 20
+expect "a shell past the threshold" "pnpm dev" "$(stop "$SHELLS")"
+expect "an ocs team lane, however old" quiet "$(stop "$SHELLS" | grep 'ocs team' || true)"
+expect "the same shell on the next Stop" quiet "$(stop "$SHELLS")"
+age b1 41
+expect "the same shell at double its age" "pnpm dev" "$(stop "$SHELLS")"
+expect "a foreground Bash call" quiet "$(python3 -c 'import json,tempfile;print("b3" in json.load(open(tempfile.gettempdir()+"/kein-bg-shell-watch/s.json")))' | grep True || true)"
+expect "a payload with no background_tasks" quiet "$(stop '{"session_id":"s"}')"
+expect "garbage on stdin" quiet "$(printf 'not json' | python3 "$HOOK" stop)"
+[ "$(printf '{"session_id":"s","background_tasks":[]}' | python3 "$HOOK" stop | wc -c | tr -d ' ')" = 0 ] || { echo 'check-bg-shell-watch: an empty list printed' >&2; failures=$((failures + 1)); }
+
+[ "$failures" = 0 ] || exit 1
+printf 'check-bg-shell-watch: ok\n'
