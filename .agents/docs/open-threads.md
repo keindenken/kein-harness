@@ -183,3 +183,13 @@ The owner wants Windows to work eventually. Nothing has been run there; what fol
 - Orca's own statusline and hook scripts have `.cmd` branches, so the HUD wrapper (`plugin/hud/wrapper-block.sh`, a `sh` block prepended to Orca's `sh` script) would need its own Windows path.
 
 Linux is closer but equally unrun: no macOS-only command was found outside `ocs ask antigravity`. Reopen with a run of the `dev/kein-dev check-*` set on each platform before changing code.
+
+## Source defects the 2026-11-28 docs review surfaced
+
+Two reviewers read the new `docs/en/` against the code and found these outside the docs. The docs now describe the code as it is, so fixing any of them means updating the matching page in `docs/en/` and `docs/ko/` in the same commit.
+
+- `onboard.sh` links the rules file into `$KEIN_ROOT/prompts/standing-prompt.md`, which in marketplace mode is a versioned cache directory. After `claude plugin update` the link keeps serving the old rule, then dangles when Claude Code deletes the orphaned version; `apply` reports it as `blocked … points elsewhere` and no onboard verb repairs it. The HUD's `plugin-root` is rewritten on every prompt by `repair.sh`; the rules link has no equivalent. `rules_apply` could re-point a link whose target is an older kein `prompts/standing-prompt.md`.
+- `ocs team --worktree new` creates the Orca worktree (`ocs-team` ~351-361) before the trust-record check (~387-419), so an untrusted project leaves a worktree behind on refusal. Moving the check first would make "refuses before creating anything" true.
+- `/kein:ping` answers `kein: pong (skills-dir, loaded in place)` in every install mode, which is false for a marketplace install.
+- Stale text: `plugin/skills/onboard/references/removal.md` names the rules link `rules/kein` (now `rules/kein-standing-prompt.md`); `onboard/SKILL.md` and `onboard.sh` say "four of the five hooks" (now four Python scripts of six); `onboard.sh`'s header says "three places" (the skill says four) and its guard list omits bg-shell-watch; `ocs-ask`/`ocs-team` comments say nine read-only and five write-capable roles (now 9 and 7); `.claude/skills/bump-version/SKILL.md` puts marketplace.json under `plugin/`; `plugin/skills/research/references/lanes.md` says the harness declares no MCP servers (`plugin/.mcp.json` declares two); `dev/libexec/check-findings`'s `#:` line says the kein-findings tree is held to two files.
+- The `spawn-guard` refuses any Bash command naming `ocs-ask`/`ocs-team` by basename, so a worker's `cat plugin/libexec/ocs-ask` is refused; both docs writers and one reviewer hit it while reading the scripts.
