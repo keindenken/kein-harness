@@ -118,12 +118,15 @@ VERDICT_FIELDS = frozenset({
     "reviewer_role", "verdict", "task_id", "round", "worktree_fingerprint",
     "reviewed_at", "fresh", "independent",
 })
-# `severity` and `confidence` are the reviewer role's own calibration (`agents/code-reviewer.md`, `agents/critic.md`), self-audited against inflation and minimisation there, and this workflow read neither: acceptance keyed on the verdict word alone, so a `minor` blocked exactly as a `critical` did. The phase-47 run's ten blind lanes returned some twenty findings that were real and not blocking, fourteen of them inside a `PASS`, and the state recorded none of them.
+# `severity` is the reviewer role's own calibration (`agents/code-reviewer.md`, `agents/critic.md`), self-audited against inflation and minimisation there, and `confidence` is the rung `references/review-contract.md` defines; this workflow once read neither: acceptance keyed on the verdict word alone, so a `minor` blocked exactly as a `critical` did. The phase-47 run's ten blind lanes returned some twenty findings that were real and not blocking, fourteen of them inside a `PASS`, and the state recorded none of them.
 # `blocks` is the workflow's own question and is separate from severity on purpose: whether THIS task is done. It cites the clause of the task's completion condition the finding defeats, verbatim, or names a regression or a repository instruction with a prefix -- so a finding that cannot point at the condition is, by construction, not about whether this task is done, and goes to a new task or to the receipt instead of blocking this one.
 VERDICT_VALUES = frozenset({"PASS", "REVISE", "BLOCK"})
 FINDING_FIELDS = frozenset({
     "reviewer_role", "claim", "evidence", "impact", "required_correction", "severity", "confidence", "blocks",
 })
+# `confidence` is the furthest step the lane took its claim, a rung from 1 to 5 (`references/review-contract.md`). The three words it replaced still validate on a finding already stored, because a run started before the rung re-validates its accepted tasks and its receipt on every later checkpoint; `review`, where a lane's findings enter, takes only the rung.
+CONFIDENCE_RUNGS = frozenset({1, 2, 3, 4, 5})
+LEGACY_CONFIDENCE = frozenset({"high", "medium", "low"})
 # A `critical` that stays carried instead of becoming a task owes the receipt the reason, so a promotion that did not happen is a written decision rather than a silence.
 FINDING_OPTIONAL = frozenset({"carried_because"})
 BLOCKS_PREFIXES = ("regression: ", "instruction: ")
@@ -575,7 +578,7 @@ def _validate_findings(value: Any, completion_condition: Optional[str] = None, i
         if set(finding) - FINDING_OPTIONAL != FINDING_FIELDS:
             errors.append(_field_set_error(f"Finding {index} must use the exact field set", finding, FINDING_FIELDS, FINDING_OPTIONAL))
             continue
-        for key in FINDING_FIELDS - {"blocks"}:
+        for key in FINDING_FIELDS - {"blocks", "confidence"}:
             if not isinstance(finding.get(key), str) or not finding[key].strip():
                 errors.append(f"Finding {index} requires non-empty {key}")
         role = finding.get("reviewer_role")
@@ -583,8 +586,8 @@ def _validate_findings(value: Any, completion_condition: Optional[str] = None, i
             errors.append(f"Finding {index} reviewer_role {role!r} is not in plugin/agents.json")
         if finding.get("severity") not in {"critical", "important", "minor"}:
             errors.append(f"Finding {index} severity is invalid")
-        if finding.get("confidence") not in {"high", "medium", "low"}:
-            errors.append(f"Finding {index} confidence is invalid")
+        if not _is_rung(finding.get("confidence")) and not (isinstance(finding.get("confidence"), str) and finding["confidence"] in LEGACY_CONFIDENCE):
+            errors.append(f"Finding {index} confidence is invalid: a rung from 1 to 5")
         errors.extend(_validate_blocks(finding.get("blocks"), completion_condition, index))
         reason = finding.get("carried_because")
         if reason is not None and (not isinstance(reason, str) or not reason.strip()):
@@ -592,6 +595,10 @@ def _validate_findings(value: Any, completion_condition: Optional[str] = None, i
         if reason is not None and finding.get("blocks") is not None:
             errors.append(f"Finding {index} cannot be carried and blocking at once")
     return errors
+
+
+def _is_rung(value: Any) -> bool:
+    return type(value) is int and value in CONFIDENCE_RUNGS
 
 
 def _validate_blocks(value: Any, completion_condition: Optional[str], index: int) -> List[str]:
@@ -2285,9 +2292,10 @@ def _load_review_lanes(path: Path) -> List[Dict[str, Any]]:
         for number, finding in enumerate(lane["findings"]):
             if not isinstance(finding, dict) or set(finding) - finding_optional != finding_fields:
                 raise ValueError(_field_set_error(f"Lane {index} ({lane['role']}) finding {number} must carry exactly the lane finding keys", finding, finding_fields, finding_optional))
-            for key in ("severity", "confidence"):
-                if not isinstance(finding[key], str):
-                    raise ValueError(f"Lane {index} ({lane['role']}) finding {number} {key} must be a string")
+            if not isinstance(finding["severity"], str):
+                raise ValueError(f"Lane {index} ({lane['role']}) finding {number} severity must be a string")
+            if not _is_rung(finding["confidence"]):
+                raise ValueError(f"Lane {index} ({lane['role']}) finding {number} confidence must be a rung from 1 to 5, an integer")
             if finding["blocks"] is not None and not isinstance(finding["blocks"], str):
                 raise ValueError(f"Lane {index} ({lane['role']}) finding {number} blocks must be null or a string")
             if "fixed" in finding and finding["fixed"] is not True:
