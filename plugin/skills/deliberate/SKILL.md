@@ -29,7 +29,7 @@ That is easy to get wrong in one direction only. Having just written a paragraph
 - *Name the best behaviour.* Write what a strong agent doing its best would produce here, then check the rule lets it through. If the rule would block that output, the rule is wrong and the failure it was written for is somewhere else.
 - *Name the mechanism.* Why does this work — bounded, checkable, and stated in a form a later reader can find false. This is the one sub-check with a product — one clause, beside the rule, in the form the `standing-prompt` rule prescribes. The other two are pure gates and end when you have answered them.
 
-**Is it already written?** Search the prompts you already ship before adding an eleventh sentence about the same thing. A rule restated in a second place does not double its force; it splits the reader's attention and gives you two copies to keep true.
+**Is it already written?** Search every prompt its reader loads — user-wide, project and plugin — before adding an eleventh sentence about the same thing. A rule restated in a second place does not double its force; it splits the reader's attention and gives you two copies to keep true. If the copy that exists has nothing enforcing it — no hook, no check, no test — and its history (commits, retros, feedback memories) shows it broken twice or more, the question is no longer this addition but that rule: it was in the context when it was broken, so more prose is not what it lacks. Take it to the Removing half and move it to a mechanism, or, where none can hold it, to another of the four moves.
 
 **Can a run answer whether it earned its place?** Ship the rule with a way to turn it off — a flag, a setting, a mode, not a sentence saying the rule is optional. A rule's cost is not found by thinking about it — it is found in runs, in attempted use, in a reader's objection. An off-switch turns not following the rule from a violation into a use, which is the only thing that dissolves the removal problem below.
 
@@ -37,7 +37,7 @@ That is easy to get wrong in one direction only. Having just written a paragraph
 
 **Does prevention's standing cost beat the exposure?** Not the size of the failure — the standing cost is what the rule charges on every run where nothing happens: tokens on each dispatch, steps a compliant agent walks, the good outputs it makes an agent refuse, and the shift it puts on every output while it sits in the context, on the runs it does not bear on as much as the ones it does. A guard that charges nothing until it fires survives even at zero exposure. A guard that polls does not.
 
-**Outcome:** add it, or do not. If you add it, the change carries at most one clause of mechanism beside the rule, plus whatever setting the off-switch needed. Everything else you produced deciding goes in the commit message.
+**Outcome:** add it, or do not — or, when the rule already exists unenforced and broken, one of the four moves below applied to that rule. If you add it, the change carries at most one clause of mechanism beside the rule, plus whatever setting the off-switch needed. Everything else you produced deciding goes in the commit message.
 
 ## Removing
 
