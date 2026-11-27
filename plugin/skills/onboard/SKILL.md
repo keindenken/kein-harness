@@ -1,13 +1,13 @@
 ---
 name: onboard
-description: Use to set up a machine for this harness, to report what of that setup is in place, or to take it back out. Covers the rules link and the Orca statusline HUD.
-argument-hint: "[status | apply | remove] [--step rules|hud] [--hud-segments LIST]"
+description: Use to set up a machine for this harness, to report what of that setup is in place, or to take it back out. Covers a Python check, the rules link and the Orca statusline HUD.
+argument-hint: "[status | apply | remove] [--step python|rules|hud] [--hud-segments LIST]"
 disable-model-invocation: true
 ---
 
 # Onboarding a machine
 
-Three things have to be true before the harness works as intended, and none of them can live in the repository: a link that puts the harness's rules in front of every session, a statusline HUD, and a hook that keeps that HUD alive against Orca reverting it.
+Four things have to be true before the harness works as intended, and none of them can live in the repository: a `python3` of 3.9 or newer on PATH, a link that puts the harness's rules in front of every session, a statusline HUD, and a hook that keeps that HUD alive against Orca reverting it. The Python check installs nothing: four of the five hooks run under `python3` and fail silently without it, so when it reports `blocked`, give the user its install guidance and say which guards stay off until they do.
 
 `scripts/onboard.sh` does all of it. Run it; do not reproduce its steps by hand.
 

@@ -172,3 +172,14 @@ Two candidate pieces, neither built:
 2. A hook in the `git-guard`/`spawn-guard` style that blocks an agent's raw `orca terminal close` on a connected pane. `ocs team` and `ocs team close` close the terminals they launched, so they have to be exempt.
 
 **Next step** is `/kein:deliberate` on whether the hook is worth its exemptions, then a measurement of `claude --resume` from a directory other than the session's own.
+
+## Windows is not a supported platform, and what stands in the way is known only from reading — raised 2026-11-27
+
+The owner wants Windows to work eventually. Nothing has been run there; what follows is from reading `plugin/`, and `onboard` prints "not supported yet" on a Git Bash, MSYS or Cygwin shell for that reason.
+
+- Every script is POSIX `sh` (`dash -n` passes on all of them), so they need Git Bash or WSL; a bare `cmd` or PowerShell has no `sh`, and the hook commands in `plugin/hooks/hooks.json` start with `sh` or `python3`. The interpreter is named `python` or `py` on a stock Windows install, not `python3`.
+- `fcntl` is used for locking in `ocs team` and in both `state.py`; it does not exist on Windows.
+- `ocs ask antigravity` needs `sandbox-exec`, which is macOS only; `ocs team` leans on codex's own sandbox, whose behaviour off macOS was not checked.
+- Orca's own statusline and hook scripts have `.cmd` branches, so the HUD wrapper (`plugin/hud/wrapper-block.sh`, a `sh` block prepended to Orca's `sh` script) would need its own Windows path.
+
+Linux is closer but equally unrun: no macOS-only command was found outside `ocs ask antigravity`. Reopen with a run of the `dev/kein-dev check-*` set on each platform before changing code.

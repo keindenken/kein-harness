@@ -1,7 +1,7 @@
 #!/bin/sh
 #: Apply, report, or remove the machine setup the harness needs.
 #
-# Two steps, `rules` and `hud`, each idempotent and each reporting `applied`, `already`,
+# Three steps, `python`, `rules` and `hud`, each idempotent and each reporting `applied`, `already`,
 # `skipped` or `removed` with a reason. Not one transaction: a machine without Orca still
 # gets its rules, and a user isolating a problem removes one step and keeps the other.
 #
@@ -13,13 +13,13 @@ set -eu
 
 usage() {
   cat <<'EOF'
-usage: onboard.sh <status|apply|remove> [--step rules|hud] [--hud-segments LIST] [--yes]
+usage: onboard.sh <status|apply|remove> [--step python|rules|hud] [--hud-segments LIST] [--yes]
 
   status          what is in place, what is not, and what came undone on its own
   apply           put the missing pieces in place
   remove          take them out, with the plugin left enabled
 
-  --step <name>   act on one step only. Default: every step
+  --step <name>   act on one step only: python, rules or hud. Default: every step
   --hud-segments  with apply: the HUD segments to show, comma-separated, from
                   model,project,git,ctx,5h,wk. Default: leave the choice as it is
   --yes           consent to a removal that takes away more than onboarding added
@@ -50,7 +50,7 @@ if [ -n "$segments" ]; then
     case " $HUD_SEGMENTS " in *" $name "*) ;; *) printf "onboard: no HUD segment '%s' (choose from: %s)\n" "$name" "$HUD_SEGMENTS" >&2; exit 1 ;; esac
   done
 fi
-case "$step" in all | rules | hud) ;; *) printf "onboard: no step '%s'\n" "$step" >&2; exit 1 ;; esac
+case "$step" in all | python | rules | hud) ;; *) printf "onboard: no step '%s'\n" "$step" >&2; exit 1 ;; esac
 
 # CLAUDE_PLUGIN_ROOT is set when a session runs this. The fallback is for running it by hand
 # from a clone, which is how it gets exercised without a session.
@@ -70,6 +70,49 @@ HUD_CONFIG="$CONFIG_HOME/kein/hud.json"
 say() { printf '  %-8s %-7s %s\n' "$1" "$2" "$3"; }
 
 wants() { [ "$step" = all ] || [ "$step" = "$1" ]; }
+
+# --- python --------------------------------------------------------------------------
+# Four of the five hooks and most of `ocs` run under `python3`. A hook that cannot start fails with "command not found", which Claude Code does not treat as blocking, so the git guard, the spawn guard and the prompt layers go quiet with nothing saying so. This step exists to say so.
+# It installs nothing: the interpreter is the machine's, and onboarding does not manage vendor runtimes.
+# The floor is 3.9 because every .py parses there; the checks that run them have been run on it (see the commit that added this).
+PY_MIN_MAJOR=3
+PY_MIN_MINOR=9
+
+platform_name() {
+  case "$(uname -s 2>/dev/null)" in
+    Darwin) echo macos ;;
+    Linux) echo linux ;;
+    MINGW* | MSYS* | CYGWIN*) echo windows ;;
+    *) echo other ;;
+  esac
+}
+
+python_guidance() {
+  case "$(platform_name)" in
+    macos) printf '%s\n' "install it with \`xcode-select --install\` (Command Line Tools) or \`brew install python\`, then open a new terminal" ;;
+    linux) printf '%s\n' "install it with your package manager, e.g. \`sudo apt install python3\` or \`sudo dnf install python3\`" ;;
+    *) printf '%s\n' "install Python $PY_MIN_MAJOR.$PY_MIN_MINOR or newer and put it on PATH as \`python3\`" ;;
+  esac
+}
+
+python_report() {
+  py=$(command -v python3 2>/dev/null || true)
+  if [ -z "$py" ]; then
+    say python blocked "no \`python3\` on PATH; the hooks (git guard, spawn guard, prompt layers) and ocs will not run. $(python_guidance)"
+    return 1
+  fi
+  # On a Mac without the Command Line Tools /usr/bin/python3 is a stub that opens an install dialog when run, so it is not run.
+  if [ "$py" = /usr/bin/python3 ] && [ "$(platform_name)" = macos ] && ! xcode-select -p >/dev/null 2>&1; then
+    say python blocked "$py is the stub that opens an installer rather than a Python; $(python_guidance)"
+    return 1
+  fi
+  if "$py" -c "import sys; sys.exit(0 if sys.version_info >= ($PY_MIN_MAJOR, $PY_MIN_MINOR) else 1)" 2>/dev/null; then
+    say python already "$py $("$py" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])' 2>/dev/null)"
+  else
+    say python blocked "$py is $("$py" --version 2>&1), and the harness needs $PY_MIN_MAJOR.$PY_MIN_MINOR or newer. $(python_guidance)"
+    return 1
+  fi
+}
 
 # --- rules ---------------------------------------------------------------------------
 # A symlink at the home level rather than inside the plugin, because these rules are meant
@@ -212,15 +255,23 @@ hud_remove() {
 # --- run -----------------------------------------------------------------------------
 
 printf 'kein onboard: %s\n' "$command"
-printf '  plugin   %s\n\n' "$KEIN_ROOT"
+printf '  plugin   %s\n' "$KEIN_ROOT"
+case "$(platform_name)" in
+  macos) printf '  platform macOS\n\n' ;;
+  linux) printf '  platform Linux (not verified; the scripts use no macOS-only command except ocs ask antigravity)\n\n' ;;
+  windows) printf '  platform Windows (not supported yet: the scripts need a POSIX sh and Python fcntl)\n\n' ;;
+  *) printf '  platform %s (not verified)\n\n' "$(uname -s 2>/dev/null)" ;;
+esac
 
 failed=0
 case "$command" in
   status)
+    wants python && { python_report || :; }
     wants rules && rules_status
     wants hud   && hud_status
     ;;
   apply)
+    wants python && { python_report || failed=1; }
     wants rules && { rules_apply || failed=1; }
     wants hud   && { hud_apply   || failed=1; }
     ;;
@@ -228,6 +279,7 @@ case "$command" in
     # Reverse order, so the piece with a live mechanism behind it comes off first.
     wants hud   && { hud_remove   || failed=1; }
     wants rules && { rules_remove || failed=1; }
+    wants python && say python already "nothing of ours; onboarding never installed Python"
     ;;
 esac
 
