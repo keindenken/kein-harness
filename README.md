@@ -116,3 +116,7 @@ Only `plugin/` and `plugin-findings/` are installed. [Architecture](docs/en/arch
 ## Contributing
 
 Read [Contributing](docs/en/contributing.md) before changing a role, a skill or a prompt. Roles are edited in `agents/` and re-rendered, not edited in `plugin/agents/`.
+
+## License
+
+[MIT](LICENSE)

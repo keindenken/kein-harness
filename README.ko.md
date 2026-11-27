@@ -116,3 +116,7 @@ AGENTS.md          instructions for agents working in this repository
 ## 기여하기
 
 역할, 스킬, 프롬프트를 바꾸기 전에 [기여하기](docs/ko/contributing.md)를 읽으세요. 역할은 `plugin/agents/`가 아니라 `agents/`에서 고친 뒤 다시 렌더합니다.
+
+## 라이선스
+
+[MIT](LICENSE)
