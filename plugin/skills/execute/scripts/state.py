@@ -2295,7 +2295,7 @@ def _load_review_lanes(path: Path) -> List[Dict[str, Any]]:
             if not isinstance(finding["severity"], str):
                 raise ValueError(f"Lane {index} ({lane['role']}) finding {number} severity must be a string")
             if not _is_rung(finding["confidence"]):
-                raise ValueError(f"Lane {index} ({lane['role']}) finding {number} confidence must be a rung from 1 to 5, an integer")
+                raise ValueError(f"Lane {index} ({lane['role']}) finding {number} confidence must be a rung from 1 to 5, an integer (references/review-contract.md)")
             if finding["blocks"] is not None and not isinstance(finding["blocks"], str):
                 raise ValueError(f"Lane {index} ({lane['role']}) finding {number} blocks must be null or a string")
             if "fixed" in finding and finding["fixed"] is not True:
