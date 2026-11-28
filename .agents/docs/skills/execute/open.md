@@ -111,27 +111,10 @@ Under `--executor lead`, `dispatch --lead` records the lead's citations on the t
 
 **Reopen when** a run's transcript or ledger shows the lead correcting a delegated task itself, or handing a lead-taken task's correction to an Executor.
 
-## `instruction:` in a finding's `Blocks` is checked for nothing after the prefix, and in practice it cites briefs and plan rows
+## A final-audit finding's `instruction:` citation is checked by nothing
 
-`_validate_blocks` in `scripts/state.py` checks a completion-condition clause against the task's condition, folding whitespace and case. A `regression: ` or `instruction: ` prefix passes as long as some text follows it. So any finding can block by writing `instruction: <anything>`, which reopens the weight-not-citation gap that `Blocks` exists to close (`references/review-contract.md`, "a citation rather than a weight"). The 2026-11-28 deliberate session raised this.
+Since 08b373c a `review` or `reconfirm` lanes file refuses an `instruction:` in `Blocks` that does not quote an instruction file (`_instruction_citation_error` in `scripts/state.py`). A final-audit lane's findings do not come in through a lanes file. The lead writes them into `final_audit` with a hand-written `checkpoint`, and there `_validate_blocks` still accepts any text after the prefix, as it must for findings stored before the check. `SKILL.md` has final-audit lanes read `review-contract.md`, which now says the state checks the quote only when `review` or `reconfirm` records the lane and that a final-audit citation is the lead's to check. The independent review of 08b373c raised this on 2026-11-28.
 
-**What the prefix is used for (counted 2026-11-28).**
-- **Method.** A Python walk over every `*.json` under `~/Documents/workspace/**/.agents/kein/runs/` collected each distinct `blocks` value that starts with a prefix: 22 `instruction:` and 10 `regression:`.
-- **Check.** Each `instruction:` text was searched, folded, in its run's repository `AGENTS.md`, `CLAUDE.md` and `.claude/rules/*.md`, in `~/.claude/rules/*.md`, `~/.claude/CLAUDE.md` and `~/.agents/kein/prompts/*.md`, and in the state's `plan` file where one resolved. Quoted spans inside the text were tried too.
-- **Result.** Only 1 of 22 was found: `instruction: No hard-wrap mid-sentence`.
-- **What the other 21 cite.**
-  - The review lane's own brief: `check each claim is supported`, `Flag any claim the records do not support.`, `verify that the adapted early-exit rows still test what their titles claim …`.
-  - Plan rows: `plan §2.1 cites the fix by commit subject and test title`, `the S4 vitest row requiring …`.
-  - A rule named rather than quoted: `RED before GREEN`, `AGENTS.md Cite code by ANCHOR, never by line number`.
-  - Several are records findings: `are the dated closure notes accurate against the shipped code`, `register paragraphs true of the shipped code`. That is the same class the final-audit records loop above is about.
-- **Limits.**
-  - All 22 `instruction:` values come from one directory, `descvi/descvi/.agents/kein/runs/lead/fsd/` (632 files). `runs/` is temporary, so other projects' runs are mostly gone.
-  - Among the distinct non-null `blocks` values that survive, 22 cite a clause, 22 `instruction:` and 10 `regression:`. So the prefix is as common as a clause there.
-  - The instruction files were read at their current HEAD, not at each run's commit. Lane briefs are not stored in state, so a citation of a brief could not be checked against one.
+**A route the reviewer named.** `checkpoint` could run `_instruction_citation_error` only on findings whose canonical form is not in the predecessor. That is the comparison `_legacy_findings` and `_existing_stamps` already make for the older finding shape and for timestamps. A finding carried unchanged would pass as before, and one newly written by hand, in `final_audit` or a task, would have to quote a file. The cost to weigh is that a hand-written correction of a stored legacy finding would then have to cite properly too.
 
-**What a check would have to decide first.**
-- **Meaning (a).** `instruction:` means a repository or user instruction file, and its text must quote one (verbatim, folded, like a clause). Then about 21 of 22 past uses would be refused, and a brief's ask or a plan row would have to be written into the task's `completion_condition` if it is to block.
-- **Meaning (b).** `instruction:` may also cite the lane's brief. Then state has to keep the brief to check against.
-- **Either way.** Old findings must keep validating, as the confidence-rung change kept the old words. `regression:` names a behaviour, and no quote check fits it.
-
-**Reopen when** the owner picks (a) or (b), or a run shows a block that cites neither the condition nor an instruction file.
+**Reopen when** a final-audit finding blocks on an `instruction:` that quotes no instruction file, or a run's lead hand-writes one into a task.
