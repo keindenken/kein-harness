@@ -122,3 +122,12 @@ Closed 2026-11-22 on branch `keindenken/state-simplify`: stage 2 of the `ocs sta
 The bullet as it stood:
 
 - **The legacy commands are not deleted.** Delete them once the real-use evidence is in: a `legacy:` line a lead reports (the owner's user-wide lead layer, `~/.agents/kein/prompts/lead.md`, which is not shipped, says to send it to the harness session, or to leave a file in `.agents/kein/reports/`) shows a command is still used. Two edges stay by design: an invalid-choice error still lists the hidden names (argparse builds it from `choices`; only the usage metavar was replaced), and the notice prints after a successful parse, so `split-check --help` and a bare `split-check` print none.
+
+## The post-amend re-confirmation is hand-written
+
+Closed 2026-11-28 on branch `feat/execute-reconfirm`: `ocs state execute reconfirm <state> --lanes <file>` records a re-confirmation from a lanes file. Each entry is `{task_id, role, verdict, fresh, independent, input_sha256, findings}`. The command refuses an entry whose `input_sha256` differs from the state's current input hash and stamps `reviewed_at` itself; a PASS or a non-blocking REVISE confirms and a BLOCK or a blocking finding returns the task to `correcting`. The evidence was two descvi runs (e3-v4.13, e3-v4.10) that recorded a re-confirmation by hand checkpoint, which Claude Code's auto-mode classifier denied as "Undermining Oversight", and an owner report of the same in other worktrees. Staleness is read from content, not time, because a clock the command stamps would leave the rule refusing a verdict older than the amendment unable to fire; that rule stays for the hand-written route. The hash binds the verdict to a plan version only when the lane reports the hash of the file it read, so SKILL.md says the lead hands the lane the hash and the lane echoes it.
+
+Not done and still open: `reconfirm` at the `--max-rounds` bound leaves the `blocked` write to a hand-written checkpoint, and a correction from the `simplifying` or `regression_verifying` phase is refused by the validator, so an `amend` there followed by a non-confirming lane needs one too. The final-audit checkpoint is still hand-written, which is the `audit` entry in the open list.
+
+**Reopen when** a lead is refused a correct re-confirmation by `reconfirm`, or writes the `blocked` checkpoint for the bound by hand.
+
