@@ -1,0 +1,50 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: claude plugin validate plugin --strict
+      - run: claude plugin validate plugin-findings --strict
+
+  checks:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        check:
+          - check-agents
+          - check-bg-shell-watch
+          - check-execute-state
+          - check-findings
+          - check-flow
+          - check-fsd-flow
+          - check-fsd-hooks
+          - check-fsd-state
+          - check-git-guard
+          - check-prompt-layers
+          - check-ralplan-state
+          - check-spawn-guard
+          - check-stage-flags
+          - check-eval-launch
+          - check-eval-retire
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: git config --global user.name ci && git config --global user.email ci@example.invalid
+      - run: dev/kein-dev ${{ matrix.check }}
