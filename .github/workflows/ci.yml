@@ -21,10 +21,11 @@ jobs:
       - run: claude plugin validate plugin-findings --strict
 
   checks:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         check:
           - check-agents
           - check-bg-shell-watch
@@ -33,7 +34,6 @@ jobs:
           - check-flow
           - check-fsd-flow
           - check-fsd-hooks
-          - check-fsd-state
           - check-git-guard
           - check-prompt-layers
           - check-ralplan-state
@@ -41,6 +41,10 @@ jobs:
           - check-stage-flags
           - check-eval-launch
           - check-eval-retire
+        include:
+          # Scenario 21 needs a temp directory reached through a symlink, as macOS's /tmp is; on Linux the check refuses to pass.
+          - os: macos-latest
+            check: check-fsd-state
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
