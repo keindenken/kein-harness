@@ -721,6 +721,80 @@ def _section_dispatch_collisions(tmp):
         dispatch_refused("an unknown task id", ["task-009"], "no such task: task-009")
 
 
+def _section_scope_validation(tmp):
+    # A scope entry is read through a `:(literal)` pathspec, so a glob or a sentence about a path matches nothing and leaves the scope fingerprint at the hash of empty input. `start` and a `checkpoint` that appends a task refuse such an entry, `dispatch` does too for a state written before that, and a literal path that does not exist yet only warns, since a task may create it.
+    def scoped(task_id, scope):
+        return {"id": task_id, "title": task_id, "scope": scope, "completion_condition": task_id, "verification_path": [f"check {task_id}"], "rationale": "scope fixture"}
+
+    def start_with(repo, name, scope):
+        tasks_path = repo / f"{name}-tasks.json"
+        write(tasks_path, [scoped("sv-task", scope)])
+        state_path = repo / ".agents" / "kein" / "runs" / "execute" / name / "state.json"
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        return state_path, run(repo, "start", str(state_path), "--kind", "brief", "--summary", "scope fixture", "--worktree", str(repo), "--tasks", str(tasks_path))
+
+    def fresh(name):
+        repo = _seeded_repo(tmp, name)
+        (repo / "dir" / "sub").mkdir(parents=True)
+        (repo / "dir" / "a.txt").write_text("a\n")
+        (repo / "dir" / "sub" / "b.txt").write_text("b\n")
+        return repo
+
+    repo = fresh("scope-validation")
+
+    for label, entry, reason in (
+        ("a glob scope entry", "dir/**", "has glob characters"),
+        ("a prose scope entry", "dir/a.txt (working tree; commit sequenced by lead)", "reads as prose"),
+    ):
+        state_path, result = start_with(repo, f"260101-000040-refused-{reason.split()[0]}", [entry])
+        if result.returncode == 0:
+            failures.append(f"starting with {label} was accepted and must not be")
+        elif reason not in result.stderr or "literal path or a directory" not in result.stderr:
+            failures.append(f"starting with {label} was refused without saying why and what a scope entry is: {result.stderr.strip()}")
+        if state_path.exists():
+            failures.append(f"starting with {label} was refused but wrote the state")
+
+    state_path, result = start_with(fresh("scope-literal"), "260101-000041-literal", ["dir/", "."])
+    if result.returncode != 0:
+        failures.append(f"a literal directory scope entry and `.` were refused: {result.stderr.strip()}")
+
+    # A route path with brackets or a parenthesised group is a literal path, which the `:(literal)` pathspec reads as itself.
+    state_path, result = start_with(fresh("scope-route"), "260101-000043-route", ["app/[id]/page.tsx", "app/(auth)/page.tsx"])
+    if result.returncode != 0:
+        failures.append(f"a bracketed or parenthesised route path was refused as a scope entry: {result.stderr.strip()}")
+
+    # A glob entry reads nothing where the literal directory reads the untracked files under it: the reason it is refused.
+    glob_fp = state_module().worktree_fingerprint(repo, ["dir/**"])
+    dir_fp = state_module().worktree_fingerprint(repo, ["dir/"])
+    if glob_fp["untracked_sha256"] == dir_fp["untracked_sha256"] or glob_fp["untracked_sha256"] != state_module()._hash_parts([]):
+        failures.append("a `dir/**` scope entry no longer reads as empty beside `dir/`, so refusing it may no longer be needed")
+
+    # A task appended through `checkpoint` is checked the same way as one `start` takes.
+    state_path, candidate_path = _start_lane(fresh("scope-append"), "260101-000042-append", [scoped("sv-first", ["dir/a.txt"])], "scope append fixture")
+    append_repo = state_path.parents[5]
+    if state_path.exists():
+        current = json.loads(state_path.read_text())
+        current["revision"] = "auto"
+        current["worktree"]["observed"] = "auto"
+        current["tasks"].append({**scoped("sv-second", ["dir/*.txt"]), "status": "pending", "round": 0, "latest_verification": [], "unresolved_findings": [], "acceptance": None, "scope_fingerprint": "auto"})
+        write(candidate_path, current)
+        result = run(append_repo, "checkpoint", str(state_path), str(candidate_path))
+        if result.returncode == 0 or "has glob characters" not in result.stderr:
+            failures.append(f"appending a task with a glob scope through checkpoint was not refused for its glob: {result.stderr.strip()}")
+
+    # A literal path nothing has yet warns on stderr at dispatch and still dispatches; a path that exists does not warn.
+    missing_repo = fresh("scope-missing")
+    state_path, _ = _start_lane(missing_repo, "260101-000043-missing", [scoped("sv-missing", ["dir/", "not/yet.txt"])], "scope warn fixture")
+    if state_path.exists():
+        result = run(missing_repo, "dispatch", str(state_path), "sv-missing")
+        if result.returncode != 0:
+            failures.append(f"dispatching a task whose scope names a path nothing has yet was refused: {result.stderr.strip()}")
+        elif "not/yet.txt" not in result.stderr or "matches no tracked or untracked path" not in result.stderr:
+            failures.append(f"dispatching a missing literal scope path did not warn: {result.stderr.strip()}")
+        elif "'dir/'" in result.stderr:
+            failures.append(f"dispatch warned about a scope directory that exists: {result.stderr.strip()}")
+
+
 def _section_disjoint_scope_acceptance(tmp):
     work, _, candidate = _work_paths(tmp)
     split_state = _split_state_path(tmp)
@@ -5564,6 +5638,7 @@ SECTIONS = [
     ("final-audit-receipt", ("review-and-amend-gate",), _section_final_audit_receipt),
     ("dispatch-collisions", ("final-audit-receipt",), _section_dispatch_collisions),
     ("disjoint-scope-acceptance", ("dispatch-collisions",), _section_disjoint_scope_acceptance),
+    ("scope-validation", (), _section_scope_validation),
     ("initial-checkpoint-seal-bypass", (), _section_initial_checkpoint_seal_bypass),
     ("initial-checkpoint-collision-bypass", (), _section_initial_checkpoint_collision_bypass),
     ("park-lifecycle", (), _section_park_lifecycle),
