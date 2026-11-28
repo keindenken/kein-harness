@@ -9,7 +9,7 @@
 # Written because nothing else exercises this file. The one recorded execute run is a compacted
 # receipt, so no leftover candidate shows what a live loop actually costs.
 #
-# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, lead-dispatch, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, confidence-rungs, future-time, role-normalization, legacy-commands, flow-pointer, and flow-validation -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
+# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, lead-dispatch, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, confidence-rungs, instruction-citations, future-time, role-normalization, legacy-commands, flow-pointer, and flow-validation -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
 import concurrent.futures
 import hashlib
 import importlib.util
@@ -4075,6 +4075,7 @@ def _section_reconfirm(tmp):
     refused("a non-string task_id", reconfirm(lane("task-001", task_id=["task-001"])), "requires task_id to be a non-empty string")
     refused("an empty input_sha256", reconfirm(lane("task-001", input_hash="")), "requires input_sha256 to be a non-empty string")
     refused("a PASS over the role's standing finding", reconfirm(lane("task-002")), "a lane that saw it must answer REVISE")
+    refused("a blocking finding citing a plan as an instruction", reconfirm(lane("task-003", word="BLOCK", findings=[lane_finding(blocks="instruction: plans/p.md: it works")])), "cites 'plans/p.md', which is not an instruction file")
     if current() != before:
         failures.append("a refused reconfirm changed the state")
 
@@ -5136,8 +5137,15 @@ def _rv_saved(role, claim, severity="minor", blocks=None, **extra):
 class _ReviewRun:
     """One throwaway repository with one run in it, each task's scope a file of its own, and the calls a lead makes around `review`: dispatch, submit, review."""
 
-    def __init__(self, tmp, name, ids=("rv-a",), max_rounds=None, primed=False):
+    def __init__(self, tmp, name, ids=("rv-a",), max_rounds=None, primed=False, seed=None):
         self.repo = _seeded_repo(tmp, name)
+        if seed:
+            # Files the run should find committed before it starts, so they move no fingerprint the run records.
+            for relative, text in seed.items():
+                (self.repo / relative).parent.mkdir(parents=True, exist_ok=True)
+                (self.repo / relative).write_text(text)
+            git(self.repo, "add", "-A")
+            git(self.repo, "commit", "-qm", "seed files")
         self.inputs = Path(tmp) / f"{name}-inputs"
         self.inputs.mkdir()
         self.count = 0
@@ -5561,6 +5569,81 @@ def _section_confidence_rungs(tmp):
     stored("high")
     _rv_accepted(rv, "a review of rv-b over a state holding a replaced word", "rv-b", [_rv_lane("critic")], restore=False)
     rv.state_path.write_bytes(saved)
+
+
+def _section_instruction_citations(tmp):
+    # `instruction: <file>: <quote>` in a lanes file must quote a repository AGENTS.md or CLAUDE.md at any depth, a repository `.claude/rules/*.md`, `~/.claude/CLAUDE.md` or `~/.claude/rules/*.md`, folded like a clause; a plan, a brief, a missing file and a quote not in the file are refused before writing, each bad case followed by its twin citing the completion condition instead. HOME points at a scratch directory with only `~/.claude/rules/house.md` in it, so the user-level cases depend on nothing in the real home, and `~/.claude/CLAUDE.md`, which the real home may well have, is absent there and refused. A stored `instruction: <anything>`, written before the check, still validates, a hand-written checkpoint may still write one, and `regression:` is unchanged.
+    home = Path(tmp) / "instruction-home"
+    (home / ".claude" / "rules").mkdir(parents=True)
+    (home / ".claude" / "rules" / "house.md").write_text("# House\n\nNever  push\nto MAIN from a worker.\n")
+    seed = {
+        "AGENTS.md": "# Fixture\n\nCommit on this worktree's branch, never push.\n",
+        "sub/CLAUDE.md": "A nested rule sentence lives here.\n",
+        ".claude/rules/style.md": "Keep each sentence on one line.\n",
+        "plans/p.md": "The plan row requires the vitest row.\n",
+    }
+    saved_home = os.environ.get("HOME")
+    os.environ["HOME"] = str(home)
+    try:
+        rv = _ReviewRun(tmp, "instruction-citations", ids=("rv-a", "rv-b"), seed=seed)
+        if not rv.ok:
+            return
+        rv.reach("rv-a", "rv-b")
+        cites = lambda blocks: [_rv_lane("critic", "BLOCK", _rv_finding("a defect", "important", blocks))]
+        qualifies = "AGENTS.md or CLAUDE.md at any depth"
+
+        def passes(label, blocks, task_id="rv-a"):
+            after, _ = _rv_accepted(rv, label, task_id, cites(blocks))
+            if after is not None and (by_id(after, task_id)["status"], [f["blocks"] for f in by_id(after, task_id)["unresolved_findings"]]) != ("correcting", [blocks]):
+                failures.append(f"{label} did not open a correction carrying its citation: {by_id(after, task_id)}")
+
+        passes("an instruction quoting the repository AGENTS.md, partial and with case and whitespace changed", "instruction: AGENTS.md: commit on THIS worktree's   branch")
+        passes("an instruction quoting a nested CLAUDE.md", "instruction: sub/CLAUDE.md: nested rule sentence")
+        passes("an instruction quoting a repository .claude/rules file", "instruction: .claude/rules/style.md: one line")
+        passes("an instruction quoting ~/.claude/rules across a line break", "instruction: ~/.claude/rules/house.md: never push to main")
+        passes("a regression, unchanged", "regression: anything at all")
+        for label, blocks, reasons in (
+            ("an instruction that names no file", "instruction: RED before GREEN", ["cites no file", qualifies]),
+            ("an instruction citing a plan, whose text it does quote", "instruction: plans/p.md: the plan row requires", ["cites 'plans/p.md', which is not an instruction file", qualifies, "completion_condition"]),
+            ("an instruction citing a review brief", "instruction: review brief: check each claim is supported", ["cites 'review brief', which is not an instruction file", qualifies]),
+            ("an instruction climbing out of the repository", "instruction: ../AGENTS.md: commit", ["cites '../AGENTS.md', which is not an instruction file"]),
+            ("an instruction quoting what AGENTS.md does not say", "instruction: AGENTS.md: rewrite history freely", ["quotes text that is not in 'AGENTS.md'"]),
+            ("an instruction citing a repository AGENTS.md that does not exist", "instruction: docs/AGENTS.md: commit", ["cites 'docs/AGENTS.md', which could not be read", qualifies]),
+            ("an instruction citing a user CLAUDE.md absent on this machine", "instruction: ~/.claude/CLAUDE.md: anything", ["cites '~/.claude/CLAUDE.md', which could not be read", qualifies]),
+            ("an instruction citing a file and quoting nothing", "instruction: AGENTS.md: ", ["quotes nothing"]),
+        ):
+            _rv_pair(rv, label, cites(blocks), reasons, cites(REVIEW_CLAUSE))
+
+        # The repository is the run's worktree, not the process's cwd: from a directory whose own AGENTS.md lacks the quote, the citation still resolves to the worktree's.
+        elsewhere = Path(tmp) / "instruction-cwd"
+        elsewhere.mkdir()
+        (elsewhere / "AGENTS.md").write_text("Nothing about commits here.\n")
+        before = rv.state_path.read_bytes()
+        result = run(elsewhere, "review", str(rv.state_path), "rv-a", "--lanes", str(rv.write_input(cites("instruction: AGENTS.md: never push"))))
+        if result.returncode != 0:
+            failures.append(f"a citation reviewed from outside the worktree was resolved against the cwd: {result.stderr.strip()}")
+        rv.state_path.write_bytes(before)
+
+        # Stored and hand-written: a finding saved before the check, here one `review` stored and then rewritten in place to a citation of nothing, still validates and a later `review` over it goes through; a hand-written checkpoint may write one too, because validation cannot tell a stored finding from a new one.
+        after, _ = _rv_accepted(rv, "a correction opened by a valid citation", "rv-a", cites("instruction: AGENTS.md: never push"), restore=False)
+        if after is None:
+            return
+        state = json.loads(rv.state_path.read_bytes())
+        by_id(state, "rv-a")["unresolved_findings"][0]["blocks"] = "instruction: RED before GREEN"
+        write(rv.state_path, state)
+        result = run(rv.repo, "validate", str(rv.state_path))
+        if result.returncode != 0:
+            failures.append(f"a stored instruction: finding that quotes nothing no longer validates: {result.stderr.strip()}")
+        _rv_accepted(rv, "a review of rv-b over a state holding a stored legacy instruction", "rv-b", [_rv_lane("critic")], restore=False)
+
+        def hand_written(state):
+            by_id(state, "rv-a")["unresolved_findings"].append(dict(by_id(state, "rv-a")["unresolved_findings"][0], claim="a plan row", blocks="instruction: plans/p.md: the plan row"))
+        rv.checkpoint("a hand-written checkpoint adding an instruction: finding that cites a plan", hand_written)
+    finally:
+        if saved_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = saved_home
 
 
 def _section_review_routes(tmp):
@@ -6022,6 +6105,7 @@ SECTIONS = [
     ("review-input", (), _section_review_input),
     ("review-routes", (), _section_review_routes),
     ("confidence-rungs", (), _section_confidence_rungs),
+    ("instruction-citations", (), _section_instruction_citations),
     ("future-time", (), _section_future_time),
     ("role-normalization", (), _section_role_normalization),
     ("legacy-commands", (), _section_legacy_commands),

@@ -10,7 +10,7 @@ import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
@@ -132,6 +132,9 @@ LEGACY_CONFIDENCE = frozenset({"high", "medium", "low"})
 # A `critical` that stays carried instead of becoming a task owes the receipt the reason, so a promotion that did not happen is a written decision rather than a silence.
 FINDING_OPTIONAL = frozenset({"carried_because"})
 BLOCKS_PREFIXES = ("regression: ", "instruction: ")
+# `instruction: <file>: <quote>` cites an instruction file the way a clause cites the condition: `<file>` is the repository's `AGENTS.md` or `CLAUDE.md` at any depth or `.claude/rules/*.md`, repository-relative and resolved against the run's worktree, or `~/.claude/CLAUDE.md` or `~/.claude/rules/*.md` with a leading `~/`, and `<quote>` is in that file with whitespace and case folded. Plan files, review briefs and the lead and worker prompts are left out on purpose, so a brief's ask or a plan row blocks only once it is written into the task's `completion_condition`. A file that is absent, the user-level ones included, is refused rather than waved through. The check runs where a lane's findings enter, a `review` or `reconfirm` lanes file, and not on validation, because a stored finding written before it may read `instruction: <anything>` and a run started before this re-validates its accepted tasks on every later checkpoint.
+INSTRUCTION_PREFIX = "instruction: "
+INSTRUCTION_FILES = "a repository AGENTS.md or CLAUDE.md at any depth or .claude/rules/*.md, written repository-relative, or ~/.claude/CLAUDE.md or ~/.claude/rules/*.md, written with a leading ~/"
 # `input_sha256` is the input hash current when the task accepted -- the plan revision its acceptance
 # stands over. `amend` moves the run's input under a live ledger without touching this, so a task
 # accepted before the move still reads its own, now-superseded, hash until a re-confirmation lane
@@ -643,6 +646,44 @@ def _validate_blocks(value: Any, completion_condition: Optional[str], index: int
     if completion_condition is not None and _normalized(value) not in _normalized(completion_condition):
         return [f"Finding {index} blocks cites a clause that is not in this task's completion condition"]
     return []
+
+
+def _instruction_file(name: str, root: Path) -> Optional[Path]:
+    """The path an `instruction:` citation's `<file>` names, or None when the name is not one of `INSTRUCTION_FILES`. No `..`, no absolute path, and nothing but the two user-level shapes under `~/`."""
+    if name.startswith("~/"):
+        parts = PurePosixPath(name[2:]).parts
+        if parts == (".claude", "CLAUDE.md") or (len(parts) == 3 and parts[:2] == (".claude", "rules") and parts[2].endswith(".md") and parts[2] != ".md"):
+            return Path.home().joinpath(*parts)
+        return None
+    path = PurePosixPath(name)
+    parts = path.parts
+    if not parts or path.is_absolute() or name.startswith("~") or "\\" in name or any(part in {"..", ""} for part in parts):
+        return None
+    if parts[-1] in {"AGENTS.md", "CLAUDE.md"} or (len(parts) == 3 and parts[:2] == (".claude", "rules") and parts[2].endswith(".md") and parts[2] != ".md"):
+        return root.joinpath(*parts)
+    return None
+
+
+def _instruction_citation_error(value: Any, root: Path) -> Optional[str]:
+    """Why an `instruction:` `blocks` value does not cite an instruction file, or None when it does or carries another prefix or none. The format is `instruction: <file>: <quote>`; see `INSTRUCTION_PREFIX`."""
+    if not isinstance(value, str) or not value.startswith(INSTRUCTION_PREFIX):
+        return None
+    rest = value[len(INSTRUCTION_PREFIX):]
+    if ": " not in rest:
+        return f"cites no file: write `instruction: <file>: <quote>`, where <file> is {INSTRUCTION_FILES}"
+    name, quote = (part.strip() for part in rest.split(": ", 1))
+    path = _instruction_file(name, root)
+    if path is None:
+        return f"cites {name!r}, which is not an instruction file: <file> is {INSTRUCTION_FILES}; a brief's ask or a plan row blocks only once it is in the task's completion_condition"
+    if not quote:
+        return f"cites {name!r} and quotes nothing from it"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return f"cites {name!r}, which could not be read at {path}: <file> must exist on this machine and be {INSTRUCTION_FILES}"
+    if _normalized(quote) not in _normalized(text):
+        return f"quotes text that is not in {name!r} ({path}), whitespace and case folded"
+    return None
 
 
 def _blocking(findings: Any) -> bool:
@@ -2416,8 +2457,8 @@ def submit(destination: Path, task_id: str, verification_path: Path, next_action
     _promote(destination, candidate)
 
 
-def _load_review_lanes(path: Path, extra_fields: frozenset = frozenset(), one_per_role: bool = True) -> List[Dict[str, Any]]:
-    """One lane's output per entry, as `review` takes it: a non-empty JSON array of lanes carrying exactly `role`, `verdict`, `fresh`, `independent` and `findings`, each finding carrying exactly the lane's seven finding keys plus optionally `carried_because` and `fixed: true`. Everything else a verdict or finding record carries is derived by `_lane_records`, so the lead types none of it. Two lanes whose normalized roles are equal are refused, because the coherence check judges a role's verdict against all of that role's findings. `reconfirm` names its own extra keys and passes `one_per_role=False`, because its entries are one per task and a role may answer for several."""
+def _load_review_lanes(path: Path, root: Path, extra_fields: frozenset = frozenset(), one_per_role: bool = True) -> List[Dict[str, Any]]:
+    """One lane's output per entry, as `review` takes it: a non-empty JSON array of lanes carrying exactly `role`, `verdict`, `fresh`, `independent` and `findings`, each finding carrying exactly the lane's seven finding keys plus optionally `carried_because` and `fixed: true`. A finding whose `blocks` reads `instruction: ` must quote an instruction file, resolved against `root`, the run's worktree (`_instruction_citation_error`). Everything else a verdict or finding record carries is derived by `_lane_records`, so the lead types none of it. Two lanes whose normalized roles are equal are refused, because the coherence check judges a role's verdict against all of that role's findings. `reconfirm` names its own extra keys and passes `one_per_role=False`, because its entries are one per task and a role may answer for several."""
     lane_fields = frozenset({"role", "verdict", "fresh", "independent", "findings"}) | extra_fields
     finding_fields = FINDING_FIELDS - {"reviewer_role"}
     finding_optional = FINDING_OPTIONAL | {"fixed"}
@@ -2449,6 +2490,9 @@ def _load_review_lanes(path: Path, extra_fields: frozenset = frozenset(), one_pe
                 raise ValueError(f"Lane {index} ({lane['role']}) finding {number} confidence must be a rung from 1 to 5, an integer (references/review-contract.md)")
             if finding["blocks"] is not None and not isinstance(finding["blocks"], str):
                 raise ValueError(f"Lane {index} ({lane['role']}) finding {number} blocks must be null or a string")
+            citation = _instruction_citation_error(finding["blocks"], root)
+            if citation is not None:
+                raise ValueError(f"Lane {index} ({lane['role']}) finding {number} blocks {citation} (references/review-contract.md)")
             if "fixed" in finding and finding["fixed"] is not True:
                 raise ValueError(f"Lane {index} ({lane['role']}) finding {number} fixed must be true when present")
         role = _normalize_role(lane["role"])
@@ -2495,7 +2539,7 @@ def review(destination: Path, task_id: str, lanes_path: Path, verification_path:
     if not isinstance(fingerprint, str) or not fingerprint:
         raise ValueError(f"{task_id} has no latest_verification to bind the verdicts to; the lanes' fingerprint is the one submit recorded")
     try:
-        lanes = _load_review_lanes(lanes_path)
+        lanes = _load_review_lanes(lanes_path, Path(state["worktree"]["root"]))
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise ValueError(f"The lanes file {lanes_path} could not be read as JSON: {error}") from None
     try:
@@ -2588,7 +2632,7 @@ def reconfirm(destination: Path, lanes_path: Path, next_action: Optional[str]) -
     if state.get("lifecycle") != "active":
         raise ValueError(f"The run's lifecycle is {state.get('lifecycle')}, and reconfirm needs an active one: clear it with a hand-written checkpoint first")
     try:
-        entries = _load_review_lanes(lanes_path, extra_fields=frozenset({"task_id", "input_sha256"}), one_per_role=False)
+        entries = _load_review_lanes(lanes_path, Path(state["worktree"]["root"]), extra_fields=frozenset({"task_id", "input_sha256"}), one_per_role=False)
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise ValueError(f"The lanes file {lanes_path} could not be read as JSON: {error}") from None
     awaiting = _unconfirmed_task_ids(state)
