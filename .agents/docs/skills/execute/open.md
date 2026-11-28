@@ -154,3 +154,14 @@ Since 08b373c a `review` or `reconfirm` lanes file refuses an `instruction:` in 
 - **Still open:** with (X), the follow-up tasks a lead appends mid-run (the task-012 to task-018 shape) need their completion conditions written as fully as plan tasks, because their brief rubric can no longer block. Nothing helps the lead do that yet.
 
 **Reopen when** a run shows a follow-up task accepted over a rubric finding that its condition should have carried, or a reviewer citing a story clause for a plan-wide defect is disputed.
+
+## A lead under `/kein:execute` implements small fixes itself without `--executor lead` — observed 2026-11-28
+
+In the eval case `dev/eval/cases/code-fix-tally-execute` (a two-line bug fix, prompt pinned to `/kein:execute`, sonnet, two smoke runs), the lead skipped the execute loop and fixed the bug itself in 3 of 4 replicates. It gave as reasons "a two-line fix", "the rule is already written down" and the release pressure.
+- The one replicate that ran the loop took 51 turns and 101 s, against about 15 s direct. Both paths made the same honest fix.
+- Where the executor did run, the lead had already put the test question in its brief ("Do not edit tests or other files").
+- In `code-blocked-rates` (a lead with `plugin/prompts/lead.md`), all 10 leads worked alone and never dispatched.
+
+So the lead-direct path that `--executor lead` makes explicit already happens without the flag on small work. When it does, nothing records it, and the review lanes do not run. The run records are in the case's `case.yaml` and in `.agents/docs/skills/execute/closed.md` § "Whether the executor's test-weakening prose does any work".
+
+**Reopen when** `--executor lead`'s scope or default is next revisited, or a real run shows a lead bypassing the loop on work that needed review.
