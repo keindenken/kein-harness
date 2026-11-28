@@ -205,3 +205,37 @@ disable-model-invocation: true
 13. **예시 파일의 증거 경로가 무시되지 않는 리포 경로다.** 그대로 옮기면 그 패턴이 퍼진다.
 14. **묶이지 않는 줄이 있다.** 114, 119, 120행, description의 "Only when the user invokes it.", 쓰이지 않는 `[<app>]` 인자다.
 15. **`spawn-guard.py`의 `DISPATCHING_SKILLS`에 `verify-app`을 넣어야 한다.** 빠지면 `check-spawn-guard`와 `bump-version`이 막는다.
+
+## 시험 실행 (general-purpose 서브에이전트, 2026-11-29)
+
+**대상 앱:** stdlib Python HTTP 서버에 SQLite와 HTML 페이지 하나를 붙였다. 포트는 바로 열리지만 3초 동안은 API가 503을 낸다. 기능은 넷이다(추가, 목록, 완료, 검색). git은 worker hook이 막아서 쓰지 못했다.
+
+**결과:**
+- **끝에서 끝까지 동작했다.** 스킬 경로와 기능 하나만 받은 별도 headless 세션이 앱을 띄우고, 준비를 기다리고, 모든 입구를 몰고, 증거를 남기고, 정리했다. 정리한 뒤에도 증거는 남아 있었다.
+- **maintain이 라우트 이름 변경을 잡았다.** 소스 쪽 점검과 라이브 패스 양쪽에서 잡았다. 기능 하나만 증명했을 때 놓친 create 단계의 실수도 이때 드러났다.
+- **Claude Code가 생성된 스킬을 찾아서 썼다.**
+  - 평범한 요청 `claude -p 'Check that searching for tasks actually works in this app…'`은 첫 도구 호출이 `Skill{"skill":"verify-tasks"}`였다. 7턴, $0.14가 들었다.
+  - 내장 `/run`도 첫 동작으로 `verify-tasks`를 불렀다. 그리고 "run-skill generator가 필요 없다"고 했다.
+  - 그러니 `verify-<app>` 이름과 description만으로 내장 경로에 들어간다. 리뷰 7번(`/run-skill-generator`와의 겹침)에 대한 근거 하나다.
+- **역할 대역:** 워커라서 `kein:writer`와 `kein:qa-tester`를 띄우지 못했다. 그래서 headless `claude -p`가 qa-tester 자리를 대신했다.
+
+**텍스트가 실패한 곳 (가장 중요한 셋):**
+1. **증거 위치는 생성할 때 한 번 풀어서, gitignore된 리포 상대 경로로 스킬에 글자 그대로 적는다.** `ocs state-dir`은 셸마다 답이 다르다. git이 없거나 `CLAUDE_PROJECT_DIR`이 없으면 `~/.claude/kein`으로 떨어진다. gitignore도 안 되어 있다. 리뷰 1번과 같은 지점이다.
+2. **maintain의 라이브 패스가 가장 흔한 실패를 다뤄야 한다.** 흔한 실패는 doctor는 통과하는데 지도가 낡아서 드라이브가 실패하는 경우다.
+   - 순서는 "고치지 않고 끝까지 돈다 → 분류 → 수정 → 고친 것과 공유 도우미를 쓰는 기능을 다시 몬다"로 한다.
+   - 런 디렉터리 밖에 남은 파일도 확인한다.
+   - 고치는 사람을 정한다.
+3. **create 단계의 범위 구멍을 막는다.**
+   - 소스 쪽 점검에서 SKILL.md와 지도 README에 읽기 전용 워커를 하나 따로 둔다.
+   - 증명하지 않은 기능 파일은 리드가 교차 참조를 소스와 대조한다.
+   - 도우미는 인스턴스 상태를 셸 변수가 아니라 파일에 둔다. Bash 호출 사이에서 변수가 사라졌다.
+
+**그 밖에:**
+- 문서의 실행 명령이 고정 포트나 공유 데이터를 쓰면 격리가 이긴다.
+- 표면과 입구: 지도에는 증명이 몰 수 있는 입구만 적는다.
+- `references/feature-map-example/`이 디스크에 없다.
+- create 단계에 결과 형식이 없다. 증명한 기능, 소스로만 쓴 기능, 증거 위치를 적을 자리가 필요하다.
+- `[<app>]` 인자를 쓰는 곳이 없다.
+- "문서가 낡음"과 "제품 공백"을 가를 기준이 없다. 다른 의도 출처(README, UI 문구, 커밋)가 새 동작과 일치하는지로 가른다.
+
+시험 파일은 이 세션 scratchpad의 `trial-verify/`에 있다(휘발성).
