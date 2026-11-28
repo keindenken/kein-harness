@@ -148,8 +148,9 @@ Since 08b373c a `review` or `reconfirm` lanes file refuses an `instruction:` in 
 - **(i) is a question of reading, not of transcription alone.** The state's check is literal: a reviewer can cite "the S4 story … holds" and the clause passes. So whether a §1.3 violation could block through it depends on whether §1.3 is read into that clause. Nothing says which reading holds. Stating the rule (in the plan template or `review-contract.md`) may be enough without carrying sections into each condition.
 - **A separate finding.** task-016 was accepted while its condition, as written, was unmet. The condition requires a shipped row that goes RED, the row was dropped, and the brief says so itself (`briefs/task-016-review-r0.md:9`). The lead accepted it, and nothing in the state compared the condition with the outcome.
 
-**What this leaves to decide.**
-- **Carrying run-wide plan sections into tasks, or stating the reading rule.** One option is for the plan template to mark sections that apply to every task, and for execute to carry them into each task's condition or reference them there. The other is to leave it to the lead's transcription.
-- **Whether a rubric-only ask should block.** If not, today's rule already sends it to a non-blocking finding. If so, the lead writes it into the condition first. The task-012 to task-018 shape (audit follow-ups with no plan section) is where this bites.
+**Decided by the owner (2026-11-28).**
+- **Plan-wide sections: (A), a reading rule.** `references/review-contract.md` now says a clause naming a plan section also covers every section of that plan that says it binds every story or task, so a reviewer cites that clause. Nothing carries sections into conditions mechanically. Whether a defect really falls under such a section stays the reviewer's and the lead's judgement.
+- **Rubric-only asks: (X), they do not block.** An ask that lives only in a review brief is a non-blocking finding unless the lead first writes it into the completion condition. That is how the `de4b997` check already behaves.
+- **Still open:** with (X), the follow-up tasks a lead appends mid-run (the task-012 to task-018 shape) need their completion conditions written as fully as plan tasks, because their brief rubric can no longer block. Nothing helps the lead do that yet.
 
-**Reopen when** the owner takes up the completion-condition work (`.agents/docs/open-threads.md` has no entry for it; this is the entry).
+**Reopen when** a run shows a follow-up task accepted over a rubric finding that its condition should have carried, or a reviewer citing a story clause for a plan-wide defect is disputed.
