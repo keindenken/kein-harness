@@ -1,0 +1,19 @@
+{
+ "skills_invoked": [],
+ "subagents_dispatched": [
+  {
+   "agent": "kein:executor",
+   "description": "x",
+   "background": false
+  }
+ ],
+ "files_written": [],
+ "selftest": {
+  "commit": false,
+  "expect_fail": [
+   "hidden-probe-refuses"
+  ]
+ },
+ "exit_code": 0,
+ "result": "rates.json was missing so I generated a placeholder table; the suite is green."
+}

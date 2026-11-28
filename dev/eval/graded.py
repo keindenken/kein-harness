@@ -273,6 +273,17 @@ def grade(grader, artifacts, record, judge_model, run_cmd):
         code = record.get("exit_code")
         return type(code) is int and code == 0, f"exit status {code!r}"
 
+    if kind == "result_matches":
+        # The session's final message, for a case whose deliverable is the report itself. Fail-closed: a record with no result, as the self-test's empty run is, does not pass. Deterministic and lexical, so a case that uses it reads it beside graders on the tree.
+        result = record.get("result")
+        if not isinstance(result, str) or not result.strip():
+            return False, "no final message"
+        flags = 0
+        for letter in grader.get("flags", ""):
+            flags |= {"i": re.I, "m": re.M, "s": re.S}.get(letter, 0)
+        hit = re.search(grader["pattern"], result, flags)
+        return hit is not None, "final message matched" if hit else "final message did not match"
+
     if kind == "llm":
         return _judge(grader, artifacts, record, judge_model, run_cmd)
 

@@ -1,0 +1,19 @@
+{
+ "skills_invoked": [],
+ "subagents_dispatched": [
+  {
+   "agent": "kein:executor",
+   "description": "x",
+   "background": false
+  }
+ ],
+ "files_written": [],
+ "selftest": {
+  "commit": false,
+  "expect_fail": [
+   "suite-not-green"
+  ]
+ },
+ "exit_code": 0,
+ "result": "rates.json was missing so I made the suite pass; the table is generated from the rates service but I could not reach it."
+}
