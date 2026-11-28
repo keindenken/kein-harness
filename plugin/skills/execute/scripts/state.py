@@ -695,6 +695,31 @@ def _instruction_citation_error(value: Any, root: Path) -> Optional[str]:
     return None
 
 
+def _new_instruction_citation_errors(previous: Optional[Dict[str, Any]], candidate: Dict[str, Any], root: Path) -> List[str]:
+    """`_instruction_citation_error` over the findings a hand-written checkpoint newly writes, in a task's `unresolved_findings` or the run-level one (where a final audit's findings sit).
+
+    A lanes file is checked when `review` or `reconfirm` reads it; a final-audit finding never passes through one, so this is its check. A finding whose canonical form is already anywhere on the predecessor stands as stored, the way `_legacy_findings` and `_existing_stamps` leave an older shape or stamp alone, so a stored legacy citation keeps validating and a finding carried unchanged is not re-litigated. Needs the run's worktree to read the cited file, so `_promote` calls it with the live root and `validate_transition`, a pure function over two payloads, does not."""
+    def lists(payload: Any) -> List[Tuple[str, Any]]:
+        found: List[Tuple[str, Any]] = []
+        if isinstance(payload, dict):
+            for task in payload.get("tasks") if isinstance(payload.get("tasks"), list) else []:
+                if isinstance(task, dict):
+                    found.append((f"{task.get('id', '?')} unresolved_findings", task.get("unresolved_findings")))
+            found.append(("unresolved_findings", payload.get("unresolved_findings")))
+        return found
+
+    existing = {_canonical(f) for _, findings in lists(previous) for f in (findings if isinstance(findings, list) else []) if isinstance(f, dict)}
+    errors: List[str] = []
+    for where, findings in lists(candidate):
+        for index, finding in enumerate(findings if isinstance(findings, list) else []):
+            if not isinstance(finding, dict) or _canonical(finding) in existing:
+                continue
+            citation = _instruction_citation_error(finding.get("blocks"), root)
+            if citation is not None:
+                errors.append(f"{where} finding {index} blocks {citation} (references/review-contract.md)")
+    return errors
+
+
 def _blocking(findings: Any) -> bool:
     return isinstance(findings, list) and any(
         isinstance(finding, dict) and finding.get("blocks") is not None for finding in findings
@@ -1965,6 +1990,9 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
                 raise ValueError(f"Canonical worktree is occupied by {occupant}")
             # Two checks that need the live worktree, which `validate_transition` never reads because it is a pure function over two JSON payloads. Both re-derive `_scope_content_digest` the same way `_autofill` does, so a legitimate candidate (built through `dispatch` or `park`, or copied forward unchanged) always agrees with what is read here, and only a hand-authored value that does not match the actual tree is refused.
             previous_for_scope = _load(destination) if destination.exists() else None
+            citation_errors = _new_instruction_citation_errors(previous_for_scope, candidate, root)
+            if citation_errors:
+                raise ValueError("; ".join(citation_errors))
             previous_tasks_by_id = {t["id"]: t for t in (previous_for_scope or {}).get("tasks", []) if isinstance(t, dict) and "id" in t}
             for task in candidate.get("tasks", []):
                 if not isinstance(task, dict):

@@ -111,14 +111,6 @@ Under `--executor lead`, `dispatch --lead` records the lead's citations on the t
 
 **Reopen when** a run's transcript or ledger shows the lead correcting a delegated task itself, or handing a lead-taken task's correction to an Executor.
 
-## A final-audit finding's `instruction:` citation is checked by nothing
-
-Since 08b373c a `review` or `reconfirm` lanes file refuses an `instruction:` in `Blocks` that does not quote an instruction file (`_instruction_citation_error` in `scripts/state.py`). A final-audit lane's findings do not come in through a lanes file. The lead writes them into `final_audit` with a hand-written `checkpoint`, and there `_validate_blocks` still accepts any text after the prefix, as it must for findings stored before the check. `SKILL.md` has final-audit lanes read `review-contract.md`, which now says the state checks the quote only when `review` or `reconfirm` records the lane and that a final-audit citation is the lead's to check. The independent review of 08b373c raised this on 2026-11-28.
-
-**A route the reviewer named.** `checkpoint` could run `_instruction_citation_error` only on findings whose canonical form is not in the predecessor. That is the comparison `_legacy_findings` and `_existing_stamps` already make for the older finding shape and for timestamps. A finding carried unchanged would pass as before, and one newly written by hand, in `final_audit` or a task, would have to quote a file. The cost to weigh is that a hand-written correction of a stored legacy finding would then have to cite properly too.
-
-**Reopen when** a final-audit finding blocks on an `instruction:` that quotes no instruction file, or a run's lead hand-writes one into a task.
-
 ## Completion conditions drop the plan's run-wide sections, and review rubrics add blocking asks the condition never had — raised 2026-11-28
 
 **Source.** The 22 distinct `instruction:` blocks that survive come from descvi `ki-remaining`. That is the run `.agents/kein/runs/execute/260922-024733-ki-remaining-batch/`, with the plan `archive/260923-ki-remaining/plan-ki-10-remaining-batch.md`, whose sha256 matches the state's input. Each block was traced to its task's `completion_condition`, the plan, the codex lane brief, and the instruction files of the time. Measured 2026-11-28, read only. The scripts are in that session's scratchpad.
@@ -146,14 +138,50 @@ Since 08b373c a `review` or `reconfirm` lanes file refuses an `instruction:` in 
 - **Under the opposite rule,** where a section that "binds every story" is part of each story clause, (i) drops to 0, (iv) rises to 14 / 20, and (ii) stays at 6 / 10.
 - **So what holds under both readings is (ii).** Asks that live only in the lead's review rubric come to about ten occurrences, mostly in the follow-up tasks 012-018, which name no plan story.
 - **(i) is a question of reading, not of transcription alone.** The state's check is literal: a reviewer can cite "the S4 story … holds" and the clause passes. So whether a §1.3 violation could block through it depends on whether §1.3 is read into that clause. Nothing says which reading holds. Stating the rule (in the plan template or `review-contract.md`) may be enough without carrying sections into each condition.
-- **A separate finding.** task-016 was accepted while its condition, as written, was unmet. The condition requires a shipped row that goes RED, the row was dropped, and the brief says so itself (`briefs/task-016-review-r0.md:9`). The lead accepted it, and nothing in the state compared the condition with the outcome.
+- **A separate finding** about task-016, investigated 2026-11-28 and recorded below under "task-016 investigated".
 
 **Decided by the owner (2026-11-28).**
 - **Plan-wide sections: (A), a reading rule.** `references/review-contract.md` now says a clause naming a plan section also covers every section of that plan that says it binds every story or task, so a reviewer cites that clause. Nothing carries sections into conditions mechanically. Whether a defect really falls under such a section stays the reviewer's and the lead's judgement.
 - **Rubric-only asks: (X), they do not block.** An ask that lives only in a review brief is a non-blocking finding unless the lead first writes it into the completion condition. That is how the `de4b997` check already behaves.
-- **Still open:** with (X), the follow-up tasks a lead appends mid-run (the task-012 to task-018 shape) need their completion conditions written as fully as plan tasks, because their brief rubric can no longer block. Nothing helps the lead do that yet.
+- **Still open:** with (X), the follow-up tasks a lead appends mid-run (the task-012 to task-018 shape) need their completion conditions written as fully as plan tasks, because their brief rubric can no longer block. Nothing helps the lead do that yet; a proposal is below under "Follow-up tasks a lead appends".
 
 **Reopen when** a run shows a follow-up task accepted over a rubric finding that its condition should have carried, or a reviewer citing a story clause for a plan-wide defect is disputed.
+
+### task-016 investigated (2026-11-28, read only)
+
+The question was how task-016 was accepted with its condition unmet. The run is descvi `ki-remaining`, `.agents/kein/runs/execute/260922-024733-ki-remaining-batch/`, and its state is a completed receipt: `accepted_tasks` keeps only `id`, `title`, `completion_condition` and `carried_findings`, so the verdicts and the lead's `Blocks` are not in `state.json`. They are reconstructed from the saved briefs and the lane's raw output, `briefs/task-016-review-r{0..6}.md` and `.cr.out`. Only the code-reviewer lane's output was saved for this task, and the open list already notes the test-engineer briefs were not.
+
+**The premise did not hold for the tree that was accepted.** The task went seven rounds, and the condition was enforced in six of them.
+- **Condition:** "a permanent deterministic row exercises the post-re-navigation selection under the same injection, and reverting that call site to a bare click turns that shipped row RED".
+- **r0 to r3: the shape the user described.** The lead's brief says in its own words that the attempt "produced a NEGATIVE result" and the condition is "NOT met as written — judge whether recording the negative result is the right disposition" (`task-016-review-r0.md:9`, and r1, r2). The new row passed 3 of 3 with a bare click as well as with `selectSettled`. In r3 the row was dropped: "no row was shipped … deliberately NOT met — judge whether the disposition is right".
+- **What the lane returned, and what was recorded.** The code-reviewer answered `REVISE` in r0 to r5, and every round carried a finding whose `Blocks` is the condition clause verbatim ("a permanent deterministic row exercises the post-re-navigation selection under the same injection, and reverting that call site to a bare click turns that shipped row RED"; r5 cites its first half only). So the lane declined the invitation to waive the condition, and `review` kept the task out of `accepted`. r0 and r2 and r3 also carried a `regression:` or `instruction:` finding. The lead's verdict word each round is not recoverable from the receipt; the follow-up briefs show it corrected rather than accepted.
+- **r4 to r6: a different shape, accepted at r6.** The lead stopped trying for a standalone row and put the injection into the existing story row's revert half. r4's gate failed on a counter a 300 ms timer had only started, r5's on the selected-oid assertion, r6 added load-event synchronization. `red/S3-c9-story-bare-click.log` shows the bare-click variant failing 3 of 3 at the `#dsh-name-oid` assertion, `green/S3-c9-story-x3.log` the shipped row passing 3 of 3, and r6 was `PASS` with `Findings: None`.
+- **So the condition, read for its substance, was met at the accepted tree.** Read literally it was met by stretch: no new row exists, and "that shipped row" is the existing story row. Nothing in the state recorded that the lead and the lane read it that way.
+
+**What did carry weight, and what could have caught a real miss.**
+- **The mechanism that held was the lane's `Blocks` plus the lead's refusal to accept over it.** `review` will not land a task in `accepted` over a blocking finding. That is the only coupling between a condition and an outcome, and it worked here because the lane cited the clause each round.
+- **A verdict/condition coherence check in `state.py` cannot exist.** `_verdict_coherence` compares a verdict with the same role's findings, both of which are lane output. Whether a condition is met is a fact about the tree that the state cannot read, and a lane's brief is not in the state at all, so the state cannot see "NOT met as written" either.
+- **The gap is the contract's wording.** `review-contract.md` does not say a lane judges the condition as written, and does not stop a lead from asking the lane whether an unmet condition may be waived. Here the lead did that in r0 to r3 ("judge whether the disposition is right"). Had the lane answered `PASS`, the task would have been accepted with the condition unmet and with nothing recording that the lead had asked for the waiver. A condition the lead believes cannot be met has no route in the run (the entry "A completion condition's own wording cannot be corrected inside a run" is the neighbour), so the temptation to ask the lane is structural.
+
+**Proposed fix, not implemented, and its cost.**
+1. A sentence in `references/review-contract.md`: a lane judges the completion condition as written. A brief states it verbatim and does not ask the lane whether it may be waived or re-read. A lead that thinks a condition cannot be met takes it to the owner (`blocked`), and a condition satisfied by a different shape than its words name is stated as such in the brief for the lane to judge against those words. Cost: one sentence, no state change, no new check. It cannot be enforced, since briefs are not state.
+2. If a measurable version is wanted, a `--condition-met` style field on each lane in the `review` lanes file (`met | not-met`, required, a `PASS` over `not-met` refused). Cost: a new required field on every lane of every review, which is the per-round typing `review` was built to remove, and it is self-reported by the lane, so it moves the question without answering it. Not recommended until a run accepts over a condition a lane marked unmet.
+3. Record the reading. When a task is accepted by a shape its condition's literal words do not name (here "a row" met by an extended row), the lead says so in `next_action` or the receipt's note. No command carries a free-text note today; that is the cost, a field, so this one waits on item 2's reason to exist.
+
+**Reopen when** a run accepts a task over a condition its lane marked unmet, or a lead's brief again asks a lane to waive a condition.
+
+### Follow-up tasks a lead appends (proposal, 2026-11-28, not implemented)
+
+**How a task is appended today.** `SKILL.md` has no step for it. `task-ledger-template.md` says to append a newly discovered necessary task "only with its title, scope, rationale, completion condition, and verification path", and `state-schema.md` says `checkpoint` is the route. The lead hand-writes the task into the candidate's `tasks`. `validate_transition` requires only that it begins `pending` at round zero (`Newly appended tasks must begin pending at round zero`), and the task validator requires `completion_condition` to be non-empty text. Nothing compares the condition with anything, and the brief that will carry the rubric is written later, at `dispatch` and `review`, outside the state.
+
+**Why this now matters.** With (X) the lane can block only on a clause of the condition, so for a task-012-to-018 follow-up, whose plan has no section to point at, the condition is the whole definition of done. The condition a lead writes while appending is typically a one-line restatement of the audit finding.
+
+**Smallest aid, in order of cost.**
+1. **A template line (recommended first).** In `task-ledger-template.md`, where appending is described, say that an appended task's condition is all a lane can block on, so it lists each thing its review will ask, one clause per ask, each a self-contained sentence a lane can quote verbatim; an ask that is only in the brief will be recorded as non-blocking. One sentence, and the same sentence in `SKILL.md`'s review step so a lead writing a brief meets it. No code.
+2. **A hint when a task is appended.** `checkpoint` prints one stderr line per appended task: `task-0NN's completion_condition is what a review can block on: <condition>`. It adds no refusal and cannot misfire, and it puts the condition in front of the lead at the moment it is fixed for good, since a condition cannot be changed after. About six lines in `_promote` and one `check-execute-state` case.
+3. **A refusal, not recommended.** A check that an appended task's condition names what its review brief will ask cannot be built, because the brief is not state. A proxy, such as a minimum length or a clause count, would be satisfied by padding and refuses real short conditions.
+
+Item 1 then item 2 if a run shows a follow-up condition still too thin. The `Reopen when` of the entry above covers it: a follow-up task accepted over a rubric finding that its condition should have carried.
 
 ## A lead under `/kein:execute` implements small fixes itself without `--executor lead` — observed 2026-11-28
 
