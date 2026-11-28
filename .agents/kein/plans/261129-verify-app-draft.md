@@ -169,3 +169,39 @@ disable-model-invocation: true
 - 확인: `agents/qa-tester.md`가 버전 관리 내용을 바꾸지 않고, 결함을 고치지 않고, 자기가 시작한 자원만 내리는 것을 읽었다. `plugin/skills/execute/references/review-contract.md`의 Confidence 5 문구를 읽었다.
 - 못 함: 이 스킬을 실제로 돌려 생성물을 만들고 `run`이 잡는지 보는 것. `ocs state-dir verify/<app>`처럼 임의 하위 경로를 받는지(`ocs state-dir runs/execute`가 쓰이는 것만 보았다). 생성되는 스킬의 description이 모델 호출에 걸리는 정도.
 - 출처에서 바꿔 쓴 문장 하나는 결함 가능성이 있다. 1단계의 "깨진 체크아웃은 고치거나 정확히 보고한다"를 "이 스킬의 일이 아니니 보고하고 중단"으로 좁혔는데, 출처는 "먼저 고치거나 정확히 보고"다. kein에서 이 스킬이 코드를 고치게 할지는 오너 결정이다.
+
+---
+
+## 리뷰 (`kein:critic`, 2026-11-29): REVISE
+
+### 리뷰어가 확인한 열린 질문
+
+- **내장 `run`이 생성된 스킬을 찾는 방식:** Claude Code 2.1.332 바이너리의 `run` 본문을 `strings`로 확인했다. `$PWD`에서 `.git`이 있는 곳까지 올라가며 `grep -Hm1 '^description:' "$d"/.claude/skills/*/SKILL.md`를 돌린다. description이 "이 앱을 띄우고 모는 것"을 말하면 그 SKILL.md를 "follow it verbatim"으로 읽는다.
+  - 디렉터리 이름은 보지 않는다.
+  - description은 물리적 한 줄이어야 한다. `description: >-`처럼 여러 줄 블록으로 쓰면 grep에 아무것도 잡히지 않는다.
+  - `name`은 생략할 수 있다.
+- **`ocs state-dir verify/<app>`:** 하위 경로를 받고 `mkdir -p`한다. 그런데 `.gitignore`에 걸리지 않는다. 무시되는 것은 `runs/`뿐이다.
+- **qa-tester:** `tools` 필드가 없어서 세션의 도구를 모두 물려받는다. Playwright MCP도 여기에 든다.
+
+### 발견
+
+1. **증거 위치가 `git status`에 뜨고 execute의 fingerprint를 움직인다.** 생성된 스킬에 `ocs` 호출을 쓰면 kein이 없는 동료나 CI에서 깨진다. 생성할 때 무시되는 리포 상대 경로 하나를 정하고, `git check-ignore`로 확인한 뒤 그 경로를 글자 그대로 쓴다.
+2. **qa-tester의 정리 규칙(`qa-tester.md:27`)이 증거를 지운다.** 브리프에 "증거 디렉터리는 산출물이다"라고 적거나, qa-tester에 예외를 둔다.
+3. **4단계가 "기대 결과를 일러 주지 않는다"고 한다.** qa-tester 계약은 기대 동작을 요구한다. 기대 관측은 feature 파일에 적힌 것 그대로이고, 적히지 않았으면 스킬의 결함으로 보고한다.
+4. **커밋 규칙이 세 곳에서 다르다.** 54행, 135행, 110행이다. 생성한 파일은 커밋하지 않고 보고한다. 커밋은 사용자나 그 리포의 지침이 허락할 때 리드가 한다.
+5. **maintain의 라이브 패스 불변식이 묶이지 않는다.** 여러 역할에 나눠 몰면 qa-tester가 매번 내린다. 그러니 디스패치마다 새로 띄우고 내리는 것으로 다시 쓰거나, 인스턴스를 넘기는 쪽을 정한다.
+6. **maintain에서 고치는 사람이 없다.** writer는 스크립트를 못 쓴다. 산문은 writer, 스크립트는 리드나 executor가 맡는다.
+7. **내장 `/run-skill-generator`가 있다.**
+   - 같은 바이너리에 있다. 설명은 "Author or improve the run-<unit> skill - a per-project skill that tells agents how to build, launch, and drive this project's app …"이고, 사용자 호출이다.
+   - `run`은 프로젝트 스킬이 낡았으면 이것을 권한다. 그래서 낡은 `verify-<app>` 옆에 경쟁하는 `run-<unit>`이 생기고, 그러면 `run`은 사용자에게 묻는 쪽으로 떨어진다.
+   - verify-app이 더하는 것은 Doctor, 증거 기준, feature map, maintain이다. 이것을 명시하고, 그 생성기의 모양이나 이름에 맞출지 정해야 한다. **오너가 먼저 정할 설계 질문이다.**
+8. **생성된 레시피가 실제보다 많이 증명된 것처럼 읽힌다.** 증명한 기능은 하나뿐이다.
+   - feature 색인에 기능마다 증명 상태를 적는다. 날짜, 커밋, 환경, 또는 "아직 몰아 보지 않음".
+   - 저자의 이미 데워진 머신도 대역이다. 레시피가 설치하지 않았는데 이미 있던 전제를 Launch 절에 적는다.
+9. **리드가 직접 확인하지 않는다.** qa-tester가 돌아오면 리드가 증거 디렉터리를 나열하고, 적어도 하나를 읽는다.
+10. **"frontmatter가 없으면 등록되지 않는다"는 Cursor 쪽 주장이다.** Claude Code에서는 틀리다. 실제 제약은 한 줄짜리 `description:`이다.
+11. **28행의 "평가 문서가 그렇게 보았다"는 출처가 없다.** B3를 다시 살린 결정도 기록되지 않았다.
+12. **66행이 스스로 모순된다.** 고치는지, 보고하고 멈추는지 하나를 고른다.
+13. **예시 파일의 증거 경로가 무시되지 않는 리포 경로다.** 그대로 옮기면 그 패턴이 퍼진다.
+14. **묶이지 않는 줄이 있다.** 114, 119, 120행, description의 "Only when the user invokes it.", 쓰이지 않는 `[<app>]` 인자다.
+15. **`spawn-guard.py`의 `DISPATCHING_SKILLS`에 `verify-app`을 넣어야 한다.** 빠지면 `check-spawn-guard`와 `bump-version`이 막는다.
