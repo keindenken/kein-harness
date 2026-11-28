@@ -168,6 +168,17 @@ The question was how task-016 was accepted with its condition unmet. The run is 
 2. If a measurable version is wanted, a `--condition-met` style field on each lane in the `review` lanes file (`met | not-met`, required, a `PASS` over `not-met` refused). Cost: a new required field on every lane of every review, which is the per-round typing `review` was built to remove, and it is self-reported by the lane, so it moves the question without answering it. Not recommended until a run accepts over a condition a lane marked unmet.
 3. Record the reading. When a task is accepted by a shape its condition's literal words do not name (here "a row" met by an extended row), the lead says so in `next_action` or the receipt's note. No command carries a free-text note today; that is the cost, a field, so this one waits on item 2's reason to exist.
 
+**Deliberated 2026-11-28: do not add either proposal.** An independent `kein:critic` judged both in `/kein:deliberate` Before mode.
+- **The lane-judges-as-written sentence.**
+  - It is already held. A `Blocks` value quotes the clause verbatim (`references/review-contract.md:36`), a falsified condition has no in-run route (`task-ledger-template.md:14`), and a blind lane gets no desired outcome (`review-contract.md:11`).
+  - Exposure is one task in the one run whose briefs survive. That task's lanes refused every time, and it was accepted only on a tree that met the condition.
+  - The word "reinterpret" would forbid an honest question such as task-009's "judge whether that row covers the story".
+- **The follow-up template line, the `SKILL.md` sentence and the checkpoint hint.**
+  - `review-contract.md:40` already says a brief-only ask blocks only once it is in the condition, and the lead reads that contract before review.
+  - Across the 36 archived states, the 47 appended tasks have longer conditions than the others: median 461 characters against 338. Only ki-remaining's 012-018 were thin.
+  - No run has yet gone through the de4b997 rule.
+  - If the reopen condition below fires, the cheapest addition is one clause in the append sentence at `task-ledger-template.md:14`, and nothing in `SKILL.md`.
+
 **Reopen when** a run accepts a task over a condition its lane marked unmet, or a lead's brief again asks a lane to waive a condition.
 
 ### Follow-up tasks a lead appends (proposal, 2026-11-28, not implemented)
