@@ -116,13 +116,13 @@ claude plugin install kein@kein --scope user
 
 탐색은 전역이고 프로젝트 수준의 대응물이 없습니다. 사용자 스킬 디렉터리 아래의 폴더가 등록됩니다. 같은 폴더를 프로젝트의 `.claude/skills/` 아래에 두면 플러그인으로 발견되지 않습니다. 이는 측정한 것입니다. `<project>/.claude/skills/probe/.claude-plugin/plugin.json`에 심어 둔 프로브 플러그인은 `claude plugin list`에 나타나지 않았습니다.
 
-프로젝트마다 달라지는 곳은 `enabledPlugins`를 통한 활성화입니다. 권장 설정은 뒤집은 기본값입니다. `~/.claude/settings.json`에 `"kein@skills-dir": false`를 두어 하네스를 어디서나 끄고, 원하는 프로젝트가 각자 옵트인하게 합니다. 이것은 모든 머신에 있는 것이 아니라 설정상의 선택입니다. 예를 들어 `--scope user` 마켓플레이스 설치는 거기에 `"kein@kein": true`를 씁니다. 이 리포지토리는 `.claude/settings.json`으로 스스로 옵트인합니다.
+프로젝트마다 달라지는 곳은 `enabledPlugins`를 통한 활성화입니다. 권장 설정은 뒤집은 기본값입니다. `~/.claude/settings.json`에 `"kein@skills-dir": false`를 두어 하네스를 어디서나 끄고, 원하는 프로젝트가 각자 옵트인하게 합니다. 이것은 모든 머신에 있는 것이 아니라 설정상의 선택입니다. 예를 들어 `--scope user` 마켓플레이스 설치는 거기에 `"kein@kein": true`를 씁니다. 이 리포지토리는 체크아웃마다 커밋하지 않는 `.claude/settings.local.json`으로 옵트인합니다. 클론하는 모든 사람에게 하네스를 켜려는 프로젝트는 같은 항목을 커밋되는 `.claude/settings.json`에 둡니다.
 
 ```json
 { "enabledPlugins": { "kein@skills-dir": true } }
 ```
 
-옵트인은 한 줄이므로, 다른 프로젝트도 같은 파일을 추가해 하네스를 쓸 수 있습니다.
+옵트인은 한 줄이므로, 다른 프로젝트도 같은 방식으로 하네스를 쓸 수 있습니다.
 
 옵트아웃보다 옵트인을 택한 이유는, 전역으로 살아 있는 하네스가 요청하지 않은 프로젝트에까지 닿기 때문입니다. 플러그인이 로드되어 있다는 이유만으로 관련 없는 프로젝트 안에서 `kein:` 서브에이전트가 디스패치된 적이 있습니다. 기본이 꺼짐이면 스킬이 없는 대조군 arm도 가능해지는데, 항상 로드되는 플러그인은 이를 조용히 오염시킵니다.
 

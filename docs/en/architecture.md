@@ -116,13 +116,13 @@ Discovery and activation are separate layers, and only the second one is per pro
 
 Discovery is global and has no project-level equivalent. A folder under a user skills directory is what gets registered. The same folder under a project's `.claude/skills/` is not discovered as a plugin. That was measured: a probe plugin planted at `<project>/.claude/skills/probe/.claude-plugin/plugin.json` never appeared in `claude plugin list`.
 
-Activation is where projects differ, through `enabledPlugins`. The recommended setup is an inverted default: put `"kein@skills-dir": false` in `~/.claude/settings.json`, so the harness is off everywhere, and let each project that wants it opt in. This is a setup choice, not something every machine has; a `--scope user` marketplace install, for one, writes `"kein@kein": true` there. This repository opts itself in through `.claude/settings.json`:
+Activation is where projects differ, through `enabledPlugins`. The recommended setup is an inverted default: put `"kein@skills-dir": false` in `~/.claude/settings.json`, so the harness is off everywhere, and let each project that wants it opt in. This is a setup choice, not something every machine has; a `--scope user` marketplace install, for one, writes `"kein@kein": true` there. Each checkout of this repository opts itself in through its own `.claude/settings.local.json`, which is not committed. A project that wants the harness for everyone who clones it puts the same entry in a committed `.claude/settings.json`:
 
 ```json
 { "enabledPlugins": { "kein@skills-dir": true } }
 ```
 
-Opting in is one line, so any other project can take the harness by adding the same file.
+Opting in is one line, so any other project can take the harness the same way.
 
 The reason for opt-in over opt-out is that a globally live harness reaches projects that never asked for it: `kein:` subagents were dispatched inside an unrelated project simply because the plugin was loaded there. Off-by-default also makes a skill-absent control arm possible, which an always-loaded plugin would quietly contaminate.
 
