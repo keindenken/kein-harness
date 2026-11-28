@@ -3677,6 +3677,81 @@ def _section_revision_confirmation(tmp):
         reason="returned PASS over its own recorded finding")
 
 
+def _section_reconfirm(tmp):
+    # `reconfirm` records the re-confirmation lanes of an amended plan through a command: the lead types the verdict, the hash the lane judged and the findings, and the command stamps `reviewed_at`, the round and the fingerprint itself.
+    repo = _seeded_repo(tmp, "reconfirm")
+    tasks = [{"id": f"task-00{n}", "title": "t", "scope": [f"{name}.txt"], "completion_condition": "it works",
+              "verification_path": ["true"], "rationale": "r"} for n, name in ((1, "a"), (2, "b"), (3, "c"))]
+    state_path, candidate_path = _start_lane(repo, "260101-000000-reconfirm", tasks, "reconfirm fixture", max_rounds=4)
+    current, attempt, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
+    lanes_path = state_path.parent / "reconfirm-lanes.json"
+
+    for task_id in ("task-001", "task-002"):
+        must(f"dispatching {task_id}", set_status(task_id, "implementing"))
+        must(f"verifying {task_id}", set_status(task_id, "verifying", latest_verification=[split_verification(task_id)]))
+        must(f"reviewing {task_id}", set_status(task_id, "reviewing"))
+        must(f"accepting {task_id}", set_status(task_id, "accepted", acceptance={"round": 1, "worktree_fingerprint": "auto", "reviewers": [split_verdict(task_id)]}))
+
+    def lane(task_id, word="PASS", findings=None, input_hash=None, role="architect"):
+        return {"task_id": task_id, "role": role, "verdict": word, "fresh": True, "independent": True,
+                "input_sha256": input_hash if input_hash is not None else current()["input"]["sha256"], "findings": findings or []}
+
+    def lane_finding(**extra):
+        return {key: value for key, value in finding("architect", "minor", None, **extra).items() if key != "reviewer_role"}
+
+    def reconfirm(*entries):
+        write(lanes_path, list(entries))
+        return run(repo, "reconfirm", str(state_path), "--lanes", str(lanes_path))
+
+    def refused(label, result, reason):
+        if result.returncode == 0:
+            failures.append(f"{label} was accepted, and must not have been")
+        elif reason not in result.stderr:
+            failures.append(f"{label} was refused for the wrong reason, expected {reason!r}: {result.stderr.strip()}")
+
+    refused("reconfirm on a run that was never amended", reconfirm(lane("task-001")), "is not waiting for a re-confirmation")
+    original_hash = current()["input"]["sha256"]
+    amend_result = run(repo, "amend", str(state_path), "--summary", "reconfirm fixture, amended", "--reason", "owner ruling")
+    if amend_result.returncode != 0:
+        failures.append(f"the reconfirm fixture's amendment was refused: {amend_result.stderr.strip()}")
+    amended_hash = current()["input"]["sha256"]
+
+    before = current()
+    result = reconfirm(lane("task-001", input_hash=original_hash))
+    refused("a lane that judged the superseded input", result, "task-001")
+    for expected in (original_hash, amended_hash):
+        if expected not in result.stderr:
+            failures.append(f"the stale-input refusal did not name {expected}: {result.stderr.strip()}")
+    refused("a task that is not accepted", reconfirm(lane("task-003")), "is not waiting for a re-confirmation")
+    refused("a PASS that carries a finding", reconfirm(lane("task-001", findings=[lane_finding()])), "over its own findings")
+    refused("a REVISE with no finding", reconfirm(lane("task-001", word="REVISE")), "with no findings")
+    refused("a finding marked fixed", reconfirm(lane("task-002", word="REVISE", findings=[lane_finding(fixed=True)])), "marks a finding fixed")
+    refused("an entry that names a task twice", reconfirm(lane("task-001"), lane("task-001")), "named twice")
+    if current() != before:
+        failures.append("a refused reconfirm changed the state")
+
+    result = reconfirm(lane("task-001"))
+    if result.returncode != 0:
+        failures.append(f"a confirming PASS was refused: {result.stderr.strip()}")
+    confirmed = by_id(current(), "task-001")
+    reviewers = confirmed["acceptance"]["reviewers"]
+    if confirmed["status"] != "accepted" or len(reviewers) != 2 or confirmed["acceptance"].get("input_sha256") != amended_hash:
+        failures.append(f"the confirmed task was not left accepted with its verdict recorded and its input hash moved: {confirmed}")
+    elif reviewers[-1]["reviewer_role"] != "architect" or reviewers[-1]["round"] != 1 or reviewers[-1]["worktree_fingerprint"] != confirmed["acceptance"]["worktree_fingerprint"] or not reviewers[-1]["reviewed_at"]:
+        failures.append(f"the command did not fill the verdict's round, fingerprint and reviewed_at: {reviewers[-1]}")
+    refused("a task already confirmed", reconfirm(lane("task-001")), "is not waiting for a re-confirmation")
+
+    finding_of_lane = lane_finding()
+    result = reconfirm(lane("task-002", word="REVISE", findings=[finding_of_lane]))
+    if result.returncode != 0:
+        failures.append(f"a REVISE re-confirmation was refused: {result.stderr.strip()}")
+    corrected = by_id(current(), "task-002")
+    if corrected["status"] != "correcting" or corrected["round"] != 2 or corrected["acceptance"] is not None or corrected["latest_verification"] != []:
+        failures.append(f"a REVISE re-confirmation did not move task-002 to correcting at round 2: {corrected}")
+    if [item["claim"] for item in corrected["unresolved_findings"]] != ["c"] or corrected["unresolved_findings"][0]["reviewer_role"] != "architect":
+        failures.append(f"the lane's findings were not the correcting task's unresolved findings: {corrected['unresolved_findings']}")
+
+
 def _section_primed_acceptance(tmp):
     # R3.1 - without `--primed`, a closure check from the same reviewer is never fresh, so its positive
     # result cannot accept a correction; a run started `--primed` is the one exception, letting the
@@ -4562,6 +4637,9 @@ EXECUTE_HELP = {
                "[-h] --lanes LANES [--verification VERIFICATION] [--next NEXT_ACTION] destination task-id",
                ["JSON array of lanes, each {role, verdict, fresh, independent, findings}, one lane per role",
                 "JSON array of {command, exit_code} run on the corrected tree, replacing the task's verification on an acceptance"]),
+    "reconfirm": ("accepted -> accepted | correcting for the tasks an amendment left waiting, recording each re-confirmation lane's verdict from a lanes file; a stale input_sha256 is refused",
+                  "[-h] --lanes LANES [--next NEXT_ACTION] destination",
+                  ["JSON array with one entry per task, each {task_id, role, verdict, fresh, independent, input_sha256, findings}, input_sha256 being the hash of the amended input the lane judged"]),
     "abort": ("any nonterminal run -> aborted; builds the aborted receipt from the saved state and stamps aborted_at itself",
               "[-h] --reason REASON destination",
               ["why the run stops, recorded in the aborted receipt"]),
@@ -5576,6 +5654,7 @@ SECTIONS = [
     ("close", (), _section_close),
     ("submit", (), _section_submit),
     ("revision-confirmation", (), _section_revision_confirmation),
+    ("reconfirm", (), _section_reconfirm),
     ("primed-acceptance", (), _section_primed_acceptance),
     ("max-rounds", (), _section_max_rounds),
     ("review-input", (), _section_review_input),
