@@ -69,9 +69,10 @@ NONTERMINAL_FIELDS = frozenset({
 })
 # Present only when the run uses them, so a run that does not is shaped exactly as before.
 # `primed` and `max_rounds` are the invocation's flags, fixed at `start` and unchanged for the rest of the run -- there is no dedicated round-opening command here to raise `max_rounds` against, the way `ralplan open --max-rounds` can, and `amend` moves only the input, so a run that needs a higher bound is aborted and a new run started.
+# `executor` is the run-level permission `start --executor lead` records, fixed for the run like `primed` and carried into the receipt; its one value is `lead`, and `dispatch --lead` refuses on a run without it.
 # `flow` is the pointer to the fsd run this run joined, written once at `start` and carried unchanged into every receipt.
-NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "flow"})
-COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "withdrawn_tasks", "flow"})
+NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "flow"})
+COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "withdrawn_tasks", "flow"})
 COMPLETED_FIELDS = frozenset({
     "schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input",
     "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings",
@@ -102,7 +103,8 @@ TASK_FIELDS = frozenset({
 # non-fresh closure-check verdict to the role that actually raised the `BLOCK` it is checking, rather
 # than admitting any role at all; a task with none recorded -- one never blocked, or a state predating
 # this field -- closes primed for no role and takes a fresh lane.
-TASK_OPTIONAL = frozenset({"scope_fingerprint", "dispatch_scope_fingerprint", "parked", "blocking_roles", "withdrawn", "diverged_paths"})
+# `lead_citations` records that the lead implemented the task itself: the files it cited at `dispatch`, each a key of the task's `dispatch_scope_fingerprint` with an optional `:line` suffix. It follows the seal's lifecycle (set on `pending -> implementing`, dropped where the seal is dropped), so its absence means the task was delegated.
+TASK_OPTIONAL = frozenset({"scope_fingerprint", "dispatch_scope_fingerprint", "parked", "blocking_roles", "withdrawn", "diverged_paths", "lead_citations"})
 PARKED_FIELDS = frozenset({"question", "from", "decision_ref", "at"})
 # `withdrawn` carries `reason`, `from`, `at`: required exactly when `status` is `withdrawn`, refused otherwise. A task is withdrawn only from `pending` or `parked` -- states in which it holds no writes of its own, except a park that carries `route` -- so withdrawing one cannot strand partial work. That holds for a park whose scope still matches the seal taken at dispatch, and for a pending task; a park that left a path diverged from the seal (`parked.route`, which reads clean against HEAD because the task's own write was committed) holds the task's work in the tree, and such a task is not withdrawn. It occupies no scope and counts as done for completion, and the completed receipt names it with its reason, so a task that left the plan is a recorded decision.
 # `diverged_paths` on a task is what `unpark` keeps of a park that took the second route: the paths whose own write was committed, so that they read clean against HEAD while still holding the task's unaccepted work. A park record is dropped when the task is unparked, and nothing else remembered that work was in the tree, which let `unpark` then `withdraw` get around the refusal. The field only grows -- `unpark` is the one writer, adding to what it already holds -- and a task that carries it is not withdrawn; it is finished, or the run is aborted.
@@ -141,7 +143,7 @@ ACCEPTANCE_OPTIONAL = frozenset({"fixed", "input_sha256"})
 COMPLETED_INPUT_FIELDS = frozenset({"reference", "sha256"})
 COMPLETED_WORKTREE_FIELDS = frozenset({"root", "final_fingerprint"})
 ACCEPTED_TASK_FIELDS = frozenset({"id", "title", "completion_condition", "carried_findings"})
-ACCEPTED_TASK_OPTIONAL = frozenset({"fixed_findings"})
+ACCEPTED_TASK_OPTIONAL = frozenset({"fixed_findings", "lead_citations"})
 # The refusal a completed receipt gets when the tree no longer matches the fingerprint the final audit saw; `close` matches on this text to add its hint.
 FINGERPRINT_MISMATCH = "Completed fingerprint does not match the worktree"
 # `observed_at` and `reviewed_at` are captured by whichever step ran before the checkpoint that
@@ -736,6 +738,31 @@ def _is_legacy_dispatch_seal(value: Any) -> bool:
     return isinstance(value, dict) and set(value) == FINGERPRINT_FIELDS
 
 
+def _split_citation(citation: str) -> Tuple[str, Optional[int]]:
+    """A citation's path and line: the last `:` followed by a positive decimal integer ends the path, and anything else is all path, so a malformed line suffix fails as a path outside the scope."""
+    head, separator, tail = citation.rpartition(":")
+    if separator and head and tail.isascii() and tail.isdigit() and int(tail) >= 1:
+        return head, int(tail)
+    return citation, None
+
+
+def _line_count(content: bytes) -> int:
+    return content.count(b"\n") + (1 if content and not content.endswith(b"\n") else 0)
+
+
+def _lead_citations_shape_errors(value: Any, label: str) -> List[str]:
+    if not isinstance(value, list) or not value:
+        return [f"{label} lead_citations must be a non-empty list of unique non-empty strings"]
+    seen = set()
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            return [f"{label} lead_citations item {item!r} must be a non-empty string"]
+        if item in seen:
+            return [f"{label} lead_citations item {item!r} is listed twice"]
+        seen.add(item)
+    return []
+
+
 def _acceptance_input_hash(acceptance: Any, input_value: Any) -> Optional[str]:
     """The input hash an acceptance counts as having been made under, for the revision-confirmation gate.
 
@@ -797,6 +824,21 @@ def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = f
         blocking_roles_value = task["blocking_roles"]
         if not isinstance(blocking_roles_value, list) or not all(isinstance(role, str) and role.strip() for role in blocking_roles_value):
             errors.append("Task blocking_roles must be a list of non-empty role strings")
+    if "lead_citations" in task:
+        citations = task["lead_citations"]
+        task_label = f"Task {task.get('id', '?')}"
+        shape_errors = _lead_citations_shape_errors(citations, task_label)
+        errors.extend(shape_errors)
+        if not shape_errors:
+            seal = task.get("dispatch_scope_fingerprint")
+            if task.get("status") in {"pending", "withdrawn"}:
+                errors.append(f"{task_label} lead_citations {citations!r} cannot be held by a {task.get('status')} task: dispatch writes them and the transitions that drop the seal drop them")
+            if not isinstance(seal, dict) or _is_legacy_dispatch_seal(seal):
+                errors.append(f"{task_label} lead_citations {citations!r} need the task's current dispatch_scope_fingerprint to cite against")
+            else:
+                for citation in citations:
+                    if _split_citation(citation)[0] not in seal:
+                        errors.append(f"{task_label} citation {citation!r} is not a file inside the task's scope at dispatch; a directory, an ignored file, or a file the task creates cannot be cited")
     parked = task.get("parked")
     if task.get("status") == "parked":
         if not isinstance(parked, dict) or set(parked) - PARKED_OPTIONAL != PARKED_FIELDS:
@@ -1038,6 +1080,8 @@ def _validate_run_options(payload: Dict[str, Any]) -> List[str]:
         errors.append("`primed` is present only as true")
     if "max_rounds" in payload and (type(payload["max_rounds"]) is not int or payload["max_rounds"] < 1):
         errors.append("`max_rounds` must be a positive integer")
+    if "executor" in payload and payload["executor"] != "lead":
+        errors.append("`executor` is present only as lead")
     return errors
 
 
@@ -1117,6 +1161,8 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
             errors.extend(_validate_task(task, current_fingerprint, inherited, now, primed, existing_stamps, existing_roles))
             if isinstance(task, dict):
                 identifiers.append(task.get("id"))
+                if "lead_citations" in task and payload.get("executor") != "lead":
+                    errors.append(f"Task {task.get('id', '?')} carries lead_citations but the run was not started with --executor lead")
         if len(identifiers) != len(set(identifiers)):
             errors.append("Task ids must be unique")
         # At the round bound, a task still reviewing a `BLOCK` cannot open another correction round --
@@ -1195,6 +1241,10 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
                 errors.extend(_validate_findings(task.get("carried_findings"), task.get("completion_condition"), existing_roles=existing_roles))
                 if task.get("fixed_findings") is not None:
                     errors.extend(_validate_findings(task.get("fixed_findings"), task.get("completion_condition"), existing_roles=existing_roles))
+                if "lead_citations" in task:
+                    errors.extend(_lead_citations_shape_errors(task["lead_citations"], f"Accepted task summary {task.get('id', '?')}"))
+                    if payload.get("executor") != "lead":
+                        errors.append(f"Accepted task summary {task.get('id', '?')} carries lead_citations but the run was not started with --executor lead")
                 if _blocking(task.get("carried_findings")):
                     errors.append("Accepted task summary cannot carry a blocking finding")
             if len(accepted_ids) != len(set(accepted_ids)):
@@ -1333,7 +1383,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         if input_changed:
             errors.extend(_amendment_transition_errors(previous.get("input"), candidate.get("input")))
         # Fixed at `start`, for the life of the run: there is no round-opening command here to hook a raise onto the way `ralplan open --max-rounds` does, and `amend` moves only the input, so a run that needs a higher bound is aborted and a new run started.
-        for key in ("primed", "max_rounds"):
+        for key in ("primed", "max_rounds", "executor"):
             if previous.get(key) != candidate.get(key):
                 errors.append(f"Transition cannot change {key}")
         if previous.get("worktree", {}).get("root") != candidate.get("worktree", {}).get("root"):
@@ -1464,6 +1514,9 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             seal_may_change = (old_status == "pending" and new_status == "implementing") or (old_status == "parked" and new_status in {"pending", "withdrawn"})
             if not seal_may_change and old.get("dispatch_scope_fingerprint") != task.get("dispatch_scope_fingerprint"):
                 errors.append(f"{task['id']} dispatch_scope_fingerprint cannot change except when dispatched or unparked")
+            # `lead_citations` follows the seal: it is written at dispatch, dropped where the seal is dropped, and carried unchanged everywhere else, correction rounds included.
+            if not seal_may_change and old.get("lead_citations") != task.get("lead_citations"):
+                errors.append(f"{task['id']} lead_citations cannot change except when dispatched or unparked")
             # `blocking_roles` is sealed the same way: `_autofill` derives it fresh from the candidate's
             # own `unresolved_findings` on exactly one transition, `entering_correction`, and it is
             # frozen everywhere else. Without this, dropping it, rewriting it to name an uninvolved role,
@@ -1536,7 +1589,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         unconfirmed_ids = _unconfirmed_task_ids(previous)
         if unconfirmed_ids:
             errors.append(f"Completion requires every accepted task confirmed against the run's current input revision; unconfirmed: {', '.join(unconfirmed_ids)}")
-        for key in ("primed", "max_rounds"):
+        for key in ("primed", "max_rounds", "executor"):
             if previous.get(key) != candidate.get(key):
                 errors.append(f"Completion receipt must carry {key} as the run held it")
         final_fingerprint = candidate.get("worktree", {}).get("final_fingerprint")
@@ -1576,7 +1629,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         expected_tasks = [
             {**{key: task.get(key) for key in ACCEPTED_TASK_FIELDS - {"carried_findings"}},
              "carried_findings": task.get("unresolved_findings", []),
-             **({"fixed_findings": task["acceptance"]["fixed"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("fixed") else {})}
+             **({"fixed_findings": task["acceptance"]["fixed"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("fixed") else {}),
+             **({"lead_citations": task["lead_citations"]} if "lead_citations" in task else {})}
             for task in previous.get("tasks", []) if task.get("status") == "accepted"
         ]
         if candidate.get("accepted_tasks") != expected_tasks:
@@ -1876,6 +1930,20 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
                     fresh = _scope_content_digest(root, scope)
                     if fresh != task["dispatch_scope_fingerprint"]:
                         raise ValueError(f"{task['id']} dispatch_scope_fingerprint does not match the scope's content at this checkpoint")
+                # A line citation needs the file itself: the seal proves the path is in the scope, and the line must fall inside the content as it is now, which the seal check above has just tied to the sealed content. A symlink has no lines of its own to cite.
+                if old_status == "pending" and new_status == "implementing" and isinstance(task.get("lead_citations"), list):
+                    for citation in task["lead_citations"]:
+                        cited_path, cited_line = _split_citation(citation) if isinstance(citation, str) else ("", None)
+                        if cited_line is None:
+                            continue
+                        cited_file = root / cited_path
+                        if cited_file.is_symlink():
+                            raise ValueError(f"{task['id']} citation {citation!r} names a symlink, which has no lines to cite")
+                        if not cited_file.is_file():
+                            raise ValueError(f"{task['id']} citation {citation!r} names a file that does not exist")
+                        lines = _line_count(cited_file.read_bytes())
+                        if not 1 <= cited_line <= lines:
+                            raise ValueError(f"{task['id']} citation {citation!r} is outside the file's {lines} lines")
                 # `implementing | correcting -> parked` leaves on either of two routes; `validate_transition` already refused a task with no seal, or a legacy-shaped one, to compare against. The first route -- the scope's actual content matches what `dispatch` sealed everywhere -- needs nothing from HEAD at all, so it is checked first and stays cheap: when it holds, `parked.route` and `parked.diverged_paths` must not appear either, since a scope that matches its seal outright never diverged from anything to report and a candidate carrying them anyway is claiming a route it never took. Only once the seal comparison fails somewhere does the second route get asked, and it is asked per path, not of the whole scope: the seal answers "this task did not write here" and `_scope_head_status` (whose docstring carries the argument for why HEAD-clean is a sound second answer) answers "whatever is here is already accepted", and either answer clears a path on its own -- a path is evidence of unaccepted work only where it fails both. That is why an untracked path the seal already holds unchanged -- present at dispatch, never touched since -- never blocks: it clears on the seal answer alone and the HEAD question is never asked of it. `route` still carries only the one value even though the check is now per path, because there is still only one further question a failed seal comparison can raise -- clean against HEAD -- asked over however many paths did not clear the seal; nothing about answering it per path adds a second kind of route, only a narrower set of paths the question is asked over. Neither route holding is the only refusal, and it names only the paths that actually block -- diverging from the seal and not clean against HEAD -- not every path that merely diverges, and, since a plain `git diff` stays silent over a new untracked file, which of those blocking paths are untracked rather than modified.
                 if new_status == "parked" and old_status in {"implementing", "correcting"}:
                     dispatched_scope = old_task.get("dispatch_scope_fingerprint")
@@ -2028,7 +2096,7 @@ def _load_tasks(path: Path) -> List[Dict[str, Any]]:
 def start(destination: Path, kind: str, reference: Optional[Path], summary: Optional[str],
           declared_status: Optional[str], worktree: Path, tasks_path: Path,
           next_action: Optional[str], primed: bool = False, max_rounds: Optional[int] = None,
-          flow: Optional[Dict[str, Any]] = None) -> None:
+          flow: Optional[Dict[str, Any]] = None, executor: Optional[str] = None) -> None:
     if destination.exists():
         raise ValueError(f"{destination} already exists; a run is started once")
     root, common = canonical_worktree(worktree)
@@ -2071,6 +2139,8 @@ def start(destination: Path, kind: str, reference: Optional[Path], summary: Opti
         candidate["primed"] = True
     if max_rounds is not None:
         candidate["max_rounds"] = max_rounds
+    if executor is not None:
+        candidate["executor"] = executor
     if flow is not None:
         candidate["flow"] = flow
     _promote(destination, candidate)
@@ -2131,14 +2201,34 @@ def _named_tasks(state: Dict[str, Any], task_ids: List[str]) -> Dict[str, Dict[s
     return by_id
 
 
-def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str]) -> None:
+def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str], lead: bool = False, cites: Optional[List[str]] = None) -> None:
     """`pending -> implementing`, sealing `dispatch_scope_fingerprint` before any executor is dispatched.
 
     This command is the seal: it reads the worktree and writes the checkpoint synchronously, and only once it has returned does the lead tell an executor to start writing that task's scope. Nothing else orders those two events, so a lead that dispatches the executor first and runs this afterward has already broken the guarantee -- the ledger contract states the order because the state machine cannot enforce it from here.
+
+    `lead` takes one task the lead implements itself, on a run started with `--executor lead`, and records `cites` on it as `lead_citations`; whether each citation is a file inside the task's scope is the checkpoint's validation, which this builder runs.
     """
     state = _load(destination)
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
         raise ValueError("Terminal state cannot transition")
+    citations: List[str] = []
+    if cites and not lead:
+        raise ValueError("--cite is only for a task dispatched with --lead")
+    if lead:
+        if len(task_ids) != 1:
+            raise ValueError("--lead takes exactly one task, so the citations bind to that task")
+        if state.get("executor") != "lead":
+            raise ValueError("this run was not started with --executor lead, so the task is delegated: dispatch it without --lead")
+        if not cites:
+            raise ValueError("--lead needs at least one --cite <path[:line]> of a file in the task's scope; with none, delegate the task instead")
+        for cite in cites:
+            while cite.startswith("./"):
+                cite = cite[2:]
+            if not cite.strip():
+                raise ValueError("a --cite must not be empty")
+            if cite in citations:
+                raise ValueError(f"--cite {cite!r} is given twice")
+            citations.append(cite)
     by_id = _named_tasks(state, task_ids)
     for task_id in task_ids:
         status = by_id[task_id].get("status")
@@ -2161,6 +2251,9 @@ def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str])
         if task.get("id") in task_ids:
             task["status"] = "implementing"
             task["dispatch_scope_fingerprint"] = AUTO
+            task.pop("lead_citations", None)
+            if citations:
+                task["lead_citations"] = citations
     candidate["next_action"] = next_action or f"await verification for {', '.join(task_ids)}"
     _promote(destination, candidate)
 
@@ -2219,6 +2312,7 @@ def unpark(destination: Path, task_ids: List[str], next_action: Optional[str]) -
             task["status"] = "pending"
             task.pop("parked", None)
             task.pop("dispatch_scope_fingerprint", None)
+            task.pop("lead_citations", None)
     candidate["next_action"] = next_action or f"dispatch {', '.join(task_ids)}"
     _promote(destination, candidate)
 
@@ -2247,6 +2341,7 @@ def withdraw(destination: Path, task_ids: List[str], reason: str, next_action: O
             task["withdrawn"] = {"reason": reason.strip(), "from": from_status, "at": at}
             task.pop("parked", None)
             task.pop("dispatch_scope_fingerprint", None)
+            task.pop("lead_citations", None)
             task["latest_verification"] = []
             task["acceptance"] = None
     candidate["next_action"] = next_action or f"{', '.join(task_ids)} withdrawn: {reason.strip()}"
@@ -2610,14 +2705,15 @@ def close(destination: Path) -> None:
         "accepted_tasks": [
             {**{key: task.get(key) for key in ACCEPTED_TASK_FIELDS - {"carried_findings"}},
              "carried_findings": task.get("unresolved_findings", []),
-             **({"fixed_findings": task["acceptance"]["fixed"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("fixed") else {})}
+             **({"fixed_findings": task["acceptance"]["fixed"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("fixed") else {}),
+             **({"lead_citations": task["lead_citations"]} if "lead_citations" in task else {})}
             for task in tasks if task.get("status") == "accepted"
         ],
         "final_verification": state.get("latest_verification", []),
         "final_audit": state.get("final_audit", []),
         "carried_findings": state.get("unresolved_findings", []),
     }
-    for key in ("primed", "max_rounds", "flow"):
+    for key in ("primed", "max_rounds", "executor", "flow"):
         if key in state:
             candidate[key] = state[key]
     withdrawn = [
@@ -2675,6 +2771,8 @@ def main() -> int:
                               help="JSON array of tasks, each with id, title, scope, completion_condition, verification_path, rationale")
     start_parser.add_argument("--primed", action="store_true",
                               help="after a BLOCK correction, the reviewer that raised it may check the fix and approve")
+    start_parser.add_argument("--executor", choices=("lead",), default=None,
+                              help="the lead may implement a task itself, citing a file in its scope at dispatch; fixed for the run's whole life")
     start_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",
                               help="at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them")
     flow_group = start_parser.add_mutually_exclusive_group()
@@ -2692,6 +2790,8 @@ def main() -> int:
     dispatch_parser = commands.add_parser("dispatch", help="pending -> implementing, sealing dispatch_scope_fingerprint before any executor is dispatched; run this before telling an executor to start, never after")
     dispatch_parser.add_argument("destination", type=Path)
     dispatch_parser.add_argument("task_ids", nargs="+", metavar="task-id")
+    dispatch_parser.add_argument("--lead", action="store_true", help="the lead implements this one task itself; needs a run started with --executor lead and at least one --cite")
+    dispatch_parser.add_argument("--cite", action="append", default=None, metavar="PATH[:LINE]", help="a repository-relative path of a file in the task's scope the lead read, repeatable; only with --lead")
     dispatch_parser.add_argument("--next", dest="next_action", default=None)
 
     park_parser = commands.add_parser("park", help="pending|implementing|correcting -> parked; refuses a write-active task whose scope is not yet restored to its dispatch content and not clean against HEAD either")
@@ -2763,7 +2863,7 @@ def main() -> int:
             print(args.destination)
             return 0
         if args.command == "dispatch":
-            dispatch(args.destination, args.task_ids, args.next_action)
+            dispatch(args.destination, args.task_ids, args.next_action, args.lead, args.cite)
             print(args.destination)
             return 0
         if args.command == "park":
@@ -2804,7 +2904,7 @@ def main() -> int:
             input_path = os.path.abspath(args.reference) if args.reference is not None else None
             pointer, notice = _flow.resolve_flow(destination, "execute", _flow.canonical_root(args.worktree), args.flow, args.no_flow, args.kind == "plan", input_path)
             start(destination, args.kind, args.reference, args.summary, args.declared_status,
-                  args.worktree, args.tasks_path, args.next_action, args.primed, args.max_rounds, pointer)
+                  args.worktree, args.tasks_path, args.next_action, args.primed, args.max_rounds, pointer, args.executor)
             if notice is not None:
                 print(notice, file=sys.stderr)
             print(destination)

@@ -69,7 +69,9 @@ Nothing in `SKILL.md` or `references/review-contract.md` says how an artifact th
 
 Options, not yet decided: a sentence in the lead prompt or the review contract ("a demonstration you ran yourself is evidence only as files written under the run directory as it ran"); a pre-lane check the lead runs, byte-exact whole-line membership of every quoted line plus `LC_ALL=C grep -c $'[\x01-\x08\x0b-\x1f]'` over the logs; or nothing, since the verifier already catches it at the price of one round.
 
-**Reopen when** a verifier again blocks on an artifact that quotes terminal output no file holds.
+`--executor lead` makes the lead the author of more artifacts that quote its own tool output, since a task it implements is verified from its own runs.
+
+**Reopen when** a verifier again blocks on an artifact that quotes terminal output no file holds, or on the first `--executor lead` run whose verifier blocks on such a quote.
 
 ## The final audit's stopping rule is fed by the records task it appends
 
@@ -102,3 +104,9 @@ The refusal that names no finding and no remedy is the third defect in the repor
 **Reopen when** a second run loses a carried finding to replacement, or borrows a reviewer role for an item no lane raised.
 
 2026-11-28, second report on the same cost (descvi e3-v4.10 gate-lock run, from its lead): `checkpoint` refused a PASS for a final-audit or re-confirmation verdict wherever the same role already had a carried finding, and an audit lane that really answered PASS was recorded as REVISE. The hint was clear and the check held. Suggested, not decided: the receipt notes that a REVISE comes from carried findings and not from a new objection. That is a cheap way to keep the cost of declining proposal 4 of `261010-execute-final-audit-records-loop.md` from misleading a later reader. The same lead also reports that after the owner allowed one hand-written checkpoint, every later one in the session, the final-audit checkpoint for `close` included, went through without a classifier prompt, so whether the classifier refuses that checkpoint alone on a fresh session is unmeasured, and the `audit` entry's reopen condition stays as written.
+
+## `lead_citations` records who took a task at dispatch, not who wrote each round
+
+Under `--executor lead`, `dispatch --lead` records the lead's citations on the task and in its receipt summary, and they are carried unchanged through correction rounds. `lanes.md` lets a fresh native Executor write a lead-taken task's correction, and nothing records that, so a receipt can show a task as lead-taken whose accepted change an Executor partly wrote. Per-round recording was left out deliberately for the first runs of the flag, whose receipt is what judges whether the lead's choice to implement held.
+
+**Reopen when** a run's transcript or ledger shows the lead correcting a delegated task itself, or handing a lead-taken task's correction to an Executor.

@@ -51,7 +51,7 @@ Execute takes a plan or a bounded task brief. It does not need the plan to be ap
 
 For each task, an executor implements it and records its own fresh verification, then at least one independent reviewer judges the result. A `BLOCK` opens a correction round, and a different, blind reviewer looks at the corrected result. After all tasks pass, an optional behavior-preserving simplification pass runs and then final reviewers audit the whole change. The result is a short receipt of accepted tasks, changed locations, final evidence and residual risk. It does not create another report by default.
 
-`--reviewer claude|codex` and `--executor claude|codex` move lanes to Codex; `--max-rounds <n>` caps correction rounds, and a task that reaches the cap with a `BLOCK` still open is reported to you rather than accepted.
+`--reviewer claude|codex` and `--executor claude|codex` move lanes to Codex; `--executor lead` lets the lead implement a task itself, citing files in the task's scope that it read, or delegate it to `kein:executor`, and does not combine with `--executor codex`; `--max-rounds <n>` caps correction rounds, and a task that reaches the cap with a `BLOCK` still open is reported to you rather than accepted.
 
 ## fsd: the whole flow, unattended
 
