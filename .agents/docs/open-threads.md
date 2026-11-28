@@ -104,6 +104,24 @@ Evidence from the run just before the move, the 2026-09-26 fsd slice-chain `exec
 
 Still open: whether it works — compare comment rewrites in descvi executor transcripts before and after the move. Whether `paths:` accepts brace expansion (`**/*.{ts,tsx,py}`) is unmeasured, which is why the file lists extensions one per line.
 
+A detector hook was added 2026-11-28, user-level and outside kein, in `~/.claude/settings.json` as `hooks.PostToolUse`, matcher `Edit|MultiEdit|Write`, beside Orca's `*` entry.
+- **What it does.** The script is `~/.claude/hooks/no-hard-wrap-check.py`, stdlib Python, with `--file`, `--commit` and `--diff` modes for checking by hand. It checks only the lines an edit added. On a hit it returns `decision: block`, and the reason names the file and lines the agent just wrote.
+- **Why it names the lines.**
+  - With a generic message, a subagent fixed the wrap in only 2 of 6 runs; it declined as outside its task (`~/Documents/wiki/findings/261128-posttooluse-hook-reaches-subagent.md`).
+  - With the line-naming message, 8 of 8 haiku subagent runs fixed it on the next write.
+- **Measured by the build session.**
+  - On wraps that history later unwrapped, it caught 1,285 of 1,398 pairs (91.9%): comments 95.1%, unindented Markdown 91.8%.
+  - Clean `agents/*.md`, `plugin/skills/*/SKILL.md` and `docs/en` gave 0 flags.
+  - Random samples of flagged past lines were 50 of 50 true in kein-harness and 50 of 50 in descvi.
+  - Thresholds: the first line is 60 columns or more for a lowercase continuation, 70 or more otherwise, and at most 120. Wide characters count 2.
+  - The full report and scripts were in that session's scratchpad and may be gone. Re-derive with the CLI modes.
+- **What it does not reach.**
+  - Files written through Bash (heredoc, `sed`).
+  - codex and antigravity lanes.
+  - Wraps inside list items, lines ending in a period, and wraps shorter than 60 columns.
+  - Only haiku was tried live.
+- **Still open:** whether wraps in executor output drop in real runs now that the rule and the detector are both live.
+
 ## `ocs team codex` failed to start a worker twice in one descvi session, then worked — raised 2026-09-29
 
 In a descvi `text-canvas` session (launched in the descvi checkout, moved into a worktree with EnterWorktree) `ocs team codex --agent executor` failed twice on 2026-09-29 (~09:27 and ~09:30), then worked on the retry the next day with the same package and flags. The first failure's `worker-start.json` reads `state=failed, stage=agent_readiness, lastError=timeout` after about three minutes, on a reused terminal; `ocs team` took the returned dispatch id as attached and reported "failed after 0s". The second attempt left no `worker-start.json`, and its terminal sat idle on codex's welcome screen with the brief unsent until the session ended.
