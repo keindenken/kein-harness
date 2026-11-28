@@ -648,7 +648,7 @@ def resolve_lead_prompt(value):
     return path.resolve()
 
 
-def launch_command(prompt, model, probe, plugin_dir, max_turns, denied=(), lead_prompt=None):
+def launch_command(prompt, model, probe, plugin_dir, max_turns, denied=(), lead_prompt=None, agent=None):
     """Build the arm's command line.
 
     Separated from `launch` because everything an arm is or is not given is decided here, and every one of these flags is a variable in the comparison. A flag that appears by default changes what every past run means, so this has to be readable and checkable without spending a session to see it.
@@ -671,6 +671,9 @@ def launch_command(prompt, model, probe, plugin_dir, max_turns, denied=(), lead_
         # `~/.claude/CLAUDE.md` sets the precedent already documented in `prepare_config_home`:
         # constant across arms, so attribution survives it.
         command += ["--append-system-prompt-file", str(lead_prompt)]
+    if agent:
+        # Runs the session itself as this agent, so its body is the system prompt and no lead stands between the brief and the role. `claude` refuses an unknown name with a nonzero exit, so a typo fails closed rather than falling back to the default lead.
+        command += ["--agent", agent]
     if max_turns:
         # A backstop against a runaway loop, not a round limiter: a run that produced a plan took 135 assistant turns, so the ceiling is set far above any honest run.
         # It also cannot reach a subagent's own turns, so the real cost lever is the pinned model, not this.
@@ -705,9 +708,9 @@ def arm_environment(worktree, config_home, findings_dir=None):
                 PATH=without_plugin_bins(os.environ.get("PATH", "")))
 
 
-def launch(arm, worktree, prompt, model, probe, timeout, events_path, config_home, plugin_dir, max_turns, denied=(), lead_prompt=None, findings_dir=None):
+def launch(arm, worktree, prompt, model, probe, timeout, events_path, config_home, plugin_dir, max_turns, denied=(), lead_prompt=None, findings_dir=None, agent=None):
     """`plugin_dir` is None for an arm that runs without the harness."""
-    command = launch_command(prompt, model, probe, plugin_dir, max_turns, denied, lead_prompt)
+    command = launch_command(prompt, model, probe, plugin_dir, max_turns, denied, lead_prompt, agent)
 
     # The config home is pinned rather than inherited, which is the same move `ocs ask` makes for the Codex side.
     # Inheriting it would hand every arm the user's other plugins — superpowers among them, whose planning skills would mask the variable under test far more thoroughly than the fixture's own contamination did.
@@ -1154,7 +1157,7 @@ def run_case_mode(options, model, config_home_root):
             shutil.copytree(case_dir / supplied, findings)
         print(f"[{arm}] run {index + 1}/{replicates} started ({model})", file=sys.stderr)
         outcome = launch(arm, worktree, prompt, model, False, timeout, events,
-                         homes[job], arms[arm]["plugin"], max_turns, denied, lead_prompt, findings)
+                         homes[job], arms[arm]["plugin"], max_turns, denied, lead_prompt, findings, execution.get("agent"))
         # Read from this replicate's own config home before it is retired. A pinned prompt's entry
         # is recorded nowhere else; see `commands_expanded`.
         outcome["commands_expanded"] = commands_expanded(homes[job])
