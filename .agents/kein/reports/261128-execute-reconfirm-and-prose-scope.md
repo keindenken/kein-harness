@@ -19,3 +19,7 @@ Source: the descvi e3-v4.13 colour-picker lane, run `.agents/kein/runs/execute/2
 - Suggestion: validate scope entries as paths or globs at `start`, and warn on an entry that matches nothing.
 
 Reporter's status: continuing by hand checkpoint with the owner's permission.
+
+## Correction from the reporter
+
+A follow-up claimed that untracked files and `**` globs never enter a scope fingerprint, citing an empty untracked hash on a glob-scoped task. The reporter retracted it: that hash was computed at run start, before the files existed. The harness side measured separately that a `dir/**` or `dir/*` entry does read as empty input while `dir/` reads the untracked files under it, so refusing glob entries stands on that measurement, not on the retracted evidence.
