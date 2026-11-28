@@ -1,6 +1,6 @@
 # Engaging writing from agents: marketing copy and other prose
 
-Date: 2026-11-28. Status: **incomplete.** Round 1 was audited and its read-only corrections applied (round 1b). Round 2 (genre methods) was added at the owner's redirection. The audit named two blind spots with a reading lane (owner corrections, public A/B archive) and one experiment; they are left for the owner (see Open).
+Date: 2026-11-28. Status: **incomplete.** Round 1 was audited and its read-only corrections applied (round 1b). Round 2 (genre methods) was added at the owner's redirection, and round 3 measured this repository's agent-written prose; both were audited and corrected. The audit named two blind spots with a reading lane (owner corrections, public A/B archive) and one experiment; they are left for the owner (see Open).
 
 ## Question
 
@@ -179,6 +179,57 @@ The owner's guess that the watermark caused the drop is not supported. Anthropic
 
 **What the genre map adds to §6 (opinion; narrowed in round 2b).** The tables show that genres differ in reader, structure and rules; they do not show that naming the genre first helps an agent. In §6's stage order the genre is identified with the material interview, since the genre decides which material to ask for. Hybrids are normal (Toss's own note above), so a skill picks a primary genre and borrows. The checkable column is a source of **lint candidates**, and only its mechanical cells: ISO dates, newest-first order, the commit-subject length, one action per step. Cells such as "specific description", "blameless wording" or "honest Drawbacks" are judgements, and §2's rule holds: a scan's output is a list to look at, not a pass. For developer genres the prescriptions are solid, but nothing has checked them against real examples or against what agents actually get wrong. For marketing and Korean business genres the sources were mostly not opened.
 
+### 8. What agents actually get wrong, measured on this repository (round 3)
+
+A `general-purpose` lane checked this repository's agent-written prose against the developer checklists in §7: all 578 commits (557 carry a Co-Authored-By Claude trailer), the v1.4.0 release body (the only release), the README before (`5fc4b5f`) and after (`0c18100`) the 2026-11-28 rewrite, four `docs/en` pages (one per Diátaxis mode), and 98 stderr message groups from `plugin/bin/ocs`, `plugin/libexec/ocs-*` and `plugin/libexec/lib/*.sh`. The scripts and outputs are in that session's scratchpad (`genre-check/`), which may be cleared. The counts below are the lane's.
+
+**Formatting conventions are already followed, under this project's instructions; a checklist adds nothing there.** These texts were written with `AGENTS.md`, the `bump-version` skill and the user's rules in context, so §8 cannot separate model defaults from instructed behaviour (round-3 audit).
+
+| Rule | Result |
+|---|---|
+| Conventional `type(scope): description` | 553/578 (the 25 failures are 19 merges, two `.` subjects, four Korean subjects) |
+| Blank line before the body | 564/564 multi-line messages |
+| No trailing period | 575/578 |
+| Errors go to stderr | 87/87 |
+| Errors name the specific problem | effectively all |
+| Release notes grouped by change type | yes (Added, Changed, plus a non-standard Internal) |
+| README says what it is and how to start | yes, both versions |
+
+**Where a mechanical rule "fails", a project or user rule overrides it.**
+- Subjects within 50 characters: 33/578. Within 72: 149/578. The median is 94 characters.
+- Imperative mood: 88 imperative against 287 declarative.
+- These follow `AGENTS.md`'s "a sentence saying what changed" (added in `a40e484`). The drift started before that rule: the first 115 commits had 53 imperative subjects to 17 declarative, the next 115 had 11 to 74 (the auditor's own verb list gave 60 and 10). That the rule recorded an existing habit is an inference: git does not show the owner's prompts, user-level instructions or memory at the time, any of which could have driven the drift.
+- Body lines over 72 characters (340/443) follow the user's no-hard-wrap rule.
+- A Beams checklist would conflict with both rules rather than fix anything.
+
+**Structural rules are half followed.** (Whether a checklist would move them is a prediction; see the opinion paragraph.)
+- CLI errors that give a next step: 39/87.
+- Help text on request: `ocs ask -h`, `ocs team -h` and `ocs team close -h` print usage to stderr. clig.dev wants stdout.
+- Breaking changes flagged in v1.4.0: 0/2. A new refusal sits under Changed with no required action. Another bullet's required action is its last sentence.
+- Release notes list refactor-only Internal items.
+- In the how-to (`docs/en/guides/workflows.md`), every skill section's heading states the goal, which passes Diátaxis's title rule. What the lane counted (0/9) is narrower: the "Use it when" sentence comes after the command block (corrected in the round-3 audit).
+- Reference entries in `docs/en/reference/cli.md`: argument tables in 2/7, exit status in 4/7.
+- Diátaxis modes are mixed on every page read. `getting-started.md` calls itself a tutorial but offers three install modes and explains reasons.
+- The README rewrite gained "why" and a licence, and dropped the expected-output example (`/kein:ping`'s answer, `ocs doctor`'s output) at the owner's direction. It has no "where to get help" in either version.
+
+**The largest failures are about the reader, and no checklist catches them (lane's judgement, examples verified by the lead where marked).**
+- **Coinages from inside the repository reach readers who were never in it.**
+  - Release notes: "sealed scope", "lanes file", "literal scope fingerprint", "verdict-coherence refusal".
+  - README: "completion condition", "receipt", "the lead"; "fsd" is never expanded.
+  - Commit subjects: "C1", "lead-side candidates".
+  - CLI messages: "fenced by worker-stop".
+- **A next step that exists but cannot be followed.** `plugin/libexec/ocs-ask:121` and `ocs-team:187` say to run `kein-dev render-agents`, and `kein-dev` lives in `dev/`, which is not installed. The lead verified both lines. Both fire only when `plugin/agents.json` is missing, and that file is tracked and shipped, so an installed user reaches them only on a broken install. The likelier reader is a contributor in a checkout, where `kein-dev` is not on PATH either (round-3 audit, medium confidence).
+- **A stale fact.** `docs/en/architecture.md:119` and its Korean twin said this repository opts in through `.claude/settings.json`, which `8b649a5` deleted the same day. The lead verified it and fixed both in `d791b27`.
+- **Subjects that carry a research conclusion instead of naming the change.** 106 commits have a subject over 100 characters and no body. Examples: `0bf8b24` (323 characters), `fb18fe4`.
+- **A positioning claim with no evidence** in the README ("Most agent harnesses grow by adding…"), on a page whose headline is about demanding evidence. The README rewrite was made at the owner's direction, so its items are not attributable to agents alone.
+
+**What this means (opinion).**
+- A genre card is worth having only for its structural items: next step, breaking change flagged, goal before action, same fields per entry, one mode per page. The formatting items models already follow.
+- The failures that matter most need a reader, not a rule. The check that would catch them is a read by the text's intended reader with zero context: a newcomer for the README, an installed user for CLI messages, an upgrading user for release notes.
+- This agrees with §5 and §6. The reader has to be named, and a zero-context read is a stage of its own, separate from the mechanical scan.
+- A short structural checklist would probably move the half-followed items; that is a prediction, untested.
+- kein's `writer` already has a step for it: "Reread the file as written, as its reader would, and fix any sentence that only makes sense to someone who saw the work" (`agents/writer.md`, Process 6). It is prose. Who wrote each text examined here (the lead, an executor, `writer`, or the owner dictating) is not established. Git cannot show it, and session transcripts were not read.
+
 ## Decomposition and assignment
 
 The decomposition was set before any source was read, so it is an assumption.
@@ -193,6 +244,7 @@ The decomposition was set before any source was read, so it is an assumption.
 | U6 (round 2). Developer-facing genres: reader, structure, checkable rules, taste, Korean | prescribed | `kein:document-specialist` (lane D) |
 | U7 (round 2). Marketing and public genres, same five questions | prescribed | `kein:document-specialist` (lane M) |
 | U8 (round 2). Business and organisational genres, same five questions, with Korean conventions | prescribed | `kein:document-specialist` (lane B); the lead read the Toss guide |
+| U9 (round 3). Which genre rules this repository's agent-written prose follows or breaks | happened | `general-purpose` lane; the lead verified three findings |
 
 **Prior sweep.** `.agents/kein/research/261128-prose-and-skill-ideas.md` had read `humanizer` and part of marketingskills (2 full, 18 partial) for prose rules and listed B10-B12 as domain ideas. It did not ask what makes writing engaging. `references/corpora/260926-github-agents/analysis/synthesis.md` covers what 1,089 popular writing-role prompts *say* (99 marketing-copy records), not what works. So U2 asks only about evidence and the `copywriting`/`writing-*` mechanics. The corpus's note c00708 ("skip-the-guide ... skim-the-guide ... Both produce vanilla-model-default voice") agrees with §2.
 
@@ -258,6 +310,42 @@ The decomposition was set before any source was read, so it is an assumption.
     - "Genre switch before anything else" contradicted §6. "Ready-made lint" overstated, since many cells are judgements.
 - **Applied by the lead (round 2b, reads only):** all the checks above, after confirming the Toss licence from `README.md`. §7's closing paragraph narrowed. Round 2b was not audited.
 - **Not run:** the three happened-lane blind spots and the said lane for marketing genres. Left for the owner (Open).
+
+### Round 3
+
+- **Asked:** U9, the round-2 audit's first happened-lane blind spot, at the owner's go-ahead.
+- **Lane:** happened (this repository's commits, release, README versions, docs pages and CLI messages).
+- **Returned:** §8.
+  - The lead verified three findings: the stale `architecture.md:119` (fixed in `d791b27`), and `kein-dev` in `ocs-ask:121` and `ocs-team:187`.
+  - The lane also reported a hook false positive: kein's spawn-guard refused read-only `sed` and `grep` calls whose arguments contained the paths `libexec/ocs-ask` and `libexec/ocs-team`.
+  - The harness flagged the lane's report as matching a settings-json pattern. Its only settings content was the `.claude/settings.json` finding above, and nothing in it was acted on as an instruction.
+- **Audit (fresh `kein:critic`, 2026-11-29), quoted in substance:**
+  - Spot-checks:
+    - Commit counts reproduce. There are now 580 commits; the two new ones fall in the ">100 characters, no body" group.
+    - The imperative/declarative drift reproduces in direction.
+    - "0/2 breaking flagged" reproduces.
+    - workflows.md's 0/9 holds only if headings are ignored: every heading states the goal.
+    - The CLI 39/87 could not be reproduced without the lane's scratch grouping, and is not contradicted.
+    - The `kein-dev` lines fire only on a missing `agents.json`.
+  - Source blind spots:
+    - (a) Git cannot show which instructions were in context, or who wrote which sentence. That affects the drift inference, the README attribution, and "written mostly by the lead and executors". Lane: happened (session transcripts).
+    - (b) There is no baseline from well-regarded human-written examples, so it is unknown whether 39/87 or 0/2 is bad. Lane: happened (Open 5b).
+    - (c) There is no counterfactual. Past output cannot show a checklist would change it.
+    - Reachability: none; the spawn-guard false positive slowed reads but blocked nothing.
+  - Decomposition blind spots:
+    - (i) Were the broken rules ever in the writer's context? Present-and-ignored calls for a different fix than absent. Lane: happened (transcripts plus the prompt files at each commit).
+    - (ii) Does a checklist change output? Lane: an experiment in `dev/eval`.
+    - (iii) Open 5a's PR text and 5c's genre frequency were dropped without a note.
+  - "What this means":
+    - "The formatting items models already follow" overreaches, because compliance happened under instructions.
+    - "A short checklist would move them" is a prediction outside the opinion paragraph.
+    - Attributing the README items to agents is not established.
+- **Applied by the lead (round 3b, reads only):**
+  - every correction above;
+  - a note on PR text: `gh pr list --state all` returns nothing, so this repository has no PR descriptions to check;
+  - a note on genre frequency (Open 5c): not run.
+- Round 3b was not audited.
+- **Stopped here for the owner:** the remaining blind spots need session transcripts (happened), external exemplars (happened) or an eval (experiment).
 
 ## Limits
 
