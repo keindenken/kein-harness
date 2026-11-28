@@ -13,9 +13,9 @@ That command updates `plugin/.claude-plugin/plugin.json`'s `version` and `plugin
 It only edits files. Then:
 
 1. Commit the two manifests as `chore: <new-version>`.
-2. Write the release notes (below) and show them to the user before anything is published.
+2. Write the release notes (below) to `.agents/kein/runs/release-notes-<new-version>.md` (gitignored) and ask the user to confirm. The user may edit that file; re-read it after they confirm and publish the file as it is then, not your earlier text.
 3. Push the current branch; this is the only place this repository pushes, so push whatever local commits are ahead along with it.
-4. Tag `v<new-version>` on the bump commit, push the tag, and create the GitHub release with `gh release create v<new-version> --title v<new-version> --notes-file <file>`.
+4. Tag `v<new-version>` on the bump commit, push the tag, and create the GitHub release with `gh release create v<new-version> --title v<new-version> --notes-file .agents/kein/runs/release-notes-<new-version>.md`.
 
 ## Release notes
 
@@ -26,4 +26,4 @@ The release body is the only changelog; there is no `CHANGELOG.md`. Write it in 
 - Group by what changed for a user, not by commit: **Added**, **Changed**, **Fixed**. Omit empty groups. One line each, saying what is different now, not which commit did it.
 - Put changes that only touch `dev/`, `docs/`, `agents/`, `.agents/` or evals under a final **Internal** group in one or two lines, or leave them out. They are not shipped.
 - Do not invent: a line must trace to a commit or diff in the range. Do not paste commit hashes or `.agents/` paths.
-- Write the notes to a file in the scratchpad, not into the repository.
+- When you ask for confirmation, give the path and a short Korean summary of the notes, so the user can judge them without reading the English line by line.
