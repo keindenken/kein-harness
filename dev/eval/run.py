@@ -1121,6 +1121,10 @@ def run_case_mode(options, model, config_home_root):
                          homes[job], arms[arm]["plugin"], max_turns, denied, lead_prompt, findings)
         artifacts = run_dir / "artifacts" / arm / str(index)
         produced = collect(worktree, artifacts)
+        # A `command` grader runs against the whole final tree rather than the collected
+        # changes, which hold neither an untouched file nor a deleted one, and nothing at all
+        # once a run commits its own work. The worktree is still on disk until grading ends.
+        outcome["final_tree"] = str(worktree)
         with ThreadPoolExecutor(max_workers=len(graders)) as pool:
             results = pool.map(
                 lambda g: (g["name"], case_runner.grade(g, artifacts, outcome, options.judge_model, run)),
