@@ -100,6 +100,8 @@ What is established: user-level path-scoped rules reach Claude subagents, inject
 
 Moved 2026-09-26: `~/.claude/rules/no-hard-wrap.md`, `paths:` listing common source extensions plus `**/*.md` (the old line covered documents too), and the line removed from `~/.claude/CLAUDE.md`. A probe session confirmed one `nested_memory` injection in the main session and one in a subagent, each on its own read of a source file.
 
+Evidence from the run just before the move, the 2026-09-26 fsd slice-chain `execute` run: executors hard-wrapped comments, and wrote plan labels ("D9", "U2", "row N") and history ("used to", "now") into them, in five of seven tasks although every brief forbade it in prose; each cost a review finding and often a correction round. Once the brief named a scratch detector (a `wrapcheck.py` over `git diff -U0`, and a grep of the added lines for plan labels) whose count the executor had to report as 0 in its final message, the wraps stopped. So a detector the brief requires is the fallback if the path-scoped rule does not hold, and it is the only one of the two that covers plan labels.
+
 Still open: whether it works — compare comment rewrites in descvi executor transcripts before and after the move. Whether `paths:` accepts brace expansion (`**/*.{ts,tsx,py}`) is unmeasured, which is why the file lists extensions one per line.
 
 ## `ocs team codex` failed to start a worker twice in one descvi session, then worked — raised 2026-09-29
@@ -214,3 +216,11 @@ The owner wants an interview on two scoped changes before any plan. Nothing is d
   - Inputs: `.agents/kein/research/261128-prose-and-skill-ideas.md` (humanizer and avoid-ai-writing lines) and `references/corpora/260926-github-agents/analysis/synthesis.md`.
 
 **Reopen when** the owner starts the interview, or the probe findings land.
+
+## The Critic prompt-length comparison has never been run, and how to score it — raised 2026-08-11
+
+`.agents/docs/project/prompt-edit-rules/prompt-revision.md:90` records that the comparison of omc's 3,047-word `agents/critic.md` against kein's 1,115-word Critic was never run, so count-based dilution is unsupported in both directions. It is also the first benchmark shape `.agents/kein/requirements/260810-skill-measurement-program.md` specifies: one review lane, pinned input.
+
+The owner's constraint on scoring, which matters more than the arms: the same prompt run twice points at different defects, so scoring which defect was found, or what severity it was given, measures the model rather than the prompt. Score the reported content itself. The owner saw this repeatedly running codex in parallel, and it is why the UNPRIMED instruction survived.
+
+**Reopen when** a measurement of prompt length or rule count is planned, or a review-lane eval case is written.
