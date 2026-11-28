@@ -66,7 +66,7 @@ For each task, an executor implements it and records its own fresh verification,
 
 The argument decides where it starts: an idea starts at the interview, approved requirements start at ralplan, and an approved plan starts at execute. Earlier stages are skipped, not repeated.
 
-Flags after the argument are ralplan's and execute's own (`--reviewer`, `--planner`, `--executor`, `--primed`, `--max-rounds`). A flag written once goes to every stage that takes it, and `--ralplan '<flags>'` or `--execute '<flags>'` gives one stage its own value. They are fixed when the run starts. A flag no stage takes, or a value its stage would refuse, stops the run at the start instead of after the interview. The flags can also be written in an `fsd-flags:` line of the requirements or plan document; the command line wins where both name a flag. See [fsd in the reference](../reference/skills.md#fsd) for the precedence.
+Flags after the argument are ralplan's and execute's own (`--reviewer`, `--planner`, `--executor`, `--primed`, `--max-rounds`). A flag written once goes to every stage that takes it, and `--ralplan '<flags>'` or `--execute '<flags>'` gives one stage its own value. They are fixed when the run starts. A flag no stage takes, or a value outside what that flag takes (such as `--max-rounds 0` or `--planner claude`), stops the run at the start instead of after the interview. The flags can also be written in an `fsd-flags:` line of the document the input names (requirements, a plan, or an idea written to a file); the command line wins where both name a flag. See [fsd in the reference](../reference/skills.md#fsd) for the precedence.
 
 Only you can start `/kein:fsd`; the model does not invoke it on its own. If a run ends paused on a question, answer in the same session and it resumes. If a hook misfires, see [Customizing](customizing.md#turning-off-the-fsd-hooks).
 
@@ -76,9 +76,9 @@ Only you can start `/kein:fsd`; the model does not invoke it on its own. If a ru
 /kein:fsd-handoff .agents/kein/requirements/260101-export-json.md export-json
 ```
 
-`/kein:fsd-handoff <requirements or plan path> [worktree name]` creates a new Orca worktree, copies the document there, starts a Claude session in it with `/kein:fsd <path>`, reports where it went, and stops. You do not wait for the run, and this session must not touch that worktree while the run lives. The document has to carry the whole brief, because the new session sees only that document.
+`/kein:fsd-handoff <requirements or plan path> [worktree name] [fsd flags]` creates a new Orca worktree, copies the document there, starts a Claude session in it with `/kein:fsd <path>`, reports where it went, and stops. You do not wait for the run, and this session must not touch that worktree while the run lives. The document has to carry the whole brief, because the new session sees only that document.
 
-To give the run flags, add them after the worktree name. The launched session sees only the path, so they are written into the document, before it is copied, as an `fsd-flags: <flags>` line above its first `##` heading, and the run's start reads them there. One line can go into documents whose runs start at different stages: a flag that only a skipped stage would take is dropped with a notice rather than refused.
+To give the run flags, add them after the worktree name. The launched session sees only the path, so they are written into the document, before it is copied, as an `fsd-flags: <flags>` line above its first `##` heading, and the run's start reads them there. One line can go into documents whose runs start at different stages: a flag that only a stage its run does not run would take is dropped with a notice rather than refused.
 
 It needs Orca installed and running; it launches the session with `orca agent launch` and does not need Orca's orchestration setting. `ocs doctor` tells you whether Orca is `ready`. If you give only an idea, it first writes it into a requirements file.
 
