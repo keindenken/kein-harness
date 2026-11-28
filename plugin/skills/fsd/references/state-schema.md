@@ -5,6 +5,7 @@ State lives at `<run-root>/<YYMMDD-HHMMSS>-<slug>/state.json`; `start` mints it 
 ```json
 { "schema_version": 1, "workflow": "fsd", "run_id": "…", "lifecycle": "active | paused | completed | halted | aborted",
   "worktree": "<canonical root>", "entry": "<a stage of the pipeline>", "pipeline": ["<work stage>", "…"],
+  "stage_flags": {"ralplan|execute": {"--<flag>": "<value> | true | <n>"}},
   "input": {"kind": "idea | requirements | plan", "reference": "<path> | null", "summary": "<text>"},
   "agents_md": [{"span_started_at": "<time>", "sha256": "<hex> | null", "respan": {"from": "<ref>", "commit": "<sha>", "reason": "…"}}],
   "halt": null | {"reason": "<text>"},
@@ -17,7 +18,7 @@ State lives at `<run-root>/<YYMMDD-HHMMSS>-<slug>/state.json`; `start` mints it 
   "continued": {"covered": ["AC1", "AC3"], "reason": "…", "next": "<absolute path of the successor's state.json>"} }
 ```
 
-`respan`, `chain` and `continued` are optional keys, written only by `respan` and `continue`. `pipeline` is optional too: absent, the run is `interview`, `ralplan`, `execute`, and `start` writes it only for another one. It lists the work stages in order, `closeout` implicit and last, and `stages` holds exactly those plus `closeout`. The shape is `D* [interview] [ralplan] [execute]` with `D` a document stage (any name that is not a built-in), at least one name in all, none repeats, and `interview` with `execute` needs `ralplan` between.
+`respan`, `chain` and `continued` are optional keys, written only by `respan` and `continue`. `pipeline` and `stage_flags` are optional too: `pipeline` absent, the run is `interview`, `ralplan`, `execute`, and `start` writes it only for another one. It lists the work stages in order, `closeout` implicit and last, and `stages` holds exactly those plus `closeout`. The shape is `D* [interview] [ralplan] [execute]` with `D` a document stage (any name that is not a built-in), at least one name in all, none repeats, and `interview` with `execute` needs `ralplan` between.
 
 A document stage's entry is `{kind: "document", status, run, skill, interactive, output}`. `run` is null, `skill` defaults to `kein:<name>` (`--pipeline name=skill` picks another), `--interactive` marks a skill that talks with the user, and `start` mints `output` as `<worktree>/.agents/kein/research/<run directory>-<name>.md`, null while the stage is `skipped`. `pipeline`, `kind`, `skill` and `interactive` are frozen. The skill writes that file and makes its last write the file's only unindented `Status:` line, reading `Approved` or `Aborted`: `gap` names the next stage once it reads `Approved`, and `pre-write` then denies every other write.
 
@@ -28,7 +29,7 @@ A document stage's entry is `{kind: "document", status, run, skill, interactive,
 ```text
 ocs state fsd validate <state.json>
 ocs state fsd checkpoint <state.json> <candidate.json>
-ocs state fsd start --run-root <runs/fsd> --slug <s> --input <path-or-text> [--worktree <path>] [--pipeline name[=skill],...] [--interactive name,...]
+ocs state fsd start --run-root <runs/fsd> --slug <s> --input <path-or-text> [--worktree <path>] [--pipeline name[=skill],...] [--interactive name,...] [--flags=<text>]
 ocs state fsd enter <state.json> <stage>
 ocs state fsd attach <state.json> <stage> <path>
 ocs state fsd gap <state.json>
@@ -49,6 +50,8 @@ ocs state fsd abort <state.json> --reason <text>
 ```
 
 `start` classifies `--input`: a valid requirements file enters `ralplan` when `Approved` and `interview` otherwise; a valid plan file enters `execute` when `Approved` and `ralplan` otherwise; anything else is an idea and enters the pipeline's first stage, which must be a document stage or `interview`. A relative `--input` joins onto the worktree root, not the cwd. `start` refuses while a nonterminal fsd run exists for this worktree.
+
+`start` resolves ralplan's and execute's flags from two sources, a document's one unindented `fsd-flags: <flags>` line above its first `## ` heading (below `Date:` or `Status:`, read only for a requirements or plan input) and `--flags=<text>` (the `=` keeps argparse from reading a value that starts with `--` as an option). A shared flag goes to every stage that takes it and `--ralplan '<flags>'` or `--execute '<flags>'` gives one stage its own, so for one flag the precedence is command-line override, command-line shared, document override, document shared. `STAGE_FLAGS` in `state.py` is the table of which stage takes which flag and value. `start` refuses an unknown name, a parse error and a value either stage's grammar refuses, whether or not the run runs that stage, and drops a flag that only a skipped or absent stage would take with one notice line on stderr. What the running stages receive is recorded as `stage_flags`, only when there is any; the key is frozen, `continue` copies it into the next slice, and `gap` appends each stage's flags to the invocation it names.
 
 ## Joining a stage
 

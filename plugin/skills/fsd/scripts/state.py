@@ -62,8 +62,22 @@ FSD_FIELDS = frozenset({
 # Optional: `chain` and `continued` chain one whole fsd state into the next without moving `schema_version` -- `validate_transition` refuses any change to it, so a version bump could never continue a slice already written as version 1.
 # `chain` names the state's predecessor; `continued` records what the state that closes a slice handed off, and why, written only by `continue`.
 # `pipeline` lists the work stages of the run in order, with `closeout` implicit and last; a state without it runs the default pipeline.
+# `stage_flags` holds the flags `start` resolved for ralplan and execute, written only when some stage receives one and frozen from then on.
 # A state carrying none of these keys validates, reads, and prints with nothing here ever touching it.
-FSD_OPTIONAL = frozenset({"chain", "continued", "pipeline"})
+FSD_OPTIONAL = frozenset({"chain", "continued", "pipeline", "stage_flags"})
+# flag -> {stage: grammar}; order here is render order.
+# grammar: ("switch",) | ("count",) | ("choice", values) | ("vendors", values, advisory_allowed)
+# The hints show neither the comma-separated list form nor the `:advisory` suffix of a vendors flag: ralplan/references/lanes.md:8-17 and execute/references/lanes.md:8,20 are where they are fixed.
+STAGE_FLAGS = {
+    "--reviewer":   {"ralplan": ("vendors", ("claude", "codex"), True), "execute": ("vendors", ("claude", "codex"), False)},
+    "--planner":    {"ralplan": ("choice", ("codex",))},
+    "--executor":   {"execute": ("choice", ("claude", "codex", "lead"))},
+    "--primed":     {"ralplan": ("switch",), "execute": ("switch",)},
+    "--max-rounds": {"ralplan": ("count",), "execute": ("count",)},
+}
+# The stages that can take flags, in table order, and the document line `start` reads them from.
+FLAG_STAGES = ("ralplan", "execute")
+FLAGS_LINE = re.compile(r"^fsd-flags:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 ID_PATTERNS = {
     "assumptions": re.compile(r"^A\d+$"),
     "questions": re.compile(r"^Q\d+$"),
@@ -535,6 +549,60 @@ def _validate_continued(payload: Dict[str, Any]) -> List[str]:
     return errors
 
 
+def _vendors_error(value: str, values: Tuple[str, ...], advisory_allowed: bool) -> Optional[str]:
+    """Why `value` is not a comma-separated list of distinct vendors from `values`, each optionally suffixed `:advisory` where that is allowed; `None` when it is one."""
+    seen: List[str] = []
+    for item in value.split(","):
+        vendor, colon, suffix = item.partition(":")
+        if vendor not in values:
+            return f"{item!r} is not one of {', '.join(values)}"
+        if colon and not (advisory_allowed and suffix == "advisory"):
+            return f"{item!r} has a suffix this stage does not take"
+        if vendor in seen:
+            return f"{vendor} is listed twice"
+        seen.append(vendor)
+    return None
+
+
+def _stored_flag_error(grammar: Tuple[Any, ...], value: Any) -> Optional[str]:
+    """Why a recorded flag value breaks its grammar: JSON `true` for a switch, an int for a count, the string for the rest; `None` when it holds."""
+    kind = grammar[0]
+    if kind == "switch":
+        return None if value is True else "a switch is recorded as true"
+    if kind == "count":
+        return None if isinstance(value, int) and not isinstance(value, bool) and value > 0 else "a count is a positive integer"
+    if not isinstance(value, str):
+        return "the value must be a string"
+    if kind == "choice":
+        return None if value in grammar[1] else f"{value!r} is not one of {', '.join(grammar[1])}"
+    return _vendors_error(value, grammar[1], grammar[2])
+
+
+def _validate_stage_flags(payload: Dict[str, Any]) -> List[str]:
+    """The shape of a `stage_flags` key: a non-empty object keyed by ralplan or execute stages that run, each a non-empty object of flags that stage takes with values that pass the grammar."""
+    if "stage_flags" not in payload:
+        return []
+    value = payload["stage_flags"]
+    if not isinstance(value, dict) or not value:
+        return ["stage_flags must be a non-empty object"]
+    stages = payload.get("stages") if isinstance(payload.get("stages"), dict) else {}
+    pipeline = _pipeline(payload)
+    errors: List[str] = []
+    for stage, flags in value.items():
+        entry = stages.get(stage)
+        if stage not in FLAG_STAGES or stage not in pipeline or not isinstance(entry, dict) or entry.get("status") == "skipped":
+            errors.append(f"stage_flags names {stage!r}, which is not a ralplan or execute stage this run runs")
+        elif not isinstance(flags, dict) or not flags:
+            errors.append(f"stage_flags for {stage} must be a non-empty object")
+        else:
+            for flag, flag_value in flags.items():
+                grammar = STAGE_FLAGS.get(flag, {}).get(stage)
+                problem = f"{stage} does not take {flag}" if grammar is None else _stored_flag_error(grammar, flag_value)
+                if problem:
+                    errors.append(f"stage_flags {stage} {flag}: {problem}")
+    return errors
+
+
 def validate_state(payload: Any) -> List[str]:
     if not isinstance(payload, dict):
         return ["State must be a JSON object"]
@@ -566,6 +634,7 @@ def validate_state(payload: Any) -> List[str]:
     errors.extend(_validate_lessons(payload.get("lessons")))
     errors.extend(_validate_chain(payload))
     errors.extend(_validate_continued(payload))
+    errors.extend(_validate_stage_flags(payload))
     retrospective = payload.get("retrospective")
     if retrospective is not None and (not isinstance(retrospective, str) or not retrospective):
         errors.append("State retrospective must be null or a non-empty path")
@@ -642,6 +711,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         errors.append("Transition cannot change chain")
     if _optional_field_changed(previous, candidate, "pipeline"):
         errors.append("Transition cannot change pipeline")
+    if _optional_field_changed(previous, candidate, "stage_flags"):
+        errors.append("Transition cannot change stage_flags")
     if previous.get("input") != candidate.get("input"):
         errors.append("Transition cannot change input identity")
     if previous.get("lifecycle") in TERMINAL_LIFECYCLES:
@@ -2360,11 +2431,138 @@ def _start_pipeline(items: Optional[List[str]], interactive: Optional[List[str]]
     return names, documents
 
 
+def _split_flags(text: str, label: str) -> List[str]:
+    try:
+        return shlex.split(text)
+    except ValueError as error:
+        raise ValueError(f"{label} does not parse: {error}")
+
+
+def _parse_flag_tokens(tokens: List[str], label: str, scope: Optional[str]) -> Tuple[Dict[str, Any], Dict[str, Tuple[str, Dict[str, Any]]]]:
+    """One level of a flags source: the shared flags, and the `--<stage>` overrides as (the override's text, its flags).
+    `scope` names the stage an override is being parsed for, which takes only its own flags and no nested override. A switch is stored as True and every other value as the string as written."""
+    shared: Dict[str, Any] = {}
+    overrides: Dict[str, Tuple[str, Dict[str, Any]]] = {}
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        name, equals, inline = token.partition("=")
+        if not name.startswith("--"):
+            raise ValueError(f"{label}: {token!r} is not a flag")
+        stage = name[2:]
+        is_override = stage in FLAG_STAGES
+        if not is_override and name not in STAGE_FLAGS:
+            raise ValueError(f"{label}: {name} is not a flag any stage takes; the flags are {', '.join(STAGE_FLAGS)}, and --{' or --'.join(FLAG_STAGES)} gives one stage its own")
+        if is_override and scope is not None:
+            raise ValueError(f"{label}: --{stage} cannot be nested inside the override for {scope}")
+        if scope is not None and scope not in STAGE_FLAGS[name]:
+            raise ValueError(f"{label}: {scope} does not take {name}")
+        if not is_override and all(grammar[0] == "switch" for grammar in STAGE_FLAGS[name].values()):
+            if equals:
+                raise ValueError(f"{label}: {name} is a switch and takes no value")
+            value: Any = True
+        elif equals:
+            value = inline
+        elif index < len(tokens) and (is_override or not tokens[index].startswith("--")):
+            value = tokens[index]
+            index += 1
+        else:
+            raise ValueError(f"{label}: {name} needs a value")
+        if is_override:
+            if stage in overrides:
+                raise ValueError(f"{label}: --{stage} is given twice")
+            inner = _split_flags(value, f"{label} --{stage}")
+            if not inner:
+                raise ValueError(f"{label}: --{stage} names no flags")
+            overrides[stage] = (value, _parse_flag_tokens(inner, f"{label} --{stage}", stage)[0])
+        elif name in shared:
+            raise ValueError(f"{label}: {name} is given twice")
+        else:
+            shared[name] = value
+    return shared, overrides
+
+
+def _parse_flag_source(text: str, label: str) -> Tuple[Dict[str, Any], Dict[str, Tuple[str, Dict[str, Any]]]]:
+    tokens = _split_flags(text, label)
+    if not tokens:
+        raise ValueError(f"{label} is empty")
+    return _parse_flag_tokens(tokens, label, None)
+
+
+def _document_flags_text(text: str) -> Optional[str]:
+    """The text of the one `fsd-flags:` line above the document's first `## ` heading; `None` when there is none."""
+    heading = re.search(r"^## ", text, re.MULTILINE)
+    header = text[:heading.start()] if heading else text
+    found = FLAGS_LINE.findall(header)
+    if len(found) > 1:
+        raise ValueError("the document carries more than one fsd-flags: line above its first ## heading")
+    return found[0] if found else None
+
+
+def _normalize_flag_value(grammar: Tuple[Any, ...], raw: Any) -> Any:
+    """A parsed flag value in the form `stage_flags` records it; raises `ValueError` with the reason when the grammar refuses it."""
+    kind = grammar[0]
+    if kind == "switch":
+        return True
+    if kind == "count":
+        if not re.fullmatch(r"[0-9]+", raw) or int(raw) < 1:
+            raise ValueError("a count is a positive integer")
+        return int(raw)
+    problem = _vendors_error(raw, grammar[1], grammar[2]) if kind == "vendors" else (None if raw in grammar[1] else f"{raw!r} is not one of {', '.join(grammar[1])}")
+    if problem:
+        raise ValueError(problem)
+    return raw
+
+
+def _flag_stage_reason(stage: str, pipeline: List[str]) -> str:
+    return f"skips {stage}" if stage in pipeline else f"has no {stage}"
+
+
+def _resolve_stage_flags(document_text: Optional[str], flags_text: Optional[str], pipeline: List[str], stages: Dict[str, Dict[str, Any]]) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
+    """The flags each running stage gets, and one stderr notice for every flag or override that reaches no stage this run runs.
+    Each source is resolved for both table stages, its `--<stage>` override replacing its shared flags flag by flag, and the command line then replaces the document's flag by flag; values are checked on that merged result for both stages, running or not, so a line is valid or invalid whatever stage a run enters at.
+    A stage runs when it is in the pipeline and not skipped; what only a stage that does not run would take is dropped, and a name no stage takes is refused."""
+    sources = []
+    if document_text is not None:
+        sources.append(_parse_flag_source(document_text, "the document's fsd-flags: line"))
+    if flags_text is not None:
+        sources.append(_parse_flag_source(flags_text, "--flags"))
+    merged: Dict[str, Dict[str, Any]] = {stage: {} for stage in FLAG_STAGES}
+    for shared, overrides in sources:
+        for stage in FLAG_STAGES:
+            merged[stage].update({flag: value for flag, value in shared.items() if stage in STAGE_FLAGS[flag]})
+            merged[stage].update(overrides.get(stage, ("", {}))[1])
+    for stage in FLAG_STAGES:
+        for flag, raw in merged[stage].items():
+            try:
+                merged[stage][flag] = _normalize_flag_value(STAGE_FLAGS[flag][stage], raw)
+            except ValueError as error:
+                shown = "" if raw is True else f" {raw}"
+                raise ValueError(f"{stage} refuses {flag}{shown}: {error}; --{stage} '{flag} <value>' gives one stage its own value")
+    running = [stage for stage in FLAG_STAGES if stage in pipeline and stages.get(stage, {}).get("status") != "skipped"]
+    notices: Dict[Tuple[str, str], str] = {}
+    for shared, overrides in sources:
+        for flag, raw in shared.items():
+            takers = list(STAGE_FLAGS[flag])
+            if not any(stage in running for stage in takers):
+                written = flag if raw is True else f"{flag} {shlex.quote(raw)}"
+                verb = "takes" if len(takers) == 1 else "take"
+                notices[("flag", flag)] = f"fsd: {written} dropped: only {' and '.join(takers)} {verb} it, and this run {' and '.join(_flag_stage_reason(stage, pipeline) for stage in takers)}"
+        for stage, (text, _) in overrides.items():
+            if stage not in running:
+                quoted = "'" + text.replace("'", "'\"'\"'") + "'"
+                notices[("override", stage)] = f"fsd: --{stage} {quoted} dropped: this run {_flag_stage_reason(stage, pipeline)}"
+    resolved = {stage: merged[stage] for stage in running if merged[stage]}
+    return resolved, list(notices.values())
+
+
 def start(destination: Path, input_text: str, worktree_path: Path, next_action: Optional[str], pipeline_names: Optional[List[str]] = None,
-          interactive_names: Optional[List[str]] = None) -> None:
+          interactive_names: Optional[List[str]] = None, flags_text: Optional[str] = None) -> List[str]:
     """Opens the first checkpoint. `pipeline_names` is the `--pipeline` value, one `name[=skill]` item per stage, and `interactive_names` the `--interactive` value; the state carries a `pipeline` key only when it differs from the default, so a default run is the state it always was.
     The input names its entry stage: an idea enters the pipeline's first stage, which has to be a document stage or `interview`, and a requirements or plan input enters the stage `classify_input` names; a pipeline without that stage is refused.
-    Every non-skipped document stage gets its `output` minted under `<worktree>/.agents/kein/research/` from the run directory's name and the stage's, and a path that already exists is refused. The whole candidate is validated before the research directory is created or anything is written."""
+    Every non-skipped document stage gets its `output` minted under `<worktree>/.agents/kein/research/` from the run directory's name and the stage's, and a path that already exists is refused. The whole candidate is validated before the research directory is created or anything is written.
+    `flags_text` is the `--flags` value; a requirements or plan input's `fsd-flags:` line is read as the earlier source. The resolved flags are recorded as `stage_flags` only when some stage receives one, and the returned list is the drop notices for the caller to print."""
     pipeline, documents = _start_pipeline(pipeline_names, interactive_names)
     if destination.exists():
         raise ValueError(f"{destination} already exists; a run is started once")
@@ -2387,6 +2585,8 @@ def start(destination: Path, input_text: str, worktree_path: Path, next_action: 
     for name, document in documents.items():
         document["output"] = str(research_root / f"{destination.parent.name}-{name}.md")
     stages = _initial_stages(pipeline, entry, documents)
+    document_text = _document_flags_text(Path(classification["reference"]).read_text()) if classification["reference"] else None
+    stage_flags, notices = _resolve_stage_flags(document_text, flags_text, pipeline, stages)
     span = {"span_started_at": _now(), "sha256": _read_agents_md_hash(root)}
     target = classification["reference"] or classification["summary"]
     entry_skill = stages[entry]["skill"] if _is_document_stage(entry) else f"kein:{entry}"
@@ -2401,6 +2601,8 @@ def start(destination: Path, input_text: str, worktree_path: Path, next_action: 
     }
     if pipeline != list(DEFAULT_PIPELINE):
         candidate["pipeline"] = pipeline
+    if stage_flags:
+        candidate["stage_flags"] = stage_flags
     errors = validate_transition(None, candidate)
     if errors:
         raise ValueError("; ".join(errors))
@@ -2411,6 +2613,7 @@ def start(destination: Path, input_text: str, worktree_path: Path, next_action: 
     if minted:
         research_root.mkdir(parents=True, exist_ok=True)
     _commit(destination, candidate)
+    return notices
 
 
 def _resolve_start_destination(args: Any) -> Path:
@@ -2781,6 +2984,7 @@ def main() -> int:
         "interview, ralplan and execute keep that order, with ralplan between interview and execute. "
         "Any other name is a document stage, placed before them, whose skill writes one file and ends it on a Status: line; "
         "its skill defaults to kein:<name> and name=skill picks another (a built-in takes no skill)"))
+    start_parser.add_argument("--flags", default=None, metavar="<text>", help="the flags for ralplan and execute, as one string; write --flags=<text>, because argparse reads a value that starts with -- and has no space as an option, so --flags '--primed' would fail")
     start_parser.add_argument("--interactive", default=None, metavar="name,...", help="comma-separated document stages whose skill talks with the user, so a turn may end while it runs (the interview is interactive by name)")
 
     enter_parser = commands.add_parser("enter", help="mark a stage entered; idempotent, leaves any existing association untouched")
@@ -2886,8 +3090,10 @@ def main() -> int:
         if args.command == "start":
             destination = _resolve_start_destination(args)
             worktree = args.worktree or Path.cwd()
-            start(destination, args.input_text, worktree, args.next_action, _split_pipeline(args.pipeline) if args.pipeline is not None else None,
-                  _split_csv(args.interactive) if args.interactive is not None else None)
+            notices = start(destination, args.input_text, worktree, args.next_action, _split_pipeline(args.pipeline) if args.pipeline is not None else None,
+                            _split_csv(args.interactive) if args.interactive is not None else None, args.flags)
+            for notice in notices:
+                print(notice, file=sys.stderr)
             print(destination)
             return 0
         if args.command == "enter":
