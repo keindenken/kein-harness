@@ -82,3 +82,13 @@ Also left: `close` prints one stderr line, pinned by `check-execute-state`, so a
 Done from the same report: a re-confirmation lane may answer `PASS` though its role wrote one of the acceptance's `fixed` findings, because it reads the tree that fixed it.
 
 **Reopen when** a second run's final audit spends passes on records findings that cite a records task's completion condition.
+
+## Post-amend re-confirmation is hand-written, and a running task's scope cannot be repaired
+
+2026-11-28 (descvi e3-v4.13 colour-picker lane, `.agents/kein/reports/261128-execute-reconfirm-and-prose-scope.md`): after `amend`, recording the re-confirmation lane's PASS is a hand-written `checkpoint` candidate (append one verdict to `acceptance.reviewers`, `input_sha256: "auto"`). In Claude Code auto mode the classifier denied that edit twice as "Undermining Oversight", because a lead is hand-writing a review verdict into state. A guessed `reviewed_at` was also refused.
+
+Option, not decided: a `reconfirm <state> <task> --lanes <file>` that fills round and fingerprint like `review` does. Its `reviewed_at` must stay the lane's own judged-at time and not the checkpoint's clock, for the reason the open entry on hand-written times gives, so the lanes file would carry it.
+
+The same lane found that a task's scope cannot change once it is running ("Existing task scope and completion condition cannot change during execution") and `withdraw` takes only pending or parked tasks, so a scope found wrong during review is repaired only by accepting the task and appending a new one. Whether that is the intended invariant, or a running task needs a scope-correcting edit, is not decided.
+
+**Reopen when** a second run records a re-confirmation by hand checkpoint, or a scope correction through an appended task.
