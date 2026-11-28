@@ -395,6 +395,31 @@ def _section_review_and_amend_gate(tmp):
         unresolved_findings=[finding("code-reviewer", "minor", None)],
         acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [verdict("code-reviewer", "PASS")]}),
         reason="returned PASS over its own recorded finding")
+    # The refusal names which recorded findings the PASS conflicts with and what to do instead, and never tells the reader to remove the finding.
+    pass_over_claims = [finding("code-reviewer", "minor", None, claim=f"claim number {n} " + "x" * 90) for n in range(1, 6)]
+    for label, reason in (
+        ("names the first conflicting claim, cut to about 80 characters", 'claim number 1 ' + "x" * 62 + '..."'),
+        ("names at most three claims and counts the rest", "and 2 more"),
+        ("names the REVISE remedy", "Record REVISE for code-reviewer"),
+        ("names the misattribution remedy", "correct the role on the finding"),
+        ("says not to remove the finding", "do not remove the finding"),
+    ):
+        refuse(f"a PASS over five of the role's own findings {label}", to_status("accepted",
+            unresolved_findings=pass_over_claims,
+            acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [verdict("code-reviewer", "PASS")]}),
+            reason=reason)
+    refuse("a REVISE over a blocking finding names its claim and the BLOCK remedy", to_status("accepted",
+        unresolved_findings=[finding("code-reviewer", "important", "does the thing", claim="the blocking claim")],
+        acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [verdict("code-reviewer", "REVISE")]}),
+        reason='"the blocking claim"). A finding that cites the completion condition is a BLOCK')
+    refuse("a REVISE with nothing of its own names the remedy", to_status("accepted",
+        unresolved_findings=[],
+        acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [verdict("code-reviewer", "REVISE")]}),
+        reason="Record the finding that REVISE carries under reviewer_role code-reviewer")
+    refuse("a BLOCK over a non-blocking finding names its claim and the remedy", to_status("accepted",
+        unresolved_findings=[finding("code-reviewer", "minor", None, claim="the lone claim")],
+        acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [verdict("code-reviewer", "BLOCK")]}),
+        reason='"the lone claim"). Record a finding of code-reviewer whose blocks cites')
     refuse("a REVISE with nothing of its own", to_status("accepted",
         unresolved_findings=[],
         acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [verdict("code-reviewer", "REVISE")]}),

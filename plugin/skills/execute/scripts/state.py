@@ -637,6 +637,20 @@ def _uncaptioned_carry(findings: Any) -> bool:
     )
 
 
+def _conflicting_claims(findings: List[Any]) -> str:
+    """The claims of the findings a verdict conflicts with, each cut to about 80 characters, at most three, then how many more. Empty when there is nothing to name, so the caller can append it unconditionally."""
+    claims = []
+    for finding in findings:
+        claim = " ".join(str(finding.get("claim", "")).split())
+        claims.append(f'"{claim[:77]}..."' if len(claim) > 80 else f'"{claim}"')
+    if not claims:
+        return ""
+    text = "; ".join(claims[:3])
+    if len(claims) > 3:
+        text += f" and {len(claims) - 3} more"
+    return f" (conflicting finding{'s' if len(claims) > 1 else ''}: {text})"
+
+
 def _verdict_coherence(reviewers: Any, findings: Any) -> List[str]:
     """A verdict is a summary of the role's own findings, and the state can re-derive that summary.
 
@@ -654,13 +668,13 @@ def _verdict_coherence(reviewers: Any, findings: Any) -> List[str]:
         blocking = [f for f in mine if f.get("blocks") is not None]
         verdict = reviewer.get("verdict")
         if verdict == "BLOCK" and not blocking:
-            errors.append(f"{role} returned BLOCK with no finding of its own citing what it blocks")
+            errors.append(f"{role} returned BLOCK with no finding of its own citing what it blocks{_conflicting_claims(mine)}. Record a finding of {role} whose blocks cites the completion condition it breaks, or answer REVISE if none of its findings blocks")
         elif verdict == "REVISE" and blocking:
-            errors.append(f"{role} returned REVISE over its own blocking finding")
+            errors.append(f"{role} returned REVISE over its own blocking finding{_conflicting_claims(blocking)}. A finding that cites the completion condition is a BLOCK: answer BLOCK for {role}, or, if the finding does not break that condition, correct its blocks field")
         elif verdict == "REVISE" and not mine:
-            errors.append(f"{role} returned REVISE with no finding of its own")
+            errors.append(f"{role} returned REVISE with no finding of its own. Record the finding that REVISE carries under reviewer_role {role}, or answer PASS if it found nothing")
         elif verdict == "PASS" and mine:
-            errors.append(f"{role} returned PASS over its own recorded finding")
+            errors.append(f"{role} returned PASS over its own recorded finding{_conflicting_claims(mine)}. Record REVISE for {role} (review-contract.md, Final Audit), or, if the finding's reviewer_role was misattributed, correct the role on the finding; do not remove the finding, it is recorded residual risk")
     return errors
 
 
