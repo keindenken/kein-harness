@@ -755,6 +755,17 @@ def _acceptance_input_hash(acceptance: Any, input_value: Any) -> Optional[str]:
     return None
 
 
+def _unconfirmed_task_ids(state: Dict[str, Any]) -> List[str]:
+    """The accepted tasks whose acceptance was made under an input revision other than the run's current one, which is to say the ones an amendment left waiting for a re-confirmation lane. Completion refuses while any stands, and `reconfirm` takes only these."""
+    current_input_hash = state.get("input", {}).get("sha256")
+    return sorted(
+        task.get("id") for task in state.get("tasks", [])
+        if isinstance(task, dict) and task.get("status") == "accepted"
+        and isinstance(task.get("acceptance"), dict)
+        and _acceptance_input_hash(task["acceptance"], state.get("input")) != current_input_hash
+    )
+
+
 def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = frozenset(),
                     now: Optional[datetime] = None, primed: bool = False, existing_stamps: frozenset = frozenset(),
                     existing_roles: frozenset = frozenset()) -> List[str]:
@@ -1522,13 +1533,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         # accepted under a superseded revision is not, on its own, evidence the amendment left it
         # untouched -- it is only evidence nobody has re-confirmed it yet. The run cannot complete while
         # one stands unconfirmed against the input this checkpoint is about to freeze.
-        current_input_hash = previous.get("input", {}).get("sha256")
-        unconfirmed_ids = sorted(
-            task.get("id") for task in previous.get("tasks", [])
-            if isinstance(task, dict) and task.get("status") == "accepted"
-            and isinstance(task.get("acceptance"), dict)
-            and _acceptance_input_hash(task["acceptance"], previous.get("input")) != current_input_hash
-        )
+        unconfirmed_ids = _unconfirmed_task_ids(previous)
         if unconfirmed_ids:
             errors.append(f"Completion requires every accepted task confirmed against the run's current input revision; unconfirmed: {', '.join(unconfirmed_ids)}")
         for key in ("primed", "max_rounds"):
@@ -2316,9 +2321,9 @@ def submit(destination: Path, task_id: str, verification_path: Path, next_action
     _promote(destination, candidate)
 
 
-def _load_review_lanes(path: Path) -> List[Dict[str, Any]]:
-    """One lane's output per entry, as `review` takes it: a non-empty JSON array of lanes carrying exactly `role`, `verdict`, `fresh`, `independent` and `findings`, each finding carrying exactly the lane's seven finding keys plus optionally `carried_because` and `fixed: true`. Everything else a verdict or finding record carries is derived by `_lane_records`, so the lead types none of it. Two lanes whose normalized roles are equal are refused, because the coherence check judges a role's verdict against all of that role's findings."""
-    lane_fields = frozenset({"role", "verdict", "fresh", "independent", "findings"})
+def _load_review_lanes(path: Path, extra_fields: frozenset = frozenset(), one_per_role: bool = True) -> List[Dict[str, Any]]:
+    """One lane's output per entry, as `review` takes it: a non-empty JSON array of lanes carrying exactly `role`, `verdict`, `fresh`, `independent` and `findings`, each finding carrying exactly the lane's seven finding keys plus optionally `carried_because` and `fixed: true`. Everything else a verdict or finding record carries is derived by `_lane_records`, so the lead types none of it. Two lanes whose normalized roles are equal are refused, because the coherence check judges a role's verdict against all of that role's findings. `reconfirm` names its own extra keys and passes `one_per_role=False`, because its entries are one per task and a role may answer for several."""
+    lane_fields = frozenset({"role", "verdict", "fresh", "independent", "findings"}) | extra_fields
     finding_fields = FINDING_FIELDS - {"reviewer_role"}
     finding_optional = FINDING_OPTIONAL | {"fixed"}
     payload = json.loads(path.read_text())
@@ -2327,7 +2332,10 @@ def _load_review_lanes(path: Path) -> List[Dict[str, Any]]:
     roles: Dict[str, int] = {}
     for index, lane in enumerate(payload):
         if not isinstance(lane, dict) or set(lane) != lane_fields:
-            raise ValueError(_field_set_error(f"Lane {index} must carry exactly role, verdict, fresh, independent and findings", lane, lane_fields))
+            raise ValueError(_field_set_error(f"Lane {index} must carry exactly role, verdict, fresh, independent and findings" + "".join(f" and {name}" for name in sorted(extra_fields)), lane, lane_fields))
+        for key in sorted(extra_fields):
+            if not isinstance(lane[key], str) or not lane[key].strip():
+                raise ValueError(f"Lane {index} requires {key} to be a non-empty string")
         if not isinstance(lane["role"], str) or not lane["role"].strip():
             raise ValueError(f"Lane {index} requires a non-empty role")
         if not isinstance(lane["verdict"], str) or lane["verdict"] not in VERDICT_VALUES:
@@ -2349,7 +2357,7 @@ def _load_review_lanes(path: Path) -> List[Dict[str, Any]]:
             if "fixed" in finding and finding["fixed"] is not True:
                 raise ValueError(f"Lane {index} ({lane['role']}) finding {number} fixed must be true when present")
         role = _normalize_role(lane["role"])
-        if role in roles:
+        if one_per_role and role in roles:
             raise ValueError(f"Lanes {roles[role]} and {index} are both the role {role}; give one result per role")
         roles[role] = index
     return payload
@@ -2471,6 +2479,87 @@ def review(destination: Path, task_id: str, lanes_path: Path, verification_path:
         print(f"dropped, a blocking finding of an accepted task: {_finding_label(finding)}", file=sys.stderr)
     print(f"{task_id} accepted at round {round_number}", file=sys.stderr)
     return True
+
+
+def reconfirm(destination: Path, lanes_path: Path, next_action: Optional[str]) -> None:
+    """`accepted -> accepted | correcting` for the tasks an amendment left waiting for a re-confirmation lane, recording each lane's verdict from a lanes file as one checkpoint, so the lead writes no verdict into the ledger by hand.
+    The file is a non-empty JSON array with one entry per task, each `{task_id, role, verdict, fresh, independent, input_sha256, findings}`, validated by `_load_review_lanes`. `input_sha256` is the hash of the amended input the lane judged and must equal the run's current one: staleness is read from content, never from time. The verdict record is built by `_lane_records` with the acceptance's own round and `worktree_fingerprint` and a `reviewed_at` read here, once.
+    An entry confirms its task when its verdict is `PASS` with no findings, or `REVISE` with findings none of which blocks: the verdict is appended to `acceptance.reviewers`, `acceptance.input_sha256` moves to the current input hash, and a `REVISE`'s findings join the findings standing from other roles as the task's `unresolved_findings`, which the validator holds to its carried-finding rules. This is what a hand-written candidate for the same route carries and what the validator holds to its re-confirmation rule, including that a `fixed` finding does not stop the lane's role answering `PASS`. A `BLOCK`, or any finding that blocks, opens a correction: the task goes `accepted -> correcting` at round r+1 with verification and acceptance cleared and the lane's findings joined to the non-blocking ones standing from roles that did not answer again, the same edge `review` takes on a BLOCK; the `--max-rounds` bound, scope collisions and the rest of that transition are the validator's own refusals.
+    Refused before writing: a terminal run, a lifecycle other than `active`, a task that is not accepted or is not in `_unconfirmed_task_ids` (the set completion refuses on), one named twice, an entry with `fresh` or `independent` false, a stale `input_sha256` (naming the task and both hashes), a `PASS` that carries findings, a non-`PASS` that carries none, and a finding marked `fixed`. A `PASS` over a role that already has a standing finding is the validator's refusal, with a hint appended."""
+    state = _load(destination)
+    at = datetime.now().astimezone().isoformat(timespec="seconds")
+    if state.get("lifecycle") in TERMINAL_LIFECYCLES:
+        raise ValueError("Terminal state cannot transition")
+    if state.get("lifecycle") != "active":
+        raise ValueError(f"The run's lifecycle is {state.get('lifecycle')}, and reconfirm needs an active one: clear it with a hand-written checkpoint first")
+    try:
+        entries = _load_review_lanes(lanes_path, extra_fields=frozenset({"task_id", "input_sha256"}), one_per_role=False)
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"The lanes file {lanes_path} could not be read as JSON: {error}") from None
+    awaiting = _unconfirmed_task_ids(state)
+    current_hash = state.get("input", {}).get("sha256")
+    tasks = _named_tasks(state, [entry["task_id"] for entry in entries])
+    candidate = copy.deepcopy(state)
+    candidate["revision"] = AUTO
+    candidate["worktree"]["observed"] = AUTO
+    targets = {task["id"]: task for task in candidate["tasks"] if isinstance(task, dict)}
+    corrected: List[str] = []
+    for entry in entries:
+        task_id = entry["task_id"]
+        if tasks[task_id].get("status") != "accepted":
+            raise ValueError(f"{task_id} is {tasks[task_id].get('status')}; only an accepted task can be re-confirmed")
+        if task_id not in awaiting:
+            raise ValueError(f"{task_id} is not waiting for a re-confirmation: its acceptance already stands over the run's current input; awaiting: {', '.join(awaiting) or 'none'}")
+        if entry["fresh"] is not True or entry["independent"] is not True:
+            raise ValueError(f"{task_id} entry is not fresh and independent; only a fresh independent lane re-confirms a task, so dispatch one")
+        if entry["input_sha256"] != current_hash:
+            raise ValueError(f"{task_id} was judged against input {entry['input_sha256']} but the run's current input is {current_hash}; dispatch the lane again against the amended plan")
+        task = targets[task_id]
+        findings = entry["findings"]
+        if any("fixed" in finding for finding in findings):
+            raise ValueError(f"{task_id} entry marks a finding fixed; a re-confirmation lane judges the tree as accepted and fixes nothing")
+        verdict_word = entry["verdict"]
+        if verdict_word == "PASS" and findings:
+            raise ValueError(f"{task_id} entry returned PASS over its own findings; a lane that has findings answers REVISE or BLOCK")
+        if verdict_word != "PASS" and not findings:
+            raise ValueError(f"{task_id} entry returned {verdict_word} with no findings; a {verdict_word} needs the findings it stands on")
+        ran = _normalize_role(entry["role"])
+        if verdict_word != "BLOCK" and all(finding["blocks"] is None for finding in findings):
+            acceptance = task["acceptance"]
+            verdicts, lane_findings = _lane_records([entry], task_id, acceptance["round"], acceptance["worktree_fingerprint"], at)
+            acceptance["reviewers"] = list(acceptance["reviewers"]) + verdicts
+            acceptance["input_sha256"] = current_hash
+            if lane_findings:
+                standing = [finding for finding in task.get("unresolved_findings") or [] if isinstance(finding, dict) and _normalize_role(finding.get("reviewer_role")) != ran]
+                task["unresolved_findings"] = standing + lane_findings
+            continue
+        _, lane_findings = _lane_records([entry], task_id, task["round"], "", at)
+        standing = [finding for finding in task.get("unresolved_findings") or [] if isinstance(finding, dict) and finding.get("blocks") is None and _normalize_role(finding.get("reviewer_role")) != ran]
+        task["unresolved_findings"] = standing + lane_findings
+        task["status"] = "correcting"
+        task["round"] += 1
+        task["latest_verification"] = []
+        task["acceptance"] = None
+        corrected.append(task_id)
+    if corrected:
+        candidate["phase"] = "task"
+        candidate["current_task_id"] = corrected[0]
+        candidate["current_round"] = targets[corrected[0]]["round"]
+    remaining = _unconfirmed_task_ids(candidate)
+    if corrected:
+        default_next = f"correct {', '.join(corrected)}, then submit; the amended plan no longer holds for them as accepted"
+    elif remaining:
+        default_next = f"dispatch one fresh independent re-confirmation lane against the amended plan for: {', '.join(remaining)}"
+    else:
+        default_next = "every accepted task is confirmed against the amended plan; continue with the next task or finalization"
+    candidate["next_action"] = next_action or default_next
+    try:
+        _promote(destination, candidate)
+    except ValueError as error:
+        message = str(error)
+        if "returned PASS over its own recorded finding" in message:
+            message += ". A finding of that role stands on the task; a lane that saw it must answer REVISE."
+        raise ValueError(message) from None
 
 
 def abort(destination: Path, reason: str) -> None:
@@ -2636,6 +2725,11 @@ def main() -> int:
     review_parser.add_argument("--verification", type=Path, default=None, help="JSON array of {command, exit_code} run on the corrected tree, replacing the task's verification on an acceptance")
     review_parser.add_argument("--next", dest="next_action", default=None)
 
+    reconfirm_parser = commands.add_parser("reconfirm", help="accepted -> accepted | correcting for the tasks an amendment left waiting, recording each re-confirmation lane's verdict from a lanes file; a stale input_sha256 is refused")
+    reconfirm_parser.add_argument("destination", type=Path)
+    reconfirm_parser.add_argument("--lanes", type=Path, required=True, help="JSON array with one entry per task, each {task_id, role, verdict, fresh, independent, input_sha256, findings}, input_sha256 being the hash of the amended input the lane judged")
+    reconfirm_parser.add_argument("--next", dest="next_action", default=None)
+
     abort_parser = commands.add_parser("abort", help="any nonterminal run -> aborted; builds the aborted receipt from the saved state and stamps aborted_at itself")
     abort_parser.add_argument("destination", type=Path)
     abort_parser.add_argument("--reason", required=True, help="why the run stops, recorded in the aborted receipt")
@@ -2692,6 +2786,10 @@ def main() -> int:
             advanced = review(args.destination, args.task_id, args.lanes, args.verification, args.next_action)
             print(args.destination)
             return 0 if advanced else 1
+        if args.command == "reconfirm":
+            reconfirm(args.destination, args.lanes, args.next_action)
+            print(args.destination)
+            return 0
         if args.command == "abort":
             abort(args.destination, args.reason)
             print(args.destination)
