@@ -33,6 +33,8 @@ The four gate cases saturated, so the loops ran on harder cases added one set at
 | L5 | description: "may already be recorded" instead of "measured" | unrecorded 3/3 graded, 0 timeouts, 135–190 s, live probes 2–4; direct 3/3, implicit 3/3, quiet-near 0/3 | `032640`–`033100` |
 | L6 | held out: four prompts not used in tuning | an Orca review 3/3 fired and cited FX-9Z; a Korean SessionStart-hook plan 3/3 fired and each flagged that subagents would not see the hook (its grader looked for PLAN.md at the root, the arms wrote `fixture/PLAN.md`; the grader was corrected after); a unit test 0/3; an AGENTS.md summary 0/3 | `033155`–`033341` |
 
+L4 is also where Claude Code moved from 2.1.276 to 2.1.277 (`claude_code_version` in each run's `system/init` event: 2.1.276 for `023508`, `025342` and `030740`, 2.1.277 for `031912` and `032640`), so the end of the timeouts at L4 cannot be credited to the record move alone (found 2026-11-27, `.agents/kein/research/261125-popular-skill-repos.md` item 7).
+
 Over the whole run the skill fired on 57 of 57 replicates of a runtime question or design (counted per loop above, with-skill arms) and on 3 of 21 replicates built as quiet, all three in the hook-script case above.
 
 ## What is left
