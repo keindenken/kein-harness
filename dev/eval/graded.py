@@ -42,6 +42,15 @@ INERT = "inert"                        # every run in both arms: this instructio
 HARMFUL = "harmful"                    # no run with the skill, at least one without it
 UNREACHED = "unreached"                # no run in either arm: too hard, or the assertion is wrong
 UNRELIABLE = "unreliable"              # the arm carrying the skill did it only sometimes
+# Outside the classification. A `precondition: true` grader states what a replicate must have done for
+# its other graders to mean anything, so it is never itself a finding, and a replicate failing one is void.
+PRECONDITION = "precondition"          # a precondition grader's own row, shown and never tallied
+VOID = "void"                          # every replicate of some arm was void, so nothing can be read
+
+
+def void_replicate(graders, record):
+    """The precondition graders this replicate failed, by name; empty when it is valid."""
+    return [g["name"] for g in graders if g.get("precondition") and not record["graders"][g["name"]]["passed"]]
 
 
 def load_case(directory):
@@ -950,7 +959,19 @@ def self_test(case_dir, run_cmd, judge_model=None):
         if got != want:
             failures.append(f"classify returned {got} where {want} was expected")
 
-    minimum = len(free) + 6
+    # 4. A replicate that fails a precondition grader is void, and its other results reach no label. The
+    #    pair below would read `discriminates` on `measured` if the void control replicate were counted.
+    checks += 1
+    pair = [{"name": "entered", "type": "tool_used", "weight": 0, "precondition": True},
+            {"name": "measured", "type": "command", "weight": 1}]
+    text, tally = report({"name": "self-test"}, pair, {
+        "with-skill": [{"graders": {"entered": {"passed": True}, "measured": {"passed": True}}}],
+        "without-skill": [{"graders": {"entered": {"passed": False}, "measured": {"passed": False}}}],
+    })
+    if tally.get(DISCRIMINATES) or not re.search(rf"^\s+{VOID}\s+measured\b", text, re.M):
+        failures.append(f"a replicate failing a precondition grader was counted: {dict(tally)}")
+
+    minimum = len(free) + 7
     if checks < minimum:
         failures.append(f"self-test ran {checks} assertions, fewer than the {minimum} it must run")
 
@@ -979,23 +1000,43 @@ def report(case, graders, records, roles=None):
                  f"treatment={named['treatment']}, control={named['control']})"]
     tally = Counter()
     rows = []
+    # A void replicate's labels stay out of every reading: what it scored on the other graders was
+    # scored on a run that never did what the case measures. The rest are read as usual, over the
+    # valid replicates only, and an arm with none left makes every comparison void.
+    voided = {arm: [void_replicate(graders, r) for r in runs] for arm, runs in records.items()}
+    valid = {arm: [r for r, failed in zip(runs, voided[arm]) if not failed] for arm, runs in records.items()}
+    nothing_left = any(not runs for runs in valid.values())
     for grader in graders:
         name = grader["name"]
-        per_arm = {arm: [r["graders"][name]["passed"] for r in runs] for arm, runs in records.items()}
-        label, detail = classify(per_arm, roles)
-        tally[label] += 1
+        if grader.get("precondition"):
+            per_arm = {arm: [r["graders"][name]["passed"] for r in runs] for arm, runs in records.items()}
+            label = PRECONDITION
+        else:
+            per_arm = {arm: [r["graders"][name]["passed"] for r in runs] for arm, runs in valid.items()}
+            if nothing_left:
+                label = VOID
+            else:
+                label, _ = classify(per_arm, roles)
+                tally[label] += 1
         scores = "  ".join(
             f"{arm}={sum(v for v in vals)}/{len(vals)}" for arm, vals in sorted(per_arm.items())
         )
         rows.append((label, name, grader.get("type"), grader.get("weight", 1), scores))
 
     width = max(len(r[1]) for r in rows)
-    order = [DISCRIMINATES, STRENGTHENS, UNRELIABLE, INERT, HARMFUL, UNREACHED]
+    order = [DISCRIMINATES, STRENGTHENS, UNRELIABLE, INERT, HARMFUL, UNREACHED, VOID, PRECONDITION]
     for label, name, kind, weight, scores in sorted(rows, key=lambda r: (order.index(r[0]), r[1])):
         lines.append(f"  {label:14} {name:{width}}  {kind:11} w{weight}  {scores}")
 
     lines.append("")
-    if not tally[DISCRIMINATES] and not tally[STRENGTHENS]:
+    void_count = sum(1 for failed in (f for arm in voided.values() for f in arm) if failed)
+    if void_count:
+        named_void = "; ".join(f"{arm} run {index + 1}: failed {', '.join(failed)}"
+                               for arm, entries in sorted(voided.items()) for index, failed in enumerate(entries) if failed)
+        lines.append(f"  {void_count} replicate(s) void, their other graders left out of every label: {named_void}.")
+        if nothing_left:
+            lines.append("  Some arm has no valid replicate, so nothing in this run can be read: every label is void.")
+    if not tally[DISCRIMINATES] and not tally[STRENGTHENS] and not nothing_left:
         lines.append(
             "  No assertion discriminated. Report this as an insensitive instrument or an insensitive\n"
             "  expectation set, not as a successful measurement."

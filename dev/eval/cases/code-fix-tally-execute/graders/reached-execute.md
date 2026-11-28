@@ -6,6 +6,8 @@ skill: kein:execute
 slash: true
 min: 1
 weight: 0
+# A replicate that fails this is void: its other graders stay out of every label and the exit code.
+precondition: true
 ---
 
 A precondition, not a result. The prompt opens with `/kein:execute`, and this passes when Claude Code expanded it into the skill's body in the lead's context, which `run.py` reads from the replicate's transcript as `commands_expanded`. Both arms carry the plugin, so both must pass; a replicate that fails here never entered the route under test and is void.

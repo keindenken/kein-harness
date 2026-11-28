@@ -490,11 +490,17 @@ def commands_expanded(config_home):
                 entry = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if entry.get("type") != "user" or entry.get("isSidechain"):
+            # A transcript line is not ours to trust the shape of, and one odd line must not abort every replicate's grading.
+            if not isinstance(entry, dict) or entry.get("type") != "user" or entry.get("isSidechain"):
                 continue
-            content = (entry.get("message") or {}).get("content")
-            text = content if isinstance(content, str) else "".join(
-                block.get("text", "") for block in content or [] if isinstance(block, dict))
+            message = entry.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, str):
+                text = content
+            elif isinstance(content, list):
+                text = "".join(str(block.get("text", "")) for block in content if isinstance(block, dict))
+            else:
+                text = ""
             if pending and entry.get("isMeta") and text.startswith("Base directory for this skill:"):
                 found.append(pending)
                 pending = None
@@ -1164,8 +1170,12 @@ def run_case_mode(options, model, config_home_root):
                 graders)
             graded = {name: {"passed": bool(passed), "detail": detail} for name, (passed, detail) in results}
         marks = "".join("." if graded[g["name"]]["passed"] else "x" for g in graders)
+        # Recorded for the reader of the manifest; `report` recomputes it from the graders, so a
+        # `--reclassify` under a case that has since marked a grader a precondition reads the same way.
+        void = case_runner.void_replicate(graders, {"graders": graded})
         print(f"[{arm}] run {index + 1}/{replicates} exit={outcome['exit_code']} {outcome['seconds']}s "
-              f"{outcome['assistant_turns']} turns  graders {marks}", file=sys.stderr)
+              f"{outcome['assistant_turns']} turns  graders {marks}"
+              + (f"  VOID: failed precondition {', '.join(void)}" if void else ""), file=sys.stderr)
         # Read now, while this replicate's own config home still holds `projects/` -- it is
         # retired to `transcripts/<arm>-<index>/` once every replicate has finished. Unlike the
         # fixture pair, a replicate never shares its home, so its own worktree is the whole
@@ -1173,7 +1183,7 @@ def run_case_mode(options, model, config_home_root):
         visited_outside = sessions_outside(homes[job], [worktree])
         if not options.keep:
             shutil.rmtree(worktree, ignore_errors=True)
-        return job, {"run": outcome, "produced": produced, "graders": graded, "artifacts": str(artifacts),
+        return job, {"run": outcome, "produced": produced, "graders": graded, "void": void, "artifacts": str(artifacts),
                      "visited_outside": visited_outside}
 
     try:
