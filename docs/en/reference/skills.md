@@ -16,8 +16,8 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 | [dispatch](#dispatch) | `/kein:dispatch` | `[ask \| team \| model]` | model or user | nothing |
 | [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>]` | model or user | run state under `runs/execute/`, plus the code changes themselves |
 | [findings](#findings) | `/kein-findings:findings` | none | model or user | a finding file in the findings root, when recording |
-| [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path>` | user only | run state under `runs/fsd/`, a retrospective under `retros/`, and everything its stages write |
-| [fsd-handoff](#fsd-handoff) | `/kein:fsd-handoff` | `<requirements or plan path> [worktree name]` | user only | a new Orca worktree, and `requirements/` when given only an idea |
+| [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path> [--reviewer claude\|codex] [--planner codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` | user only | run state under `runs/fsd/`, a retrospective under `retros/`, and everything its stages write |
+| [fsd-handoff](#fsd-handoff) | `/kein:fsd-handoff` | `<requirements or plan path> [worktree name] [fsd flags]` | user only | a new Orca worktree, and `requirements/` when given only an idea |
 | [handoff](#handoff) | `/kein:handoff` | `What will the next session be used for?` | user only | `handoff/YYMMDD-<slug>.md` |
 | [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | model or user | `AGENTS.md` and `CLAUDE.md`; with `--check`, nothing |
 | [interview](#interview) | `/kein:interview` | `[idea or problem to clarify]` | model or user | a ledger under `runs/interview/`, and `requirements/YYMMDD-<slug>.md` |
@@ -64,11 +64,13 @@ The skill also records a new measurement. It writes `$(findings where)/YYMMDD-<s
 
 ## fsd
 
-`/kein:fsd <idea | requirements path | plan path>` (user only)
+`/kein:fsd <idea | requirements path | plan path> [--reviewer claude|codex] [--planner codex] [--executor claude|codex|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` (user only)
 
 "Full self-driving". The user takes part twice: in the interview and its approval at the front, and in the final summary at the end. Between those, the flow runs `interview`, then `ralplan`, then `execute`, adds a closeout, and asks the user nothing. A decision it cannot take safely is recorded as an assumption or a parked question and arrives in the final message.
 
 The entry stage depends on the input: an idea starts at `interview`, approved requirements at `ralplan`, an approved plan at `execute`. The flow's state is `ocs state fsd`, and a run whose questions were answered is continued with `ocs state fsd resume`.
+
+The flags are ralplan's and execute's own. `--reviewer`, `--primed` and `--max-rounds` are taken by both stages, `--planner` only by ralplan and `--executor` only by execute. A flag written once goes to every stage that takes it, and `--ralplan '<flags>'` or `--execute '<flags>'` gives one stage its own value, which wins over the shared flag for that stage. For example, `--reviewer codex --ralplan '--reviewer claude,codex'` gives ralplan `claude,codex` and execute `codex`. The flags can also be written in one `fsd-flags: <flags>` line of the requirements or plan document, above its first `##` heading (below `Date:` in requirements, below `Status:` in a plan); an idea has no document, so its flags come from the command line only. When both sources name a flag, the later one wins one flag at a time, in this order: command-line override, command-line shared flag, document override, document shared flag. The flags are resolved once, at the start of the run, and recorded in the run state; editing the document's line afterwards changes nothing. From then on each stage's invocation carries that stage's flags. `start` refuses a name no stage takes, a line it cannot parse and a value its stage would refuse, and it checks values for both stages whether or not the run runs them. A known flag that only a stage this run skips would take is dropped, and `start` prints a one-line notice on stderr.
 
 The skill arms its own hooks while it runs. They sit in its `SKILL.md` frontmatter, not in `hooks.json`: a Stop hook, a PreToolUse hook on `Write|Edit|MultiEdit|NotebookEdit`, and PostToolUse hooks on `Skill` and `Bash`. They catch a stage transition that was announced but not taken and keep a turn from ending while the run is live. See [Configuration](configuration.md#hooks) and the off-switch for these hooks.
 
@@ -76,9 +78,9 @@ It writes run state under `runs/fsd/`, a retrospective that `close` moves to `re
 
 ## fsd-handoff
 
-`/kein:fsd-handoff <requirements or plan path> [worktree name]` (user only)
+`/kein:fsd-handoff <requirements or plan path> [worktree name] [fsd flags]` (user only)
 
-Starts `/kein:fsd` on a requirements or plan document in a new Orca worktree, then stops without waiting for the run. It needs Orca installed and running, and it checks with `ocs doctor` first. It creates the worktree with `orca worktree create`, copies the document to the same repository-relative path there (the new worktree branches from the repository's base, so an uncommitted document would otherwise be missing), and launches a Claude session with the one-line prompt `/kein:fsd <path>`. Given only an idea, it first writes the idea to `requirements/YYMMDD-<slug>.md`.
+Starts `/kein:fsd` on a requirements or plan document in a new Orca worktree, then stops without waiting for the run. It needs Orca installed and running, and it checks with `ocs doctor` first. It creates the worktree with `orca worktree create`, copies the document to the same repository-relative path there (the new worktree branches from the repository's base, so an uncommitted document would otherwise be missing), and launches a Claude session with the one-line prompt `/kein:fsd <path>`. Flags for the run are written into the document as its `fsd-flags:` line before it is copied, so the copy carries them, and not into the prompt, because the launched session sees only the path. Given only an idea, it first writes the idea to `requirements/YYMMDD-<slug>.md`.
 
 It reports the worktree path, the agent handle and the prompt outcome. When the user asks to run in this checkout instead, it skips the worktree creation and launches with `--worktree active`; this session must then leave the checkout alone while the run lives, because a worktree holds one open fsd run and one writer.
 
