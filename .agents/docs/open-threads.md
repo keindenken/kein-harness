@@ -224,3 +224,11 @@ The owner wants an interview on two scoped changes before any plan. Nothing is d
 The owner's constraint on scoring, which matters more than the arms: the same prompt run twice points at different defects, so scoring which defect was found, or what severity it was given, measures the model rather than the prompt. Score the reported content itself. The owner saw this repeatedly running codex in parallel, and it is why the UNPRIMED instruction survived.
 
 **Reopen when** a measurement of prompt length or rule count is planned, or a review-lane eval case is written.
+
+## The premise-check ruling is on trial in this project's lead layer — raised 2026-11-28
+
+`.agents/kein/prompts/lead.md` now asks the lead to check a premise the owner states before a ruling or a file rests on it, and to object only with evidence or a counter-case. It replaced a feedback memory that asked the lead to push back on the owner's prompt opinions. The owner wants less agreement bias, but earlier wordings that asked for pushback produced pointless objections. So it sits in this project only, as a trial, before any move to the user layer. The A2 record in `.agents/kein/research/261128-prose-and-skill-ideas.md` (open item 6) is the related verdict.
+
+What to read for: in this project's lead transcripts after 2026-11-28, objections that cite no evidence or counter-case, or the owner calling one pointless, count against it. A premise that was taken unchecked into a file and later found false also counts against it. A check that changed what was written counts for it.
+
+**Reopen when** the owner calls an objection pointless, a falsified premise is found in a file written after this date, or the owner asks to move it to the user layer or cut it.
