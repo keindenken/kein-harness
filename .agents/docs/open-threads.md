@@ -215,7 +215,13 @@ The owner wants an interview on two scoped changes before any plan. Nothing is d
   - `ocs` lanes do not read Claude frontmatter, so they would need `render-agents` to inline the skill.
   - Inputs: `.agents/kein/research/261128-prose-and-skill-ideas.md` (humanizer and avoid-ai-writing lines) and `references/corpora/260926-github-agents/analysis/synthesis.md`.
 
-**Reopen when** the owner starts the interview, or the probe findings land.
+Probe findings landed 2026-11-28 (`~/Documents/wiki/findings/`):
+- `261128-plugin-agent-skills-preload.md`: a plugin subagent's `skills:` preloads a plugin skill, by namespaced or bare name. So the writer skill can be preloaded into `agents/writer.md`.
+- `261128-plugin-bin-same-name-order.md`: with two `--plugin-dir` plugins shipping the same `bin/` name, the first flag's bin wins. So two plugins each shipping `bin/kein` is order-dependent, and a single core owner of `bin/kein` avoids it. Marketplace-installed order was not measured.
+
+The owner ruled (2026-11-28) that the rename and core split happen together with adding the next plugin, not as a change on its own.
+
+**Reopen when** a second plugin of the family (a domain plugin) is started, or the writer skill is taken up.
 
 ## The Critic prompt-length comparison has never been run, and how to score it — raised 2026-08-11
 
