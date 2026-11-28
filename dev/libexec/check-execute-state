@@ -5572,7 +5572,7 @@ def _section_confidence_rungs(tmp):
 
 
 def _section_instruction_citations(tmp):
-    # `instruction: <file>: <quote>` in a lanes file must quote a repository AGENTS.md or CLAUDE.md at any depth, a repository `.claude/rules/*.md`, `~/.claude/CLAUDE.md` or `~/.claude/rules/*.md`, folded like a clause; a plan, a brief, a missing file and a quote not in the file are refused before writing, each bad case followed by its twin citing the completion condition instead. HOME points at a scratch directory with only `~/.claude/rules/house.md` in it, so the user-level cases depend on nothing in the real home, and `~/.claude/CLAUDE.md`, which the real home may well have, is absent there and refused. A stored `instruction: <anything>`, written before the check, still validates, a hand-written checkpoint may still write one, and `regression:` is unchanged.
+    # `instruction: <file>: <quote>` in a lanes file must quote a repository AGENTS.md or CLAUDE.md at any depth, a repository `.claude/rules/*.md`, `~/.claude/CLAUDE.md` or `~/.claude/rules/*.md`, folded like a clause; a plan, a brief, a missing file and a quote not in the file are refused before writing, each bad case followed by its twin citing the completion condition instead. HOME points at a scratch directory with only `~/.claude/rules/house.md` in it, so the user-level cases depend on nothing in the real home, and `~/.claude/CLAUDE.md`, which the real home may well have, is absent there and refused. A stored `instruction: <anything>`, written before the check, still validates and carries through a checkpoint unchanged, a new hand-written one is checked like a lanes file's, and `regression:` is unchanged.
     home = Path(tmp) / "instruction-home"
     (home / ".claude" / "rules").mkdir(parents=True)
     (home / ".claude" / "rules" / "house.md").write_text("# House\n\nNever  push\nto MAIN from a worker.\n")
@@ -5639,7 +5639,7 @@ def _section_instruction_citations(tmp):
             failures.append(f"a citation reviewed from outside the worktree was resolved against the cwd: {result.stderr.strip()}")
         rv.state_path.write_bytes(before)
 
-        # Stored and hand-written: a finding saved before the check, here one `review` stored and then rewritten in place to a citation of nothing, still validates and a later `review` over it goes through; a hand-written checkpoint may write one too, because `checkpoint`'s validation does not yet compare a finding against its predecessor to tell a stored one from a new one, which leaves a final-audit citation unchecked (open.md).
+        # Stored and hand-written: a finding saved before the check, here one `review` stored and then rewritten in place to a citation of nothing, still validates and a later `review` over it goes through; `checkpoint` tells a stored finding from a new one by its canonical form on the predecessor, so only a new hand-written citation is checked.
         after, _ = _rv_accepted(rv, "a correction opened by a valid citation", "rv-a", cites("instruction: AGENTS.md: never push"), restore=False)
         if after is None:
             return
@@ -5651,9 +5651,26 @@ def _section_instruction_citations(tmp):
             failures.append(f"a stored instruction: finding that quotes nothing no longer validates: {result.stderr.strip()}")
         _rv_accepted(rv, "a review of rv-b over a state holding a stored legacy instruction", "rv-b", [_rv_lane("critic")], restore=False)
 
-        def hand_written(state):
-            by_id(state, "rv-a")["unresolved_findings"].append(dict(by_id(state, "rv-a")["unresolved_findings"][0], claim="a plan row", blocks="instruction: plans/p.md: the plan row"))
-        rv.checkpoint("a hand-written checkpoint adding an instruction: finding that cites a plan", hand_written)
+        # Hand-written: `checkpoint` runs the citation check on a finding whose canonical form is not already on the predecessor, so a new bad citation is refused in a task's list and in the run-level list where a final audit's findings sit, a new good one passes, and a finding carried unchanged passes, the stored legacy citation above included.
+        def task_finding(**changes):
+            def mutate(state):
+                findings = by_id(state, "rv-a")["unresolved_findings"]
+                findings.append(dict(findings[0], **changes))
+            return mutate
+
+        def run_finding_blocks(blocks):
+            def mutate(state):
+                state["unresolved_findings"].append(dict(by_id(state, "rv-a")["unresolved_findings"][0], claim="a final-audit claim", blocks=blocks))
+            return mutate
+
+        rv.refuse("a hand-written task finding citing a plan", task_finding(claim="a plan row", blocks="instruction: plans/p.md: the plan row"), "cites 'plans/p.md', which is not an instruction file")
+        rv.refuse("a hand-written run-level finding citing a plan", run_finding_blocks("instruction: plans/p.md: the plan row"), "cites 'plans/p.md', which is not an instruction file")
+        rv.refuse("a hand-written run-level finding that quotes nothing in AGENTS.md", run_finding_blocks("instruction: AGENTS.md: rewrite history freely"), "quotes text that is not in 'AGENTS.md'")
+        rv.refuse("a hand-written run-level finding that names no file", run_finding_blocks("instruction: RED before GREEN"), "cites no file")
+        rv.checkpoint("a hand-written run-level finding quoting AGENTS.md", run_finding_blocks("instruction: AGENTS.md: never push"))
+        rv.checkpoint("a hand-written task finding quoting AGENTS.md", task_finding(claim="another", blocks="instruction: AGENTS.md: never push"))
+        rv.checkpoint("a hand-written task finding citing the completion condition", task_finding(claim="a clause", blocks=REVIEW_CLAUSE))
+        rv.checkpoint("a checkpoint carrying the stored legacy instruction finding unchanged", lambda state: state.update(next_action="carry on"))
     finally:
         if saved_home is None:
             os.environ.pop("HOME", None)
