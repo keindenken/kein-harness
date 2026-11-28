@@ -357,6 +357,30 @@ def _scope_parts(entry: str) -> Tuple[str, ...]:
     return tuple(part for part in entry.strip().replace("\\", "/").split("/") if part not in ("", "."))
 
 
+def _scope_entry_problem(entry: str) -> Optional[str]:
+    """Why a scope entry is not a literal path or directory, or `None` when it is one.
+
+    `worktree_fingerprint` reads every entry through a `:(literal)` pathspec, so an entry that is a glob or a sentence about a path matches nothing: the scope fingerprint stays at the hash of empty input and a later `review` cannot see any change. `.` and `./` are literal and mean the whole tree.
+    """
+    if any(character in entry for character in "*?"):
+        return "has glob characters"
+    if " (" in entry or ";" in entry or ", " in entry or any(character in entry for character in "\t\r\n"):
+        return "reads as prose rather than a path"
+    return None
+
+
+def _refuse_unreadable_scope(tasks: List[Any]) -> None:
+    """Refuse a task whose scope names something the scope fingerprint cannot read."""
+    for task in tasks:
+        scope = task.get("scope") if isinstance(task, dict) else None
+        if not isinstance(scope, list):
+            continue
+        for entry in scope:
+            problem = _scope_entry_problem(entry) if isinstance(entry, str) else None
+            if problem:
+                raise ValueError(f"{task.get('id', '?')} scope entry {entry!r} {problem}; a scope entry is a literal path or a directory and everything under it, such as `src/app.py` or `src/components/`, and `.` for the whole tree")
+
+
 def _scopes_collide(left: str, right: str) -> bool:
     """Two scope entries name the same place when one is the other or contains it.
 
@@ -1788,6 +1812,8 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
     existing_stamps = _existing_stamps(_predecessor) if _predecessor is not None else frozenset()
     existing_roles = _existing_roles(_predecessor) if _predecessor is not None else frozenset()
     _root_value = candidate.get("worktree", {}).get("root") if isinstance(candidate.get("worktree"), dict) else candidate.get("worktree_root")
+    _known_task_ids = {task.get("id") for task in _predecessor.get("tasks", [])} if _predecessor is not None else set()
+    _refuse_unreadable_scope([task for task in candidate.get("tasks", []) if isinstance(task, dict) and task.get("id") not in _known_task_ids])
     _autofill(candidate, destination, Path(_root_value) if isinstance(_root_value, str) else None)
     candidate_errors = validate_state(candidate, destination, _legacy_findings(_predecessor) if _predecessor is not None else frozenset(), now, existing_stamps, existing_roles)
     if candidate_errors:
@@ -2099,6 +2125,14 @@ def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str])
         status = by_id[task_id].get("status")
         if status != "pending":
             raise ValueError(f"{task_id} is {status}; only a pending task can be dispatched")
+    _refuse_unreadable_scope([by_id[task_id] for task_id in task_ids])
+    root = Path(state["worktree"]["root"])
+    for task_id in task_ids:
+        for entry in by_id[task_id]["scope"]:
+            if not _scope_parts(entry):
+                continue
+            if not _git_bytes(root, ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", f":(literal){entry}"]).strip(b"\0"):
+                print(f"warning: {task_id} scope entry {entry!r} matches no tracked or untracked path yet; fine if the task creates it, otherwise the scope fingerprint will not move", file=sys.stderr)
     candidate = copy.deepcopy(state)
     candidate["revision"] = AUTO
     candidate["worktree"]["observed"] = AUTO
