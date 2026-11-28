@@ -83,3 +83,36 @@ Report 불릿(`agents/designer.md:51`): "Variants, if any: each one's axis and w
 - 오너가 UI 전문가이므로 "variants read data only"와 스위처의 세부(화살표 키, URL 파라미터)가 오너의 기본값과 다를 수 있다. Operating_Contract의 우선순위 목록(브리프, 프로젝트의 디자인 결정, 오너의 기본값, 불러온 스킬, 자신의 판단)에는 역할 파일 자신의 줄이 없다. 셋째 줄이 프로젝트나 오너의 결정과 부딪히면 어느 쪽이 이기는지 이 초안은 정하지 않았다. 목록의 취지(역할의 기본 동작은 프로젝트와 오너의 결정 아래)대로 읽는 것이 자연스러우나 확인하지 않았다. 오너가 정한다.
 - 확인하지 못한 것: 줄을 더한 뒤 designer가 실제로 이 행동을 하는지(eval 필요), 스위처 구현이 프로젝트의 라우터와 맞는지.
 - `agents/designer.md`의 줄 번호는 이 초안을 쓴 시점의 것이다.
+
+---
+
+## 리뷰 (`kein:critic`, 2026-11-29)
+
+줄마다 판정한 결과다. 아직 오너 선택 전이다.
+
+- **줄 1, 진입 시험: 문구를 고친다.**
+  - 거부하는 절반은 브리프를 이기지 못한다(Operating_Contract:15). 그래서 디자이너가 스스로 시작하는 프로토타입에만 걸린다.
+  - Operating_Contract:22의 "멈추고 보고"와 부딪히고, 그쪽이 이긴다.
+  - "behaviour"는 디자이너 범위 밖인 로직 갈래를 다시 연다.
+  - 제안 문구: `For a prototype, name in one line the decision it settles — which layout, hierarchy, density, interaction or motion. When the brief names none, state the one you inferred as an assumption; propose a prototype of your own (step 5) only where you can name the decision it settles.`
+- **줄 2, 변형 구조: 문구를 고친다.**
+  - "레이아웃 컴포넌트를 공유하면 하나로 센다"를 그대로 읽으면 density와 interaction 축이 무효가 된다. 줄 3과도 부딪힌다. 앱 셸은 공유되기 때문이다.
+  - 상한 5는 아무것도 묶지 않는다.
+  - 제안 문구: `Variants that differ only in colour or copy count as one; variants on the layout axis do not share the component that sets the layout. When the brief gives no count, make three.`
+- **줄 3, 실제 경로 위 전환기: 핵심은 두되 크게 고친다.** 이대로 넣으면 실제 위험이 생긴다.
+  - **기본 쓰기 범위와 부딪힌다.** 브리프가 허락하지 않으면 기존 파일을 고치지 못한다(Operating_Contract:20). 그래서 이 줄은 기본 상태에서 아무 데도 걸리지 않는다.
+  - **변형이 프로덕션에 남는다.** 전환기 바만 막으면 `?variant=` 분기는 프로덕션에서 그대로 살아 있다. 파라미터 읽기 자체를 막아야 한다.
+  - **화살표 키가 페이지를 망가뜨린다.** 전역 ←/→ 처리는 라디오, 탭, 슬라이더의 키보드 동작을 가로챈다.
+  - **관문을 확인하는 단계가 없다.** 막혔는지 돌려 보는 일이 빠져 있다.
+  - 제안 문구: `- Where the brief lets you edit the page a prototype would live on and the product can run, compare variants there rather than on a page of their own, so each is judged against the real header, navigation, data and density: swap only the rendered subtree behind a switcher that selects by URL parameter, leave the route's data fetching, params and auth as they are, and make the switcher visibly not part of the design. Gate the parameter, not just the switcher, on a non-production check, so production renders the existing design whatever the URL says. Otherwise build at the path you may write and report that the variants were not compared in the real page. Variants only read data; a control that would change it calls a stub that says so.`
+  - 화살표 키를 원하면 이 한 절을 덧붙인다: "arrow keys cycle only while focus is on the page body or the switcher".
+- **줄 4a, 보고: 문구를 고쳐 Report:51에 합친다.**
+  - "승자와 이유"는 이번 런에서 알 수 없다.
+  - "decision record"는 kein에 없는 개념이다.
+  - 제안 문구: `- Variants, if any: the decision they serve, each one's axis and what it is for; for a prototype, where the switcher and the variants are, the check that keeps them out of production and whether you exercised it, and what to remove once a variant is chosen.`
+- **줄 4b, 승자 반영: 문구를 고쳐 Process 7로 옮긴다.**
+  - 디자이너는 "프로토타입 제약"(테스트 없음)으로 일하지 않는다. 그러니 새로 쓰기보다 스캐폴딩만 걷어 내면 된다.
+  - 실제 데이터 동작은 디자이너 몫이 아니므로 넘긴다.
+  - 제안 문구: `- When a brief names the winning variant, fold it in without the prototype's scaffolding — the switch, the gate, the stubs — and remove the other variants from files you may write; list what you could not remove, and the real data behaviour the stubs stood in for, for an implementer.`
+- **공통 원인:** mattpocock 원문은 한 에이전트가 실제 경로를 고치고, 버릴 브랜치에 커밋하고, 나중에 돌아와 정리한다고 가정한다. 디자이너는 기본 쓰기 범위가 state-dir이고, git이 없고, 다음 런이 보장되지 않는다. 그래서 고친 문구는 그 단계들을 브리프와 보고를 거쳐 넘긴다.
+- **넣을 때 거칠 것:** `/kein:deliberate`, `dev/kein-dev render-agents`, `check-agents`. 실제 행동이 바뀌는지는 eval이 필요하다.
