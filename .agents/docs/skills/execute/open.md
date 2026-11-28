@@ -92,3 +92,15 @@ Option, not decided: a `reconfirm <state> <task> --lanes <file>` that fills roun
 The same lane found that a task's scope cannot change once it is running ("Existing task scope and completion condition cannot change during execution") and `withdraw` takes only pending or parked tasks, so a scope found wrong during review is repaired only by accepting the task and appending a new one. Whether that is the intended invariant, or a running task needs a scope-correcting edit, is not decided.
 
 **Reopen when** a second run records a re-confirmation by hand checkpoint, or a scope correction through an appended task.
+
+## A lead-carried finding is lost on its role's next round, and lane uncertainty has no ledger channel
+
+2026-11-28 (descvi e3-v4.14 S4 run, `.agents/kein/reports/261128-execute-close-coherence-and-lost-carried-findings.md`): two defects the reporter marked as not reproduced in isolation.
+
+A minor finding the lead ruled carried during a BLOCK round vanished when that role's next fresh lane did not re-raise it, because "a role whose lane ran again, fresh and independent, replaces its own" (`state-schema.md`). A blind re-review is told not to see earlier findings, so a known minor finding survives only if the new lane finds it again. Replacement is the documented rule and the reason a fixed finding goes away, so this is a design question, not a slip. Options, not decided: a `carried_because` set during a BLOCK round pins the finding past replacement; or `review` warns when a replacement drops a non-blocking finding.
+
+A lane's UNCERTAINTY, and residual risk the lead observes itself, have no ledger channel: every finding needs a `reviewer_role` from `agents.json`, so the lead borrows one and that role's clean PASS is then refused at close. Options, not decided: a run-level `residual_risks` list copied into the receipt and exempt from verdict coherence; or a `lead` `reviewer_role` that coherence ignores. Both touch what the receipt's residual-risk record means, and the first adds a schema field.
+
+The refusal that names no finding and no remedy is the third defect in the report and is fixed separately, so the discoverability half of proposal 4 in `261010-execute-final-audit-records-loop.md` is covered.
+
+**Reopen when** a second run loses a carried finding to replacement, or borrows a reviewer role for an item no lane raised.
