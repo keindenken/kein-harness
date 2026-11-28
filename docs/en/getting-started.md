@@ -133,7 +133,7 @@ claude plugin list
 
 `ocs` is on the PATH of Claude's Bash tool, not of your own terminal, so ask Claude to run `ocs doctor` inside a session.
 
-`/kein:ping` answers `kein: pong (skills-dir, loaded in place)`. The parenthetical is fixed text and appears whatever the install mode. `claude plugin list`, run in a terminal, shows whether the plugin is loaded. `ocs doctor` prints the plugin root, the config directory it saw, how many agents, skills, libexec commands, workflows and hooks it found, and an `orca:` line that says `missing` (install Orca), `down` (start it with `orca open`) or `ready`. Its `CLAUDE_PLUGIN_ROOT` line reads unset even when everything works, because the Bash tool is not given that variable.
+`/kein:ping` answers `kein: pong (skills-dir, loaded in place)`. The parenthetical is fixed text and appears whatever the install mode. `claude plugin list`, run in a terminal, shows whether the plugin is loaded. `ocs doctor` prints the plugin root, the config directory it saw, how many agents, skills, libexec commands, workflows and hooks it found, and an `orca:` line that says `missing` (install Orca), `down` (start it with `orca open`) or `ready`, and a `codex:` section with the codex login and ChatGPT plan. Its `CLAUDE_PLUGIN_ROOT` line reads unset even when everything works, because the Bash tool is not given that variable.
 
 If Claude reports that `ocs` is not found inside a session, the plugin is not enabled in that project. If `ocs` reports that more than one kein harness is on PATH, you launched the session from a shell that already had another harness's `bin/` on PATH; launch it from a shell without it.
 

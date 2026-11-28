@@ -133,7 +133,7 @@ claude plugin list
 
 `ocs`는 사용자의 터미널이 아니라 Claude의 Bash 도구 PATH에 있으므로, 세션 안에서 Claude에게 `ocs doctor`를 실행하라고 요청하세요.
 
-`/kein:ping`은 `kein: pong (skills-dir, loaded in place)`라고 답합니다. 괄호 안은 고정된 문구이며 설치 방식과 관계없이 나타납니다. 터미널에서 실행하는 `claude plugin list`는 플러그인이 로드되었는지 보여 줍니다. `ocs doctor`는 플러그인 루트, 확인한 설정 디렉터리, 찾은 에이전트, 스킬, libexec 명령, 워크플로, 훅의 수, 그리고 `missing`(Orca를 설치하세요), `down`(`orca open`으로 시작하세요), `ready` 중 하나를 알려 주는 `orca:` 줄을 출력합니다. 모든 것이 정상이어도 `CLAUDE_PLUGIN_ROOT` 줄은 unset으로 나옵니다. Bash 도구에는 그 변수가 주어지지 않기 때문입니다.
+`/kein:ping`은 `kein: pong (skills-dir, loaded in place)`라고 답합니다. 괄호 안은 고정된 문구이며 설치 방식과 관계없이 나타납니다. 터미널에서 실행하는 `claude plugin list`는 플러그인이 로드되었는지 보여 줍니다. `ocs doctor`는 플러그인 루트, 확인한 설정 디렉터리, 찾은 에이전트, 스킬, libexec 명령, 워크플로, 훅의 수, 그리고 `missing`(Orca를 설치하세요), `down`(`orca open`으로 시작하세요), `ready` 중 하나를 알려 주는 `orca:` 줄, 그리고 codex 로그인과 ChatGPT 플랜을 보여 주는 `codex:` 절을 출력합니다. 모든 것이 정상이어도 `CLAUDE_PLUGIN_ROOT` 줄은 unset으로 나옵니다. Bash 도구에는 그 변수가 주어지지 않기 때문입니다.
 
 세션 안에서 Claude가 `ocs`를 찾을 수 없다고 보고하면, 그 프로젝트에서 플러그인이 켜져 있지 않은 것입니다. `ocs`가 둘 이상의 kein 하네스가 PATH에 있다고 보고하면, 다른 하네스의 `bin/`이 이미 PATH에 있는 셸에서 세션을 시작한 것입니다. 그것이 없는 셸에서 시작하세요.
 

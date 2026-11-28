@@ -23,3 +23,40 @@ printf '\norca:\n'
 . "${KEIN_ROOT}/libexec/lib/orca-preflight.sh"
 state=$(orca_state)
 printf '  %-12s %s\n' "$state" "$(orca_advice "$state")"
+
+# The plan comes from the claims in the ID token codex stored at its last login or refresh, read locally with no network call, so it is as fresh as that refresh; a tier model the plan does not include fails in `ocs ask` and `ocs team` with "not supported when using Codex with a ChatGPT account". The claim names are OpenAI's and undocumented, so a missing or malformed field prints as unknown rather than failing.
+printf '\ncodex:\n'
+python3 - "${CODEX_HOME:-$HOME/.codex}/auth.json" <<'PY' || printf '  %-12s %s\n' 'plan' 'unknown (python3 failed)'
+import base64, datetime, json, sys
+
+def field(obj, key):
+    return obj.get(key) if isinstance(obj, dict) else None
+
+try:
+    auth = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    print("  %-12s %s" % ("login", "unknown (no readable %s)" % sys.argv[1]))
+    sys.exit(0)
+print("  %-12s %s" % ("login", field(auth, "auth_mode") or "unknown"))
+claims = None
+token = field(field(auth, "tokens"), "id_token")
+if isinstance(token, str) and token.count(".") == 2:
+    part = token.split(".")[1]
+    try:
+        claims = field(json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))), "https://api.openai.com/auth")
+    except ValueError:
+        claims = None
+plan = field(claims, "chatgpt_plan_type")
+until = field(claims, "chatgpt_subscription_active_until")
+note = ""
+if isinstance(until, str):
+    try:
+        end = datetime.datetime.fromisoformat(until.replace("Z", "+00:00"))
+        if end.tzinfo is None:
+            end = end.replace(tzinfo=datetime.timezone.utc)
+        ended = end < datetime.datetime.now(datetime.timezone.utc)
+        note = " (subscription %s %s)" % ("ended" if ended else "active until", until[:10])
+    except ValueError:
+        note = ""
+print("  %-12s %s%s" % ("plan", plan if isinstance(plan, str) and plan else "unknown", note))
+PY

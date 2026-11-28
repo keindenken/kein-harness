@@ -96,7 +96,7 @@ ocs team close <run-dir> [--discard]
 ocs doctor
 ```
 
-현재 세션에서 하네스가 스스로를 어떻게 해석했는지 출력합니다. 플러그인 루트, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_CONFIG_DIR`, `CLAUDE_PROJECT_DIR`, 현재 디렉터리, 각 컴포넌트 디렉터리(`agents/`, `skills/`, `libexec/`, `workflows/`, `hooks/`)의 항목 수, 그리고 `orca:` 줄입니다. `orca:` 줄은 Orca에 닿을 수 있으면 `ready`, 설치되어 있지만 실행 중이 아니면 `down`(`orca open`으로 시작), 설치되어 있지 않으면 `missing`이라고 말합니다. `fsd-handoff` 같은 스킬이 이것을 가장 먼저 실행합니다.
+현재 세션에서 하네스가 스스로를 어떻게 해석했는지 출력합니다. 플러그인 루트, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_CONFIG_DIR`, `CLAUDE_PROJECT_DIR`, 현재 디렉터리, 각 컴포넌트 디렉터리(`agents/`, `skills/`, `libexec/`, `workflows/`, `hooks/`)의 항목 수, 그리고 `orca:` 줄입니다. `orca:` 줄은 Orca에 닿을 수 있으면 `ready`, 설치되어 있지만 실행 중이 아니면 `down`(`orca open`으로 시작), 설치되어 있지 않으면 `missing`이라고 말합니다. 이어지는 `codex:` 절은 codex 로그인 방식과 ChatGPT 플랜을, 구독 기간이 끝나는 날짜 또는 끝난 날짜와 함께 보여 줍니다. codex가 마지막으로 로그인하거나 갱신할 때 저장한 토큰을 로컬에서 읽으므로, 그 갱신 시점만큼만 최신입니다. 플랜에 들어 있지 않은 codex 티어 모델은 `ocs ask`와 `ocs team`에서 "not supported when using Codex with a ChatGPT account"로 실패합니다. `fsd-handoff` 같은 스킬이 이것을 가장 먼저 실행합니다.
 
 ### ocs home-run
 
