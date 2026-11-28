@@ -118,3 +118,31 @@ Since 08b373c a `review` or `reconfirm` lanes file refuses an `instruction:` in 
 **A route the reviewer named.** `checkpoint` could run `_instruction_citation_error` only on findings whose canonical form is not in the predecessor. That is the comparison `_legacy_findings` and `_existing_stamps` already make for the older finding shape and for timestamps. A finding carried unchanged would pass as before, and one newly written by hand, in `final_audit` or a task, would have to quote a file. The cost to weigh is that a hand-written correction of a stored legacy finding would then have to cite properly too.
 
 **Reopen when** a final-audit finding blocks on an `instruction:` that quotes no instruction file, or a run's lead hand-writes one into a task.
+
+## Completion conditions drop the plan's run-wide sections, and review rubrics add blocking asks the condition never had — raised 2026-11-28
+
+**Source.** The 22 distinct `instruction:` blocks that survive come from descvi `ki-remaining`. That is the run `.agents/kein/runs/execute/260922-024733-ki-remaining-batch/`, with the plan `archive/260923-ki-remaining/plan-ki-10-remaining-batch.md`, whose sha256 matches the state's input. Each block was traced to its task's `completion_condition`, the plan, the codex lane brief, and the instruction files of the time. Measured 2026-11-28, read only. The scripts are in that session's scratchpad.
+
+| Where the requirement lived | distinct | occurrences |
+|---|---|---|
+| (i) In the plan, not in the condition | 7 | 12 |
+| (ii) Only in the lead's review brief rubric | 6 | 10 |
+| (iii) An instruction-file rule | 3 | 3 |
+| (iv) Already citable through a condition clause | 6 | 7 |
+
+14 of the 22 are records or docs findings. 11 echo a phrase from the lead's `Rubric (...)` line in the brief.
+
+- **(i) lives in plan-wide sections.** The plan's §1.3 ("bind every story": RED before GREEN, the stale-comment census, no hard-wrap) and §2.1 (cite the fix by commit subject and test title) sit outside the story sections. A condition pulls in only its story ("the S4 story in plan… holds"), so they are not covered.
+- **(ii) comes mostly from audit follow-up tasks with no plan section** (task-012 to task-018). There the brief rubric was the only statement of what to check.
+- **(iv) needs nothing.** The story clause was citable, and a sibling finding did cite it. Since `de4b997`, an `instruction:` that is not a file quote is refused, so a lane now has to cite the clause.
+- **Limits.**
+  - The test-engineer lanes' briefs were not saved.
+  - Rounds are inferred from file names.
+  - The (i)/(iv) line is a judgement. Reading §1.3 as part of every story moves about four items from (i) to (iv).
+  - About 20 more values in the raw `.out` files, mostly final-audit passes, were not classified.
+
+**What this leaves to decide.**
+- **Carrying run-wide plan sections into tasks.** One option is for the plan template to mark sections that apply to every task, and for execute to carry them into each task's condition or reference them there. The other is to leave it to the lead's transcription.
+- **Whether a rubric-only ask should block.** If not, today's rule already sends it to a non-blocking finding. If so, the lead writes it into the condition first. The task-012 to task-018 shape (audit follow-ups with no plan section) is where this bites.
+
+**Reopen when** the owner takes up the completion-condition work (`.agents/docs/open-threads.md` has no entry for it; this is the entry).
