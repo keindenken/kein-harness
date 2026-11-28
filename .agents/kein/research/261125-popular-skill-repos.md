@@ -12,6 +12,17 @@ What, if anything, is worth borrowing into the kein harness (this repo: plugin/ 
 
 **Short form.** Very little prose is worth taking. Kein already has the stronger version of most structures these repos are built around: a single source of truth rendered per tool, model tiers, a fresh reviewer each round, and evals with a control arm. What is worth taking is mechanisms. The best of them answer problems kein has already recorded, not gaps found by comparing kein's files with theirs.
 
+**What "stronger" means here, and what it does not (added 2026-11-28 with the owner).**
+- *Stronger means held by a mechanism.* Where these repos state the same idea in prose, kein holds it with a check, a validator or a hook: `check-agents` drift, `execute`'s `state.py` refusing malformed findings and unquoted `Blocks`, and `git-guard.py`.
+- *It is not proof that it works better.* The comparison read kein's files, not its runs (round-1 audit). Round 5 still found a gap in kein's eval isolation (item 8).
+- *Two of the four are authoring tools.* The single source rendered per tool and the control-arm evals are how the harness is built and tested. They do not change what a running agent does or spends. The runtime comparison is the fresh reviewer, `execute`'s state validation and the worker hooks.
+- *The cost axis was left out.* Every tool call ends the turn and sends the whole context again as a new request, cached or not. Parallel calls in one message share a single round trip. That gives each enforcement form a different cost (mechanism; the costs were not measured):
+  - **Prose** charges input tokens on every request and does not guarantee compliance.
+  - **A script the agent calls** (`state.py checkpoint`) charges a round trip per call. It saves reasoning tokens and errors, so whether it is cheaper than prose is a measurement, not a given.
+  - **A hook** rides on a tool call that happens anyway. It charges only when it fires and injects text, or blocks and causes a retry.
+
+  So between equally binding forms, a hook is the cheap one. This is `deliberate`'s "a guard that charges nothing until it fires" read as cost. It is also one more reason item 1 is a PostToolUse hook rather than a script the executor runs.
+
 ### Ranked by kein's own recorded demand
 
 1. **A post-edit detector hook, which reports the violation while the file is being written.**
