@@ -14,7 +14,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | [deliberate](#deliberate) | `/kein:deliberate` | `<rule to add \| file or skill to audit>` | 모델 또는 사용자 | 없음 |
 | [dispatch](#dispatch) | `/kein:dispatch` | `[ask \| team \| model]` | 모델 또는 사용자 | 없음 |
-| [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `runs/execute/` 아래의 런 상태와 코드 변경 자체 |
+| [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `runs/execute/` 아래의 런 상태와 코드 변경 자체 |
 | [findings](#findings) | `/kein-findings:findings` | 없음 | 모델 또는 사용자 | 기록할 때 findings 루트에 finding 파일 하나 |
 | [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path>` | 사용자 전용 | `runs/fsd/` 아래의 런 상태, `retros/` 아래의 회고, 각 단계가 쓰는 모든 것 |
 | [fsd-handoff](#fsd-handoff) | `/kein:fsd-handoff` | `<requirements or plan path> [worktree name]` | 사용자 전용 | 새 Orca 워크트리, 아이디어만 받았을 때는 `requirements/`도 |
@@ -46,13 +46,13 @@
 
 ## execute
 
-`/kein:execute [plan path or task brief] [--reviewer claude|codex] [--executor claude|codex] [--primed] [--max-rounds <n>]`
+`/kein:execute [plan path or task brief] [--reviewer claude|codex] [--executor claude|codex|lead] [--primed] [--max-rounds <n>]`
 
 범위가 정해진 코드 변경이나 실행 가능한 계획을 구현, 검증, 독립 리뷰, 수정, 변경 전체에 대한 최종 감사까지 끌고 가는, 리드가 소유하는 루프입니다. 진입 조건은 승인 상태가 아니라 실행 가능성입니다. 승인된 계획, 초안 계획, 범위가 정해진 브리프는 중요한 결정을 새로 지어낼 필요가 없으면 모두 자격이 있습니다.
 
-리드는 작업마다 범위를 확정하고, `kein:executor` 하나를 디스패치하고, executor의 새로운 자체 검증을 기록한 뒤, 위험도에 따라 고른 독립 리뷰어를 최소 한 명 실행합니다. `BLOCK` 판정이 나오면 수정 라운드가 열리고 다음 리뷰는 블라인드로 진행됩니다. `--reviewer`와 `--executor`는 레인에 다른 벤더를 지정합니다. `--primed`는 수정 결과를 BLOCK을 낸 리뷰어에게 되돌려 보내게 합니다. `--max-rounds`는 리뷰 라운드 수의 상한입니다. 상태 머신은 `ocs state execute`입니다.
+리드는 작업마다 범위를 확정하고, `kein:executor` 하나를 디스패치하고, executor의 새로운 자체 검증을 기록한 뒤, 위험도에 따라 고른 독립 리뷰어를 최소 한 명 실행합니다. `BLOCK` 판정이 나오면 수정 라운드가 열리고 다음 리뷰는 블라인드로 진행됩니다. `--reviewer`와 `--executor claude|codex`는 레인에 다른 벤더를 지정합니다. `--executor lead`는 벤더가 아닙니다. 리드가 작업의 범위 안에서 읽은 파일을 인용하며 작업을 직접 구현하거나, 작업을 `kein:executor`에 위임할 수 있게 하며, `--executor`는 값을 하나만 받으므로 `--executor codex`와는 함께 쓸 수 없습니다. 어느 쪽이든 리뷰는 독립적으로 유지됩니다. `--primed`는 수정 결과를 BLOCK을 낸 리뷰어에게 되돌려 보내게 합니다. `--max-rounds`는 리뷰 라운드 수의 상한입니다. 상태 머신은 `ocs state execute`입니다.
 
-`runs/execute/` 아래에 런 상태를 쓰고, executor가 리뷰 대상 코드를 변경합니다. `ralplan`은 호출하지 않습니다.
+`runs/execute/` 아래에 런 상태를 쓰고, executor가, 또는 `--executor lead`에서 리드가 직접 맡은 작업이면 리드가 리뷰 대상 코드를 변경합니다. `ralplan`은 호출하지 않습니다.
 
 ## findings
 

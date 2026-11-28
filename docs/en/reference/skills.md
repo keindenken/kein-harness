@@ -14,7 +14,7 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 | :--- | :--- | :--- | :--- | :--- |
 | [deliberate](#deliberate) | `/kein:deliberate` | `<rule to add \| file or skill to audit>` | model or user | nothing |
 | [dispatch](#dispatch) | `/kein:dispatch` | `[ask \| team \| model]` | model or user | nothing |
-| [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex] [--primed] [--max-rounds <n>]` | model or user | run state under `runs/execute/`, plus the code changes themselves |
+| [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>]` | model or user | run state under `runs/execute/`, plus the code changes themselves |
 | [findings](#findings) | `/kein-findings:findings` | none | model or user | a finding file in the findings root, when recording |
 | [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path>` | user only | run state under `runs/fsd/`, a retrospective under `retros/`, and everything its stages write |
 | [fsd-handoff](#fsd-handoff) | `/kein:fsd-handoff` | `<requirements or plan path> [worktree name]` | user only | a new Orca worktree, and `requirements/` when given only an idea |
@@ -46,13 +46,13 @@ It writes nothing.
 
 ## execute
 
-`/kein:execute [plan path or task brief] [--reviewer claude|codex] [--executor claude|codex] [--primed] [--max-rounds <n>]`
+`/kein:execute [plan path or task brief] [--reviewer claude|codex] [--executor claude|codex|lead] [--primed] [--max-rounds <n>]`
 
 A lead-owned loop that carries a bounded code change or an executable plan through implementation, verification, independent review, correction and a whole-change final audit. The entry gate is executability, not approval status: an approved plan, a draft plan or a bounded brief all qualify when they need no invented material decision.
 
-For each task the lead seals the task's scope, dispatches one `kein:executor`, records the executor's fresh self-verification, then runs at least one independent reviewer chosen by risk. A `BLOCK` verdict opens a correction round and the next review is blind. `--reviewer` and `--executor` name another vendor for a lane. `--primed` lets a correction go back to the reviewer that blocked it. `--max-rounds` caps review rounds. The state machine is `ocs state execute`.
+For each task the lead seals the task's scope, dispatches one `kein:executor`, records the executor's fresh self-verification, then runs at least one independent reviewer chosen by risk. A `BLOCK` verdict opens a correction round and the next review is blind. `--reviewer` and `--executor claude|codex` name another vendor for a lane. `--executor lead` is not a vendor: it lets the lead implement a task itself, citing files in the task's scope that it read, or delegate the task to `kein:executor`, and it does not combine with `--executor codex`, since `--executor` takes one value. Review stays independent either way. `--primed` lets a correction go back to the reviewer that blocked it. `--max-rounds` caps review rounds. The state machine is `ocs state execute`.
 
-It writes run state under `runs/execute/`, and the executor changes the code under review. It does not invoke `ralplan`.
+It writes run state under `runs/execute/`, and the executor, or the lead under `--executor lead`, changes the code under review. It does not invoke `ralplan`.
 
 ## findings
 
