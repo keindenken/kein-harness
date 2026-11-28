@@ -267,6 +267,11 @@ def grade(grader, artifacts, record, judge_model, run_cmd):
             return len(used) >= grader.get("min", 0) and len(used) <= grader["max"], label
         return len(used) >= grader.get("min", 1), label
 
+    if kind == "exit_ok":
+        # The session's own exit status. Fail-closed: a record without one, as the self-test's empty run is, does not pass.
+        code = record.get("exit_code")
+        return code == 0, f"exit status {code}"
+
     if kind == "llm":
         return _judge(grader, artifacts, record, judge_model, run_cmd)
 

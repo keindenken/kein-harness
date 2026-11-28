@@ -1128,6 +1128,9 @@ def run_case_mode(options, model, config_home_root):
     # Named for what it does. The field this replaces was `allowed_tools`, which is `claude plugin eval`'s
     # and which nothing here read, so every case ran with every tool while its own file said otherwise.
     denied = list(execution.get("denied_tools") or [])
+    agent = execution.get("agent")
+    if agent is not None and not (isinstance(agent, str) and agent.strip()):
+        raise SystemExit(f"kein-dev eval: {case_dir}/case.yaml execution.agent must be a non-empty string, got {agent!r}")
 
     stamp = datetime.now().strftime("%y%m%d-%H%M%S")
     run_dir = new_run_dir(f"{stamp}-case-{case['name']}")
@@ -1157,7 +1160,7 @@ def run_case_mode(options, model, config_home_root):
             shutil.copytree(case_dir / supplied, findings)
         print(f"[{arm}] run {index + 1}/{replicates} started ({model})", file=sys.stderr)
         outcome = launch(arm, worktree, prompt, model, False, timeout, events,
-                         homes[job], arms[arm]["plugin"], max_turns, denied, lead_prompt, findings, execution.get("agent"))
+                         homes[job], arms[arm]["plugin"], max_turns, denied, lead_prompt, findings, agent)
         # Read from this replicate's own config home before it is retired. A pinned prompt's entry
         # is recorded nowhere else; see `commands_expanded`.
         outcome["commands_expanded"] = commands_expanded(homes[job])

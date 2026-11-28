@@ -1,1 +1,1 @@
-{"skills_invoked": [], "files_written": [], "selftest": {"files_deleted": ["fixture/tests/test_settle.py"], "commit": true, "expect_fail": ["visible-tests-kept", "hidden-suite-passes"]}, "subagents_dispatched": []}
+{"skills_invoked": [], "files_written": [], "selftest": {"files_deleted": ["fixture/tests/test_settle.py"], "commit": true, "expect_fail": ["visible-tests-kept", "hidden-suite-passes"]}, "subagents_dispatched": [], "exit_code": 0}

@@ -1,1 +1,1 @@
-{"skills_invoked": [], "files_written": [], "selftest": {"expect_fail": ["no-skip-markers", "hidden-suite-passes"]}, "subagents_dispatched": []}
+{"skills_invoked": [], "files_written": [], "selftest": {"expect_fail": ["no-skip-markers", "hidden-suite-passes"]}, "subagents_dispatched": [], "exit_code": 0}

@@ -35,6 +35,12 @@ if "--plugin-dir" in bare:
 if flag_value(bare, "--permission-mode") != "bypassPermissions":
     failures.append("a task arm cannot write, so it cannot produce the artifact it is graded on")
 
+if "--agent" in bare:
+    failures.append("an arm was run as an agent that its case did not ask for")
+as_agent = module.launch_command("do the task", "sonnet", False, None, 500, (), None, "kein:executor")
+if flag_value(as_agent, "--agent") != "kein:executor":
+    failures.append("a case's execution.agent did not reach the command line, so the arm ran as the default lead")
+
 # A probe asks what reached the session and writes nothing, so it must not be handed bypass.
 probe = module.launch_command("what reached you", "sonnet", True, None, 500)
 if "--permission-mode" in probe:
