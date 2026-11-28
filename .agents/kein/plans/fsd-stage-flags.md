@@ -120,7 +120,7 @@ Values are validated on this merged result against each table stage's grammar. A
 
 **The document line.** The line is an unindented `fsd-flags: <flags>` that comes before the document's first `## ` heading. In a requirements document it goes below `Date:`, and in a plan below `Status:`.
 
-- It is read only when `classify_input` says `requirements` or `plan`. An idea has no document, so its flags come from the command line only.
+- It is read whenever `--input` names an existing file: a requirements or plan document, or an idea written to a file, which is what fsd-handoff step 1 does with a bare idea before it writes the line. An idea given as text has no document, so its flags come from the command line only.
 - It does not break the existing readers (evidence above). It is not a `Status:` line, so the requirements check, `_requirements_status` and ralplan's Status reading are untouched. Flag syntax cannot spell `Round <digits>`, so interview's history check passes.
 - The line is bytes in a hashed file. Writing it before `start` is the only way to make it count (decision 7), and changing it later changes nothing fsd reads. In a plan it is review content, which a Draft plan entering at ralplan shows to its reviewers as one more header line.
 - The header-only rule keeps a document that quotes the syntax in its body from setting flags. Two such lines in the header, or an empty one, are refused.
