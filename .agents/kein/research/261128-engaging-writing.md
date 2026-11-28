@@ -1,6 +1,6 @@
 # Engaging writing from agents: marketing copy and other prose
 
-Date: 2026-11-28. Status: **incomplete.** Round 1 was audited and its read-only corrections applied (round 1b). The audit named two blind spots with a reading lane (owner corrections, public A/B archive) and one experiment; they are left for the owner (see Open).
+Date: 2026-11-28. Status: **incomplete.** Round 1 was audited and its read-only corrections applied (round 1b). Round 2 (genre methods) was added at the owner's redirection. The audit named two blind spots with a reading lane (owner corrections, public A/B archive) and one experiment; they are left for the owner (see Open).
 
 ## Question
 
@@ -111,6 +111,74 @@ kein's `writer` contract already takes the accuracy side ("it may not make its c
 - **What not to build:** a long "avoid these phrases" prompt (§2); a style description in place of samples (§1, Brodie); an LLM-judge quality score presented as taste (§5).
 - **None of this is measured in kein.** The first eval would be a pairwise blind comparison: the same brief written with and without the material interview, judged by the owner. That fits `dev/eval`'s graded cases.
 
+### 7. Genre field guide (round 2)
+
+The owner redirected the run on 2026-11-28: there are many forms of writing, each with its own method, and finding those methods is worth more than tallying corrections in a repository whose prose is mostly agent-written. Three `kein:document-specialist` lanes covered developer, marketing and business genres. The evidence quality differs sharply by lane, so each table says what was opened.
+
+**Cross-genre mechanism.** Diátaxis (https://diataxis.fr/, sub-pages opened in round 2): in documentation the commonest failure is mixing modes, so switching mode means switching the reader and what the page may contain. Extending that to marketing and business genres is the lead's inference (round 2b). Conclusion-first is shared by almost every genre in all three lanes: Minto's "answer first" [secondary], 두괄식, NN/g's inverted pyramid (opened), and GDS release notes (opened, round 1).
+
+**Developer-facing (lane D; most rules read from the source).**
+
+| Genre | Reader leaves able to | Checkable core | Taste lives in | Source (opened) |
+|---|---|---|---|---|
+| README | say what it is, install it, run the smallest example, find help | the five GitHub items; specific description; numbered install steps; an example with expected output | the lead sentence; what to leave out | GitHub "About READMEs"; makeareadme.com |
+| Release notes / changelog | tell whether a release touches them and what to do | newest first; ISO dates; Added/Changed/Deprecated/Removed/Fixed/Security; "action required" flagged; no refactor-only entries | what counts as user-visible; how loudly to flag a break | Keep a Changelog 1.1.0; Kubernetes and GitLab guides (tense conflict: past vs imperative; pick one) |
+| Tutorial | have done something that works | visible result early and often; minimal explanation; no alternatives; expected output | pacing of the first win | diataxis.fr/tutorials |
+| How-to | finish their own task | title "How to …"; one action per step; goal before action; forks allowed | which steps a competent reader skips | diataxis.fr/how-to-guides; Google style "procedures" |
+| Reference (API/CLI) | find the exact fact | structure mirrors the product; same fields in the same order; neutral; CLI "lead with examples" | edge cases without drifting into advice | diataxis.fr/reference; clig.dev |
+| Explanation / design rationale | reason about the design | bounded topic; alternatives considered; opinions stated openly | the boundary; candour | diataxis.fr/explanation |
+| RFC / design doc | approve or object, and later find why | problem before solution; non-empty Drawbacks and Alternatives; unresolved questions | honesty of Drawbacks | Rust RFC template; PEP 12 |
+| PR description | review with context | first line says specifically what is done, imperative; body: problem, approach, shortcomings | how much context a future reader needs | Google eng-practices CL descriptions; Linux submitting-patches |
+| Commit message | see what changed and why from the log | Beams' seven rules; Conventional Commits | whether the why earns a paragraph | cbea.ms/git-commit; conventionalcommits.org |
+| Error message / CLI microcopy | recover mid-task | names the specific problem and a next step; no raw codes by default; near the source | tone | NN/g error-message guidelines; clig.dev |
+| Postmortem | see what happened and that fixes have owners | blameless wording; every action item has an owner and a tracker; one timezone; impact quantified | depth of root cause; honest "what went well" | Google SRE book, postmortem culture and example |
+| Launch announcement (dev tool) | know what it is for and the first command | no primary guide found; the structure is lane D's inference | the opening claim; honesty about limits | none |
+| Engineering blog post | (mostly taste) | no primary guide found | the story, the surprise, candour about failure | none (the Toss pages read are about documentation, round 2b) |
+
+**Marketing and public (lane M; only four sources opened: NN/g "How Users Read on the Web", Mailchimp Content Style Guide newsletter page, Google Ads responsive search ads help, one Brunch table of contents. Everything else lane M reported is recalled and is not cited here.)**
+
+| Genre | Verified rule | Source |
+|---|---|---|
+| Any web copy | users scan (79% "always scanned"); concise, scannable and objective text each raised usability, all three together +124%; inverted pyramid; descriptive subheadings; "avoid marketing hype" | NN/g (1990s-era tests; scanning behaviour, not per-genre percentages) |
+| Email newsletter | "Keep your subject line descriptive"; "Tell—don't sell—what's inside"; "Put the most important information first"; limit links | Mailchimp (vendor) |
+| Search ads | headlines up to 30 characters, descriptions up to 90; Korean counts double, so about 15 characters; each line must make sense alone or combined; at least one keyword in the headlines | Google Ads Help (vendor) |
+| 보도자료 | a book's chapter order (주제목, 부제목, 본문, 리드문, 인용문, 첨부), which is **not** the order of a release's parts; a real release leads with the 리드문 (round 2b) | Brunch table of contents only |
+
+Landing and 상세페이지, product descriptions, launch posts, marketing and cold email, social posts and 카드뉴스, general-audience blog posts, case studies and social ads have **no verified source in this run**. Lane M's structures for them are leads to check. Its legal points ("(광고)" in Korean marketing email subjects under 정보통신망법 제50조, 표시광고법 on "최고/1위" claims) are recalled, not verified; the statutes are public on law.go.kr. These were not opened, not blocked: the record names no failed fetch (round 2b). Some of these genres (상세페이지, 카드뉴스, cold email) may have no prescribed source at all, with the method living only in practice.
+
+**Business and organisational (lane B; read: Amazon's 2017 shareholder letter and "insider look" page, digital.gov plain language overview, GOV.UK writing-guidelines index; the rest search summaries or background).**
+
+- **Verified.**
+  - Amazon: "We don't do PowerPoint (or any other slide-oriented) presentations"; memos are "narratively structured"; meetings open with silent reading; the PR/FAQ's press release gives "the highlights of the customer experience" and its FAQ "should be five pages or less". Lane B's fetch tool paraphrases, so re-check the exact wording before quoting it elsewhere.
+  - Plain language: "written for its specific audience" (Plain Writing Act of 2010, via digital.gov).
+- **Korean conventions (search summaries, not opened).**
+  - 보고서 defaults to 개조식 (noun-ending hierarchical bullets), 두괄식, and a 현황-문제점-대책 flow.
+  - 기획서 has a near-mandatory 기대효과 section.
+  - 공문 is fixed by regulation: 두문/본문/결문, "붙임" with no colon, "끝", and item symbols in the order 1. 가. 1) 가) (1) (가) ① ㉮.
+  - Register (합쇼체 against 해요체) is a brand decision English does not have.
+- **The sharpest cross-language contrast.** Amazon's narrative memo is the deliberate opposite of the Korean 개조식 default. Both put the conclusion first.
+
+**Korean technical writing (read by the lead in round 2).** Toss's 『개발자를 위한 글쓰기 기본기』 (github.com/toss/technical-writing, 1,164 stars; README.md: "licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License", confirmed in round 2b. kein is distributed, so take the ideas and write kein's own examples; copying the Do/Don't pairs would carry NonCommercial and ShareAlike terms):
+- It sorts documents into four types, 학습 중심, 문제 해결, 참조 and 설명, the same split as Diátaxis (`docs/type/index.md`, read by the round-2 auditor). That page also says "이 분류가 항상 정답은 아니에요… 결합해서 사용할 수도 있고": genres combine.
+- It gives checkable rules with Do/Don't pairs.
+  - From `docs/sentence/natural-kor-expression.mdx`: "'수행하다', '실행하다', '진행하다' 같은 단어는 문장에서 빼도 의미가 잘 전달돼요", for example "로그 파일을 삭제하는 작업을 수행합니다" becomes "로그 파일을 삭제합니다". It also says to turn English-style nominalisations back into verbs.
+  - From `docs/architecture/value-first-cost-later.mdx`: put the value to the reader before the features.
+- Its `docs/tutorial/review-prompt.mdx` ships step-by-step GPT prompts and says to use "스텝별 봇" rather than one prompt with everything. It adds "프롬프트를 활용한 결과가 완벽하지는 않아요. 참고용으로 사용하세요."
+
+Kakao Developers' documentation style guide (lane D and the round-2 auditor, opened) is the other Korean primary source. It also bans 하십시오 and 하시기 바랍니다, and its first-mention parenthesis rule covers 외래어 and 약어. **The two Korean primary sources disagree on register:** Toss writes in 해요체, Kakao requires 합쇼체. Register is a per-project decision, not a rule. Kakao's rules:
+- 합쇼체;
+- "하세요" avoided;
+- 개조식 in lists and tables;
+- the English term in parentheses on first mention only.
+
+**Owner-reported tells (owner, 2026-11-28; not counted).**
+- "쓴다" used where it could mean either 사용한다 or 작성한다. A polysemy tell that sits one level deeper than punctuation.
+- Em dashes, which the owner sees less often since the 5.5 models.
+
+The owner's guess that the watermark caused the drop is not supported. Anthropic's description (https://www.anthropic.com/news/claude-text-watermark, 2026-08-14) says the watermark changes only the source of randomness in low-stakes token choices, "it isn't that the model will now always be biased toward overcast or grey", and that internal testing saw no impact on content or readability. The lead's inference (the post does not say this): a mechanism that only swaps the source of randomness would not systematically suppress one punctuation mark, so a training or style change is the likelier cause. Unchecked: the post says future models carry the watermark and older ones get it later, and nobody checked whether the models the owner saw are watermarked at all (round 2b).
+
+**What the genre map adds to §6 (opinion; narrowed in round 2b).** The tables show that genres differ in reader, structure and rules; they do not show that naming the genre first helps an agent. In §6's stage order the genre is identified with the material interview, since the genre decides which material to ask for. Hybrids are normal (Toss's own note above), so a skill picks a primary genre and borrows. The checkable column is a source of **lint candidates**, and only its mechanical cells: ISO dates, newest-first order, the commit-subject length, one action per step. Cells such as "specific description", "blameless wording" or "honest Drawbacks" are judgements, and §2's rule holds: a scan's output is a list to look at, not a pass. For developer genres the prescriptions are solid, but nothing has checked them against real examples or against what agents actually get wrong. For marketing and Korean business genres the sources were mostly not opened.
+
 ## Decomposition and assignment
 
 The decomposition was set before any source was read, so it is an assumption.
@@ -122,6 +190,9 @@ The decomposition was set before any source was read, so it is an assumption.
 | U3. Research on LLM prose quality, interventions, and judging | prescribed (papers) | `kein:document-specialist` (lane B) |
 | U4. What practitioners report | said | `general-purpose` (lane C) |
 | U5. kein's own state and the README case | happened | lead |
+| U6 (round 2). Developer-facing genres: reader, structure, checkable rules, taste, Korean | prescribed | `kein:document-specialist` (lane D) |
+| U7 (round 2). Marketing and public genres, same five questions | prescribed | `kein:document-specialist` (lane M) |
+| U8 (round 2). Business and organisational genres, same five questions, with Korean conventions | prescribed | `kein:document-specialist` (lane B); the lead read the Toss guide |
 
 **Prior sweep.** `.agents/kein/research/261128-prose-and-skill-ideas.md` had read `humanizer` and part of marketingskills (2 full, 18 partial) for prose rules and listed B10-B12 as domain ideas. It did not ask what makes writing engaging. `references/corpora/260926-github-agents/analysis/synthesis.md` covers what 1,089 popular writing-role prompts *say* (99 marketing-copy records), not what works. So U2 asks only about evidence and the `copywriting`/`writing-*` mechanics. The corpus's note c00708 ("skip-the-guide ... skim-the-guide ... Both produce vanilla-model-default voice") agrees with §2.
 
@@ -159,6 +230,35 @@ The decomposition was set before any source was read, so it is an assumption.
 - **Applied by the lead (round 1b, reads only):** all claim corrections above; §1 and the short form marked as hypothesis; §2 led by the 16/16 result; the general-reader consequence added to §5; §6 narrowed so `writer` drafts and the lead interviews and chooses; Padmakumar & He's ID and abstract confirmed (arXiv API), and Wenger & Kenett's abstract read. Round 1b was not audited.
 - **Not run:** the owner-corrections tally and the A/B archive (both have a reading lane), and the eval (an experiment). Left for the owner.
 
+### Round 2
+
+- **Asked:** U6-U8, after the owner redirected the run to genre methods; the round-1 audit's correction-tally lane was dropped because this repository holds little owner-edited prose (owner, 2026-11-28).
+- **What came back:**
+  - lane D read nearly every rule from its source;
+  - lane M opened four sources and recalled the rest;
+  - lane B opened four and took the rest from search summaries or background;
+  - the lead read the Toss repository's tree and three of its pages through `gh api repos/toss/technical-writing/contents/<path>`, and Anthropic's watermark post.
+- **Audit (fresh `kein:critic`, 2026-11-28), quoted in substance:**
+  - Source blind spots:
+    - Every round-2 unit is in the prescribed lane. Nothing checks whether well-regarded real examples follow the rules, so the "lint" claim could flag good writing. Lane: happened (count real READMEs, release notes and 보도자료, e.g. from korea.kr, against each checklist).
+    - Nothing shows which genre rules agents actually break. This repository holds plenty of agent-written commits, PR text, READMEs and release notes. Checking those needs no owner edits. Lane: happened.
+    - Some marketing genres (상세페이지, 카드뉴스, cold email) may have no prescribed source at all. Lanes: happened (real pages) and said (practitioners, vendors counted separately).
+  - Reachability: lane M's recalled items and lane B's search summaries were not fetched, not blocked. The 공문 rules and 정보통신망법 are public on law.go.kr. §7 overstated "could not open". Limits had no round-2 entries.
+  - Decomposition blind spots:
+    - How an agent tells which genre a request is, and what to do with hybrids. Lanes: prescribed (Toss's decision tree, the Diátaxis compass) and happened (whether kein briefs name a genre).
+    - Whether a genre card changes agent output at all, given models already know Keep a Changelog and Conventional Commits. Lane: happened (an eval with and without the card).
+    - Which genres kein actually writes and how often, which sets the build order. Lane: happened.
+  - Checks:
+    - The engineering-blog attribution to Toss was unsupported.
+    - The 보도자료 row read a table of contents as a document order.
+    - Diátaxis's "commonest failure" was extended beyond documentation without a source.
+    - Toss's licence is confirmed CC BY-NC-SA 4.0.
+    - Toss (해요체) and Kakao (합쇼체) disagree on register.
+    - The watermark paragraph's distribution sentence was unmarked inference, and whether the owner's models are watermarked is unchecked.
+    - "Genre switch before anything else" contradicted §6. "Ready-made lint" overstated, since many cells are judgements.
+- **Applied by the lead (round 2b, reads only):** all the checks above, after confirming the Toss licence from `README.md`. §7's closing paragraph narrowed. Round 2b was not audited.
+- **Not run:** the three happened-lane blind spots and the said lane for marketing genres. Left for the owner (Open).
+
 ## Limits
 
 - **Population.**
@@ -176,10 +276,16 @@ The decomposition was set before any source was read, so it is an assumption.
   - The Korean books and Schwartz need library or e-book access.
   - Most paper full texts were not opened. `https://arxiv.org/pdf/<id>` would open them.
 
+- **Round 2 population.** The genre list was chosen by the lead before reading, so a genre missing from it (for example grant applications, job posts, speeches, UX onboarding flows) was never asked about. Lane D read nearly every rule from source, but the record does not name its exceptions. Lane M opened four sources and lane B four. The Toss repository was read in four pages of 26.
+- **Round 2 reachability.** Nothing was blocked. Lane M's and lane B's gaps were fetch effort, and the statutes are on law.go.kr.
+
 ## Open
 
 1. **Owner decisions (no lane can settle them):** whose taste the copy targets (the owner, developers, a general audience), and whether the owner will sit a short material interview for routine pieces such as release notes, or only for front-door copy.
 2. **Round 2 reading lane:** tally owner corrections to agent prose from git history, reports and session logs, sorted into missing material, reader fit, tells and structure. This decides which lever a skill puts first.
 3. **Round 2 reading lane, optional:** a public A/B archive (the Upworthy Research Archive) on whether specificity moves clicks.
 4. **An eval in `dev/eval`:** the same brief with and without a material interview, blind pairwise, the owner as judge.
-5. Whether a Korean tell scanner (`stop-slop-ko`, MIT) is worth adopting as a script, and its README's own list of what it cannot catch.
+5. **Round 3 happened lanes (from the round-2 audit):** (a) check this repository's agent-written commits, PR text, READMEs and `release-notes-1.4.0*.md` against the developer checklists, to see which rules agents actually break; (b) check well-regarded real examples (READMEs, release notes, korea.kr 보도자료) against the same checklists, to see whether the rules flag good writing; (c) count which genres kein writes and how often, to set a build order.
+6. **Genre detection and hybrids:** read Toss's `docs/type/` decision pages and the Diátaxis compass (prescribed).
+7. **Marketing genres with no prescribed source:** real pages (happened) and practitioners (said) for 상세페이지, 카드뉴스 and cold email; the statutes on law.go.kr for the legal lines.
+8. Whether a Korean tell scanner (`stop-slop-ko`, MIT) is worth adopting as a script, and its README's own list of what it cannot catch.
