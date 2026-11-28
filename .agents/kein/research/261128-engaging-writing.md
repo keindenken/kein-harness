@@ -351,6 +351,45 @@ The repositories were pulled as `gh api` tarballs, because kein's git-guard refu
 
 None of it is measured in kein. The blind six-way test in §10 is the first local evidence.
 
+### 10. The six-way blind test (round 4, happened)
+
+**Setup.**
+- One brief: a Korean GeekNews "Show GN" post introducing kein, 600-1,200 characters.
+- One fact sheet, written by the lead from the README and docs.
+- Six methods, each run by a separate agent that could not see the others:
+  - A: a plain request;
+  - B: kein's `writer` as it is;
+  - C: marketingskills `copywriting`'s process;
+  - D: verbalized sampling of angles, three drafts, select, then a humanizer pass;
+  - E: Korean craft rules (Toss's sentence guides, 유시민, Roh's one-line theme, avoiding "쓰다");
+  - F: the owner's voice, from samples.
+- The posts were shuffled with a fixed seed into blind numbers 1-6. Mapping: 1=B, 2=E, 3=F, 4=C, 5=D, 6=A.
+- The files are in this session's scratchpad (`writing-exp/`), which may be cleared.
+
+**The owner's verdict (2026-11-29).**
+- **No single winner. The channel decides.** For a README, 2 (E, Korean craft rules) is closest. For a Medium post, 5 (D, angles then select) fits. "Every one has strengths, and every one has clear problems, so judging is hard."
+- **3 (F) sounded like the owner's chat, not their writing.**
+  - The owner's published writing has a different voice. Examples: "카부장이 왜 이럴까?" (medium.com/@saedal, 2025-10-01) and "e스포츠는 스포츠인가" (brunch.co.kr/@penguinmarch/17, 2021-08-04, by kein). The lead read both.
+  - That voice is a plain declarative "~다" register. It uses question headings ("왜 그랬을까?", "스포츠는 무엇인가?") and builds from definitions. It also admits uncertainty openly ("내 기억에 의존하여 사실과 다른 점이 있을 수 있다").
+  - The voice also differs by community.
+- **"9월 23일에 왜 이리 다들 꽂혀 있는지"** (why everyone fixated on 23 September). The fact sheet's only concrete story was the 2026-09-23 carried finding, with a quote. Four of the six posts used it, and D opened with it.
+
+**What this shows (lead's reading; one owner, one brief, n=1 per method).**
+- **Material set the ceiling more than method did.**
+  - F failed on its samples, not its method: the lead gave chat messages as voice samples.
+  - Four posts converged on the one vivid story the lead had picked. Shared material homogenises output (§3, Ju & Aral). The story was chosen because it impressed the lead, and nobody asked whether a reader would care.
+  - This is §9.2's point in practice. The story bank should hold several stories from the owner, and voice samples should be filed per channel and audience (§9.3).
+- **The channel has to be fixed before judging.** The brief named GeekNews, but the owner judged against README and Medium, and different methods won for each. §5's "name the reader" applies to the channel too.
+- **Picking one of six throws information away.** Each post had a clear strength and a clear problem. Per-sentence marks ([좋]/[싫]/[고침]/[규칙], §9.6) would capture what a single pick cannot.
+- **Methods C, B and A drew no comment either way.**
+
+**Next experiment (proposed to the owner).**
+- One fixed channel (Medium).
+- Voice samples from the owner's published posts.
+- Two or three stories supplied by the owner instead of chosen by the lead.
+- Three methods: E, D, and D with the new samples.
+- Results shown as a commentable artifact for per-sentence marks.
+
 ## Decomposition and assignment
 
 The decomposition was set before any source was read, so it is an assumption.
