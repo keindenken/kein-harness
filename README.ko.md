@@ -1,83 +1,89 @@
 # kein-harness
 
-Claude Code 플러그인 하네스입니다. 아이디어에서 감사를 마친 변경까지 작업을 끌고 가는 스킬, 역할별 서브에이전트, 다른 벤더 CLI와의 브리지로 이루어집니다.
+**에이전트가 근거를 보이게 만드는 Claude Code 하네스입니다.** 리뷰 지적에도, 프롬프트에 더하는 규칙에도, 런타임이 어떻게 동작한다는 믿음에도 근거를 요구합니다.
 
 [English](README.md) | **한국어**
 
-## 무엇인가
+에이전트 하네스는 대개 더하면서 자랍니다. 페르소나를 더하고, 규칙을 더하고, 당부를 더합니다. kein은 반대로 갑니다. 적은 수의 스킬과 역할을, 근거 없는 주장을 거부하는 장치로 묶었습니다. 그래서 변경을 맡겨 두고 자리를 비워도, 돌아온 결과를 믿을 수 있습니다.
 
-`kein`은 Claude Code 플러그인입니다. Claude Code 세션에 슬래시 명령으로 실행되는 스킬 14개(`/kein:interview`, `/kein:plan`, `/kein:ralplan`, `/kein:execute`, `/kein:fsd` 등), 역할 서브에이전트 16개(`kein:executor`, `kein:critic`, `kein:architect` 등), 훅 여러 개, 명령줄 도구 `ocs` 하나를 더해 줍니다.
+## 무엇이 다른가
 
-스킬은 리드와 워커를 기준으로 짜여 있습니다. 리드는 사용자의 메인 세션입니다. 사용자와 대화하고, git을 소유하고, 누가 무엇을 검증할지 정합니다. 워커는 리드가 보내는 모든 에이전트로, Claude 서브에이전트일 수도 있고 다른 벤더 CLI의 세션일 수도 있습니다. 하네스는 리드와 워커에게 서로 다른 상시 프롬프트를 주므로, 한쪽을 위한 규칙이 다른 쪽에 닿지 않습니다.
+**리뷰 지적은 무엇을 깨뜨리는지 인용해야만 작업을 막습니다.** `/kein:execute`에서 리뷰어가 태스크를 막으려면, 그 지적이 깨뜨리는 완료 조건의 문구를 그대로 인용해야 하고, 런의 상태가 그 문구가 정말 있는지 검사합니다. 수락 여부를 정하는 것은 심각도가 아닙니다. 태스크 밖의 치명적인 버그는 이 태스크를 붙잡는 대신 별도 태스크가 되고, 사소해도 완료 조건을 깨뜨리면 막습니다.
 
-`ocs`는 다른 벤더로 가는 브리지입니다. `ocs ask`는 Codex나 Antigravity에 읽기 전용 역할로 질문을 던지고, `ocs team`은 Orca를 통해 감독되는 쓰기 가능 Codex 워커를 실행합니다. 별도의 두 번째 플러그인 `kein-findings`는 에이전트 런타임의 동작을 측정한 기록을 보관해, 세션이 어떤 믿음에 기대기 전에 먼저 찾아볼 수 있게 합니다.
+**모든 수정은 새로운 눈을 거칩니다.** 막힌 라운드 뒤의 수정은 이전 시도를 보지 않은, 새로 띄운 독립 리뷰어가 검토합니다. 기본 설정에서는 막았던 리뷰어가 수정을 확인할 수는 있어도 승인할 수는 없습니다.
 
-## 기능
+**고치지 않은 것은 이유와 함께 남습니다.** 런이 고치지 않기로 한 지적은 그 이유와 함께 receipt에 남습니다. 아래는 kein이 이 저장소에서 실제로 돌린 런의 기록입니다.
 
-- 인터뷰, 계획, 실행: `/kein:interview`는 막연한 아이디어를 승인된 요구사항으로 바꾸고, `/kein:plan`과 `/kein:ralplan`은 구현 계획을 쓰며(RALPLAN은 독립된 아키텍트와 크리틱 게이트를 더합니다), `/kein:execute`는 계획을 구현, 리뷰, 수정, 최종 감사까지 끌고 갑니다.
-- 무인 end-to-end 실행: `/kein:fsd`는 사용자가 인터뷰를 승인한 뒤 세 단계를 이어서 실행하며 최종 요약 전까지 아무것도 묻지 않고, `/kein:fsd-handoff`는 그 실행을 새 Orca 워크트리에서 시작합니다.
-- 역할 서브에이전트 16개: 읽기 전용 역할 9개(분석, 리뷰, 추적, 검색)와 쓰기 가능 역할 7개(구현, 계획, 테스트, 문서, 디자인)이며, 각각 `deep`, `standard`, `fast` 모델 티어 중 하나에 속합니다.
-- 레이어로 쌓는 리드와 워커 프롬프트: 플러그인 코어, 사용자 전역 레이어, 프로젝트 레이어 순입니다.
-- 크로스 벤더 워커: `ocs ask`와 `ocs team`은 같은 역할 정의로 Codex(`ask`는 Antigravity도)에 일을 넘깁니다.
-- 가드 훅: 서브에이전트는 git 상태를 바꾸거나 자기 워커를 시작할 수 없고, 오래 떠 있는 백그라운드 셸은 사용자에게 보고됩니다.
-- 저장소 안의 프로젝트 상태: 요구사항, 계획, 핸드오프, 보고서가 `.agents/kein/` 아래에 쓰이므로, 같은 저장소에서 일하는 다른 벤더가 이어받을 수 있습니다.
-- Orca 안에서 쓰는 선택 기능인 상태 표시줄 HUD이며, `/kein:onboard`로 설정합니다.
-- 리서치, 프롬프트 위생, 핸드오프 스킬: `/kein:research`, `/kein:deliberate`, `/kein:instructions`, `/kein:role-prompts`, `/kein:handoff`.
+원문은 영어이고, 아래는 번역입니다.
 
-## 요구 사항
+```json
+{
+  "claim": "런 기록에 검증과 리뷰 시각이 미래로 찍혀 있다. 시계를 읽은 값이 아니라 리드가 분 단위로 적어 넣은 값이다 ...",
+  "evidence": "최종 감사 3회차가 기록의 observed_at과 reviewed_at을 시계와 대조했다 ...",
+  "carried_because": "고쳐 쓰려면 해당 태스크를 하나하나 다시 열어야 한다 ... 코드는 하나도 바뀌지 않는데 태스크마다 리뷰 라운드를 새로 돌리는 셈이고, 얻는 것은 더 정확한 기록뿐 제품에는 아무것도 없다. 대신 이렇게 이어서 남기는 것이 receipt가 시각을 정직하게 기록하는 방법이다.",
+  "blocks": null
+}
+```
 
-- Claude Code.
-- PATH에 `python3` 3.9 이상. 훅과 `ocs`의 대부분이 이것으로 실행되며, 시작하지 못하는 훅은 아무 알림 없이 실패합니다. `/kein:onboard`가 확인합니다.
-- Orca(선택). `/kein:fsd-handoff`와 상태 표시줄 HUD에는 Orca가 설치되어 있어야 합니다. `ocs team`과, 워커가 리드에게 메일을 보낼 수 있게 하는 pane 바인딩에는 Orca의 오케스트레이션도 켜져 있어야 합니다(Settings > Experimental).
-- Codex CLI(선택). `ocs ask codex`와 `ocs team codex`에 필요합니다.
-- Antigravity CLI(`agy`, 선택). `ocs ask antigravity`에 필요하며, macOS에서만 실행됩니다.
+**규칙은 자리를 증명해야 들어옵니다.** 상시 프롬프트나 스킬에 한 줄을 더하기 전에, `/kein:deliberate`가 묻습니다. 누가 그 결과물을 쓰는지, 그 규칙이 어떤 좋은 출력을 막는지, 무엇이 그 규칙을 작동하게 하는지, 어떻게 끌 수 있는지. 이미 적혀 있는데 계속 어겨지는 규칙이라면, 산문을 더하는 대신 훅이나 검사로 고치도록 이끕니다.
+
+**런타임에 대한 믿음은 기억하지 않고 찾아봅니다.** 함께 쓰는 플러그인 `kein-findings`는 Claude Code, Codex, Orca, 훅, 서브에이전트가 실제로 어떻게 동작하는지 측정한 기록을 보관합니다. 기록마다 측정한 버전과 다시 재현하는 명령이 붙어 있습니다. 세션은 어떤 믿음 위에 설계하기 전에 먼저 찾아봅니다.
+
+**처음에 묻고, 끝에 알립니다.** `/kein:fsd`는 인터뷰하고 승인을 기다린 뒤, 더 묻지 않고 계획과 실행을 진행합니다. 마지막 메시지에 안전하게 내리지 못한 결정을 모두 적습니다.
+
+**워커는 리드를 건너뛸 수 없습니다.** 서브에이전트가 git 상태를 바꾸거나, 읽기 전용 조회를 넘어 자기 워커를 띄우려 하면 훅이 거부합니다. git을 소유하고 누가 무엇을 검증할지 정하는 것은 리드, 즉 사용자의 메인 세션입니다.
+
+## 누구를 위한 것인가
+
+빨리보다 제대로 끝내고 싶은 작업에 맞습니다. 맡겨 두고 나중에 결과를 읽을 변경, 무언가를 만들기 전에 반박을 받아 보고 싶은 계획, 에이전트 지침을 짧고 참되게 유지하고 싶은 저장소가 그렇습니다.
+
+한 줄짜리 수정에는 과하고, 페르소나 카탈로그도 아닙니다. 리뷰와 감사에 토큰을 일부러 씁니다. 두 번째 의견보다 속도가 중요하다면 일반 Claude Code 세션이 더 맞을 수 있습니다.
 
 ## 빠른 시작
-
-이 저장소가 게시하는 마켓플레이스에서 설치합니다.
 
 ```sh
 claude plugin marketplace add keindenken/kein-harness
 claude plugin install kein@kein --scope user
 ```
 
-사용자 스코프로 설치하면 여는 모든 프로젝트에서 플러그인이 켜지고, 원하지 않는 곳에서는 직접 꺼야 합니다([시작하기](docs/ko/getting-started.md#프로젝트별로-활성화하기) 참고). 프로젝트에서 새 Claude Code 세션을 시작해 머신 설정을 실행한 뒤, 하네스가 로드되었는지 확인합니다.
+그다음 새 Claude Code 세션에서:
 
 ```
-/kein:onboard status
 /kein:onboard apply
-/kein:ping
 ```
 
-```sh
-claude plugin list
-```
+설치가 됐는지는 그 세션에서 Claude에게 `ocs doctor`를 실행해 달라고 하면 확인할 수 있습니다. `ocs`는 터미널이 아니라 Claude의 Bash 도구 PATH에 올라가 있습니다. 사용자 스코프로 설치하면 프로젝트별로 끄기 전까지 모든 곳에서 플러그인이 켜집니다. [시작하기](docs/ko/getting-started.md)에서 프로젝트별 활성화, 다른 설치 방식, 설치 확인, 업데이트와 제거를 다룹니다.
 
-그다음 세션 안에서 Claude에게 `ocs doctor`를 실행하라고 요청합니다. `ocs`는 사용자의 터미널이 아니라 Claude의 Bash 도구 PATH에 있습니다.
-
-`/kein:ping`은 `kein: pong (skills-dir, loaded in place)`라고 답합니다. 괄호 안은 고정된 문구이며 설치 방식과 관계없이 나타납니다. `claude plugin list`는 플러그인이 로드되었는지 보여 줍니다. `ocs doctor`는 확인한 플러그인 루트, 찾은 구성 요소 수, Orca가 `missing`, `down`, `ready` 중 무엇인지를 출력합니다. 모든 것이 정상이어도 `CLAUDE_PLUGIN_ROOT` 줄은 unset으로 나옵니다. Bash 도구에는 그 변수가 주어지지 않기 때문입니다.
-
-하네스는 켜기로 선택한 프로젝트에서만 켜지도록 설계되어 있습니다. [시작하기](docs/ko/getting-started.md)에서 프로젝트별 활성화, 다른 설치 방식, 마켓플레이스 설치의 버전 함정, 업데이트와 제거를 다룹니다.
+Claude Code와 `python3` 3.9 이상이 필요합니다. Orca, Codex CLI, Antigravity CLI는 선택 사항이고, 각각이 여는 기능은 [시작하기](docs/ko/getting-started.md#요구-사항)에 있습니다.
 
 ## 대표적인 흐름
 
-무엇이든 만들기 전에 사용자와 함께 다듬어야 하는 작업의 경우입니다.
+먼저 함께 다듬고, 그다음 만듭니다.
 
 ```
-/kein:interview "add a --json flag to the export command"
+/kein:interview "export 명령에 --json 플래그 추가"
 /kein:ralplan
 /kein:execute
 ```
 
-인터뷰는 한 번에 질문 하나씩 던지고, 승인된 요구사항을 `.agents/kein/requirements/`에 씁니다. RALPLAN은 계획을 `.agents/kein/plans/`에 쓰고 독립된 아키텍트와 크리틱에게 리뷰를 맡깁니다. 실행은 계획을 작업 단위로 처리하며, 독립 리뷰와 최종 감사가 따릅니다.
+인터뷰는 한 번에 한 질문씩 묻고, 승인된 요구 사항을 `.agents/kein/requirements/`에 씁니다. `ralplan`은 계획을 쓰고 독립된 architect와 critic에게 검토받습니다. `execute`는 계획을 태스크 단위로 진행하며, 독립 리뷰, 수정, 최종 감사를 거칩니다.
 
-맡겨 두고 나중에 결과만 읽고 싶은 작업의 경우입니다.
+아니면 맡겨 두고 결과를 나중에 읽습니다.
 
 ```
-/kein:fsd "add a --json flag to the export command"
+/kein:fsd "export 명령에 --json 플래그 추가"
 ```
 
-사용자는 인터뷰와 그 승인에 참여하고, 그 뒤 `fsd`가 질문 없이 계획과 실행을 진행해 무엇을 했는지, 안전하게 결정하지 못한 것이 무엇인지를 요약하며 끝납니다. [워크플로](docs/ko/guides/workflows.md)에서 스킬을 하나씩 살펴봅니다.
+런이 결정한 모든 것은 저장소의 `.agents/kein/` 아래에 남습니다. 그래서 다른 세션이나, `ocs ask`와 `ocs team`을 거친 다른 벤더의 에이전트가 이어받을 수 있습니다.
+
+## 들어 있는 것
+
+- **스킬**: 작업 자체를 위한 것(`interview`, `plan`, `ralplan`, `execute`, `fsd`, `fsd-handoff`), 근거와 프롬프트 관리를 위한 것(`research`, `deliberate`, `instructions`, `role-prompts`, `handoff`), 설정과 다른 벤더를 위한 것(`onboard`, `dispatch`).
+- **역할 서브에이전트 16개**: 읽기 전용 9개(분석, 리뷰, 추적, 검색)와 쓰기 가능 7개(구현, 계획, 테스트, 문서, 디자인). 각각 `deep`, `standard`, `fast` 모델 티어 중 하나에서 돕니다.
+- **레이어로 쌓은 프롬프트**: 리드와 워커는 서로 다른 상시 프롬프트를 받고, 각각 플러그인 코어, 사용자 전역 레이어, 프로젝트 레이어로 쌓입니다.
+- **`ocs`**, 다른 벤더와의 브리지: `ocs ask`는 Codex나 Antigravity에 읽기 전용 역할로 질문하고, `ocs team`은 Orca를 통해 감독받는 쓰기 가능 Codex 워커를 돌립니다.
+- **훅**: 리드의 소유권을 지키고, 너무 오래 돌고 있는 백그라운드 셸을 알려 줍니다.
+- Orca 안에서 쓰는 선택 사항 statusline HUD.
 
 ## 문서
 
@@ -96,26 +102,7 @@ claude plugin list
 | [CLI 레퍼런스](docs/ko/reference/cli.md) | `ocs` 서브커맨드와 플래그 |
 | [설정 레퍼런스](docs/ko/reference/configuration.md) | 환경 변수, 파일, 설정 |
 | [아키텍처](docs/ko/architecture.md) | 플러그인의 구성과 로딩 방식, 그 이유 |
-| [기여하기](docs/ko/contributing.md) | 하네스 자체를 작업하는 방법 |
-
-## 저장소 구조
-
-```
-plugin/            the kein plugin: skills, hooks, prompts, ocs, the rendered agents
-plugin-findings/   the kein-findings plugin
-agents/            the role library, the source that plugin/agents/ is rendered from
-dev/               commands for building and checking the harness (kein-dev), not installed
-docs/              these documents
-.claude-plugin/    the marketplace manifest
-.agents/           this repository's own state and reference notes for agents
-AGENTS.md          instructions for agents working in this repository
-```
-
-`plugin/`과 `plugin-findings/`만 설치됩니다. 이 구분은 [아키텍처](docs/ko/architecture.md)에서 설명합니다.
-
-## 기여하기
-
-역할, 스킬, 프롬프트를 바꾸기 전에 [기여하기](docs/ko/contributing.md)를 읽으세요. 역할은 `plugin/agents/`가 아니라 `agents/`에서 고친 뒤 다시 렌더합니다.
+| [기여하기](docs/ko/contributing.md) | 하네스 자체를 작업하는 방법, 어떤 디렉터리가 설치되는지 |
 
 ## 라이선스
 

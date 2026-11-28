@@ -1,67 +1,62 @@
 # kein-harness
 
-A Claude Code plugin harness: skills that carry work from an idea to an audited change, role subagents, and a bridge to other vendors' CLIs.
+**A Claude Code harness that makes its agents show their evidence**: for a review finding, for a rule added to a prompt, for a belief about how the runtime behaves.
 
 **English** | [한국어](README.ko.md)
 
-## What it is
+Most agent harnesses grow by adding: more personas, more rules, more reminders. kein goes the other way. It is a small set of skills and roles held together by mechanisms that refuse unsupported claims, so that you can hand a change off, walk away, and trust what comes back.
 
-`kein` is a Claude Code plugin. It gives a Claude Code session 14 skills that run as slash commands (`/kein:interview`, `/kein:plan`, `/kein:ralplan`, `/kein:execute`, `/kein:fsd` and others), 16 role subagents (`kein:executor`, `kein:critic`, `kein:architect` and others), a set of hooks, and one command-line tool, `ocs`.
+## What makes it different
 
-The skills are built around a lead and its workers. The lead is your main session: it talks to you, owns git, and decides who verifies what. A worker is any agent the lead dispatches, either a Claude subagent or a session of another vendor's CLI. The harness gives the lead and the workers separate standing prompts, so a rule meant for one does not reach the other.
+**A review finding blocks only by quoting what it breaks.** In `/kein:execute`, a reviewer that wants to stop a task must quote the clause of that task's completion condition the finding defeats, and the run's state checks that the clause is really there. Severity does not decide acceptance. A critical bug outside the task becomes a task of its own instead of holding this one hostage, and a minor gap that defeats the condition still blocks.
 
-`ocs` is the bridge to other vendors. `ocs ask` puts a question to Codex or Antigravity as a read-only role, and `ocs team` runs a supervised, write-capable Codex worker through Orca. A second, separate plugin, `kein-findings`, keeps recorded measurements of how agent runtimes behave so that a session can look a belief up before it relies on it.
+**Every correction gets a fresh pair of eyes.** After a blocked round, the fix is reviewed by a newly spawned, independent reviewer that has not seen the earlier attempt. By default, the reviewer that raised the block may check the correction but cannot approve it.
 
-## Features
+**What is not fixed is written down, with the reason.** A finding the run chooses not to fix stays in the receipt next to why. This is from one of kein's own runs on this repository:
 
-- Interview, plan, execute: `/kein:interview` turns a vague idea into approved requirements, `/kein:plan` and `/kein:ralplan` write an implementation plan (RALPLAN adds an independent architect and critic gate), and `/kein:execute` carries a plan through implementation, review, correction and a final audit.
-- Unattended end-to-end runs: `/kein:fsd` chains the three stages after your approval of the interview and asks nothing until its final summary, and `/kein:fsd-handoff` starts that run in a fresh Orca worktree.
-- 16 role subagents: nine read-only roles (analysis, review, tracing, search) and seven write-capable roles (implementation, planning, tests, docs, design), each on a `deep`, `standard` or `fast` model tier.
-- Lead and worker prompts in layers: a plugin core, then your user-wide layer, then the project's layer.
-- Cross-vendor workers: `ocs ask` and `ocs team` hand work to Codex (and, for `ask`, Antigravity) under the same role definitions.
-- Guard hooks: a subagent cannot change git state or start workers of its own, and a background shell left running for a long time is reported to you.
-- Project state in the repository: requirements, plans, handoffs and reports are written under `.agents/kein/`, so another vendor working in the same repository can pick them up.
-- An optional statusline HUD inside Orca, configured by `/kein:onboard`.
-- Research, prompt hygiene and handoff skills: `/kein:research`, `/kein:deliberate`, `/kein:instructions`, `/kein:role-prompts`, `/kein:handoff`.
+```json
+{
+  "claim": "The run ledger records verification and review times in the future: round-minute values the lead wrote rather than clock reads ...",
+  "evidence": "Final audit pass 3 compared the ledger's observed_at and reviewed_at against the clock ...",
+  "carried_because": "Rewriting them means reopening each affected task ... a fresh review round apiece with no change to any code, which buys a truer ledger and nothing in the product. Carrying it is how the receipt records the stamps honestly instead.",
+  "blocks": null
+}
+```
 
-## Requirements
+**Rules have to earn their place.** Before a line is added to a standing prompt or a skill, `/kein:deliberate` asks who consumes it, what good output it would forbid, what mechanism makes it work, and how to switch it off. When a rule that is already written keeps being broken, it steers the fix to a hook or a check rather than more prose.
 
-- Claude Code.
-- `python3` 3.9 or newer on PATH. The hooks and most of `ocs` run under it, and a hook that cannot start fails silently. `/kein:onboard` checks for it.
-- Orca, optional. `/kein:fsd-handoff` and the statusline HUD need Orca installed. `ocs team` and the pane binding that lets workers mail the lead also need Orca's orchestration turned on (Settings > Experimental).
-- Codex CLI, optional. It is needed for `ocs ask codex` and `ocs team codex`.
-- Antigravity CLI (`agy`), optional. It is needed for `ocs ask antigravity`, which runs on macOS only.
+**Beliefs about the runtime are looked up, not remembered.** The companion plugin `kein-findings` keeps recorded measurements of how Claude Code, Codex, Orca, hooks and subagents actually behave, each with the versions it was measured on and the command that reproduces it. A session looks a belief up before it designs on it.
+
+**You are asked at the start and told at the end.** `/kein:fsd` interviews you, waits for your approval, then plans and executes without asking anything more. Its final message lists every decision it could not take safely.
+
+**Workers cannot go around the lead.** A hook refuses a subagent's attempt to change git state, or to start workers of its own beyond read-only lookups. The lead, your main session, owns git and decides who verifies what.
+
+## Who it is for
+
+kein fits work you want done properly rather than quickly: a change you will hand off and read later, a plan you want challenged before anything is built, a repository whose agent instructions you want to keep short and true.
+
+It is more than you need for a one-line fix, and it is not a persona catalogue. Its reviews and audits spend tokens on purpose. If you want speed over a second opinion, a plain Claude Code session is the better tool.
 
 ## Quick start
-
-Install from the marketplace this repository publishes:
 
 ```sh
 claude plugin marketplace add keindenken/kein-harness
 claude plugin install kein@kein --scope user
 ```
 
-A user-scope install turns the plugin on in every project you open, until you switch it off where you do not want it (see [Getting started](docs/en/getting-started.md#enable-it-per-project)). Start a new Claude Code session in a project and run the machine setup, then confirm the harness loaded:
+Then, in a new Claude Code session:
 
 ```
-/kein:onboard status
 /kein:onboard apply
-/kein:ping
 ```
 
-```sh
-claude plugin list
-```
+To confirm the install, ask Claude to run `ocs doctor` in that session; `ocs` is on the PATH of Claude's Bash tool, not of your terminal. A user-scope install turns the plugin on everywhere until you switch it off per project. [Getting started](docs/en/getting-started.md) covers per-project enabling, the other install modes, verifying the install, updating and uninstalling.
 
-Then ask Claude to run `ocs doctor` inside the session. `ocs` is on the PATH of Claude's Bash tool, not of your own terminal.
-
-`/kein:ping` answers `kein: pong (skills-dir, loaded in place)`. The parenthetical is fixed text and appears whatever the install mode. `claude plugin list` shows whether the plugin is loaded. `ocs doctor` prints the plugin root it resolved, how many components it found and whether Orca is `missing`, `down` or `ready`. Its `CLAUDE_PLUGIN_ROOT` line reads unset even when everything works, because the Bash tool is not given that variable.
-
-The harness is designed to be on only in the projects that opt in. [Getting started](docs/en/getting-started.md) covers per-project enabling, the other install modes, the version trap in marketplace installs, updating and uninstalling.
+You need Claude Code and `python3` 3.9 or newer. Orca, the Codex CLI and the Antigravity CLI are optional, and each unlocks the parts listed in [Getting started](docs/en/getting-started.md#requirements).
 
 ## A typical flow
 
-For work that should be shaped with you before anything is built:
+Shape the work with you, then build it:
 
 ```
 /kein:interview "add a --json flag to the export command"
@@ -69,15 +64,24 @@ For work that should be shaped with you before anything is built:
 /kein:execute
 ```
 
-The interview asks one question at a time and writes approved requirements to `.agents/kein/requirements/`. RALPLAN writes a plan to `.agents/kein/plans/` and has an independent architect and critic review it. Execute works through the plan task by task, with independent review and a final audit.
+The interview asks one question at a time and writes approved requirements to `.agents/kein/requirements/`. `ralplan` writes a plan and has an independent architect and critic review it. `execute` works through the plan task by task, with independent review, correction and a final audit.
 
-For work you want to hand off and read the result of later:
+Or hand it off and read the result later:
 
 ```
 /kein:fsd "add a --json flag to the export command"
 ```
 
-You take part in the interview and its approval, then `fsd` runs plan and execute without further questions and ends with a summary of what was done and which decisions it could not take safely. [Workflows](docs/en/guides/workflows.md) walks through each skill.
+Everything a run decides lives in the repository under `.agents/kein/`, so another session, or another vendor's agent through `ocs ask` and `ocs team`, can pick it up.
+
+## What is in the box
+
+- **Skills** for the work itself (`interview`, `plan`, `ralplan`, `execute`, `fsd`, `fsd-handoff`), for evidence and prompt hygiene (`research`, `deliberate`, `instructions`, `role-prompts`, `handoff`), and for setup and other vendors (`onboard`, `dispatch`).
+- **16 role subagents**: nine read-only (analysis, review, tracing, search) and seven that write (implementation, planning, tests, docs, design), each on a `deep`, `standard` or `fast` model tier.
+- **Layered prompts**: the lead and the workers get separate standing prompts, built from the plugin core, your user-wide layer and the project's layer.
+- **`ocs`**, the bridge to other vendors: `ocs ask` puts a question to Codex or Antigravity as a read-only role, and `ocs team` runs a supervised, write-capable Codex worker through Orca.
+- **Hooks** that guard the lead's ownership and report a background shell left running too long.
+- An optional statusline HUD inside Orca.
 
 ## Documentation
 
@@ -96,26 +100,7 @@ Each page below is in `docs/en/`. Korean translations are in `docs/ko/` with the
 | [CLI reference](docs/en/reference/cli.md) | `ocs` subcommands and flags |
 | [Configuration reference](docs/en/reference/configuration.md) | Environment variables, files and settings |
 | [Architecture](docs/en/architecture.md) | How the plugin is laid out and loaded, and why |
-| [Contributing](docs/en/contributing.md) | Working on the harness itself |
-
-## Repository layout
-
-```
-plugin/            the kein plugin: skills, hooks, prompts, ocs, the rendered agents
-plugin-findings/   the kein-findings plugin
-agents/            the role library, the source that plugin/agents/ is rendered from
-dev/               commands for building and checking the harness (kein-dev), not installed
-docs/              these documents
-.claude-plugin/    the marketplace manifest
-.agents/           this repository's own state and reference notes for agents
-AGENTS.md          instructions for agents working in this repository
-```
-
-Only `plugin/` and `plugin-findings/` are installed. [Architecture](docs/en/architecture.md) explains the split.
-
-## Contributing
-
-Read [Contributing](docs/en/contributing.md) before changing a role, a skill or a prompt. Roles are edited in `agents/` and re-rendered, not edited in `plugin/agents/`.
+| [Contributing](docs/en/contributing.md) | Working on the harness itself, and which directories are installed |
 
 ## License
 
