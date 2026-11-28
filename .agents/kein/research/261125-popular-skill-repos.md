@@ -23,6 +23,8 @@ What, if anything, is worth borrowing into the kein harness (this repo: plugin/ 
 
   So between equally binding forms, a hook is the cheap one. This is `deliberate`'s "a guard that charges nothing until it fires" read as cost. It is also one more reason item 1 is a PostToolUse hook rather than a script the executor runs.
 
+- *What was actually taken contradicts the first sentence (2026-11-28).* The two candidates that landed are both wording, not mechanisms: `deliberate`'s already-written check (`f83d956`, `7cf2239`) is one sentence, and `execute`'s confidence rung (`555e29b`) is a contract definition that `state.py` checks only for type, never for truth. Both entered with `sharpen` UNRUN. So "very little prose is worth taking" is weakened. The prose screen in this run was the lead's own prior (mechanism over prose), not a measurement.
+
 ### Ranked by kein's own recorded demand
 
 1. **A post-edit detector hook, which reports the violation while the file is being written.**
