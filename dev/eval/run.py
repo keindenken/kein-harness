@@ -474,6 +474,42 @@ def summarize_events(path):
     }
 
 
+def commands_expanded(config_home):
+    """The skills a slash command in the prompt expanded into the lead's context, read from Claude Code's own transcript.
+
+    A pinned prompt, `/kein:execute ...`, never calls the `Skill` tool: the client expands the command before the model sees anything, so `summarize_events` records no skill and a `tool_used: Skill` grader fails exactly when entry worked. The stream-json event stream carries no trace of the expansion either; checked on a live `-p` run, it goes from `system/init` straight to the first assistant turn. The transcript under the config home's `projects/` does: a user entry whose text is `<command-name>/kein:execute</command-name>`, followed by a meta user entry that starts `Base directory for this skill:`, which is the skill's body arriving. A command counts only when both are there, so a slash command naming a skill the arm does not have, which reaches the model as plain text, does not count as entry.
+
+    Only session files at the top of each project directory are read. Subagent transcripts sit one level down, and a lane's context is not the lead's entry.
+    """
+    projects = Path(config_home) / "projects"
+    found = []
+    for transcript in sorted(projects.glob("*/*.jsonl")) if projects.is_dir() else []:
+        pending = None
+        for line in transcript.read_text(errors="replace").splitlines():
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            # A transcript line is not ours to trust the shape of, and one odd line must not abort every replicate's grading.
+            if not isinstance(entry, dict) or entry.get("type") != "user" or entry.get("isSidechain"):
+                continue
+            message = entry.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, str):
+                text = content
+            elif isinstance(content, list):
+                text = "".join(str(block.get("text", "")) for block in content if isinstance(block, dict))
+            else:
+                text = ""
+            if pending and entry.get("isMeta") and text.startswith("Base directory for this skill:"):
+                found.append(pending)
+                pending = None
+                continue
+            start, end = text.find("<command-name>/"), text.find("</command-name>")
+            pending = text[start + len("<command-name>/"):end].strip() if 0 <= start < end else None
+    return found
+
+
 def _argv_value(command, flag):
     """The value that followed `flag` in a recorded argv, one token per line."""
     lines = command.splitlines()
@@ -1119,6 +1155,9 @@ def run_case_mode(options, model, config_home_root):
         print(f"[{arm}] run {index + 1}/{replicates} started ({model})", file=sys.stderr)
         outcome = launch(arm, worktree, prompt, model, False, timeout, events,
                          homes[job], arms[arm]["plugin"], max_turns, denied, lead_prompt, findings)
+        # Read from this replicate's own config home before it is retired. A pinned prompt's entry
+        # is recorded nowhere else; see `commands_expanded`.
+        outcome["commands_expanded"] = commands_expanded(homes[job])
         artifacts = run_dir / "artifacts" / arm / str(index)
         produced = collect(worktree, artifacts)
         # A `command` grader runs against the whole final tree rather than the collected
@@ -1131,8 +1170,12 @@ def run_case_mode(options, model, config_home_root):
                 graders)
             graded = {name: {"passed": bool(passed), "detail": detail} for name, (passed, detail) in results}
         marks = "".join("." if graded[g["name"]]["passed"] else "x" for g in graders)
+        # Recorded for the reader of the manifest; `report` recomputes it from the graders, so a
+        # `--reclassify` under a case that has since marked a grader a precondition reads the same way.
+        void = case_runner.void_replicate(graders, {"graders": graded})
         print(f"[{arm}] run {index + 1}/{replicates} exit={outcome['exit_code']} {outcome['seconds']}s "
-              f"{outcome['assistant_turns']} turns  graders {marks}", file=sys.stderr)
+              f"{outcome['assistant_turns']} turns  graders {marks}"
+              + (f"  VOID: failed precondition {', '.join(void)}" if void else ""), file=sys.stderr)
         # Read now, while this replicate's own config home still holds `projects/` -- it is
         # retired to `transcripts/<arm>-<index>/` once every replicate has finished. Unlike the
         # fixture pair, a replicate never shares its home, so its own worktree is the whole
@@ -1140,7 +1183,7 @@ def run_case_mode(options, model, config_home_root):
         visited_outside = sessions_outside(homes[job], [worktree])
         if not options.keep:
             shutil.rmtree(worktree, ignore_errors=True)
-        return job, {"run": outcome, "produced": produced, "graders": graded, "artifacts": str(artifacts),
+        return job, {"run": outcome, "produced": produced, "graders": graded, "void": void, "artifacts": str(artifacts),
                      "visited_outside": visited_outside}
 
     try:
