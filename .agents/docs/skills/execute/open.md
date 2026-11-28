@@ -2,11 +2,11 @@
 
 ## The lead still reads the clock for a hand-written checkpoint
 
-Three times are still written by the lead on a hand-written checkpoint: a re-confirmation verdict's `reviewed_at`, a final-audit verdict's `reviewed_at`, and `observed_at` on a verification entry the lead writes at `regression_verifying` or `final_audit`. After the 260923 run's ledger carried invented round-minute and future times, the lead of the 260926 slice-chain run ran `date -u` before every checkpoint, dozens of calls in one run; `submit`, `review`, `abort` and `close` now stamp their own times, which leaves these. A re-confirmation verdict's `reviewed_at` should stay literal, because the rule that refuses a verdict older than the amendment it judges reads it for its meaning, and stamping it at checkpoint time would make that rule unable to fire. A final-audit verdict has the same question as a re-confirmation, when the lane judged and not when the lead recorded it, and the run-level verification has no command that records it.
+As of 2026-11-28 `reconfirm` stamps a re-confirmation verdict's `reviewed_at` itself, and binds the verdict to the plan's hash instead of a time. Two times are still written by the lead on a hand-written checkpoint: a final-audit verdict's `reviewed_at`, and `observed_at` on a verification entry the lead writes at `regression_verifying` or `final_audit`. After the 260923 run's ledger carried invented round-minute and future times, the lead of the 260926 slice-chain run ran `date -u` before every checkpoint, dozens of calls in one run; `submit`, `review`, `abort` and `close` now stamp their own times, which leaves these. A re-confirmation verdict's `reviewed_at` should stay literal, because the rule that refuses a verdict older than the amendment it judges reads it for its meaning, and stamping it at checkpoint time would make that rule unable to fire. A final-audit verdict has the same question as a re-confirmation, when the lane judged and not when the lead recorded it, and the run-level verification has no command that records it.
 
 Options, not yet decided: `checkpoint` accepts `"auto"` for `observed_at` on a run-level verification and stamps its own clock; or the run-level command described in the final-audit entry below records the verification and the tree together with its time, and an `audit` command stamps the verdicts, leaving only the re-confirmation's `reviewed_at` literal.
 
-**Reopen when** a final-audit or re-confirmation checkpoint is designed as a command, or a ledger again carries a time nobody read from a clock.
+**Reopen when** a final-audit checkpoint is designed as a command, or a ledger again carries a time nobody read from a clock.
 
 ## What stage 1 of the `ocs state` simplification left open
 
