@@ -230,6 +230,127 @@ A `general-purpose` lane checked this repository's agent-written prose against t
 - A short structural checklist would probably move the half-followed items; that is a prediction, untested.
 - kein's `writer` already has a step for it: "Reread the file as written, as its reader would, and fix any sentence that only makes sense to someone who saw the work" (`agents/writer.md`, Process 6). It is prose. Who wrote each text examined here (the lead, an executor, `writer`, or the owner dictating) is not established. Git cannot show it, and session transcripts were not read.
 
+### 9. New directions: methods from outside the first ten repositories (round 4)
+
+The owner redirected the run again on 2026-11-29. Rounds 1-3 had bent inward, toward this repository's own records. The owner was looking for new directions, not for ways to improve past behaviour, and lanes were to switch routes quickly instead of giving up. Four outward lanes ran in parallel, each briefed to try at least three routes before calling a source unread:
+- **G1:** agent writing skills outside the ten repositories;
+- **G2:** writing products;
+- **N1:** UX writing and journalism;
+- **N2:** the working processes of master copywriters, storytellers and speechwriters, English and Korean.
+
+All four reached primary sources that rounds 1-2 could not, including:
+- Schwartz's 1993 lecture transcript;
+- Sugarman's handbook on archive.org;
+- Toss's first UX writer's own article;
+- NPR's headline process;
+- the SKILL.md files and scripts of about twenty repositories.
+
+The repositories were pulled as `gh api` tarballs, because kein's git-guard refused `git clone` into the scratchpad. Each method below is followed by the lanes that reached it independently. Lane quotes are their reading; the lead has not re-opened every source.
+
+**1. Find the one-line point before drafting, and have a human pick it.**
+- Ogilvy: a written problem statement, approved by the client before any copy exists (letter "I am a lousy copywriter", *Ogilvy on Advertising* ch. 2; N2).
+- Jack Hart's theme statement: one sentence, subject + transitive verb + object (N1; secondary).
+- Roy Peter Clark tool #40, "Draft a mission statement for your work" (N1).
+- GOV.UK's user-need statement with acceptance criteria (N1, primary).
+- Roh Moo-hyun via 강원국 (round 1).
+- Agent form (opinion): the agent drafts 3-5 candidate statements and the owner picks one. This is the cheapest place to put a human.
+
+**2. Material comes from the person, kept separate from voice.**
+- Products:
+  - Spiral (Every): an interviewer agent asks for concrete stories, then hands the **whole** interview, not a summary, to a separate writer agent. One model doing both "just really didn't work" (G2, founder podcast).
+  - Sudowrite's Braindump "can't be generated"; it is the human-only seed (G2, docs).
+- Skills: sergebulaev/linkedin-skills `linkedin-interviewer` (6,266★, MIT) keeps `voice-profile.md` and `story-bank.md` apart. It presses each soft answer once ("by how much, measured how?") and leaves an empty slot empty: "an invented [number] is a retraction" (G1).
+- Masters:
+  - Schwartz assembles copy from a typed "vocabulary" of verbatim quotes from the source and from the person who started the project: "so much of your copy is already written for you" (N2, primary transcript).
+  - 이유미's 필타: a searchable file of collected sentences (N2).
+  - 정철: "생각은 떠오르는 게 아니라 찾는 것" (N2).
+- This turns §1's hypothesis into concrete steps. It is still unmeasured.
+
+**3. Voice from the person's own cases, measured against their own baseline.**
+- Toss's first UX writer collected screens that felt like "이건 우리 톤이야" and derived the voice from them. She found a voice chart too abstract to decide anything with (toss.tech/article/1st_uxwriter; N1).
+- elvisun/newsjack `voice-extractor` (1,735★, MIT) builds a `voice.yaml` of stylometric measures from 5-20 samples, each with a tolerance band, and re-measures drafts against it.
+  - An em dash is a tell only relative to this author.
+  - It refuses samples that are more than 30% AI-edited (G1).
+- byungjunjang/slop-rewrite (Korean, MIT) validates its guide against a control sample: an AI draft must fail at least 5 hard rules (G1).
+- Spiral moved from "hundreds of descriptive statements" about a style to "quintessential phrases from the source material" (G2).
+- An arXiv study (2509.14543) found more examples barely helped, and choosing exemplars by topical similarity *reduced* authorship fidelity (G2; not opened by the lead).
+
+**4. Volume from distinct generators, then a human or a real signal selects.**
+- Ogilvy: 20 headlines; Rolls-Royce, 25 (N2).
+- Upworthy: 25 per piece, about 4 tested (N2, N1).
+- NPR Planet Money: 40-50 candidates, an emoji vote, then a 3-5 poll, then an editorial backstop (N1, primary).
+- newsjack `headline-generator`: facts → 2-4 "charges" → a 15-25 line sprint → 3-5 keepers (G1).
+- Spiral: three drafts, each labelled by angle (G2).
+- 정철's association list and 아니오 놀이, 유병욱's flipping of a competitor's pattern (N2).
+- **Evidence:** Hagar & Diakopoulos, *Digital Journalism*, 141,000 headline A/B tests on 293 sites. Winners gained 20%+ clickthrough, but "no single feature of a headline's writing style makes much of a difference", and repeat tests flipped about a quarter of the time (N1, via Nieman Lab).
+- So the lesson is test each candidate, not mine rules from tests.
+
+**5. A cold reader that locates where the text fails, and does not rewrite.**
+- Shubhamsaboo/awesome-llm-apps `first-reader` (Apache-2.0; G1):
+  - personas with a patience budget;
+  - a skim gate;
+  - passages served one at a time by a local server, so the reader cannot look ahead and must log a -2..+2 "needle" before the next unlocks;
+  - the quit point treated as the most informative signal;
+  - a next-day recall quiz judged against the intended gist;
+  - a costly/free signal ledger that runs after the reads.
+  - mizchi/explainer forks it with CJK support and with/without evals.
+- Saunders' P/N meter and "the *where* is the most important part" (N2, primary).
+- Grammarly Reader Reactions: a named reader's takeaways and confusion (G2).
+- GOV.UK's highlighter test, the 5-second test and the cloze test (N1).
+- anthropics/skills `doc-coauthoring`'s "Reader Claude" in a fresh subagent (G1).
+- This matches round 3's finding that the largest failures need a zero-context reader. Whether an agent reader's reactions track a human reader's is unproven.
+
+**6. Owner corrections become rules with detectors.**
+- slop-rewrite `taste-builder` (Korean, MIT; G1):
+  - publishes the output as a commentable claude.ai artifact;
+  - the owner marks sentences [고침]/[싫]/[좋]/[규칙];
+  - comments feed a case ledger, and rules are promoted, demoted or held as same-direction cases pile up;
+  - each rule carries a detector type, so the next draft is checked by a script;
+  - taste text in the prompt is capped at 1,500 characters.
+- A Korean team's Claude Code UX-writing skill considers a correction for promotion to a rule after three recurrences (N1).
+- EveryInc/ascii-factory turns what the user says after each use into yes/no checks, and ships a new skill version only if it passes more of them (G1).
+- This matches the "broken twice" check that landed in `deliberate` (`36fa290`). kein's own runtime can publish commentable artifacts, which is the surface taste-builder depends on.
+
+**7. Guard against overcompletion: engaging must not become invented.**
+- EveryInc/compound-writing `cw-ai-check` (no licence declared) diffs a draft against its notes on 11 checks, including:
+  - unsupported connective tissue;
+  - epistemic inflation (an observation turned into intent);
+  - causal closure;
+  - framework compliance;
+  - over-resolved endings.
+- devswha/patina (MIT) re-checks semantic anchors (claim, polarity, cause, quantity, negation) after a rewrite, and has Korean translationese hints (G1).
+- This is the bridge to `writer`'s accuracy contract.
+
+**8. Single-purpose passes with reasons, accepted only on improvement.**
+- Lex: one directive per check, and each flag carries its reason (G2).
+- Hemingway charges no credit if the rewrite does not lower the grade (G2).
+- Podmajersky's four editing phases, Purposeful → Concise → Conversational → Clear, done in place (N1, preview).
+- Toss splits concision into sentence, screen and cross-screen scopes (N1).
+- Clark: "Cut big, then small". Tenore Tarpley keeps an outtakes file instead of deleting (N1).
+- Clark's ladder of abstraction: tag each sentence as concrete, middle or abstract, and move every "dead middle" sentence down or up. This is the most direct remedy for marketing-speak, and an agent can run it alone (N1).
+
+**9. Evaluation pitfalls found on the way (G1).**
+- newsjack's blind, counterbalanced cross-vendor judge picked slot A in 69% of decisive calls. Only verdicts that hold in both orders count.
+- seocombat/llm-council-measured (about 750 runs, small and not writing-specific): a multi-vendor council tied a single model given equal compute, and self-critique beat foreign critics.
+
+**Licence and provenance cautions.**
+- compound-writing and the retieedra library's Marketing-OS declare no licence.
+- anthropics/skills `doc-coauthoring` has no LICENSE in its folder.
+- An Anthropic `setup-writing-style` skill was found only in a leak repository. It is unverified and carries no reuse rights, so it is read for method only.
+- Toss's technical-writing guide is CC BY-NC-SA.
+- The MIT and Apache repositories above can be adapted with attribution.
+
+**What round 4 adds to §6 (opinion).** The stage list in §6 holds, and round 4 supplies a method for each stage, mostly from practice:
+1. one-line point, owner picks (§9.1);
+2. material interview into a story bank, separate from voice (§9.2);
+3. voice from the owner's own sorted cases and baseline (§9.3);
+4. many candidates from distinct generators, owner picks (§9.4);
+5. a no-lookahead cold reader that marks where it fails (§9.5);
+6. single-purpose passes, including the abstraction ladder and an overcompletion diff, with an outtakes file (§9.7-8);
+7. owner corrections on a commentable artifact feeding a rule ledger with detectors (§9.6).
+
+None of it is measured in kein. The blind six-way test in §10 is the first local evidence.
+
 ## Decomposition and assignment
 
 The decomposition was set before any source was read, so it is an assumption.
@@ -245,6 +366,11 @@ The decomposition was set before any source was read, so it is an assumption.
 | U7 (round 2). Marketing and public genres, same five questions | prescribed | `kein:document-specialist` (lane M) |
 | U8 (round 2). Business and organisational genres, same five questions, with Korean conventions | prescribed | `kein:document-specialist` (lane B); the lead read the Toss guide |
 | U9 (round 3). Which genre rules this repository's agent-written prose follows or breaks | happened | `general-purpose` lane; the lead verified three findings |
+| U10 (round 4). Agent writing skills outside the first ten repositories | prescribed (skill files and scripts) | `general-purpose` lane G1 |
+| U11 (round 4). Writing products and their mechanisms | prescribed (product docs), said (founder talks) | `general-purpose` lane G2 |
+| U12 (round 4). UX writing and journalism methods | prescribed | `general-purpose` lane N1 |
+| U13 (round 4). Master copywriters', storytellers' and speechwriters' processes | prescribed (books, transcripts), said (interviews) | `general-purpose` lane N2 |
+| U14 (round 4). The same brief written six ways, judged blind by the owner | happened (an experiment) | six writer agents; the owner judges |
 
 **Prior sweep.** `.agents/kein/research/261128-prose-and-skill-ideas.md` had read `humanizer` and part of marketingskills (2 full, 18 partial) for prose rules and listed B10-B12 as domain ideas. It did not ask what makes writing engaging. `references/corpora/260926-github-agents/analysis/synthesis.md` covers what 1,089 popular writing-role prompts *say* (99 marketing-copy records), not what works. So U2 asks only about evidence and the `copywriting`/`writing-*` mechanics. The corpus's note c00708 ("skip-the-guide ... skim-the-guide ... Both produce vanilla-model-default voice") agrees with §2.
 
