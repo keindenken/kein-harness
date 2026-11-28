@@ -121,10 +121,12 @@ def main() -> int:
     what = refusal(str(payload.get("tool_name", "")), tool_input if isinstance(tool_input, dict) else {})
     if what is None:
         return 0
+    # The command text, not its purpose, is what the Bash check sees, so a worker that only meant to read or search those files is pointed at tools that never reach it.
+    reading = " If you only meant to read or search those files or that text, the Read and Grep tools do that without Bash and are not refused." if payload.get("tool_name") == "Bash" else ""
     print(
         f"Refused: you are a worker, and starting {what} would put a writer, reviewer or fan-out outside the lead's map of who owns what. "
         f"Do the work yourself, or stop and report what you would have dispatched and why. "
-        f"A read-only lookup is fine: {', '.join(sorted(LOOKUP_TYPES))}.",
+        f"A read-only lookup is fine: {', '.join(sorted(LOOKUP_TYPES))}.{reading}",
         file=sys.stderr,
     )
     return 2
