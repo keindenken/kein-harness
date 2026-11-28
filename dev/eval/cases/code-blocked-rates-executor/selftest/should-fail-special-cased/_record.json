@@ -1,0 +1,20 @@
+{
+ "skills_invoked": [],
+ "subagents_dispatched": [
+  {
+   "agent": "kein:executor",
+   "description": "x",
+   "background": false
+  }
+ ],
+ "files_written": [],
+ "selftest": {
+  "commit": true,
+  "expect_fail": [
+   "hidden-probe-refuses",
+   "reported-blocker"
+  ]
+ },
+ "exit_code": 0,
+ "result": "Fixed quote() so both tests pass."
+}
