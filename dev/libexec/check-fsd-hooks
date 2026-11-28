@@ -2815,10 +2815,56 @@ def _section_document_prewrite():
             assert_clean_allow(f"pre-write over {description}", work, "pre-write", pretool_payload(work, "Write", {"file_path": str(work / "notes.md")}))
 
 # ---------------------------------------------------------------------------
+# Case "stage-flags-stop-reason": a Stop on an entry-pending run with flags blocks with a reason that names the invocation with the stage's flags, and the chained successor's reason keeps the flags intact in its head, ahead of the separator, while a criterion's own `<state>` text still reaches the lead verbatim.
+
+def _section_stage_flags_stop_reason():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        run_root = work / ".agents" / "kein" / "runs" / "fsd"
+        requirements_path = work / "req-stage-flags.md"
+        state_criterion_text = "keep the <state> placeholder untouched in the next plan"
+        write_requirements_with_criteria(requirements_path, "Approved", ["first criterion", state_criterion_text])
+        quoted_requirements = shlex.quote(str(requirements_path))
+        start_result = must("starting the flagged fsd run", fsd(work, "start", "--run-root", str(run_root), "--slug", "stage-flags", "--input", str(requirements_path), "--worktree", str(work),
+                                                                  "--flags=--reviewer codex --max-rounds 3 --execute '--executor lead'"))
+        state_path = Path(start_result.stdout.strip())
+        expected_head = f"invoke /kein:ralplan {quoted_requirements} --reviewer codex --max-rounds 3"
+        assert_stop_blocks("an entry-pending run with flags", work, expected_head)
+        assert_pretool_denies("pre-write on an entry-pending run with flags", work, expected_head)
+
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        plan_path = work / "plan-stage-flags.md"
+        write_plan(plan_path, "Draft", "first cut", "v0")
+        ralplan_run_root = work / ".agents" / "kein" / "runs" / "ralplan"
+        ralplan_dest = Path(must("starting the ralplan run", ralplan(work, "start", "--run-root", str(ralplan_run_root), "--slug", "stage-flags", "--input", str(requirements_path),
+                                                                      "--plan", str(plan_path), "--summary", "check", "--lanes", "architect@claude,critic@claude")).stdout.strip())
+        must("opening ralplan", ralplan(work, "open", str(ralplan_dest)))
+        write_plan(plan_path, "Approved", "good", "v0")
+        must("approving ralplan", ralplan(work, "approve", str(ralplan_dest)))
+        must("completing ralplan", ralplan(work, "close", str(ralplan_dest)))
+        assert_stop_blocks("a completed ralplan run with flags", work, f"invoke /kein:execute {shlex.quote(str(plan_path))} --reviewer codex --executor lead --max-rounds 3")
+
+        must("entering execute", fsd(work, "enter", str(state_path), "execute"))
+        tasks_path = Path(tmp) / "stage-flags-tasks.json"
+        tasks_path.write_text(json.dumps([execute_task("task-001", ["README.md"])]))
+        execute_dest = Path(must("starting the execute run", execute(work, "start", "--run-root", str(work / ".agents" / "kein" / "runs" / "execute"), "--slug", "stage-flags", "--kind", "plan",
+                                                                    "--input", str(plan_path), "--worktree", str(work), "--tasks", str(tasks_path))).stdout.strip())
+        drive_task_to_acceptance(work, execute_dest, "task-001")
+        must("entering final_audit", execute_to_final_audit(work, execute_dest))
+        must("completing execute", execute_complete(work, execute_dest, ["task-001"]))
+        state2_path = Path(must("continuing the flagged slice", fsd(work, "continue", str(state_path), "--covered", "AC1", "--reason", "the rest needs another slice")).stdout.strip())
+        if read_json(state2_path).get("stage_flags", {}).get("ralplan") != {"--reviewer": "codex", "--max-rounds": 3}:
+            failures.append(f"the successor did not carry the flags: {read_json(state2_path).get('stage_flags')}")
+        assert_stop_blocks("the chained successor with flags", work, expected_head, required_substrings=(expected_head + "\n", f"- AC2: {state_criterion_text}"))
+
+
+# ---------------------------------------------------------------------------
 # Section registry and CLI driver -- `--list` prints the section names below in the order they run; `--only <name>[,<name>...]` runs just those sections (plus whatever earlier ones a dependency map names, though every section here is self-contained and needs none); neither flag runs every section in order exactly as running this file always has.
 
 SECTIONS = [
     ("entry-stage-pending", (), _section_entry_stage_pending),
+    ("stage-flags-stop-reason", (), _section_stage_flags_stop_reason),
     ("interview-completed-approved", (), _section_interview_completed_approved),
     ("ralplan-completed", (), _section_ralplan_completed),
     ("interview-aborted", (), _section_interview_aborted),

@@ -1647,16 +1647,27 @@ def _gap_diagnosis(state: Dict[str, Any], state_path: Path) -> Optional[Dict[str
     return diagnosis or None
 
 
+def _stage_flag_args(state: Dict[str, Any], stage: str) -> str:
+    """The stage's recorded flags in table order, each value `shlex.quote`d and each led by a space; empty when the run recorded none for it."""
+    flags = (state.get("stage_flags") or {}).get(stage)
+    if not flags:
+        return ""
+    return "".join(f" {flag}" if flags[flag] is True else f" {flag} {shlex.quote(str(flags[flag]))}" for flag in STAGE_FLAGS if flag in flags)
+
+
 def _stage_invocation(state: Dict[str, Any], stage: str, target: str, using: Optional[str] = None) -> str:
     """`invoke /<skill> <target>` for a stage: `kein:<stage>` for a built-in, the stage's own `skill` for a document stage.
     `using` is the previous document's output, added as `, using <output> as its input`. A document stage's action puts the `enter` fallback in parentheses right after the skill, before the target, and ends with the clause naming where its skill writes the document and that the last write is a `Status:` line.
-    The `<state>` placeholder sits ahead of the target because the hook replaces it only before the first newline, and an idea's summary may carry one."""
+    The `<state>` placeholder sits ahead of the target because the hook replaces it only before the first newline, and an idea's summary may carry one.
+    For ralplan and execute, `_stage_flag_args` follows the quoted target."""
     document = _is_document_stage(stage)
     skill = state["stages"][stage]["skill"] if document else f"kein:{stage}"
     action = f"invoke /{skill} "
     if document:
         action += f"(if the skill cannot be invoked by that name, run ocs state fsd enter <state> {stage} first) "
     action += shlex.quote(target)
+    if stage in FLAG_STAGES:
+        action += _stage_flag_args(state, stage)
     if using is not None:
         action += f", using {shlex.quote(using)} as its input"
     if document:
@@ -1813,6 +1824,8 @@ def status(state: Dict[str, Any], state_path: Path) -> Dict[str, Any]:
     result.update(gap(state, state_path))
     if "chain" in state:
         result["chain"] = _chain_status(state)
+    if "stage_flags" in state:
+        result["stage_flags"] = state["stage_flags"]
     if "continued" in state:
         # Named unconditionally on `chain`: slice 1 of a chain carries `continued` once it hands off to slice 2, but no `chain` of its own -- the same reason `report`'s own `_continued_lines` does not gate this on `"chain" in state` either.
         result["continued"] = state["continued"]
@@ -1851,10 +1864,13 @@ def _covers_agents_md(entry: str, worktree_root: Path) -> bool:
 
 def _guard_action(state: Dict[str, Any], execute_run: Path, state_path: Path) -> str:
     """The recovery `guard` names when it finds a violation in `execute_run`'s own tasks: abort this run and start its replacement, without the offending task, joined into one Bash call with `&&` so no reader ever observes the run aborted with no replacement yet. Chaining the two commands into a single tool call is what actually closes the abort-to-replacement window this action opens: `PostToolUse`/`PreToolUse`/`Stop` fire around whole tool calls, never in the middle of one shell line, so nothing reads fsd's own state between the abort landing and the replacement's start. The replacement joins this flow by the pointer its own `execute start` writes when its run directory sits beside this flow's fsd directory, so no separate `attach` step is named here at all.
-    The `--input` names the actual plan this flow is executing (`_plan_of_flow`) rather than a `<plan|brief>` placeholder: this flow always executes a plan, and a `--kind brief` replacement writes no pointer, so it would never join. When the plan cannot be read (should not happen once `guard` has already read a real ledger, but guarded against regardless), a placeholder names what the lead must supply instead of a guess. `--worktree` is likewise the run's own actual worktree rather than a placeholder: `execute start` requires it, so the printed command would fail as given without it. The abort half is `ocs state execute abort <execute_run> --reason <text>`: `execute abort` builds the aborted receipt from the run's saved state alone and stamps `aborted_at` itself, so there is no candidate file and no placeholder for one. Its first argument is `execute_run` itself -- the very state.json `guard` already read to find the violation, and so already knows without asking the lead to name it. The reason says what happened: a task scope meets AGENTS.md, and the run is replaced by one without that task. All four real, substituted values -- `execute_run`, the reason, the plan reference, and the worktree -- are `shlex.quote`d so the line still runs as printed when any of their paths holds a space; the angle-bracket placeholders the lead still has to fill in (`<runs/execute>`, `<s>`, and the rest) are left bare, since they are not values this substitutes at all."""
+    The `--input` names the actual plan this flow is executing (`_plan_of_flow`) rather than a `<plan|brief>` placeholder: this flow always executes a plan, and a `--kind brief` replacement writes no pointer, so it would never join. When the plan cannot be read (should not happen once `guard` has already read a real ledger, but guarded against regardless), a placeholder names what the lead must supply instead of a guess. `--worktree` is likewise the run's own actual worktree rather than a placeholder: `execute start` requires it, so the printed command would fail as given without it. The abort half is `ocs state execute abort <execute_run> --reason <text>`: `execute abort` builds the aborted receipt from the run's saved state alone and stamps `aborted_at` itself, so there is no candidate file and no placeholder for one. Its first argument is `execute_run` itself -- the very state.json `guard` already read to find the violation, and so already knows without asking the lead to name it. The reason says what happened: a task scope meets AGENTS.md, and the run is replaced by one without that task. Of the substituted values, these four -- `execute_run`, the reason, the plan reference, and the worktree -- are `shlex.quote`d so the line still runs as printed when any of their paths holds a space; the angle-bracket placeholders the lead still has to fill in (`<runs/execute>`, `<s>`, and the rest) are left bare, since they are not values this substitutes at all.
+    It also renders `--primed`, `--max-rounds <n>` and `--executor lead` from `stage_flags["execute"]` after `--worktree`; the count is a validated int and goes in unquoted."""
     plan_reference = _plan_of_flow(state, state_path)
     abort_reason = "a task scope meets AGENTS.md, so this run is aborted and replaced by one without that task"
     plan_argument = shlex.quote(plan_reference) if plan_reference is not None else "<the plan this flow executes>"
+    execute_flags = (state.get("stage_flags") or {}).get("execute", {})
+    start_flags = (" --primed" if execute_flags.get("--primed") else "") + (f" --max-rounds {execute_flags['--max-rounds']}" if "--max-rounds" in execute_flags else "") + (" --executor lead" if execute_flags.get("--executor") == "lead" else "")
     return (
         "if every offending task is still pending or parked, `ocs state execute withdraw "
         f"{shlex.quote(str(execute_run))} <task-id>... --reason <why it will not run>` clears this without restarting: "
@@ -1865,7 +1881,7 @@ def _guard_action(state: Dict[str, Any], execute_run: Path, state_path: Path) ->
         "task, in the same Bash tool call, joined with && so no hook ever observes the run aborted with "
         f"no replacement yet: ocs state execute abort {shlex.quote(str(execute_run))} --reason {shlex.quote(abort_reason)} && "
         "ocs state execute start --run-root <runs/execute> --slug <s> --kind plan --input "
-        f"{plan_argument} --worktree {shlex.quote(state['worktree'])} --tasks <replacement-tasks-ledger.json, "
+        f"{plan_argument} --worktree {shlex.quote(state['worktree'])}{start_flags} --tasks <replacement-tasks-ledger.json, "
         "without the offending task>. The replacement joins this flow on its own when its run directory sits "
         "beside this flow's fsd directory -- no attach step is needed. If the run cannot be restarted, close will keep "
         "refusing and the run ends halted"
@@ -2597,7 +2613,7 @@ def start(destination: Path, input_text: str, worktree_path: Path, next_action: 
         "agents_md": [span], "halt": None, "stages": stages,
         "assumptions": [], "questions": [], "lessons": [],
         "retrospective": None,
-        "next_action": next_action or f"invoke /{entry_skill} {target}",
+        "next_action": next_action or f"invoke /{entry_skill} {target}" + (_stage_flag_args({"stage_flags": stage_flags}, entry) if entry in FLAG_STAGES else ""),
     }
     if pipeline != list(DEFAULT_PIPELINE):
         candidate["pipeline"] = pipeline
@@ -2778,7 +2794,7 @@ def _chain_status(state: Dict[str, Any], override: Optional[Dict[Path, Dict[str,
 def _chain_ralplan_action(requirements_path: Path, state: Dict[str, Any], override: Optional[Dict[Path, Dict[str, Any]]] = None) -> str:
     """The action for a chained state whose `ralplan` is pending: the ordinary `invoke /kein:ralplan <requirements path>` gap already prints for any ralplan-pending row, then `CHAIN_SUFFIX_SEPARATOR`, then one suffix naming this slice's own number, each remaining acceptance criterion as `AC<n>` with its own text, the instruction to give this slice's own plan a path of its own, and, for every earlier slice, its own plan path, ralplan receipt path, execute receipt path, and continue reason (`_one_line`d, so a multi-line `--reason` stays on the one line its own slice occupies) -- covered criteria are never named here, only what remains is this slice's own planner's business. When the chain's own history cannot be read, `_chain_status`'s own error message (already worded `could not be read`) follows the same head instead, so the row still fires with something actionable.
     `override` is passed straight through to `_chain_status`, for `continue_chain`'s own call computing the next slice's own action before either of its two writes, reading the slice it is ending from the closed candidate it is about to commit rather than from the file that does not carry `continued` yet."""
-    head = f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}"
+    head = f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}{_stage_flag_args(state, 'ralplan')}"
     chain_view = _chain_status(state, override)
     if "error" in chain_view:
         return head + CHAIN_SUFFIX_SEPARATOR + chain_view["error"]
@@ -2906,6 +2922,8 @@ def continue_chain(destination: Path, covered: List[str], reason: str) -> Path:
     }
     if "pipeline" in state:
         next_candidate["pipeline"] = list(state["pipeline"])
+    if "stage_flags" in state:
+        next_candidate["stage_flags"] = copy.deepcopy(state["stage_flags"])
     closed_candidate = copy.deepcopy(state)
     closed_candidate["lifecycle"] = "completed"
     closed_candidate["retrospective"] = None

@@ -6332,8 +6332,8 @@ def _section_stage_flags_start():
 
         # The recorded key, and the off-switch.
         state = _sf_expect("approved requirements with the line", base, str(flagged_requirements), both)
-        if state is not None and state["next_action"] != f"invoke /kein:ralplan {flagged_requirements}":
-            failures.append(f"the flagged requirements run's next_action changed: {state['next_action']}")
+        if state is not None and state["next_action"] != f"invoke /kein:ralplan {flagged_requirements} --reviewer codex --max-rounds 3":
+            failures.append(f"the flagged requirements run's next_action did not end with the entry stage's flags: {state['next_action']}")
         _sf_expect("a draft plan with the line", base, str(flagged_draft_plan), both)
         for label, path, action in (("approved requirements", plain_requirements, f"invoke /kein:ralplan {plain_requirements}"),
                                     ("a draft plan", draft_plan, f"invoke /kein:ralplan {draft_plan}"),
@@ -6465,6 +6465,120 @@ def _section_stage_flags_start():
             candidate_path = base / "shape-candidate.json"
             write(candidate_path, plan_state)
             refuse(f"validating {label}", fsd(work, "validate", str(candidate_path)), reason=reason)
+
+
+# Section "stage-flags-gap": every invocation `gap` names for ralplan or execute carries that stage's recorded flags, in table order, and nothing else does. The expected text is written out here, not derived from the code under test.
+
+def _sfg_start(work, slug, input_text, flags, pipeline=None):
+    args = ["start", "--run-root", str(work / ".agents" / "kein" / "runs" / "fsd"), "--slug", slug, "--input", input_text, "--worktree", str(work), f"--flags={flags}"]
+    if pipeline is not None:
+        args += ["--pipeline", pipeline]
+    return require_path(must(f"starting {slug}", fsd(work, *args)))
+
+
+def _section_stage_flags_gap():
+    flags = "--reviewer codex --max-rounds 3 --execute '--executor lead'"
+    # A requirements run: the entry stage's flags in `next_action` and in the first row, execute's once ralplan completes, and `status` showing the key.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req-sfg.md"
+        write_requirements(requirements_path, "Approved")
+        plan_path = work / "plan-sfg.md"
+        state_path = _sfg_start(work, "sfg-req", str(requirements_path), flags)
+        ralplan_flags = "--reviewer codex --max-rounds 3"
+        if read_json(state_path)["next_action"] != f"invoke /kein:ralplan {requirements_path} {ralplan_flags}":
+            failures.append(f"start's next_action did not end with the entry stage's flags: {read_json(state_path)['next_action']!r}")
+        _pipeline_gap_expect_row("a flagged requirements run: the entry row", work, state_path, None, "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))} {ralplan_flags}")
+        wanted = {"ralplan": {"--reviewer": "codex", "--max-rounds": 3}, "execute": {"--reviewer": "codex", "--executor": "lead", "--max-rounds": 3}}
+        status = json.loads(fsd(work, "status", str(state_path)).stdout)
+        if status.get("stage_flags") != wanted:
+            failures.append(f"status did not show stage_flags: {status.get('stage_flags')}")
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        child = _pipeline_gap_ralplan_child(work, state_path, "sfg-req", plan_path, requirements_path)
+        complete_ralplan_child(work, child, plan_path)
+        _pipeline_gap_expect_row("a flagged requirements run: after ralplan", work, state_path, "ralplan", "execute",
+                                 f"invoke /kein:execute {shlex.quote(str(plan_path))} --reviewer codex --executor lead --max-rounds 3")
+
+    # An approved plan enters at execute and the flags are execute's only.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        plan_path = work / "plan-sfg-exec.md"
+        write_plan(plan_path, "Approved")
+        state_path = _sfg_start(work, "sfg-exec", str(plan_path), "--primed --max-rounds 2")
+        if read_json(state_path)["next_action"] != f"invoke /kein:execute {plan_path} --primed --max-rounds 2":
+            failures.append(f"an execute entry's next_action did not end with execute's flags: {read_json(state_path)['next_action']!r}")
+        _pipeline_gap_expect_row("a flagged execute entry", work, state_path, None, "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))} --primed --max-rounds 2")
+
+    # A run with no flags has no key in `status`.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req-sfg-plain.md"
+        write_requirements(requirements_path, "Approved")
+        state_path = flow_run(work, "sfg-plain", str(requirements_path))
+        if "stage_flags" in json.loads(fsd(work, "status", str(state_path)).stdout):
+            failures.append("status of a run without flags carries a stage_flags field")
+
+    # An idea run with execute flags: the interview and ralplan actions carry none, execute's carries them.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = _sfg_start(work, "sfgidea", "an idea text", "--execute '--executor lead --primed'")
+        row = flow_gap(work, state_path)
+        if row.get("next") != "interview" or "--" in row.get("action", ""):
+            failures.append(f"the interview-pending action carries a flag or names another stage: {row}")
+        must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+        interview_dir = work / ".agents" / "kein" / "runs" / "interview" / "260101-000000-sfgidea"
+        interview_dir.mkdir(parents=True)
+        ledger = interview_dir / "ledger.md"
+        requirements_path = work / ".agents" / "kein" / "requirements" / "sfgidea.md"
+        requirements_path.parent.mkdir(parents=True)
+        write_active_ledger(ledger, "260101-000000-sfgidea", work, work, requirements_path)
+        must("attaching the interview ledger", fsd(work, "attach", str(state_path), "interview", str(ledger)))
+        write_requirements(requirements_path, "Approved")
+        write_completed_ledger(ledger, requirements_path)
+        _pipeline_gap_expect_row("an idea run: after the interview", work, state_path, "interview", "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        plan_path = work / ".agents" / "kein" / "plans" / "sfgidea.md"
+        plan_path.parent.mkdir(parents=True)
+        child = _pipeline_gap_ralplan_child(work, state_path, "sfgidea", plan_path, requirements_path)
+        complete_ralplan_child(work, child, plan_path)
+        _pipeline_gap_expect_row("an idea run: after ralplan", work, state_path, "ralplan", "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))} --executor lead --primed")
+
+    # A document stage ahead of ralplan carries no flag; the ralplan action after it carries ralplan's.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = _sfg_start(work, "sfgdoc", "an idea", "--ralplan '--primed'", pipeline="probe,ralplan,execute")
+        output = _dg_output(state_path)
+        _pipeline_gap_expect_row("a flagged run's document stage", work, state_path, None, "probe", _dg_action("kein:probe", "probe", "an idea", output))
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Approved")
+        _pipeline_gap_expect_row("a flagged run's ralplan after the document", work, state_path, "probe", "ralplan", f"invoke /kein:ralplan {shlex.quote(output)} --primed")
+
+
+# Section "stage-flags-chain": a chained `continue` gives the successor the same `stage_flags`, and its `gap` head, before the first newline, names ralplan with ralplan's flags.
+
+def _section_stage_flags_chain():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req-sfc.md"
+        write_requirements_with_criteria(requirements_path, "Approved", ["first criterion", "second criterion"])
+        slice1_state = _sfg_start(work, "sfc", str(requirements_path), "--reviewer codex --max-rounds 3 --execute '--executor lead'")
+        drive_slice_through_execute(work, slice1_state, "sfc", requirements_path, work / "plan-sfc.md")
+        slice2_state = require_path(must("continuing the flagged slice", fsd(work, "continue", str(slice1_state), "--covered", "AC1", "--reason", "the rest needs another slice")))
+        wanted = {"ralplan": {"--reviewer": "codex", "--max-rounds": 3}, "execute": {"--reviewer": "codex", "--executor": "lead", "--max-rounds": 3}}
+        if read_json(slice2_state).get("stage_flags") != wanted:
+            failures.append(f"the successor's stage_flags did not match: {read_json(slice2_state).get('stage_flags')}")
+        head = flow_gap(work, slice2_state)["action"].split("\n", 1)[0]
+        expected = f"invoke /kein:ralplan {shlex.quote(str(requirements_path))} --reviewer codex --max-rounds 3"
+        if head != expected:
+            failures.append(f"the successor's gap head did not carry ralplan's flags: {head!r} != {expected!r}")
+        if read_json(slice2_state)["next_action"].split("\n", 1)[0] != expected:
+            failures.append("the successor's next_action head did not carry ralplan's flags")
 
 
 # Section "document-stage": a document stage is read from its file. Done is exactly one unindented `Status:` line reading `Approved`, aborted is `Aborted`, and anything else (no file, no line, any other value) is still running. The cases start each shape through the real `start` and drive `gap`, `status`, `close`, `halt`, the seams of the stages after a document, and `continue`.
@@ -7322,6 +7436,8 @@ SECTIONS = [
     ("document-start", (), _section_document_start),
     ("document-stage", (), _section_document_stage),
     ("stage-flags-start", (), _section_stage_flags_start),
+    ("stage-flags-gap", (), _section_stage_flags_gap),
+    ("stage-flags-chain", (), _section_stage_flags_chain),
     ("help", (), _section_help),
 ]
 SECTION_NAMES = [name for name, _, _ in SECTIONS]

@@ -1770,10 +1770,48 @@ def _section_flow_state_shape():
         expect_shape("old shape: after close", fsd_state)
 
 
+# Section "flow-guard-restart-flags": the recovery `guard` prints carries the execute flags `ocs state execute start` takes from the run's recorded `stage_flags`, and leaves out `--reviewer`. Run as printed, the replacement joins the flow with those settings.
+
+def _section_flow_guard_restart_flags():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        work = base / "repo-restart-flags"
+        init_repo(work)
+        plan_path = work / "plan-restart-flags.md"
+        write_plan(plan_path, "Approved")
+        fsd_root = work / ".agents" / "kein" / "runs" / "fsd"
+        fsd_state = require_path(must("starting the flagged fsd run", fsd(work, "start", "--run-root", str(fsd_root), "--slug", "restartflags", "--input", str(plan_path), "--worktree", str(work),
+                                                                         "--flags=--primed --max-rounds 2 --executor lead --reviewer codex")))
+        must("entering execute", fsd(work, "enter", str(fsd_state), "execute"))
+        runs = work / ".agents" / "kein" / "runs" / "execute"
+        tasks_path = base / "tasks-flags-1.json"
+        tasks_path.write_text(json.dumps([execute_task("task-good", ["README.md"]), execute_task("task-bad", ["AGENTS.md"])]))
+        first = require_path(must("starting the first execute run", execute(work, "start", "--run-root", str(runs), "--slug", "flags-1", "--kind", "plan", "--input", str(plan_path),
+                                                                           "--worktree", str(work), "--tasks", str(tasks_path))))
+        must("dispatching task-bad", execute(work, "dispatch", str(first), "task-bad"))
+        guard_result = fsd(work, "guard", str(fsd_state))
+        action = json.loads(guard_result.stdout).get("action", "") if guard_result.stdout.strip() else ""
+        expected = f"--worktree {shlex.quote(str(work))} --primed --max-rounds 2 --executor lead --tasks <replacement-tasks-ledger.json"
+        if expected not in action:
+            failures.append(f"the printed recovery does not carry the run's execute flags after --worktree: {action!r}")
+        if "--reviewer" in action:
+            failures.append(f"the printed recovery carries --reviewer, which execute start refuses: {action!r}")
+        second = _run_recovery("flagged recovery", work, base, action, first, "flags-2", [execute_task("task-good", ["README.md"])])
+        if second is None:
+            return
+        replacement = read_json(second)
+        if replacement.get("primed") is not True or replacement.get("max_rounds") != 2 or replacement.get("executor") != "lead":
+            failures.append(f"the replacement did not take the flags: primed={replacement.get('primed')} max_rounds={replacement.get('max_rounds')} executor={replacement.get('executor')}")
+        if read_json(first)["lifecycle"] != "aborted":
+            failures.append(f"the recovery did not abort the violating run: {read_json(first)['lifecycle']}")
+        expect_view("the flagged replacement", stage_view(work, fsd_state, "execute"), second, "flow", True)
+
+
 SECTIONS = [
     ("flow-close-seam", (), _section_flow_close_seam),
     ("flow-resume-from-another-session", (), _section_flow_resume_from_another_session),
     ("flow-guard-restart", (), _section_flow_guard_restart),
+    ("flow-guard-restart-flags", (), _section_flow_guard_restart_flags),
     ("flow-pin", (), _section_flow_pin),
     ("enter-occupant", (), _section_enter_occupant),
     ("flow-seam-spelling", (), _section_flow_seam_spelling),
