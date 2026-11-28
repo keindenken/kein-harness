@@ -1108,3 +1108,20 @@ SKILL.md의 발견 형식을 쓴다. 출처의 네 부분은 이렇게 놓인다
    - Target 기록, scratch 루트, 정리를 한 명령으로 묶는다. 예를 들어 `ocs` 하위 명령으로, 전체 SHA, 전체 sha256, `mktemp` 루트를 출력하게 한다.
 
 전사와 봉인 파일은 이 세션 scratchpad의 `blind-review/`에 있다(휘발성).
+
+## 모델 대조 (Opus, 2026-11-29)
+
+같은 fixture에서 `feature-buggy`를 새로 clone했다. 프롬프트, 플래그, 환경은 Sonnet 런과 같고 `--model claude-opus-5-5`만 더했다. 런처는 scratchpad의 `blind-review/run-opus.sh`다.
+
+| 런 | 디스패치 | 결함 D1/D2/D3 | 그 밖 | 비용 / 시간 |
+|---|---|---|---|---|
+| o1 `/review` | `kein:code-reviewer` ×2 (스펙, 표준) | 셋 다 찾음 (확신 3, 읽기 레인이라 상한을 지킴) | minor 냄새 둘(중복 코드, data clump). 막지 않음 | $1.55 / 약 1.7분 |
+| o2 `/review --prove` | `kein:code-reviewer` ×2, `kein:qa-tester` ×1 (적대자) | 셋 다 찾음 (확신 4, 리드가 새 워크트리에서 모두 다시 돌림) | 안전한 이유가 되는 사실을 증명했다. 무작위 카트 2000개를 base와 HEAD에서 계산해 sha256이 같았다. minor P4(`bulk_percent` 검증 누락)는 막지 않음 | $1.98 / 약 2.6분 |
+
+**읽은 것:**
+- Sonnet 런 셋에서 디스패치가 0이었던 것은 초안 문구보다 모델 쪽 차이였다.
+- Opus는 초안대로 했다. 축마다 레인을 띄웠고, `--prove`에서는 적대자를 띄웠고, Target 해시를 레인이 다시 계산하게 했고, 막지 않는 냄새는 `Blocks: None`으로 두었다.
+- 워크트리는 정리됐다.
+- 남은 흔적은 `.agents/` 디렉터리뿐이다(`ocs state-dir runs/review`가 만든 빈 디렉터리이고, 추적되지 않는다).
+
+**한계:** 런은 둘뿐이다. diagnose와 verify-app의 Sonnet 런에서 절차를 건너뛴 것도 모델 효과일 수 있지만, 그 둘은 Opus로 다시 재지 않았다. 이 스킬들의 eval은 리드 모델을 고정해야 한다.
