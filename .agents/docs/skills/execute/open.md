@@ -110,3 +110,11 @@ The refusal that names no finding and no remedy is the third defect in the repor
 Under `--executor lead`, `dispatch --lead` records the lead's citations on the task and in its receipt summary, and they are carried unchanged through correction rounds. `lanes.md` lets a fresh native Executor write a lead-taken task's correction, and nothing records that, so a receipt can show a task as lead-taken whose accepted change an Executor partly wrote. Per-round recording was left out deliberately for the first runs of the flag, whose receipt is what judges whether the lead's choice to implement held.
 
 **Reopen when** a run's transcript or ledger shows the lead correcting a delegated task itself, or handing a lead-taken task's correction to an Executor.
+
+## A final-audit finding's `instruction:` citation is checked by nothing
+
+Since 08b373c a `review` or `reconfirm` lanes file refuses an `instruction:` in `Blocks` that does not quote an instruction file (`_instruction_citation_error` in `scripts/state.py`). A final-audit lane's findings do not come in through a lanes file. The lead writes them into `final_audit` with a hand-written `checkpoint`, and there `_validate_blocks` still accepts any text after the prefix, as it must for findings stored before the check. `SKILL.md` has final-audit lanes read `review-contract.md`, which now says the state checks the quote only when `review` or `reconfirm` records the lane and that a final-audit citation is the lead's to check. The independent review of 08b373c raised this on 2026-11-28.
+
+**A route the reviewer named.** `checkpoint` could run `_instruction_citation_error` only on findings whose canonical form is not in the predecessor. That is the comparison `_legacy_findings` and `_existing_stamps` already make for the older finding shape and for timestamps. A finding carried unchanged would pass as before, and one newly written by hand, in `final_audit` or a task, would have to quote a file. The cost to weigh is that a hand-written correction of a stored legacy finding would then have to cite properly too.
+
+**Reopen when** a final-audit finding blocks on an `instruction:` that quotes no instruction file, or a run's lead hand-writes one into a task.

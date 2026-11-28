@@ -132,9 +132,9 @@ LEGACY_CONFIDENCE = frozenset({"high", "medium", "low"})
 # A `critical` that stays carried instead of becoming a task owes the receipt the reason, so a promotion that did not happen is a written decision rather than a silence.
 FINDING_OPTIONAL = frozenset({"carried_because"})
 BLOCKS_PREFIXES = ("regression: ", "instruction: ")
-# `instruction: <file>: <quote>` cites an instruction file the way a clause cites the condition: `<file>` is the repository's `AGENTS.md` or `CLAUDE.md` at any depth or `.claude/rules/*.md`, repository-relative and resolved against the run's worktree, or `~/.claude/CLAUDE.md` or `~/.claude/rules/*.md` with a leading `~/`, and `<quote>` is in that file with whitespace and case folded. Plan files, review briefs and the lead and worker prompts are left out on purpose, so a brief's ask or a plan row blocks only once it is written into the task's `completion_condition`. A file that is absent, the user-level ones included, is refused rather than waved through. The check runs where a lane's findings enter, a `review` or `reconfirm` lanes file, and not on validation, because a stored finding written before it may read `instruction: <anything>` and a run started before this re-validates its accepted tasks on every later checkpoint.
+# `instruction: <file>: <quote>` cites an instruction file the way a clause cites the condition: `<file>` is the repository's `AGENTS.md` or `CLAUDE.md` at any depth or a `.md` under a `.claude/rules/` directory, at any depth below it, repository-relative and resolved against the run's worktree, or `~/.claude/CLAUDE.md` or a `.md` under `~/.claude/rules/` with a leading `~/`, and `<quote>` is in that file with whitespace and case folded. Plan files, review briefs and the lead and worker prompts are left out on purpose, so a brief's ask or a plan row blocks only once it is written into the task's `completion_condition`. A file that is absent, the user-level ones included, is refused rather than waved through. The check runs where a lane's findings enter, a `review` or `reconfirm` lanes file, and not on validation, because a stored finding written before it may read `instruction: <anything>` and a run started before this re-validates its accepted tasks on every later checkpoint. A final-audit finding enters through a hand-written `checkpoint`, so nothing here checks its citation yet; it is the lead's to check.
 INSTRUCTION_PREFIX = "instruction: "
-INSTRUCTION_FILES = "a repository AGENTS.md or CLAUDE.md at any depth or .claude/rules/*.md, written repository-relative, or ~/.claude/CLAUDE.md or ~/.claude/rules/*.md, written with a leading ~/"
+INSTRUCTION_FILES = "a repository AGENTS.md or CLAUDE.md at any depth or a .md under a .claude/rules/ directory, written repository-relative, or ~/.claude/CLAUDE.md or a .md under ~/.claude/rules/, written with a leading ~/"
 # `input_sha256` is the input hash current when the task accepted -- the plan revision its acceptance
 # stands over. `amend` moves the run's input under a live ledger without touching this, so a task
 # accepted before the move still reads its own, now-superseded, hash until a re-confirmation lane
@@ -648,18 +648,27 @@ def _validate_blocks(value: Any, completion_condition: Optional[str], index: int
     return []
 
 
+def _rules_file_at(parts: Tuple[str, ...], start: int) -> bool:
+    """Whether `parts[start:]` is a `.md` file under a `.claude/rules/` directory, at any depth below it: Claude Code discovers rules recursively (code.claude.com/docs/en/memory, "Organize rules with .claude/rules/")."""
+    return parts[start:start + 2] == (".claude", "rules") and len(parts) > start + 2 and parts[-1].endswith(".md") and parts[-1] != ".md"
+
+
 def _instruction_file(name: str, root: Path) -> Optional[Path]:
-    """The path an `instruction:` citation's `<file>` names, or None when the name is not one of `INSTRUCTION_FILES`. No `..`, no absolute path, and nothing but the two user-level shapes under `~/`."""
+    """The path an `instruction:` citation's `<file>` names, or None when the name is not one of `INSTRUCTION_FILES`. No `..`, no absolute path, no `~user/`, and under `~/` nothing but `.claude/CLAUDE.md` and the rules."""
+    if "\\" in name:
+        return None
     if name.startswith("~/"):
         parts = PurePosixPath(name[2:]).parts
-        if parts == (".claude", "CLAUDE.md") or (len(parts) == 3 and parts[:2] == (".claude", "rules") and parts[2].endswith(".md") and parts[2] != ".md"):
+        if ".." in parts or PurePosixPath(name[2:]).is_absolute():
+            return None
+        if parts == (".claude", "CLAUDE.md") or _rules_file_at(parts, 0):
             return Path.home().joinpath(*parts)
         return None
     path = PurePosixPath(name)
     parts = path.parts
-    if not parts or path.is_absolute() or name.startswith("~") or "\\" in name or any(part in {"..", ""} for part in parts):
+    if not parts or path.is_absolute() or name.startswith("~") or ".." in parts:
         return None
-    if parts[-1] in {"AGENTS.md", "CLAUDE.md"} or (len(parts) == 3 and parts[:2] == (".claude", "rules") and parts[2].endswith(".md") and parts[2] != ".md"):
+    if parts[-1] in {"AGENTS.md", "CLAUDE.md"} or any(_rules_file_at(parts, start) for start in range(len(parts))):
         return root.joinpath(*parts)
     return None
 
