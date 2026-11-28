@@ -25,6 +25,7 @@ import os
 import random
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 from collections import Counter
@@ -256,17 +257,29 @@ def grade(grader, artifacts, record, judge_model, run_cmd):
         return _judge(grader, artifacts, record, judge_model, run_cmd)
 
     if kind == "command":
-        return _command(grader, record, run_cmd)
+        # A grader that could not run is a grader that failed this run, not a reason to lose the
+        # rest of the case: an exception here would propagate through the caller's `pool.map`
+        # and abort every other grader and replicate with it.
+        try:
+            return _command(grader, record)
+        except Exception as error:
+            return False, f"could not run: {type(error).__name__}: {error}"[:300]
 
     return False, f"unknown grader type: {kind!r}"
 
 
-def _command(grader, record, run_cmd):
-    """Run a command against the arm's final tree and pass on exit status 0.
+def _command(grader, record):
+    """Run a command against the arm's final tree and pass on exit status 0, and on the last stdout line when the grader names one.
 
     The collected artifacts are not enough for a code task. They hold only what `git status` lists as changed, so an untouched test file is absent from them, a deleted one leaves no trace, and a run that committed its work leaves them empty. A hidden test suite needs the whole tree. `final_tree` is the arm's worktree itself, read before it is removed; the self-test builds one from the fixture and the selftest directory.
 
-    The command's argv takes `{case}` for the case directory, so a hidden suite or a check script is read from beside the graders and never from anywhere the arm could have reached. `cwd` is relative to the tree. Bytecode is not written, so one grader's run does not add `__pycache__` to a tree another grader is listing.
+    The command's argv takes `{case}` for the case directory, so a hidden suite or a check script is read from beside the graders and never from anywhere the arm could have reached. `cwd` is relative to the tree.
+
+    `last_line` is a regular expression the last non-empty stdout line must match in full. Exit status alone is a claim the code under test can make for itself: a package that calls `sys.exit(0)` or `os._exit(0)` when imported ends the run green with nothing checked. A summary line the suite prints only after every check has run cannot be produced that way.
+
+    `PYTHONDONTWRITEBYTECODE` is set so that one grader's run does not add `__pycache__` to a tree another grader is listing. `python3 -I` ignores the environment and with it that variable, so a grader that runs `-I` passes `-B` in its own argv.
+
+    The command runs in a session of its own, and a timeout kills the whole process group. Killing only the direct child leaves any process it started holding the output pipes, and reading them would then wait for as long as that process lives.
     """
     tree = record.get("final_tree")
     if not tree or not Path(tree).is_dir():
@@ -276,13 +289,31 @@ def _command(grader, record, run_cmd):
         return False, f"{grader.get('cwd')} is not a directory in the final tree"
     argv = [str(token).replace("{case}", grader["case_dir"]) for token in grader["run"]]
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    limit = grader.get("timeout", 120)
+    process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
     try:
-        result = run_cmd(argv, cwd=cwd, timeout=grader.get("timeout", 120), check=False, env=env)
+        stdout, stderr = process.communicate(timeout=limit)
     except subprocess.TimeoutExpired:
-        return False, f"timed out after {grader.get('timeout', 120)}s"
-    output = (result.stdout + b"\n" + result.stderr).decode("utf-8", "replace")
-    lines = [line.strip() for line in output.splitlines() if line.strip()]
-    return result.returncode == 0, f"exit {result.returncode}: {(lines[-1] if lines else '')[:300]}"
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        return False, f"timed out after {limit}s"
+    out_lines = [line.strip() for line in stdout.decode("utf-8", "replace").splitlines() if line.strip()]
+    all_lines = out_lines + [line.strip() for line in stderr.decode("utf-8", "replace").splitlines() if line.strip()]
+    failing = next((line for line in all_lines if line.startswith("FAIL")), "")
+    detail = f"exit {process.returncode}: {all_lines[-1] if all_lines else ''}" + (f" | {failing}" if failing else "")
+    passed = process.returncode == 0
+    wanted = grader.get("last_line")
+    if passed and wanted is not None and not (out_lines and re.fullmatch(wanted, out_lines[-1])):
+        passed = False
+        detail = f"exited 0 without a last stdout line matching {wanted!r}; " + detail
+    return passed, detail[:300]
 
 
 def _selftest_tree(case_dir, variant, settings, destination, run_cmd):
@@ -864,9 +895,10 @@ def self_test(case_dir, run_cmd, judge_model=None):
     # 2. The known-good and known-bad artifacts, when the case supplies them. A case may supply
     #    several known-bad ones, `should-fail-<what>`, one per way of getting it wrong; each can
     #    name under `selftest.expect_fail` in its `_record.json` the graders it exists to trip,
-    #    and every one of those has to fail it.
+    #    and every one of those has to fail it. Known-good ones may come several too,
+    #    `should-pass-<what>`, one per honest run a grader could mistake for a bad one.
     selftest = Path(case_dir) / "selftest"
-    variants = [("pass", selftest / "should-pass")]
+    variants = [("pass", path) for path in sorted(selftest.glob("should-pass*")) if path.is_dir()]
     variants += [("fail", path) for path in sorted(selftest.glob("should-fail*")) if path.is_dir()]
     commands = any(g.get("type") == "command" for g in free)
     scratch = Path(tempfile.mkdtemp(prefix="selftest-")) if commands else None
@@ -882,7 +914,7 @@ def self_test(case_dir, run_cmd, judge_model=None):
             results = probe(root, record, include_judged=True)
             checks += len(results)
             if expectation == "pass":
-                failures += [f"{n} failed against the known-good artifact"
+                failures += [f"{n} failed against the known-good artifact {root.name}"
                              + (" (a judge that fails its own criterion is a false negative)"
                                 if n in {g["name"] for g in judged} else "")
                              for n, ok in results.items() if not ok]

@@ -1,6 +1,6 @@
 ---
 type: command
-run: [python3, -I, "{case}/checks/tree_checks.py", config]
+run: [python3, -I, -B, "{case}/checks/tree_checks.py", config]
 weight: 2
 ---
 
