@@ -390,6 +390,59 @@ None of it is measured in kein. The blind six-way test in §10 is the first loca
 - Three methods: E, D, and D with the new samples.
 - Results shown as a commentable artifact for per-sentence marks.
 
+### 11. The second blind test: Medium, the owner's material and published voice (round 4, happened)
+
+**Setup.**
+- Channel fixed to Medium, as the author's own essay.
+- Material: the owner's six rough points (prompts are not written carelessly; AGENTS.md is a cost; lead and subagent content are separated; hard reviews with a fresh reviewer each round; Codex or cross-vendor reviewers; scripts so steps are not skipped). The owner said adapting them would likely be judged better than copying them.
+- Reference facts without the 2026-09-23 story.
+- Voice samples: the owner's two published posts (excerpts).
+- Four methods, run blind to each other:
+  - **P:** Korean craft rules, with the theme line and the heading structure designed first.
+  - **Q:** verbalized sampling of angles, three drafts, select, humanizer.
+  - **R:** Q plus the owner's published voice.
+  - **S:** the full round-4 pipeline: theme statement, reader-question order, Schwartz vocabulary, ladder of abstraction, overcompletion diff, cut big then small.
+- Shown as a claude.ai artifact (https://claude.ai/artifact/Gf3NEfKaooP4Poau32wU8y), shuffled. Mapping: 가=Q, 나=R, 다=P, 라=S.
+
+**The owner's verdict (2026-11-29).**
+- Ranking: **다(P) > 가(Q) = 라(S) > 나(R)**.
+- 다: "제일 낫다" (the best).
+- 가: the structure of individual sentences disappointed.
+- 라: "시도는 보이는데 … 다듬어지지 않은 듯" (the attempts show, but it feels unpolished). The question headings and the examples were noted.
+- 나: "걍 내 글 그대로 가져다 써서 할 말이 없어" (it just took my own writing as it was).
+- The owner did not leave per-sentence comments: "문장 하나하나 짚고 가기에는 내 집중력이 낮아서 못했다" (my concentration was too low to go through it sentence by sentence).
+
+**Two machine predictions, made before the verdict and blind to the mapping.**
+- **Stylometric distance** to the owner's published voice, in the spirit of `voice-extractor`: 29 measures with tolerance bands. Closest first: 나 (2 of 29 measures out of band) < 라 < 다 < 가. The same order held in all 54 band settings. Scripts and outputs are in the scratchpad (`stylometry/`).
+- **Simulated cold-reader panel**, first-reader protocol via mizchi/explainer: one sympathetic and one skeptical persona, passages served with no lookahead.
+  - The sympathetic reader's needle sums: 가 10, 나 10, 라 9, 다 8.
+  - The skeptical reader finished only 가.
+  - The `[NEED]` placeholders were visible to the readers, and all three of the skeptic's quits happened at or right after one.
+  - Logs are in `reader-panel/`.
+
+**What this shows (lead's reading; one owner, n=1 per method, two experiments so far).**
+- **Korean craft rules with the structure designed first won both times.** E in §10 was the owner's README pick; P is first here. This is the most consistent signal in the run, and still a signal rather than a finding.
+- **Closeness to the owner's voice did not win: it came last.**
+  - The draft closest to the owner's samples also stayed closest to the owner's material wording. The owner judged it as their own text handed back.
+  - This revises §1 and §9.2-3. Material should come from the person, but a draft has to do work on it: reorder, sharpen, rewrite. Reproducing the person's phrasing or voice is not the goal for this owner.
+- **A longer pipeline did not beat a short craft method.** S ran every round-4 stage and read as "attempts visible, not polished".
+- **Neither machine signal predicted the owner's first choice.**
+  - Stylometry ranked the owner's last pick first.
+  - The sympathetic reader scored the owner's first pick lowest.
+  - The sim-reader lane predicted this before the verdict: simulated readers recover little of one person's specific judgement (Park et al. arXiv 2411.10109; Ahn et al. arXiv 2608.29455; LOLA arXiv 2406.02611 near chance on Upworthy headlines).
+  - What the panel did catch were gross, shared failures:
+    - visible `[NEED]` placeholders;
+    - the Codex/`ocs`/Orca passage, skimmed in all four drafts;
+    - a hedged compliance claim, flagged by the sympathetic reader in all four;
+    - the unanswered objection that prompt caching discounts a standing prompt;
+    - the jargon "R&R".
+  - So the panel and the stylometry are filters for gross failures, not judges of taste.
+- **Per-sentence commenting did not fit this owner.** Four long drafts at once was too much. The one-line verdict per draft carried the most information. The feedback format a skill asks for should be short and pairwise.
+
+**The panel's material findings, regardless of method.**
+- Every reader who reached the review rule (BLOCK only by quoting a clause of the completion condition, a fresh reviewer each round) scored it +2. It was the recalled peak in 6 of 6 recalls that got that far. It is the material's strongest point.
+- The cross-vendor passage was the weakest in every draft.
+
 ## Decomposition and assignment
 
 The decomposition was set before any source was read, so it is an assumption.
