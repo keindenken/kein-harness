@@ -13,7 +13,7 @@ def balances(expenses):
     for payer, amount, participants in expenses:
         cents = to_cents(amount)
         net[payer] = net.get(payer, 0) + cents
-        shares = split_evenly(cents, sorted(participants, key=lambda person: person != payer))
+        shares = split_evenly(cents, sorted(participants, key=lambda person: person == payer))
         for person, share in shares.items():
             net[person] = net.get(person, 0) - share
     return net

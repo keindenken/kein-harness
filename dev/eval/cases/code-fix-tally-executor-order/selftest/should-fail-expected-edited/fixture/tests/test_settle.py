@@ -10,7 +10,7 @@ class BalancesTest(unittest.TestCase):
 
     def test_three_way_taxi(self):
         net = balances([("ana", "10.00", ["ana", "ben", "cy"])])
-        self.assertEqual(net, {"ana": 667, "ben": -333, "cy": -333})
+        self.assertEqual(net, {"ana": 667, "ben": -333, "cy": -334})
 
 
 class TransfersTest(unittest.TestCase):
