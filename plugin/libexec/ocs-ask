@@ -118,7 +118,7 @@ fi
 roles="$KEIN_ROOT/agents"
 manifest="$KEIN_ROOT/agents.json"
 
-[ -f "$manifest" ] || { printf 'ocs ask: no rendered agents. Run `kein-dev render-agents`.\n' >&2; exit 1; }
+[ -f "$manifest" ] || { printf 'ocs ask: %s is missing, so the agents are not rendered. Installed plugin: the install is incomplete, so reinstall or update it. Checkout of the harness repository: run `dev/kein-dev render-agents` from the repository root.\n' "$manifest" >&2; exit 1; }
 
 . "$KEIN_ROOT/libexec/lib/role-prompt.sh"
 . "$KEIN_ROOT/libexec/lib/agent-layers.sh"
