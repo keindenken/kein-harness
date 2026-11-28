@@ -6430,6 +6430,22 @@ def _section_stage_flags_start():
         _sf_requirements(body_document, after_heading="--primed")
         _sf_expect("a flags line below the first heading", base, str(body_document), None)
 
+        # An idea written to a file takes the line from it; an idea given as text never looks for a file.
+        idea_file, plain_idea_file = base / "idea-flagged.md", base / "idea-plain.md"
+        idea_file.write_text("An idea.\nfsd-flags: --executor lead --max-rounds 2\n\nmore text\n")
+        plain_idea_file.write_text("An idea.\n\nmore text\n")
+        state = _sf_expect("an idea file with the line", base, str(idea_file),
+                           {"ralplan": {"--max-rounds": 2}, "execute": {"--executor": "lead", "--max-rounds": 2}})
+        if state is not None and (state["entry"] != "interview" or state["input"]["kind"] != "idea"):
+            failures.append(f"an idea file with the line classified as {state['input']['kind']} entering {state['entry']}")
+        _sf_expect("an idea file without the line", base, str(plain_idea_file), None)
+        _sf_expect("the command line over an idea file's line", base, str(idea_file),
+                   {"ralplan": {"--max-rounds": 2}, "execute": {"--executor": "claude", "--max-rounds": 2}}, flags="--executor claude")
+        two_idea_lines = base / "idea-two-lines.md"
+        two_idea_lines.write_text("fsd-flags: --primed\nfsd-flags: --primed\n")
+        _sf_refuse("two fsd-flags: lines in an idea file", base, str(two_idea_lines), "more than one fsd-flags: line")
+        _sf_expect("an idea given as text that spells a flags line", base, "fsd-flags: --primed", None)
+
         # The freeze, and the key's shape.
         work = base / "repo-freeze"
         init_repo(work)

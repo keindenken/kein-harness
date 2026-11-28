@@ -2578,7 +2578,7 @@ def start(destination: Path, input_text: str, worktree_path: Path, next_action: 
     """Opens the first checkpoint. `pipeline_names` is the `--pipeline` value, one `name[=skill]` item per stage, and `interactive_names` the `--interactive` value; the state carries a `pipeline` key only when it differs from the default, so a default run is the state it always was.
     The input names its entry stage: an idea enters the pipeline's first stage, which has to be a document stage or `interview`, and a requirements or plan input enters the stage `classify_input` names; a pipeline without that stage is refused.
     Every non-skipped document stage gets its `output` minted under `<worktree>/.agents/kein/research/` from the run directory's name and the stage's, and a path that already exists is refused. The whole candidate is validated before the research directory is created or anything is written.
-    `flags_text` is the `--flags` value; a requirements or plan input's `fsd-flags:` line is read as the earlier source. The resolved flags are recorded as `stage_flags` only when some stage receives one, and the returned list is the drop notices for the caller to print."""
+    `flags_text` is the `--flags` value; the `fsd-flags:` line of an existing file `--input` names, whatever it classifies as, is read as the earlier source, and an idea given as text has no document. The resolved flags are recorded as `stage_flags` only when some stage receives one, and the returned list is the drop notices for the caller to print."""
     pipeline, documents = _start_pipeline(pipeline_names, interactive_names)
     if destination.exists():
         raise ValueError(f"{destination} already exists; a run is started once")
@@ -2601,7 +2601,8 @@ def start(destination: Path, input_text: str, worktree_path: Path, next_action: 
     for name, document in documents.items():
         document["output"] = str(research_root / f"{destination.parent.name}-{name}.md")
     stages = _initial_stages(pipeline, entry, documents)
-    document_text = _document_flags_text(Path(classification["reference"]).read_text()) if classification["reference"] else None
+    document_path = Path(input_text) if Path(input_text).is_absolute() else root / input_text
+    document_text = _document_flags_text(document_path.read_text()) if document_path.is_file() else None
     stage_flags, notices = _resolve_stage_flags(document_text, flags_text, pipeline, stages)
     span = {"span_started_at": _now(), "sha256": _read_agents_md_hash(root)}
     target = classification["reference"] or classification["summary"]
