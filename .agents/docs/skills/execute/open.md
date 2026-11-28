@@ -141,8 +141,15 @@ Since 08b373c a `review` or `reconfirm` lanes file refuses an `instruction:` in 
   - The (i)/(iv) line is a judgement. Reading §1.3 as part of every story moves about four items from (i) to (iv).
   - About 20 more values in the raw `.out` files, mostly final-audit passes, were not classified.
 
+**Blind re-classification (2026-11-28).** A `kein:critic` was given the same data but neither the counts nor the conclusion above, and set its own reading rule before classifying.
+- **Its rule (R1):** a condition covers only the plan section it names by label, and a plan-wide section is not covered by a condition that names one story. Under R1: (i) 5 distinct / 9 occurrences, (ii) 7 / 10, (iii) 3 / 3, (iv) 7 / 10.
+- **Under the opposite rule,** where a section that "binds every story" is part of each story clause, (i) drops to 0, (iv) rises to 14 / 20, and (ii) stays at 6 / 10.
+- **So what holds under both readings is (ii).** Asks that live only in the lead's review rubric come to about ten occurrences, mostly in the follow-up tasks 012-018, which name no plan story.
+- **(i) is a question of reading, not of transcription alone.** The state's check is literal: a reviewer can cite "the S4 story … holds" and the clause passes. So whether a §1.3 violation could block through it depends on whether §1.3 is read into that clause. Nothing says which reading holds. Stating the rule (in the plan template or `review-contract.md`) may be enough without carrying sections into each condition.
+- **A separate finding.** task-016 was accepted while its condition, as written, was unmet. The condition requires a shipped row that goes RED, the row was dropped, and the brief says so itself (`briefs/task-016-review-r0.md:9`). The lead accepted it, and nothing in the state compared the condition with the outcome.
+
 **What this leaves to decide.**
-- **Carrying run-wide plan sections into tasks.** One option is for the plan template to mark sections that apply to every task, and for execute to carry them into each task's condition or reference them there. The other is to leave it to the lead's transcription.
+- **Carrying run-wide plan sections into tasks, or stating the reading rule.** One option is for the plan template to mark sections that apply to every task, and for execute to carry them into each task's condition or reference them there. The other is to leave it to the lead's transcription.
 - **Whether a rubric-only ask should block.** If not, today's rule already sends it to a non-blocking finding. If so, the lead writes it into the condition first. The task-012 to task-018 shape (audit follow-ups with no plan section) is where this bites.
 
 **Reopen when** the owner takes up the completion-condition work (`.agents/docs/open-threads.md` has no entry for it; this is the entry).
