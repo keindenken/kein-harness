@@ -6,7 +6,6 @@ The harness prepares each worktree before an arm launches; an arm never creates 
 """
 
 import argparse
-import hashlib
 import json
 import os
 import secrets
@@ -141,7 +140,7 @@ def new_arena(run_dir):
     """Make the directory an arm can see, named by nothing about the case or its arms.
 
     Claude Code shows the working directory to the model, a plugin's base directory reaches it through a skill's body, and `CLAUDE_CONFIG_DIR` and `KEIN_FINDINGS_DIR` sit in the arm's environment, so a path that carries the case name or an arm name tells the arm what it is being measured on (`.agents/kein/research/261125-popular-skill-repos.md` item 8).
-    Everything an arm can reach lives under `<root>/.arena/<run id>/` instead, under ids that `arena_id` derives, and `manifest.json` records the run id and the mapping so a report, `--reclassify` and `retire` still resolve names.
+    Everything an arm can reach lives under `<root>/.arena/<run id>/` instead, under ids that `arena_ids` draws at random, and `manifest.json` records the run id and the mapping so a report, `--reclassify` and `retire` still resolve names.
     Hidden under the eval root rather than beside it, so the root's ancestor check in `new_run_dir` already covers it. At the end of a run the whole directory moves into the run directory as `arena/`.
     """
     run_id = secrets.token_hex(4)
@@ -150,13 +149,32 @@ def new_arena(run_dir):
     return run_id, arena
 
 
-def arena_id(run_id, *names):
-    """A short stable id for a name inside one run; the manifest keeps the mapping back."""
-    return hashlib.sha256(":".join((run_id, *names)).encode()).hexdigest()[:8]
+def arena_ids(names):
+    """A random id per name, so an arm cannot recover its own name by hashing guesses; only the manifest maps them back."""
+    return {name: secrets.token_hex(4) for name in names}
+
+
+def abandon_setup(arena, run_dir, homes=()):
+    """Undo a run that failed before it started, so a bad `--variant` ref or a failed keychain read leaves no hidden arena behind.
+
+    The credentials go first, as they do at the end of a run; the arena is removed whole because nothing in it was a result yet.
+    """
+    for home in homes:
+        discard_credentials(home)
+    retire_variant_checkouts(run_dir)
+    shutil.rmtree(arena, ignore_errors=True)
+    for path in (Path(arena).parent, Path(run_dir)):
+        try:
+            path.rmdir()
+        except OSError:
+            pass
 
 
 def settle_arena(arena, run_dir):
-    """Move the arena into the run directory once the run is over, so nothing is left under a hidden root."""
+    """Move the arena into the run directory once the run is over, so nothing is left under a hidden root.
+
+    Not under `--keep`: a moved git worktree is no longer where the fixture repository registered it, and the manifest's paths would point at the old place. A kept arena stays where it ran and the manifest says so.
+    """
     arena = Path(arena)
     if arena.is_dir():
         shutil.move(str(arena), str(Path(run_dir) / "arena"))
@@ -732,15 +750,17 @@ def without_plugin_bins(path):
     return os.pathsep.join(kept)
 
 
-# Variables that load a plugin into every `claude` the operator's session starts.
+# Variables an arm must not inherit from the operator's session, by prefix and by name.
 # `CLAUDE_CODE_PLUGIN_DIRS` is the one that mattered: Orca sets it to its inline `orca-agent-view` plugin, and Claude Code treats it as `--plugin-dir`, so an arm launched from an Orca terminal carried that plugin whatever its case chose. `--strict-mcp-config` and the pinned `CLAUDE_CONFIG_DIR` do not touch it, which is why the command-line and PATH checks never saw it.
-# The `ORCA_CLAUDE_*` directory variables name the same plugins for Orca's own launcher, and an arm has no use for them.
-PLUGIN_ENVIRONMENT = ("CLAUDE_CODE_PLUGIN_DIRS", "ORCA_CLAUDE_AGENT_VIEW_PLUGIN_DIR", "ORCA_CLAUDE_HOOK_PLUGIN_DIR")
+# The rest of `CLAUDE_CODE_PLUGIN_*` (a seed and a cache directory) would do the same, `ORCA_*` is Orca's own launcher and hook state, and the child-session and messaging variables tie an arm to the operator's session as a child of it.
+INHERITED_PREFIXES = ("CLAUDE_CODE_PLUGIN", "ORCA_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_")
+INHERITED_NAMES = ("CLAUDE_EFFORT",)
 
 
 def arm_environment(worktree, config_home, findings_dir=None):
     """The arm's environment: the operator's, with every variable that would leak their own state pinned or removed."""
-    inherited = {key: value for key, value in os.environ.items() if key not in PLUGIN_ENVIRONMENT}
+    inherited = {key: value for key, value in os.environ.items()
+                 if not key.startswith(INHERITED_PREFIXES) and key not in INHERITED_NAMES}
     return dict(inherited, CLAUDE_CONFIG_DIR=str(config_home), KEIN_STATE_ROOT=str(worktree),
                 KEIN_FINDINGS_DIR=str(findings_dir or findings_dir_for(config_home)),
                 PATH=without_plugin_bins(os.environ.get("PATH", "")))
@@ -791,7 +811,7 @@ def arm_spec(name):
 def prepare_plugins(sources, base, model, label):
     """Copy each named plugin under `base`; the harness also gets its agents rendered onto one model.
 
-    `label` is a directory name, so a caller that must keep the arm from reading it passes an `arena_id`.
+    `label` is a directory name, so a caller that must keep the arm from reading it passes an id from `arena_ids`.
     """
     prepared = []
     for name, source in sources:
@@ -804,7 +824,7 @@ def prepare_plugins(sources, base, model, label):
     return prepared
 
 
-def resolve_arms(options, run_dir, model, plugins=("kein",), arena=None, run_id="0"):
+def resolve_arms(options, run_dir, model, plugins=("kein",), arena=None):
     """Build this run's arms, each with the plugin directory it launches under.
 
     Without `--variant` the arms are the built-in pair: the harness present, and the
@@ -813,14 +833,15 @@ def resolve_arms(options, run_dir, model, plugins=("kein",), arena=None, run_id=
     what it does". The second question is the one a prompt revision has to answer, and
     nothing in the paired-arm shape had to change to ask it.
 
-    Plugin copies go under `arena` (default: `run_dir`) in directories named by `arena_id`, because the arm sees the path. Variant checkouts stay in `run_dir/refs`, which no arm is given.
+    Plugin copies go under `arena` (default: `run_dir`) in directories named by `arena_ids`, because the arm sees the path. Variant checkouts stay in `run_dir/refs`, which no arm is given.
     """
     base = Path(arena) if arena else run_dir
+    plugin_ids = arena_ids(["treatment", *(spec.partition("=")[0] for spec in options.variant or [])])
     if not options.variant:
         if list(plugins) == ["kein"]:
-            plugin = prepare_plugin(base / "plugins" / arena_id(run_id, "treatment") / "kein", model)
+            plugin = prepare_plugin(base / "plugins" / plugin_ids["treatment"] / "kein", model)
         else:
-            plugin = prepare_plugins(plugin_sources(plugins, KEIN_REPO_ROOT), base, model, arena_id(run_id, "treatment"))
+            plugin = prepare_plugins(plugin_sources(plugins, KEIN_REPO_ROOT), base, model, plugin_ids["treatment"])
         # A `--variant` arm names the commit it pins; this pair copies whatever the harness
         # repository holds right now, which is exactly the state a default run is usually
         # measuring. Recorded here, beside `plugin`, so the manifest can say what ran rather
@@ -852,9 +873,9 @@ def resolve_arms(options, run_dir, model, plugins=("kein",), arena=None, run_id=
         arms[name] = {
             "inject": True, "invoke": "", "ref": ref, "commit": commit,
             "role": "control" if not arms else "treatment",
-            "plugin": (prepare_plugin(base / "plugins" / arena_id(run_id, name) / "kein", model, source=checkout / "plugin")
+            "plugin": (prepare_plugin(base / "plugins" / plugin_ids[name] / "kein", model, source=checkout / "plugin")
                        if list(plugins) == ["kein"]
-                       else prepare_plugins(plugin_sources(plugins, checkout), base, model, arena_id(run_id, name))),
+                       else prepare_plugins(plugin_sources(plugins, checkout), base, model, plugin_ids[name])),
         }
         print(f"[{name}] harness at {ref} ({commit[:12]})", file=sys.stderr)
     return arms
@@ -1177,21 +1198,26 @@ def run_case_mode(options, model, config_home_root):
         raise SystemExit(f"kein-dev eval: {case_dir}/case.yaml execution.agent must be a non-empty string, got {agent!r}")
 
     stamp = datetime.now().strftime("%y%m%d-%H%M%S")
-    run_dir = new_run_dir(f"{stamp}-case-{case['name']}")
-    run_id, arena = new_arena(run_dir)
-    arms = resolve_arms(options, run_dir, model, execution.get("plugins") or ["kein"], arena, run_id)
-    arm_ids = {arm: arena_id(run_id, arm) for arm in arms}
     supplied = execution.get("findings_dir")
     if supplied and not (case_dir / supplied).is_dir():
         raise SystemExit(f"kein-dev eval: execution.findings_dir {supplied!r} is not a directory under {case_dir}")
-
-    # A replicate is independent of every other one by construction — its own worktree, its
-    # own event stream, its own artifacts — so the only thing forcing them into a queue was
-    # a single shared config home. Each gets its own instead, which costs two small files
-    # and a keychain read, and the wall clock becomes the slowest replicate rather than the
-    # sum of all of them.
-    jobs = [(arm, index) for arm in arms for index in range(replicates)]
-    homes = {job: prepare_config_home(arena / "h" / arm_ids[job[0]] / str(job[1])) for job in jobs}
+    run_dir = new_run_dir(f"{stamp}-case-{case['name']}")
+    run_id, arena = new_arena(run_dir)
+    homes = {}
+    try:
+        arms = resolve_arms(options, run_dir, model, execution.get("plugins") or ["kein"], arena)
+        arm_ids = arena_ids(arms)
+        jobs = [(arm, index) for arm in arms for index in range(replicates)]
+        # A replicate is independent of every other one by construction — its own worktree, its
+        # own event stream, its own artifacts — so the only thing forcing them into a queue was
+        # a single shared config home. Each gets its own instead, which costs two small files
+        # and a keychain read, and the wall clock becomes the slowest replicate rather than the
+        # sum of all of them.
+        for job in jobs:
+            homes[job] = prepare_config_home(arena / "h" / arm_ids[job[0]] / str(job[1]))
+    except BaseException:
+        abandon_setup(arena, run_dir, homes.values())
+        raise
 
     def one(job):
         arm, index = job
@@ -1254,7 +1280,7 @@ def run_case_mode(options, model, config_home_root):
             "created_at": datetime.now(timezone.utc).isoformat(),
             "denied_tools": denied,
             # What an arm could see is named by these ids, so this is the only place the names meet the paths.
-            "arena": {"run_id": run_id, "path": str(run_dir / "arena"), "arm_ids": arm_ids},
+            "arena": {"run_id": run_id, "ran_at": str(arena), "settled_at": None if options.keep else str(run_dir / "arena"), "arm_ids": arm_ids},
             # Null is what every run before this axis existed did, so a manifest without the key and
             # one with it set to null mean the same thing, and neither can be mistaken for the other side.
             "lead_prompt": str(lead_prompt) if lead_prompt else None,
@@ -1285,8 +1311,7 @@ def run_case_mode(options, model, config_home_root):
             # worktrees — a case builds its own repository — so a sweep is the whole cleanup.
             shutil.rmtree(arena / "w", ignore_errors=True)
             prune_empty_dirs(arena)
-        settle_arena(arena, run_dir)
-        if not options.keep:
+            settle_arena(arena, run_dir)
             prune_empty_dirs(run_dir)
 
 
@@ -1451,9 +1476,14 @@ def main():
 
     # One pinned config home for the whole run, created empty, so no arm inherits the operator's plugins or MCP servers.
     run_id, arena = new_arena(run_dir)
-    config_home = prepare_config_home(arena / "h")
-    arms = resolve_arms(options, run_dir, model, arena=arena, run_id=run_id)
-    arm_ids = {arm: arena_id(run_id, arm) for arm in arms}
+    config_home = arena / "h"
+    try:
+        prepare_config_home(config_home)
+        arms = resolve_arms(options, run_dir, model, arena=arena)
+    except BaseException:
+        abandon_setup(arena, run_dir, [config_home])
+        raise
+    arm_ids = arena_ids(arms)
     # Both arm worktrees share this one config home, so either arm's session landing in the
     # other's is not a stray -- only a project directory naming neither is.
     permitted_worktrees = [arena / "w" / arm_ids[name] for name in arms]
@@ -1507,7 +1537,7 @@ def main():
             "fixture_config": fixture,
             "config_path": str(config_path),
             "mode": kind,
-            "arena": {"run_id": run_id, "path": str(run_dir / "arena"), "arm_ids": arm_ids},
+            "arena": {"run_id": run_id, "ran_at": str(arena), "settled_at": None if options.keep else str(run_dir / "arena"), "arm_ids": arm_ids},
             "model": model,
             # Null is what every run before this axis existed did, so a manifest without the key and
             # one with it set to null mean the same thing, and neither can be mistaken for the other side.
@@ -1541,8 +1571,7 @@ def main():
             retire_variant_checkouts(run_dir)
             retire_config_home(config_home, run_dir / "transcripts")
             prune_empty_dirs(arena)
-        settle_arena(arena, run_dir)
-        if not options.keep:
+            settle_arena(arena, run_dir)
             prune_empty_dirs(run_dir)
             print("  worktrees removed, transcripts kept (pass --keep to inspect them in place)")
 

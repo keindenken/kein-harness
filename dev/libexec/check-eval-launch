@@ -137,23 +137,25 @@ with tempfile.TemporaryDirectory() as tmp:
 # --- an arm inherits no plugin the operator's environment loads for it ------------------------------
 # Orca sets CLAUDE_CODE_PLUGIN_DIRS to its inline `orca-agent-view` plugin, and Claude Code reads it as --plugin-dir, so an arm launched from an Orca terminal carried that plugin beside the ones its case chose.
 # The command-line assertions above never saw it because it is not on the command line, and the PATH one only strips `bin/` entries.
+# The keys below are written out here, not read from the module's own list, so a variable the module forgot is a failure rather than a silent pass.
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
-    saved = {key: os.environ.get(key) for key in module.PLUGIN_ENVIRONMENT}
-    for key in module.PLUGIN_ENVIRONMENT:
-        os.environ[key] = str(root / "operator-plugin")
-    os.environ["KEIN_UNRELATED_MARKER"] = "kept"
+    leaking = ["CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_PLUGIN_SEED_DIR", "CLAUDE_CODE_PLUGIN_CACHE_DIR",
+               "ORCA_CLAUDE_AGENT_VIEW_PLUGIN_DIR", "ORCA_CLAUDE_HOOK_PLUGIN_DIR", "ORCA_AGENT_HOOK_TOKEN", "ORCA_TERMINAL_HANDLE",
+               "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_EFFORT"]
+    kept_keys = ["KEIN_UNRELATED_MARKER", "CLAUDE_CODE_ENTRYPOINT"]
+    saved = {key: os.environ.get(key) for key in leaking + kept_keys}
+    for key in leaking + kept_keys:
+        os.environ[key] = str(root / "operator-value")
     try:
         environment = module.arm_environment(root / "worktree", root / "home")
-        for key in module.PLUGIN_ENVIRONMENT:
+        for key in leaking:
             if key in environment:
-                failures.append(f"an arm inherited {key}, which loads the operator's plugin into it")
-        if environment.get("KEIN_UNRELATED_MARKER") != "kept":
-            failures.append("dropping the plugin variables also dropped unrelated environment")
-        if "CLAUDE_CODE_PLUGIN_DIRS" not in module.PLUGIN_ENVIRONMENT:
-            failures.append("CLAUDE_CODE_PLUGIN_DIRS is not on the list of variables an arm must not inherit")
+                failures.append(f"an arm inherited {key} from the operator's session")
+        for key in kept_keys:
+            if environment.get(key) != str(root / "operator-value"):
+                failures.append(f"dropping the operator's variables also dropped {key}")
     finally:
-        del os.environ["KEIN_UNRELATED_MARKER"]
         for key, value in saved.items():
             if value is None:
                 os.environ.pop(key, None)
@@ -169,22 +171,30 @@ with tempfile.TemporaryDirectory() as tmp:
     run_id, arena = module.new_arena(run_dir)
     if "some-case-name" in str(arena) or arena.parent != run_dir.parent / ".arena":
         failures.append(f"the arena sits where the case name can reach an arm: {arena}")
-    ids = {name: module.arena_id(run_id, name) for name in ("with-skill", "without-skill", "arm-b")}
-    if len(set(ids.values())) != 3:
-        failures.append(f"two arms share an arena id: {ids}")
-    if any(name in ident for name, ident in ids.items()) or ids["with-skill"] != module.arena_id(run_id, "with-skill"):
-        failures.append(f"an arena id carries its arm's name or is not stable: {ids}")
-    if module.arena_id(run_id, "with-skill") == module.arena_id("00000000", "with-skill"):
-        failures.append("an arena id does not depend on the run")
+    names = ("with-skill", "without-skill", "arm-b")
+    ids = module.arena_ids(names)
+    if set(ids) != set(names) or len(set(ids.values())) != 3:
+        failures.append(f"arena ids are missing or shared between arms: {ids}")
+    if any(name in ident for name, ident in ids.items()):
+        failures.append(f"an arena id carries its arm's name: {ids}")
+    if ids == module.arena_ids(names):
+        failures.append("arena ids repeat between calls, so an arm could derive its own from its name")
     real_prepare_plugin = module.prepare_plugin
     module.prepare_plugin = lambda path, model, source=None: Path(path)
     try:
-        resolved = module.resolve_arms(SimpleNamespace(variant=None, arm=None), run_dir, "sonnet", arena=arena, run_id=run_id)
+        resolved = module.resolve_arms(SimpleNamespace(variant=None, arm=None), run_dir, "sonnet", arena=arena)
         plugin = str(resolved["with-skill"]["plugin"])
         if not plugin.startswith(str(arena)) or any(word in plugin for word in ("with-skill", "some-case-name", "treatment")):
             failures.append(f"the plugin directory an arm is given names the arm or the case: {plugin}")
     finally:
         module.prepare_plugin = real_prepare_plugin
+
+    # A run that fails before it starts leaves no hidden arena, and no credentials in one.
+    (arena / "h").mkdir()
+    (arena / "h" / ".credentials.json").write_text("secret")
+    module.abandon_setup(arena, run_dir, [arena / "h"])
+    if arena.exists():
+        failures.append("a run that failed during setup left its arena behind")
 
 # --- the default pair records the harness commit it ran, and whether it was dirty --------------
 # A `--variant` arm names the commit it pins in its own spec; the built-in pair copies whatever
