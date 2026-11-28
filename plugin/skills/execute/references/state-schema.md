@@ -14,10 +14,11 @@ Use:
 ocs state execute validate <state.json>
 ocs state execute reconcile <state.json>
 ocs state execute check-worktree <run-root> <worktree>
-ocs state execute start --run-root <runs/execute> --slug <slug> --kind plan --input <path> --worktree <path> --tasks <tasks.json> [--primed] [--max-rounds <n>] [--flow <fsd state.json> | --no-flow]
+ocs state execute start --run-root <runs/execute> --slug <slug> --kind plan --input <path> --worktree <path> --tasks <tasks.json> [--primed] [--max-rounds <n>] [--executor lead] [--flow <fsd state.json> | --no-flow]
 ocs state execute checkpoint <state.json> <candidate.json>
 ocs state execute amend <state.json> --reason <text> [--summary <text>]
 ocs state execute dispatch <state.json> <task-id>...
+ocs state execute dispatch <state.json> <task-id> --lead --cite <path[:line]> [--cite <path[:line]>]...
 ocs state execute park <state.json> <task-id>... --question <text> [--ref <id>]
 ocs state execute unpark <state.json> <task-id>...
 ocs state execute withdraw <state.json> <task-id>... --reason <text>
@@ -27,7 +28,7 @@ ocs state execute abort <state.json> --reason <text>
 ocs state execute close <state.json>
 ```
 
-`start` writes a run's first checkpoint from its parts and prints the state path, which every later per-run command takes. A brief takes `--kind brief --summary <text>` in place of `--input`, `--declared-status <text>` records the plan's own status, and a `state.json` path may replace `--run-root` with `--slug`. Its `--tasks` file is a JSON array whose entries carry exactly `id`, `title`, `scope`, `completion_condition`, `verification_path` and `rationale`; the other five fields of a normalized task are a run's opening position and are filled in. A `scope` entry is a literal path, or a directory and everything under it (`src/app.py`, `src/components/`, `.` for the whole tree): `start`, a `checkpoint` that appends a task and `dispatch` refuse an entry with glob characters (`*`, `?`) or one that reads as prose, because the scope fingerprint reads entries literally and would never move, and `dispatch` warns on stderr about a literal entry that matches no tracked or untracked path yet.
+`start` writes a run's first checkpoint from its parts and prints the state path, which every later per-run command takes. A brief takes `--kind brief --summary <text>` in place of `--input`, `--declared-status <text>` records the plan's own status, and a `state.json` path may replace `--run-root` with `--slug`. Its `--tasks` file is a JSON array whose entries carry exactly `id`, `title`, `scope`, `completion_condition`, `verification_path` and `rationale`; the other five fields of a normalized task are a run's opening position and are filled in. A `scope` entry is a literal path, or a directory and everything under it (`src/app.py`, `src/components/`, `.` for the whole tree): `start`, a `checkpoint` that appends a task and `dispatch` refuse an entry with glob characters (`*`, `?`) or one that reads as prose, because the scope fingerprint reads entries literally and would never move, and `dispatch` warns on stderr about a literal entry that matches no tracked or untracked path yet. `start --executor lead` writes the run key `executor`, fixed for the run and carried into the receipt like `primed`; `dispatch --lead` refuses without it, and writes `lead_citations` on the task, which the receipt carries.
 
 A state may hold `flow`, `{run, stage, input}`, written by `start` over a plan when a nonterminal fsd run for the worktree sits in the `fsd` directory beside the run root: its run id, `"execute"`, and `--input` as an absolute path. `--flow <fsd state.json>` names the run instead, also for a brief (`input` null), and `--no-flow` joins none.
 

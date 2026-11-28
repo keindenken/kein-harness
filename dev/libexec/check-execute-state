@@ -9,7 +9,7 @@
 # Written because nothing else exercises this file. The one recorded execute run is a compacted
 # receipt, so no leftover candidate shows what a live loop actually costs.
 #
-# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, confidence-rungs, future-time, role-normalization, legacy-commands, flow-pointer, and flow-validation -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
+# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, lead-dispatch, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, confidence-rungs, future-time, role-normalization, legacy-commands, flow-pointer, and flow-validation -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
 import concurrent.futures
 import hashlib
 import importlib.util
@@ -230,11 +230,11 @@ def _seeded_repo(tmp, name):
     return repo
 
 
-def _start_lane(repo, run_name, tasks, summary, plan=None, max_rounds=None, primed=False):
+def _start_lane(repo, run_name, tasks, summary, plan=None, max_rounds=None, primed=False, executor=None):
     """Start a fresh execute run in `repo` with exactly `tasks` pending, the same `start` call every
     standalone-repo section already makes over its own `tasks.json` -- hoisted for the same reason
     `_seeded_repo` is: many small lanes now make this call where one section used to make it once.
-    `plan` is the path of a plan file to start a plan input from instead of the brief `summary`, `max_rounds` the `--max-rounds` bound to start the run with, and `primed` whether it starts `--primed`."""
+    `plan` is the path of a plan file to start a plan input from instead of the brief `summary`, `max_rounds` the `--max-rounds` bound to start the run with, `primed` whether it starts `--primed`, and `executor` the `--executor` value to start it with."""
     run_dir = repo / ".agents" / "kein" / "runs" / "execute" / run_name
     run_dir.parent.mkdir(parents=True, exist_ok=True)
     tasks_path = run_dir.parent / f"{run_name}-tasks.json"
@@ -242,7 +242,7 @@ def _start_lane(repo, run_name, tasks, summary, plan=None, max_rounds=None, prim
     state_path = run_dir / "state.json"
     input_args = ["--kind", "brief", "--summary", summary] if plan is None else ["--kind", "plan", "--input", str(plan)]
     result = run(repo, "start", str(state_path), *input_args,
-                 "--worktree", str(repo), "--tasks", str(tasks_path), *([] if max_rounds is None else ["--max-rounds", str(max_rounds)]), *(["--primed"] if primed else []))
+                 "--worktree", str(repo), "--tasks", str(tasks_path), *([] if max_rounds is None else ["--max-rounds", str(max_rounds)]), *(["--primed"] if primed else []), *([] if executor is None else ["--executor", executor]))
     if result.returncode != 0:
         failures.append(f"the {run_name} fixture did not start: {result.stderr.strip()}")
     candidate_path = run_dir / "candidate.json"
@@ -2740,6 +2740,245 @@ def _check_close_output(label, result, state_path, receipt):
         failures.append(f"close's stderr line in the {label} fixture is not the expected line: {lines[0]!r}")
 
 
+def _section_lead_dispatch(tmp):
+    # `start --executor lead` records the run-level permission and `dispatch --lead --cite` records what the lead read in the task's scope; the receipt carries both. Two throwaway repositories: one started with the flag, one without.
+    verification = {"command": "true", "exit_code": 0, "observed_at": STAMP, "round": 0, "worktree_fingerprint": "auto"}
+    repo = _seeded_repo(tmp, "lead-dispatch")
+    (repo / "src").mkdir()
+    (repo / "src" / "a.py").write_text("one\ntwo\nthree\n")
+    (repo / "src" / "b.py").write_text("b\n")
+    (repo / "src" / "link.py").symlink_to("a.py")
+    (repo / "w").mkdir()
+    (repo / "w" / "x.txt").write_text("x\n")
+    (repo / "del").mkdir()
+    (repo / "del" / "d.txt").write_text("d\n")
+    (repo / ".gitignore").write_text("src/ignored.txt\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "lead fixtures")
+    (repo / "src" / "ignored.txt").write_text("ignored\n")
+
+    def task(task_id, scope):
+        return {"id": task_id, "title": task_id, "scope": scope, "completion_condition": f"{task_id} works", "verification_path": ["true"], "rationale": "lead dispatch fixture"}
+
+    tasks = [task("ld-a", ["src/"]), task("ld-new", ["new/"]), task("ld-del", ["del/"]), task("ld-w", ["w/"])]
+    state_path, candidate_path = _start_lane(repo, "260101-000000-lead", tasks, "lead dispatch fixture", executor="lead")
+    if not state_path.exists():
+        return
+    current, attempt, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
+    if current().get("executor") != "lead":
+        failures.append(f"start --executor lead did not record executor: {current().get('executor')!r}")
+        return
+    result = run(repo, "validate", str(state_path))
+    if result.returncode != 0:
+        failures.append(f"a run started with --executor lead did not validate: {result.stderr.strip()}")
+
+    def refused_dispatch(label, reason, *args):
+        before = state_path.read_bytes()
+        result = run(repo, "dispatch", str(state_path), *args)
+        if result.returncode == 0:
+            failures.append(f"{label} was accepted and must not be")
+        elif reason not in result.stderr:
+            failures.append(f"{label} was refused for the wrong reason: {result.stderr.strip()}")
+        if state_path.read_bytes() != before:
+            failures.append(f"{label} wrote the state although it was refused")
+
+    refused_dispatch("--lead with two task ids", "exactly one task", "ld-a", "ld-w", "--lead", "--cite", "src/a.py")
+    refused_dispatch("--lead with no --cite", "delegate the task instead", "ld-a", "--lead")
+    refused_dispatch("--cite without --lead", "only for a task dispatched with --lead", "ld-a", "--cite", "src/a.py")
+    refused_dispatch("a duplicate citation", "given twice", "ld-a", "--lead", "--cite", "src/a.py", "--cite", "./src/a.py")
+    refused_dispatch("a line past the end of the file", "outside the file's 3 lines", "ld-a", "--lead", "--cite", "src/a.py:4")
+    refused_dispatch("line zero", "not a file inside the task's scope", "ld-a", "--lead", "--cite", "src/a.py:0")
+    refused_dispatch("a directory", "not a file inside the task's scope", "ld-a", "--lead", "--cite", "src/")
+    refused_dispatch("an ignored file", "not a file inside the task's scope", "ld-a", "--lead", "--cite", "src/ignored.txt")
+    refused_dispatch("a file outside the scope", "not a file inside the task's scope", "ld-a", "--lead", "--cite", "seed.txt")
+    refused_dispatch("a file that does not exist", "not a file inside the task's scope", "ld-a", "--lead", "--cite", "src/c.py")
+    refused_dispatch("a citation under a scope with only new files", "cannot be cited", "ld-new", "--lead", "--cite", "new/f.py")
+
+    refuse("a hand checkpoint dropping executor", lambda state: state.pop("executor"), "cannot change executor")
+    refuse("a hand checkpoint changing executor", lambda state: state.update(executor="codex"), "`executor` is present only as lead")
+    refused_dispatch("a symlink with a line", "names a symlink", "ld-a", "--lead", "--cite", "src/link.py:1")
+    # A line citation's file is a member of the seal, and the seal is checked against the live tree first, so a file that is not a regular file cannot reach the does-not-exist branch of the line check: a missing or non-file path is not in the seal and is refused as not in the scope.
+
+    result = run(repo, "dispatch", str(state_path), "ld-a", "--lead", "--cite", "./src/a.py:3", "--cite", "src/b.py")
+    if result.returncode != 0:
+        failures.append(f"dispatching ld-a with citations was refused: {result.stderr.strip()}")
+    elif by_id(current(), "ld-a").get("lead_citations") != ["src/a.py:3", "src/b.py"]:
+        failures.append(f"ld-a recorded lead_citations {by_id(current(), 'ld-a').get('lead_citations')!r}")
+
+    result = run(repo, "dispatch", str(state_path), "ld-del")
+    if result.returncode != 0:
+        failures.append(f"delegating ld-del was refused: {result.stderr.strip()}")
+    elif "lead_citations" in by_id(current(), "ld-del"):
+        failures.append("a delegated task recorded lead_citations")
+
+    def validate_errors(label, edit, *reasons, base=None):
+        value = json.loads(json.dumps(current() if base is None else base))
+        edit(value)
+        errors = state_module().validate_state(value, state_path)
+        if not errors:
+            failures.append(f"{label} validated and must not")
+        for reason in reasons:
+            if not any(reason in error for error in errors):
+                failures.append(f"{label} was refused without {reason!r}: {errors!r}")
+
+    legacy_seal = current()["worktree"]["baseline"]
+    validate_errors("a non-list lead_citations", lambda v: by_id(v, "ld-a").update(lead_citations="src/a.py"), "Task ld-a lead_citations must be a non-empty list of unique non-empty strings")
+    validate_errors("an empty lead_citations", lambda v: by_id(v, "ld-a").update(lead_citations=[]), "Task ld-a lead_citations must be a non-empty list of unique non-empty strings")
+    validate_errors("a duplicate citation", lambda v: by_id(v, "ld-a").update(lead_citations=["src/a.py:3", "src/a.py:3"]), "Task ld-a lead_citations item 'src/a.py:3' is listed twice")
+    validate_errors("an empty citation", lambda v: by_id(v, "ld-a").update(lead_citations=["src/b.py", ""]), "Task ld-a lead_citations item '' must be a non-empty string")
+    validate_errors("a non-string citation", lambda v: by_id(v, "ld-a").update(lead_citations=["src/b.py", 3]), "Task ld-a lead_citations item 3 must be a non-empty string")
+    validate_errors("citations with no seal", lambda v: by_id(v, "ld-a").pop("dispatch_scope_fingerprint"), "Task ld-a lead_citations ['src/a.py:3', 'src/b.py'] need the task's current dispatch_scope_fingerprint")
+    validate_errors("citations over a legacy-shaped seal", lambda v: by_id(v, "ld-a").update(dispatch_scope_fingerprint=legacy_seal), "Task ld-a lead_citations ['src/a.py:3', 'src/b.py'] need the task's current dispatch_scope_fingerprint")
+    validate_errors("a citation outside the seal", lambda v: by_id(v, "ld-a").update(lead_citations=["seed.txt"]), "Task ld-a citation 'seed.txt' is not a file inside the task's scope at dispatch")
+    validate_errors("an executor that is not lead", lambda v: v.update(executor="codex"), "`executor` is present only as lead")
+
+    refuse("a hand checkpoint adding lead_citations to an implementing task", lambda state: by_id(state, "ld-del").update(lead_citations=["del/d.txt"]), "lead_citations cannot change")
+    refuse("a hand checkpoint changing a lead task's lead_citations", lambda state: by_id(state, "ld-a").update(lead_citations=["src/a.py"]), "lead_citations cannot change")
+    refuse("a hand checkpoint dispatching with a citation outside the seal", lambda state: both(lambda s: s.update(phase="task"), lambda s: by_id(s, "ld-new").update(status="implementing", lead_citations=["seed.txt"]))(state), "not a file inside the task's scope")
+
+    result = run(repo, "dispatch", str(state_path), "ld-new")
+    if result.returncode != 0:
+        failures.append(f"delegating ld-new after the refused citations was refused: {result.stderr.strip()}")
+
+    # Parked and unparked, or parked and withdrawn, a lead task holds no citations and validates.
+    result = run(repo, "park", str(state_path), "ld-a", "--question", "park the lead task?")
+    if result.returncode == 0:
+        result = run(repo, "unpark", str(state_path), "ld-a")
+    if result.returncode != 0 or "lead_citations" in by_id(current(), "ld-a") or run(repo, "validate", str(state_path)).returncode != 0:
+        failures.append(f"a lead task parked and unparked kept lead_citations or stopped validating: {result.stderr.strip()}")
+    result = run(repo, "dispatch", str(state_path), "ld-a", "--lead", "--cite", "./src/a.py:3", "--cite", "src/b.py")
+    if result.returncode != 0:
+        failures.append(f"dispatching ld-a with citations again was refused: {result.stderr.strip()}")
+    result = run(repo, "dispatch", str(state_path), "ld-w", "--lead", "--cite", "w/x.txt")
+    if result.returncode == 0:
+        result = run(repo, "park", str(state_path), "ld-w", "--question", "park to withdraw?")
+    # A parked task still holds its seal and citations, so a hand checkpoint that moves it to pending or withdrawn without dropping them is refused by status.
+    if by_id(current(), "ld-w").get("status") == "parked":
+        refuse("a hand parked -> pending checkpoint keeping lead_citations", lambda state: both(lambda s: s.update(phase="task"), lambda s: by_id(s, "ld-w").update(status="pending"), lambda s: by_id(s, "ld-w").pop("parked", None))(state), "lead_citations ['w/x.txt'] cannot be held by a pending task")
+        refuse("a hand parked -> withdrawn checkpoint keeping lead_citations", lambda state: both(lambda s: s.update(phase="task"), lambda s: by_id(s, "ld-w").update(status="withdrawn", withdrawn={"reason": "r", "from": "parked", "at": STAMP}, latest_verification=[], acceptance=None), lambda s: by_id(s, "ld-w").pop("parked", None))(state), "lead_citations ['w/x.txt'] cannot be held by a withdrawn task")
+    if result.returncode == 0:
+        result = run(repo, "withdraw", str(state_path), "ld-w", "--reason", "left the plan")
+    if result.returncode != 0 or "lead_citations" in by_id(current(), "ld-w") or run(repo, "validate", str(state_path)).returncode != 0:
+        failures.append(f"a lead task parked and withdrawn kept lead_citations or stopped validating: {result.stderr.strip()}")
+    result = run(repo, "park", str(state_path), "ld-new", "--question", "park to withdraw?")
+    if result.returncode == 0:
+        refuse("a hand parked -> pending checkpoint adding lead_citations", lambda state: both(lambda s: s.update(phase="task"), lambda s: by_id(s, "ld-new").update(status="pending", lead_citations=["seed.txt"]), lambda s: by_id(s, "ld-new").pop("parked", None))(state), "lead_citations ['seed.txt'] cannot be held by a pending task")
+        # A pending task carrying citations is unreachable through `checkpoint`, and a state written to hold one is refused as the previous state, so a plain dispatch cannot carry them into implementing; the delegated pop in `dispatch` is a second guard behind that refusal.
+        saved_state = state_path.read_bytes()
+        written = current()
+        carried = by_id(written, "ld-new")
+        carried.update(status="pending", lead_citations=["seed.txt"])
+        carried.pop("parked")
+        write(state_path, written)
+        written_bytes = state_path.read_bytes()
+        result = run(repo, "dispatch", str(state_path), "ld-new")
+        if result.returncode == 0 or "Previous state is invalid" not in result.stderr or "lead_citations ['seed.txt'] cannot be held by a pending task" not in result.stderr or state_path.read_bytes() != written_bytes:
+            failures.append(f"a plain dispatch over a pending task carrying citations was not refused cleanly: {result.stderr.strip()}")
+        state_path.write_bytes(saved_state)
+        result = run(repo, "validate", str(state_path))
+    if result.returncode == 0:
+        result = run(repo, "withdraw", str(state_path), "ld-new", "--reason", "left the plan")
+    if result.returncode != 0:
+        failures.append(f"withdrawing ld-new was refused: {result.stderr.strip()}")
+
+    # Drive ld-a and ld-del to acceptance, then to the receipt.
+    (repo / "src" / "a.py").write_text("one\ntwo\nthree\nfour\n")
+    (repo / "del" / "d.txt").write_text("d2\n")
+    for task_id in ("ld-a", "ld-del"):
+        must(f"verifying {task_id}", set_round(task_id, "verifying", 0, latest_verification=[split_verification(task_id, 0)]))
+        must(f"reviewing {task_id}", set_round(task_id, "reviewing", 0))
+        must(f"accepting {task_id}", set_round(task_id, "accepted", 0, acceptance={"round": 0, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [split_verdict(task_id, "PASS", 0)]}))
+
+    def to_final_audit(state):
+        state["phase"] = "final_audit"
+        state["latest_verification"] = [dict(verification, round=state["current_round"])]
+        state["final_audit"] = [split_verdict("whole-change", "PASS", state["current_round"])]
+
+    must("entering final audit in the lead fixture", to_final_audit)
+    saved = state_path.read_bytes()
+    result = run(repo, "close", str(state_path))
+    if result.returncode != 0:
+        failures.append(f"closing the lead fixture was refused: {result.stderr.strip()}")
+        return
+    receipt = current()
+    if [t.get("lead_citations") for t in receipt["accepted_tasks"]] != [["src/a.py:3", "src/b.py"], None] or [t["id"] for t in receipt["accepted_tasks"]] != ["ld-a", "ld-del"]:
+        failures.append(f"the receipt's lead_citations by task are {[(t['id'], t.get('lead_citations')) for t in receipt['accepted_tasks']]!r}")
+    if "lead_citations" in receipt["accepted_tasks"][1]:
+        failures.append("the delegated task's receipt summary holds a lead_citations key")
+    if receipt.get("executor") != "lead":
+        failures.append(f"the receipt's executor is {receipt.get('executor')!r}")
+    result = run(repo, "validate", str(state_path))
+    if result.returncode != 0:
+        failures.append(f"the lead receipt did not validate: {result.stderr.strip()}")
+
+    def tampered(label, edit, *reasons):
+        state_path.write_bytes(saved)
+        value = json.loads(json.dumps(receipt))
+        value["revision"] = "auto"
+        edit(value)
+        write(candidate_path, value)
+        result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+        if result.returncode == 0:
+            failures.append(f"{label} was accepted and must not be")
+        for reason in reasons:
+            if reason not in result.stderr:
+                failures.append(f"{label} was refused without {reason!r}: {result.stderr.strip()}")
+
+    summary_value = json.loads(json.dumps(receipt))
+    summary_value["accepted_tasks"][0]["lead_citations"] = ["src/a.py", "src/a.py"]
+    summary_errors = state_module().validate_state(summary_value, state_path)
+    if not any("Accepted task summary ld-a lead_citations item 'src/a.py' is listed twice" in error for error in summary_errors):
+        failures.append(f"a receipt summary with a duplicate citation was not refused by its shape check: {summary_errors!r}")
+
+    tampered("a receipt dropping lead_citations", lambda v: v["accepted_tasks"][0].pop("lead_citations"), "must exactly project accepted tasks")
+    tampered("a receipt altering lead_citations", lambda v: v["accepted_tasks"][0].update(lead_citations=["src/b.py"]), "must exactly project accepted tasks")
+    tampered("a receipt dropping executor", lambda v: v.pop("executor"), "was not started with --executor lead")
+    # The checkpoint stops at the receipt's own shape errors, so the completion projection rule is read straight from the transition check.
+    dropped = json.loads(json.dumps(receipt))
+    dropped["revision"] = json.loads(saved)["revision"] + 1
+    dropped.pop("executor")
+    transition_errors = state_module().validate_transition(json.loads(saved), dropped, datetime.now().astimezone())
+    if not any("must carry executor as the run held it" in error for error in transition_errors):
+        failures.append(f"a receipt dropping executor was not refused by the completion projection: {transition_errors!r}")
+
+    # A run started without the flag has no permission to give.
+    plain = _seeded_repo(tmp, "lead-dispatch-plain")
+    (plain / "src").mkdir()
+    (plain / "src" / "a.py").write_text("one\n")
+    git(plain, "add", "-A")
+    git(plain, "commit", "-qm", "plain fixtures")
+    plain_state, plain_candidate = _start_lane(plain, "260101-000001-plain", [task("pl-a", ["src/"])], "plain fixture")
+    if not plain_state.exists():
+        return
+    plain_current, plain_attempt, plain_must, plain_refuse = _checkpoint_helpers(plain, plain_state, plain_candidate)
+    if "executor" in plain_current() or run(plain, "validate", str(plain_state)).returncode != 0:
+        failures.append("a run started without --executor carries an executor key or does not validate")
+    before = plain_state.read_bytes()
+    result = run(plain, "dispatch", str(plain_state), "pl-a", "--lead", "--cite", "src/a.py")
+    if result.returncode == 0 or "not started with --executor lead" not in result.stderr or plain_state.read_bytes() != before:
+        failures.append(f"--lead on a run without the permission was not refused cleanly: {result.stderr.strip()}")
+    plain_refuse("a hand checkpoint setting lead_citations without the permission", lambda state: both(lambda s: s.update(phase="task"), lambda s: by_id(s, "pl-a").update(status="implementing", lead_citations=["src/a.py"]))(state), "not started with --executor lead")
+    plain_refuse("a hand checkpoint adding executor", lambda state: state.update(executor="lead"), "cannot change executor")
+    result = run(plain, "dispatch", str(plain_state), "pl-a")
+    if result.returncode != 0:
+        failures.append(f"plain dispatch on the run without the permission was refused: {result.stderr.strip()}")
+
+    codex_state = plain / ".agents" / "kein" / "runs" / "execute" / "260101-000002-codex" / "state.json"
+    codex_state.parent.mkdir(parents=True)
+    result = run(plain, "start", str(codex_state), "--kind", "brief", "--summary", "codex", "--worktree", str(plain), "--tasks", str(plain_state.parent.parent / "260101-000001-plain-tasks.json"), "--executor", "codex")
+    if result.returncode == 0 or codex_state.exists() or "invalid choice: 'codex'" not in result.stderr:
+        failures.append(f"start --executor codex was accepted, wrote a state, or was refused for another reason than argparse's choices: {result.stderr.strip()}")
+
+    # An aborted receipt does not carry the run's permission.
+    aborted = _seeded_repo(tmp, "lead-dispatch-abort")
+    abort_state, _ = _start_lane(aborted, "260101-000003-abort", [task("ab-a", ["seed.txt"])], "abort fixture", executor="lead")
+    if abort_state.exists():
+        result = run(aborted, "abort", str(abort_state), "--reason", "done with the fixture")
+        receipt_after = json.loads(abort_state.read_text())
+        if result.returncode != 0 or receipt_after.get("lifecycle") != "aborted" or "executor" in receipt_after or run(aborted, "validate", str(abort_state)).returncode != 0:
+            failures.append(f"aborting a run started with --executor lead did not give a valid receipt without executor: {result.stderr.strip()}")
+
+
 def _close_variants(tmp, refused):
     # The small runs `close` is held to besides the full one in `_section_close`. Two end in a receipt with none of its optional parts, one started from a brief and one from a plan file, so the receipt is compared with `_hand_receipt` without `primed`, `max_rounds`, amendments or withdrawn tasks, and the plan run carries a real `input.reference` that `close` has to copy from the saved state rather than write as `None`. Two are refused by a completion rule that the receipt's own shape check would otherwise hide: a run that withdrew every task, and a run closed before its final audit.
     verification = {"command": "true", "exit_code": 0, "observed_at": STAMP, "round": 1, "worktree_fingerprint": "auto"}
@@ -2848,7 +3087,7 @@ def _close_variants(tmp, refused):
 def _section_close(tmp):
     # Before `close`, ending a run that finished meant a lead hand-building the completed receipt and calling `checkpoint`, with `completed_at` typed in by whoever wrote it and every other field copied by hand from the state. `close` builds the receipt from the saved state alone, reads the time at the checkpoint, and takes no candidate file. The oracle is the receipt the completion sections build by hand (`_hand_receipt`), put through `checkpoint` over the same saved state: `close`'s receipt must equal it in everything but `completed_at`. The fixture is chosen so that every optional part of the receipt is present: `primed`, `max_rounds`, an amendment, a withdrawn task, a task carrying a finding, a task that fixed one, and a run-level finding.
     receipt_fields = {"schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input", "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings"}
-    receipt_optional = {"primed", "max_rounds", "withdrawn_tasks", "flow"}
+    receipt_optional = {"primed", "max_rounds", "executor", "withdrawn_tasks", "flow"}
     module = state_module()
     if set(module.COMPLETED_FIELDS) != receipt_fields or set(module.COMPLETED_OPTIONAL) != receipt_optional:
         failures.append(f"the completed receipt's field set changed: {sorted(module.COMPLETED_FIELDS)} + {sorted(module.COMPLETED_OPTIONAL)}")
@@ -2900,7 +3139,7 @@ def _section_close(tmp):
     # The rich fixture joins an fsd run by `--flow`, so the receipt carries every optional part, `flow` included.
     flow_state = Path(tmp) / "close-fsd.json"
     write(flow_state, {"workflow": "fsd", "run_id": "260101-000000-close-flow", "lifecycle": "active", "worktree": str(repo)})
-    result = run(repo, "start", str(state_path), "--kind", "brief", "--summary", "close fixture", "--worktree", str(repo), "--tasks", str(tasks_path), "--primed", "--max-rounds", "3", "--flow", str(flow_state))
+    result = run(repo, "start", str(state_path), "--kind", "brief", "--summary", "close fixture", "--worktree", str(repo), "--tasks", str(tasks_path), "--primed", "--max-rounds", "3", "--executor", "lead", "--flow", str(flow_state))
     if result.returncode != 0:
         failures.append(f"the close fixture did not start: {result.stderr.strip()}")
         return
@@ -3001,7 +3240,7 @@ def _section_close(tmp):
         {"id": "cl-carry", "title": "carry", "completion_condition": "carry works", "carried_findings": [carry_finding]},
     ]
     expected_withdrawn = [{"id": "cl-drop", "title": "drop", "reason": "no longer needed", "from": "pending"}]
-    write(candidate_path, _hand_receipt(ready, expected_accepted, expected_withdrawn, [run_finding], ready["input"]["amendments"], primed=True, max_rounds=3, flow=ready["flow"]))
+    write(candidate_path, _hand_receipt(ready, expected_accepted, expected_withdrawn, [run_finding], ready["input"]["amendments"], primed=True, max_rounds=3, executor="lead", flow=ready["flow"]))
     result = run(repo, "checkpoint", str(state_path), str(candidate_path))
     candidate_path.unlink(missing_ok=True)
     if result.returncode != 0:
@@ -4724,7 +4963,7 @@ EXECUTE_HELP = {
     "reconcile": (None, "[-h] state", []),
     "check-worktree": (None, "[-h] run_root worktree", []),
     "start": ("first checkpoint of a run; builds the state from its parts",
-              "[-h] [--run-root RUN_ROOT] [--slug SLUG] --kind {plan,brief} [--input REFERENCE] [--summary SUMMARY] [--declared-status DECLARED_STATUS] --worktree WORKTREE --tasks TASKS_PATH [--primed] [--max-rounds MAX_ROUNDS] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]",
+              "[-h] [--run-root RUN_ROOT] [--slug SLUG] --kind {plan,brief} [--input REFERENCE] [--summary SUMMARY] [--declared-status DECLARED_STATUS] --worktree WORKTREE --tasks TASKS_PATH [--primed] [--executor {lead}] [--max-rounds MAX_ROUNDS] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]",
               ["state.json path; omit and pass --run-root with --slug to have one named for you",
                "mint <run-root>/<YYMMDD-HHMMSS>-<slug>/state.json instead of naming it",
                "run slug, used with --run-root",
@@ -4742,7 +4981,7 @@ EXECUTE_HELP = {
               ["what changed and who ruled it",
                "the new text, for a brief input; a plan input is re-read from its path"]),
     "dispatch": ("pending -> implementing, sealing dispatch_scope_fingerprint before any executor is dispatched; run this before telling an executor to start, never after",
-                 "[-h] [--next NEXT_ACTION] destination task-id [task-id ...]", []),
+                 "[-h] [--lead] [--cite PATH[:LINE]] [--next NEXT_ACTION] destination task-id [task-id ...]", []),
     "park": ("pending|implementing|correcting -> parked; refuses a write-active task whose scope is not yet restored to its dispatch content and not clean against HEAD either",
              "[-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] destination task-id [task-id ...]",
              ["the decision, as asked", "the caller's id for the decision, e.g. Q1"]),
@@ -5774,6 +6013,7 @@ SECTIONS = [
     ("withdraw", (), _section_withdraw),
     ("abort", (), _section_abort),
     ("close", (), _section_close),
+    ("lead-dispatch", (), _section_lead_dispatch),
     ("submit", (), _section_submit),
     ("revision-confirmation", (), _section_revision_confirmation),
     ("reconfirm", (), _section_reconfirm),
