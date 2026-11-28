@@ -512,5 +512,31 @@
    - C3, 오너가 읽는 보고의 라벨 정의와 직접 답 (B4b). 근거: L4, L3540.
    - 자리(리드 층 두 파일, 스킬, 장치)와 겹침은 deliberate가 정한다. 뒤집을 근거와 재는 방법은 라운드 5 감사 SB5-1, SB5-2에 있다.
    - B1의 "유지 아니면 되돌림" 루프, B3, B5, B6, B7은 수요나 실패 근거가 없어 넘기지 않는다. fsd 블록 쌓기(오너 의견, 라운드 3)는 별도 설계 주제다.
+   - **`/kein:deliberate` 판정 (2026-11-28, Before 모드, 새 `kein:critic`): 셋 다 넣지 않는다. 편집은 없다.**
+     - **허용되는 자리:** 셋 다 사용자 층 `~/.agents/kein/prompts/lead.md` 하나뿐이다. 다른 자리는 막혀 있다.
+       - `plugin/prompts/lead.md`: `15fb171`이 하네스와 런타임이 참으로 만드는 것만 싣게 했다.
+       - `worker.md`: `0c5ff34`.
+       - `~/.claude/CLAUDE.md`: headless `claude -p`에도 간다.
+       - `~/.claude/rules/`: 경로에 걸리는 규칙이지 순간에 걸리지 않는다.
+       - 프로젝트 층: 근거가 descvi에서 나왔다.
+     - **C1:**
+       - **이미 있음:** `plan/SKILL.md:39`, `ralplan/SKILL.md:65`, `ralplan/references/plan-gate.md:33-39`가 "범위나 설계를 바꿀 수 있는 사실은 먼저 해소한다"를 이미 쓰고 있다. 리뷰어의 `evidence gate paths` BLOCK이 그것을 강제한다.
+       - **KI-133은 측정을 건너뛴 사례가 아니다.** 레인 리드는 먼저 측정하자고 제안했다(L28637). 코디네이터가 그것을 프리뷰 설계와 묶고 "Run the ralplan before any code"를 지시해서 측정이 플랜으로 들어갔다(L28643). 기존 규칙(같은 결함 부류의 재발, 5라운드 진단 트리거)은 늦었지만 스스로 작동했다.
+       - **두 번 깨졌나:** 보관된 ralplan 18개 중 C1 패턴은 KI-133 하나다(`260922-012854-ki-remaining`은 일부).
+       - **부딪힘:** 플랜의 Evidence Gate 허용과 부딪힌다. 측정이 막힌 경우(카카오 freeze)에는 좋은 출력을 막는다.
+       - **뒤집을 근거:** 모르는 원인에 건 관문이 5라운드 이상 간 두 번째 런, 또는 아래 eval 실패. 그때도 자리는 리드 층이 아니라 plan/ralplan의 "Evidence and Decisions" 절을 좁히는 한 절이다.
+       - **eval:** 원인을 읽어서는 못 찾는 간헐 실패 fixture, `/kein:plan`, 플랜 Write 전에 테스트를 두 번 이상 돌렸는지 보는 결정적 grader.
+     - **C2:**
+       - **441은 "왜" 질문이 아니었다.** viewport 질문에는 코드로 맞게 답했다. 곁가지 한 문장이 roadmap을 놓쳤고, 비용은 오너 턴 하나였다.
+       - **이미 있음:** descvi `AGENTS.md:21`("The plan is the source of truth. Read the relevant doc before any architectural or scope decision", `c2eb12c8`부터)이 그 자리에 있었다.
+       - **묶는 힘이 거의 없다:** 리드는 이미 80건 중 55건에서 찾아보고 답한다.
+       - **부딪힘:** 이 프로젝트 층의 전제 확인 시험(`.agents/docs/open-threads.md`)과 같은 계열이라 그 결과를 흐린다.
+       - **뒤집을 근거:** 문서 색인이 없는 프로젝트에서, 같은 리포에 기록된 결정과 어긋나거나 그것 없이 답했고 오너가 그 답대로 움직인 기록 둘 이상. 또는 "코드는 A, 커밋과 roadmap은 B" fixture eval의 실패.
+     - **C3:**
+       - **리드가 로드하는 곳에는 없다.** 역할 파일에만 있다(`explore.md:36`, `document-specialist.md:40`).
+       - **근거:** L4는 확인됐다. L3540은 이 세션 transcript(`caf9d3cf` L3545)에 있다. 판정자가 찾지 못한 것을 리드가 확인했다.
+       - **최선 행동 시험에 걸린다.** "처음 쓸 때 정의"는 오너가 만들었거나 쓰는 라벨(KI 번호, slice 이름)까지 다시 정의하게 하고, 보고를 부풀린다. 실패는 보이는 것이고, 비용은 턴 하나다.
+       - **뒤집을 근거:** C3는 선호에 가장 가깝다. 오너가 상주 선호로 말하면 사용자 층 Memory 규칙에 따라 근거 없이 `~/.agents/kein/prompts/lead.md`로 간다. 그때의 문장 후보: "In a message to the owner, an identifier you or a worker coined (a lane, row or round label) gets its meaning in a clause where it first appears; one the owner uses does not."
+     - **판정 중 나온 것:** 수요 레인이 센 "한국어로" 교정 13건(6세션)이 맞다면, 사용자 층 Language 규칙이 강제 없이 두 번 넘게 깨진 것이다. 그렇다면 deliberate 절차상 Removing 쪽 검토 대상이다. 그 수는 확인하지 않았다.
 9. **`pgrep -f` 자기 매칭.** 백그라운드 셸이 자기 자신을 기다리며 매달리는 결함이 descvi에서 11-24, 11-26, 11-28에 재발했다(`40ff764a` L7667, `a4f3ae2c` L22279). 11-26에 제안한 `worker.md` 줄은 들어가지 않았다. `worker.md`는 훅이 강제하거나 런타임이 참으로 만드는 것만 싣는다(`0c5ff34`). 그러니 자리는 장치(훅이나 `ocs` 헬퍼)이거나 사용자 층이다. 아직 아무 데도 기록되지 않았다.
 
