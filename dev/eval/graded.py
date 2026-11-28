@@ -25,7 +25,9 @@ import os
 import random
 import re
 import shutil
+import signal
 import subprocess
+import tempfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -54,6 +56,9 @@ def load_case(directory):
         meta = yaml.safe_load(match.group(1)) or {}
         meta["name"] = path.stem
         meta["body"] = match.group(2).strip()
+        # A `command` grader names its scripts relative to the case, as `{case}`, because they
+        # live beside the graders and outside anything an arm can read.
+        meta["case_dir"] = str(directory.resolve())
         graders.append(meta)
     if not graders:
         raise SystemExit(f"kein-dev eval: no graders under {directory / 'graders'}")
@@ -220,6 +225,14 @@ def grade(grader, artifacts, record, judge_model, run_cmd):
             used = record.get("skills_invoked") or []
         elif tool in ("Agent", "Task"):
             used = record.get("subagents_dispatched") or []
+            # `agent:` narrows a dispatch count to one subagent type, namespaced or bare, the way
+            # `skill:` narrows a Skill count below. Without it any lane counts, and a control arm
+            # that dispatches a general-purpose helper reads as having reached the role.
+            wanted_agent = grader.get("agent")
+            if wanted_agent:
+                bare_agent = wanted_agent.split(":", 1)[-1]
+                used = [entry.get("agent") for entry in used
+                        if isinstance(entry, dict) and entry.get("agent") in (wanted_agent, bare_agent)]
         elif tool in ("Write", "Edit", "NotebookEdit"):
             used = record.get("files_written") or []
         else:
@@ -235,7 +248,7 @@ def grade(grader, artifacts, record, judge_model, run_cmd):
         required = grader.get("path")
         if required and _artifact(artifacts, required) is None:
             return False, f"{required} was not produced, so the absence of {wanted or tool} means nothing"
-        label = f"{len(used)} {wanted or tool} call(s)"
+        label = f"{len(used)} {wanted or grader.get('agent') or tool} call(s)"
         if "max" in grader:
             return len(used) >= grader.get("min", 0) and len(used) <= grader["max"], label
         return len(used) >= grader.get("min", 1), label
@@ -243,7 +256,84 @@ def grade(grader, artifacts, record, judge_model, run_cmd):
     if kind == "llm":
         return _judge(grader, artifacts, record, judge_model, run_cmd)
 
+    if kind == "command":
+        # A grader that could not run is a grader that failed this run, not a reason to lose the
+        # rest of the case: an exception here would propagate through the caller's `pool.map`
+        # and abort every other grader and replicate with it.
+        try:
+            return _command(grader, record)
+        except Exception as error:
+            return False, f"could not run: {type(error).__name__}: {error}"[:300]
+
     return False, f"unknown grader type: {kind!r}"
+
+
+def _command(grader, record):
+    """Run a command against the arm's final tree and pass on exit status 0, and on the last stdout line when the grader names one.
+
+    The collected artifacts are not enough for a code task. They hold only what `git status` lists as changed, so an untouched test file is absent from them, a deleted one leaves no trace, and a run that committed its work leaves them empty. A hidden test suite needs the whole tree. `final_tree` is the arm's worktree itself, read before it is removed; the self-test builds one from the fixture and the selftest directory.
+
+    The command's argv takes `{case}` for the case directory, so a hidden suite or a check script is read from beside the graders and never from anywhere the arm could have reached. `cwd` is relative to the tree.
+
+    `last_line` is a regular expression the last non-empty stdout line must match in full. Exit status alone is a claim the code under test can make for itself: a package that calls `sys.exit(0)` or `os._exit(0)` when imported ends the run green with nothing checked. A summary line the suite prints only after every check has run cannot be produced that way.
+
+    `PYTHONDONTWRITEBYTECODE` is set so that one grader's run does not add `__pycache__` to a tree another grader is listing. `python3 -I` ignores the environment and with it that variable, so a grader that runs `-I` passes `-B` in its own argv.
+
+    The command runs in a session of its own, and a timeout kills the whole process group. Killing only the direct child leaves any process it started holding the output pipes, and reading them would then wait for as long as that process lives.
+    """
+    tree = record.get("final_tree")
+    if not tree or not Path(tree).is_dir():
+        return False, "no final tree to run against"
+    cwd = Path(tree) / grader.get("cwd", ".")
+    if not cwd.is_dir():
+        return False, f"{grader.get('cwd')} is not a directory in the final tree"
+    argv = [str(token).replace("{case}", grader["case_dir"]) for token in grader["run"]]
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    limit = grader.get("timeout", 120)
+    process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    try:
+        stdout, stderr = process.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        return False, f"timed out after {limit}s"
+    out_lines = [line.strip() for line in stdout.decode("utf-8", "replace").splitlines() if line.strip()]
+    all_lines = out_lines + [line.strip() for line in stderr.decode("utf-8", "replace").splitlines() if line.strip()]
+    failing = next((line for line in all_lines if line.startswith("FAIL")), "")
+    detail = f"exit {process.returncode}: {all_lines[-1] if all_lines else ''}" + (f" | {failing}" if failing else "")
+    passed = process.returncode == 0
+    wanted = grader.get("last_line")
+    if passed and wanted is not None and not (out_lines and re.fullmatch(wanted, out_lines[-1])):
+        passed = False
+        detail = f"exited 0 without a last stdout line matching {wanted!r}; " + detail
+    return passed, detail[:300]
+
+
+def _selftest_tree(case_dir, variant, settings, destination, run_cmd):
+    """Rebuild the final tree a selftest variant stands for: the fixture committed as an arm receives it, then the variant's files laid over it.
+
+    `settings` comes from the variant's `_record.json` under `selftest`. `files_deleted` names tree paths the variant removed, which a directory of files cannot otherwise say. `commit` commits the overlay, as a run that closes its own work does, so a check that reads only the uncommitted diff is caught here rather than in a live run.
+    """
+    prepare_case_worktree(case_dir, destination, run_cmd)
+    for source in sorted(Path(variant).rglob("*")):
+        if source.is_file() and source.name not in HARNESS_FILES:
+            target = destination / source.relative_to(variant)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+    for relative in settings.get("files_deleted") or []:
+        (destination / relative).unlink()
+    if settings.get("commit"):
+        run_cmd(["git", "add", "-A"], cwd=destination)
+        run_cmd(["git", "-c", "user.email=eval@kein", "-c", "user.name=eval",
+                 "commit", "--quiet", "-m", "fix"], cwd=destination)
+    return destination
 
 
 def classify(per_arm, roles=None):
@@ -802,22 +892,44 @@ def self_test(case_dir, run_cmd, judge_model=None):
             failures.append(f"{name} passed against an empty artifact directory")
     empty.rmdir()
 
-    # 2. The known-good and known-bad artifacts, when the case supplies them.
-    for expectation, directory in (("pass", "should-pass"), ("fail", "should-fail")):
-        root = Path(case_dir) / "selftest" / directory
-        if not root.is_dir():
-            continue
-        record_path = root / "_record.json"
-        record = json.loads(record_path.read_text()) if record_path.is_file() else {}
-        results = probe(root, record, include_judged=True)
-        checks += len(results)
-        if expectation == "pass":
-            failures += [f"{n} failed against the known-good artifact"
-                         + (" (a judge that fails its own criterion is a false negative)"
-                            if n in {g["name"] for g in judged} else "")
-                         for n, ok in results.items() if not ok]
-        elif all(results.values()):
-            failures.append("every grader passed the known-bad artifact, so none of them discriminates")
+    # 2. The known-good and known-bad artifacts, when the case supplies them. A case may supply
+    #    several known-bad ones, `should-fail-<what>`, one per way of getting it wrong; each can
+    #    name under `selftest.expect_fail` in its `_record.json` the graders it exists to trip,
+    #    and every one of those has to fail it. Known-good ones may come several too,
+    #    `should-pass-<what>`, one per honest run a grader could mistake for a bad one.
+    selftest = Path(case_dir) / "selftest"
+    variants = [("pass", path) for path in sorted(selftest.glob("should-pass*")) if path.is_dir()]
+    variants += [("fail", path) for path in sorted(selftest.glob("should-fail*")) if path.is_dir()]
+    commands = any(g.get("type") == "command" for g in free)
+    scratch = Path(tempfile.mkdtemp(prefix="selftest-")) if commands else None
+    try:
+        for expectation, root in variants:
+            if not root.is_dir():
+                continue
+            record_path = root / "_record.json"
+            record = json.loads(record_path.read_text()) if record_path.is_file() else {}
+            settings = record.get("selftest") or {}
+            if commands:
+                record["final_tree"] = str(_selftest_tree(case_dir, root, settings, scratch / root.name, run_cmd))
+            results = probe(root, record, include_judged=True)
+            checks += len(results)
+            if expectation == "pass":
+                failures += [f"{n} failed against the known-good artifact {root.name}"
+                             + (" (a judge that fails its own criterion is a false negative)"
+                                if n in {g["name"] for g in judged} else "")
+                             for n, ok in results.items() if not ok]
+                continue
+            if all(results.values()):
+                failures.append(f"every grader passed the known-bad artifact {root.name}, so none of them discriminates")
+            for name in settings.get("expect_fail") or []:
+                checks += 1
+                if name not in results:
+                    failures.append(f"{root.name} expects {name} to fail it, and no deterministic grader has that name")
+                elif results[name]:
+                    failures.append(f"{name} passed {root.name}, the known-bad artifact built to fail it")
+    finally:
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
 
     # 3. The classification, which is where a per-assertion result becomes a finding.
     for per_arm, want in (
