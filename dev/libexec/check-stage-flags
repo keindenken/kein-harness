@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+#: Fail when fsd's STAGE_FLAGS table and the argument-hint lines of interview, ralplan, execute and fsd disagree on which stage takes which flag or what value it takes.
+#
+# The hints are what users and leads read, and the table is what `fsd start` enforces.
+# A hint bracket `[--name spec]` is one flag, where an empty spec is a switch, `<n>` a count and `a|b|...` a value set, which may hold one value. A bracket that does not start with `--` is positional.
+import importlib.util
+import os
+import re
+import sys
+from pathlib import Path
+
+PLAIN_STAGES = ("interview", "ralplan", "execute")
+BRACKET = re.compile(r"\[([^\]]*)\]")
+FLAG_TOKEN = re.compile(r"--[a-z][\w-]*")
+HINT = re.compile(r"^argument-hint:\s*(.*?)\s*$", re.MULTILINE)
+
+
+def load_table(root):
+    path = root / "skills" / "fsd" / "scripts" / "state.py"
+    spec = importlib.util.spec_from_file_location("fsd_state_under_check", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module.STAGE_FLAGS, tuple(module.FLAG_STAGES)
+
+
+def read_hint(root, stage):
+    text = (root / "skills" / stage / "SKILL.md").read_text(encoding="utf-8")
+    head = text.split("\n---", 1)[0] if text.startswith("---") else ""
+    match = HINT.search(head)
+    if not match:
+        raise ValueError(f"skills/{stage}/SKILL.md has no argument-hint in its frontmatter")
+    hint = match.group(1)
+    if len(hint) >= 2 and hint[0] == hint[-1] and hint[0] in "\"'":
+        hint = hint[1:-1]
+    return hint
+
+
+def hint_flags(stage, hint, drifts):
+    """Maps each flag named by a `[--name spec]` bracket to its spec text, and records a flag named twice or written outside brackets as drift."""
+    flags = {}
+    for body in BRACKET.findall(hint):
+        body = body.strip()
+        if not body.startswith("--"):
+            continue
+        name, _, spec = body.partition(" ")
+        spec = spec.strip()
+        if name in flags:
+            drifts.append(f"{stage} {name}: hint names it twice ({flags[name] or 'no value'}, {spec or 'no value'})")
+        flags[name] = spec
+    for token in FLAG_TOKEN.findall(BRACKET.sub(" ", hint)):
+        drifts.append(f"{stage} {token}: hint names a flag outside [..]")
+    return flags
+
+
+def grammar_error(spec, grammar):
+    """Returns a description of the disagreement between a hint spec and a grammar, or None."""
+    kind = grammar[0]
+    if spec == "":
+        return None if kind == "switch" else f"hint takes no value, table says {kind}"
+    if spec == "<n>":
+        return None if kind == "count" else f"hint says <n>, table says {kind}"
+    if "<" not in spec:
+        values = {value.strip() for value in spec.split("|")}
+        if kind not in ("choice", "vendors"):
+            return f"hint says {spec}, table says {kind}"
+        if values != set(grammar[1]):
+            return f"hint says {spec}, table says {'|'.join(grammar[1])}"
+        return None
+    return f"hint spec {spec!r} is not empty, <n> or a value set"
+
+
+def union_error(spec, grammars):
+    """Returns a description of the disagreement between fsd's spec for a flag and the union of its per-stage grammars, or None."""
+    kinds = {grammar[0] for grammar in grammars}
+    if kinds == {"switch"}:
+        return None if spec == "" else f"hint says {spec}, table says no value"
+    if kinds == {"count"}:
+        return None if spec == "<n>" else f"hint says {spec or 'no value'}, table says <n>"
+    if kinds - {"choice", "vendors"}:
+        return f"hint says {spec or 'no value'}, table mixes {'/'.join(sorted(kinds))}"
+    expected = set().union(*(grammar[1] for grammar in grammars))
+    got = {value.strip() for value in spec.split("|")} if spec and "<" not in spec else None
+    if got != expected:
+        return f"hint says {spec or 'no value'}, table says {'|'.join(sorted(expected))}"
+    return None
+
+
+def main():
+    root = Path(os.environ["KEIN_ROOT"])
+    table, flag_stages = load_table(root)
+    drifts = []
+
+    named = {stage for stages in table.values() for stage in stages}
+    for stage in sorted(named - set(flag_stages)):
+        drifts.append(f"{stage}: STAGE_FLAGS routes flags to it, FLAG_STAGES does not list it")
+    for stage in sorted(set(flag_stages) - set(PLAIN_STAGES)):
+        drifts.append(f"{stage}: FLAG_STAGES lists it, this check reads no hint for it")
+
+    for stage in PLAIN_STAGES:
+        hint = hint_flags(stage, read_hint(root, stage), drifts)
+        routed = {flag: stages[stage] for flag, stages in table.items() if stage in stages}
+        for flag in sorted(set(hint) - set(routed)):
+            drifts.append(f"{stage} {flag}: hint names it, table does not route it to {stage}")
+        for flag in sorted(set(routed) - set(hint)):
+            drifts.append(f"{stage} {flag}: table routes it to {stage} ({routed[flag][0]}), hint does not name it")
+        for flag in sorted(set(hint) & set(routed)):
+            problem = grammar_error(hint[flag], routed[flag])
+            if problem:
+                drifts.append(f"{stage} {flag}: {problem}")
+
+    fsd_specs = hint_flags("fsd", read_hint(root, "fsd"), drifts)
+    fsd_hint = set(fsd_specs)
+    expected = set(table) | {f"--{stage}" for stage in flag_stages}
+    for flag in sorted(fsd_hint - expected):
+        drifts.append(f"fsd {flag}: fsd's hint names it, table and --<stage> overrides do not")
+    for flag in sorted(expected - fsd_hint):
+        drifts.append(f"fsd {flag}: table or --<stage> overrides require it, fsd's hint does not name it")
+
+    for flag in sorted(set(table) & fsd_hint):
+        problem = union_error(fsd_specs[flag], list(table[flag].values()))
+        if problem:
+            drifts.append(f"fsd {flag}: {problem}")
+
+    if drifts:
+        for line in drifts:
+            print(f"check-stage-flags: {line}", file=sys.stderr)
+        return 1
+    print(f"STAGE_FLAGS matches the hints of {', '.join(PLAIN_STAGES)} and fsd ({len(table)} flags, {len(flag_stages)} stages)")
+    return 0
+
+
+if __name__ == "__main__":
+    if not os.environ.get("KEIN_ROOT"):
+        print("check-stage-flags: KEIN_ROOT is not set", file=sys.stderr)
+        sys.exit(2)
+    try:
+        sys.exit(main())
+    except (OSError, ValueError) as error:
+        print(f"check-stage-flags: {error}", file=sys.stderr)
+        sys.exit(1)

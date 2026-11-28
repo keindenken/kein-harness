@@ -6236,6 +6236,367 @@ def _section_help():
     _ds_help()
 
 
+# Section "stage-flags-start": `start` resolves ralplan's and execute's flags from the command line and from one `fsd-flags:` line above a document's first `## ` heading, and records them as `stage_flags`. Each case starts in a fresh repository, because a worktree holds one nonterminal run.
+
+_SF_COUNTER = [0]
+_SF_LINE = "--reviewer codex --max-rounds 3 --execute '--executor lead'"
+
+
+def _sf_requirements(path, status="Approved", line=None, after_heading=None):
+    write_requirements(path, status)
+    text = Path(path).read_text()
+    if line is not None:
+        text = text.replace("Date: 2026-01-01\n", f"Date: 2026-01-01\nfsd-flags: {line}\n", 1)
+    if after_heading is not None:
+        text = text.replace("## Context\n", f"## Context\n\nfsd-flags: {after_heading}\n", 1)
+    Path(path).write_text(text)
+
+
+def _sf_plan(path, status, line=None):
+    write_plan(path, status, "reason" if status == "Approved" else "first cut")
+    if line is not None:
+        text = Path(path).read_text()
+        Path(path).write_text(re.sub(r"^(Status:.*)$", lambda match: f"{match.group(1)}\nfsd-flags: {line}", text, count=1, flags=re.MULTILINE))
+
+
+def _sf_start(base, input_text, flags=None, pipeline=None, extra=()):
+    """`start` in a fresh repository; returns (result, state or None, run root)."""
+    _SF_COUNTER[0] += 1
+    work = base / f"repo{_SF_COUNTER[0]}"
+    init_repo(work)
+    run_root = work / ".agents" / "kein" / "runs" / "fsd"
+    args = ["start", "--run-root", str(run_root), "--slug", "sf", "--input", input_text, "--worktree", str(work), *extra]
+    if flags is not None:
+        args.append(f"--flags={flags}")
+    if pipeline is not None:
+        args += ["--pipeline", pipeline]
+    result = fsd(work, *args)
+    state = read_json(result.stdout.strip()) if result.returncode == 0 else None
+    return result, state, run_root
+
+
+def _sf_expect(label, base, input_text, expected, flags=None, pipeline=None, notices=()):
+    result, state, _ = _sf_start(base, input_text, flags, pipeline)
+    if must(f"starting {label}", result).returncode != 0:
+        return None
+    if expected is None:
+        if "stage_flags" in state:
+            failures.append(f"{label} recorded stage_flags {state['stage_flags']} and should record none")
+    elif state.get("stage_flags") != expected:
+        failures.append(f"{label} recorded stage_flags {state.get('stage_flags')}, not {expected}")
+    if result.stderr.splitlines() != list(notices):
+        failures.append(f"{label} printed stderr {result.stderr.splitlines()}, not {list(notices)}")
+    return state
+
+
+def _sf_refuse(label, base, input_text, reason, flags=None, pipeline=None):
+    result, _, run_root = _sf_start(base, input_text, flags, pipeline)
+    refuse(f"starting {label}", result, reason=reason)
+    if run_root.exists() and any(run_root.iterdir()):
+        failures.append(f"{label} was refused but left {sorted(path.name for path in run_root.iterdir())} in the run root")
+    if (run_root.parent / "research").exists():
+        failures.append(f"{label} was refused but created the research directory")
+
+
+def _section_stage_flags_start():
+    ralplan_module_spec = importlib.util.spec_from_file_location("_kein_check_sf_ralplan", str(RALPLAN))
+    ralplan_module = importlib.util.module_from_spec(ralplan_module_spec)
+    ralplan_module_spec.loader.exec_module(ralplan_module)
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        plain_requirements, flagged_requirements = base / "req-plain.md", base / "req-flagged.md"
+        _sf_requirements(plain_requirements)
+        _sf_requirements(flagged_requirements, line=_SF_LINE)
+        approved_plan, flagged_approved_plan = base / "plan-approved.md", base / "plan-approved-flagged.md"
+        _sf_plan(approved_plan, "Approved")
+        _sf_plan(flagged_approved_plan, "Approved", _SF_LINE)
+        draft_plan, flagged_draft_plan = base / "plan-draft.md", base / "plan-draft-flagged.md"
+        _sf_plan(draft_plan, "Draft")
+        _sf_plan(flagged_draft_plan, "Draft", _SF_LINE)
+        flagged_requirements_text = flagged_requirements.read_text()
+
+        # Readers unbroken: the line is invisible to the validators, the status readers and the classification.
+        must("validating requirements with the flags line", interview_validate(base, "requirements", flagged_requirements))
+        for path in (flagged_approved_plan, flagged_draft_plan):
+            text = path.read_text()
+            if ralplan_module.validate_plan_text(text):
+                failures.append(f"ralplan's validate_plan_text refused {path.name}: {ralplan_module.validate_plan_text(text)}")
+        for path, status in ((flagged_approved_plan, "Approved"), (flagged_draft_plan, "Draft")):
+            if ralplan_module.parse_plan_text(path.read_text())["status"] != status:
+                failures.append(f"ralplan read {path.name}'s status as {ralplan_module.parse_plan_text(path.read_text())['status']}, not {status}")
+        both = {"ralplan": {"--reviewer": "codex", "--max-rounds": 3}, "execute": {"--reviewer": "codex", "--executor": "lead", "--max-rounds": 3}}
+        for label, path, entry in (("approved requirements", flagged_requirements, "ralplan"), ("a draft plan", flagged_draft_plan, "ralplan"), ("an approved plan", flagged_approved_plan, "execute")):
+            _, state, _ = _sf_start(base, str(path))
+            if state is None or state["entry"] != entry:
+                failures.append(f"{label} with the flags line entered {state and state['entry']}, not {entry}")
+
+        # The recorded key, and the off-switch.
+        state = _sf_expect("approved requirements with the line", base, str(flagged_requirements), both)
+        if state is not None and state["next_action"] != f"invoke /kein:ralplan {flagged_requirements} --reviewer codex --max-rounds 3":
+            failures.append(f"the flagged requirements run's next_action did not end with the entry stage's flags: {state['next_action']}")
+        _sf_expect("a draft plan with the line", base, str(flagged_draft_plan), both)
+        for label, path, action in (("approved requirements", plain_requirements, f"invoke /kein:ralplan {plain_requirements}"),
+                                    ("a draft plan", draft_plan, f"invoke /kein:ralplan {draft_plan}"),
+                                    ("an approved plan", approved_plan, f"invoke /kein:execute {approved_plan}"),
+                                    ("an idea", "an idea text", "invoke /kein:interview an idea text")):
+            state = _sf_expect(f"{label} with no flags anywhere", base, str(path), None)
+            if state is not None and state["next_action"] != action:
+                failures.append(f"{label} with no flags had next_action {state['next_action']!r}, not {action!r}")
+
+        # The command line wins one flag at a time; an override wins within its source; the equals form carries a bare switch.
+        _sf_expect("the command line over the document", base, str(flagged_requirements),
+                   {"ralplan": {"--reviewer": "claude", "--max-rounds": 3}, "execute": {"--reviewer": "claude", "--executor": "lead", "--max-rounds": 3}}, flags="--reviewer claude")
+        _sf_expect("an override within the command line", base, str(plain_requirements),
+                   {"ralplan": {"--primed": True, "--planner": "codex"}, "execute": {"--primed": True}}, flags="--primed --ralplan '--primed --planner codex'")
+        _sf_expect("a bare switch through the equals form", base, "an idea", {"ralplan": {"--primed": True}, "execute": {"--primed": True}}, flags="--primed")
+
+        # The full precedence over a document whose line is a shared flag plus an override.
+        override_document = base / "req-override.md"
+        _sf_requirements(override_document, line="--reviewer codex --ralplan '--reviewer claude,codex'")
+        _sf_expect("document override over document shared", base, str(override_document), {"ralplan": {"--reviewer": "claude,codex"}, "execute": {"--reviewer": "codex"}})
+        _sf_expect("command-line shared over document override", base, str(override_document), {"ralplan": {"--reviewer": "claude"}, "execute": {"--reviewer": "claude"}}, flags="--reviewer claude")
+        _sf_expect("command-line override over command-line shared", base, str(override_document), {"ralplan": {"--reviewer": "codex"}, "execute": {"--reviewer": "claude"}},
+                   flags="--reviewer claude --ralplan '--reviewer codex'")
+
+        # An idea takes command-line flags; the interview stage never holds a key.
+        state = _sf_expect("an idea with an execute flag", base, "an idea text", {"execute": {"--executor": "lead"}}, flags="--executor lead")
+        if state is not None and "interview" in state.get("stage_flags", {}):
+            failures.append("an idea's stage_flags has an interview key")
+
+        # Refusals write nothing and name the rule.
+        refusals = (
+            ("an unknown flag", "--foo", "--foo is not a flag any stage takes"),
+            ("an interview override", "--interview '--primed'", "--interview is not a flag any stage takes"),
+            ("a nested override", "--ralplan '--execute --primed'", "cannot be nested"),
+            ("a repeated shared flag", "--primed --primed", "--primed is given twice"),
+            ("a repeated flag in one override", "--ralplan '--primed --primed'", "--primed is given twice"),
+            ("a repeated override", "--ralplan --primed --ralplan --primed", "--ralplan is given twice"),
+            ("a zero count", "--max-rounds 0", "a count is a positive integer"),
+            ("a non-numeric count", "--max-rounds x", "a count is a positive integer"),
+            ("a planner other than codex", "--planner claude", "ralplan refuses --planner claude"),
+            ("an executor given to ralplan", "--ralplan '--executor lead'", "ralplan does not take --executor"),
+            ("a missing value", "--reviewer", "--reviewer needs a value"),
+            ("an empty override", "--ralplan ''", "names no flags"),
+            ("a switch with a value", "--primed=yes", "takes no value"),
+            ("an unbalanced quote", "--ralplan '--primed", "does not parse"),
+            ("a duplicate vendor", "--reviewer codex,codex", "listed twice"),
+            ("an empty vendor suffix", "--reviewer codex:", "has a suffix this stage does not take"),
+            ("an empty suffix for execute only", "--execute '--reviewer claude,codex:'", "execute refuses --reviewer claude,codex:"),
+        )
+        for label, flags, reason in refusals:
+            _sf_refuse(label, base, str(plain_requirements), reason, flags=flags)
+        _sf_refuse("a shared advisory reviewer with no execute override", base, str(plain_requirements), "execute refuses --reviewer claude,codex:advisory", flags="--reviewer claude,codex:advisory")
+        result, _, _ = _sf_start(base, str(plain_requirements), "--reviewer claude,codex:advisory")
+        if "--execute '--reviewer <value>'" not in result.stderr:
+            failures.append(f"the advisory refusal did not name the override form: {result.stderr.strip()}")
+        _sf_expect("an advisory reviewer with an execute override", base, str(plain_requirements),
+                   {"ralplan": {"--reviewer": "claude,codex:advisory"}, "execute": {"--reviewer": "claude,codex"}}, flags="--reviewer claude,codex:advisory --execute '--reviewer claude,codex'")
+        _sf_refuse("a planner value for the skipped stage", base, str(approved_plan), "ralplan refuses --planner claude", flags="--planner claude")
+        two_lines, empty_line = base / "req-two-lines.md", base / "req-empty-line.md"
+        _sf_requirements(two_lines, line="--primed")
+        two_lines.write_text(two_lines.read_text().replace("Date: 2026-01-01\n", "Date: 2026-01-01\nfsd-flags: --primed\n", 1))
+        _sf_requirements(empty_line, line="")
+        _sf_refuse("two fsd-flags: lines", base, str(two_lines), "more than one fsd-flags: line")
+        _sf_refuse("an empty fsd-flags: line", base, str(empty_line), "is empty")
+
+        # Dropped with a notice: exit 0, state written, one stderr line, and the same when the document carries the flags.
+        dropped_planner = "fsd: --planner codex dropped: only ralplan takes it, and this run skips ralplan"
+        dropped_override = "fsd: --ralplan '--primed' dropped: this run skips ralplan"
+        dropped_executor = "fsd: --executor lead dropped: only execute takes it, and this run has no execute"
+        _sf_expect("a skipped stage's flag", base, str(approved_plan), {"execute": {"--primed": True}}, flags="--planner codex --primed", notices=(dropped_planner,))
+        _sf_expect("a skipped stage's override", base, str(approved_plan), {"execute": {"--max-rounds": 2}}, flags="--ralplan '--primed' --max-rounds 2",
+                   notices=(dropped_override,))
+        _sf_expect("a flag for a stage outside the pipeline", base, "an idea text", {"ralplan": {"--primed": True}}, flags="--executor lead --primed", pipeline="interview,ralplan",
+                   notices=(dropped_executor,))
+        _sf_expect("a dropped flag alone", base, str(approved_plan), None, flags="--planner codex", notices=(dropped_planner,))
+        document_plan = base / "plan-approved-dropping.md"
+        _sf_plan(document_plan, "Approved", "--planner codex --primed")
+        _sf_expect("a skipped stage's flag from the document", base, str(document_plan), {"execute": {"--primed": True}}, notices=(dropped_planner,))
+        override_plan = base / "plan-approved-override.md"
+        _sf_plan(override_plan, "Approved", "--ralplan '--primed' --max-rounds 2")
+        _sf_expect("a skipped stage's override from the document", base, str(override_plan), {"execute": {"--max-rounds": 2}}, notices=(dropped_override,))
+        _sf_expect("the same override from both sources with other spacing", base, str(override_plan), {"execute": {"--max-rounds": 2}}, flags="--ralplan   '--primed'  --max-rounds 2", notices=(dropped_override,))
+        executor_requirements = base / "req-executor.md"
+        _sf_requirements(executor_requirements, line="--executor lead --primed")
+        _sf_expect("a flag for a stage outside the pipeline from the document", base, str(executor_requirements), {"ralplan": {"--primed": True}}, pipeline="interview,ralplan", notices=(dropped_executor,))
+        alone_plan = base / "plan-approved-alone.md"
+        _sf_plan(alone_plan, "Approved", "--planner codex")
+        _sf_expect("a dropped flag alone from the document", base, str(alone_plan), None, notices=(dropped_planner,))
+        _sf_expect("the same dropped flag from both sources", base, str(document_plan), {"execute": {"--primed": True}}, flags="--planner codex", notices=(dropped_planner,))
+        _sf_expect("a flag that still lands", base, str(approved_plan), {"execute": {"--reviewer": "codex"}}, flags="--reviewer codex")
+
+        # Header only: a line below the first `## ` heading is body text.
+        body_document = base / "req-body-line.md"
+        _sf_requirements(body_document, after_heading="--primed")
+        _sf_expect("a flags line below the first heading", base, str(body_document), None)
+
+        # An idea written to a file takes the line from it; an idea given as text never looks for a file.
+        idea_file, plain_idea_file = base / "idea-flagged.md", base / "idea-plain.md"
+        idea_file.write_text("An idea.\nfsd-flags: --executor lead --max-rounds 2\n\nmore text\n")
+        plain_idea_file.write_text("An idea.\n\nmore text\n")
+        state = _sf_expect("an idea file with the line", base, str(idea_file),
+                           {"ralplan": {"--max-rounds": 2}, "execute": {"--executor": "lead", "--max-rounds": 2}})
+        if state is not None and (state["entry"] != "interview" or state["input"]["kind"] != "idea"):
+            failures.append(f"an idea file with the line classified as {state['input']['kind']} entering {state['entry']}")
+        _sf_expect("an idea file without the line", base, str(plain_idea_file), None)
+        _sf_expect("the command line over an idea file's line", base, str(idea_file),
+                   {"ralplan": {"--max-rounds": 2}, "execute": {"--executor": "claude", "--max-rounds": 2}}, flags="--executor claude")
+        two_idea_lines = base / "idea-two-lines.md"
+        two_idea_lines.write_text("fsd-flags: --primed\nfsd-flags: --primed\n")
+        _sf_refuse("two fsd-flags: lines in an idea file", base, str(two_idea_lines), "more than one fsd-flags: line")
+        _sf_expect("an idea given as text that spells a flags line", base, "fsd-flags: --primed", None)
+
+        # The freeze, and the key's shape.
+        work = base / "repo-freeze"
+        init_repo(work)
+        run_root = work / ".agents" / "kein" / "runs" / "fsd"
+        state_path = require_path(fsd(work, "start", "--run-root", str(run_root), "--slug", "freeze", "--input", str(plain_requirements), "--worktree", str(work), "--flags=--max-rounds 2"))
+        original = read_json(state_path)
+        mutations = (
+            ("dropping stage_flags", lambda payload: payload.pop("stage_flags")),
+            ("changing a value", lambda payload: payload["stage_flags"]["ralplan"].update({"--max-rounds": 5})),
+            ("adding a flag", lambda payload: payload["stage_flags"]["ralplan"].update({"--primed": True})),
+        )
+        for label, mutate in mutations:
+            candidate = json.loads(json.dumps(original))
+            mutate(candidate)
+            candidate_path = base / "freeze-candidate.json"
+            write(candidate_path, candidate)
+            refuse(f"a checkpoint {label}", fsd(work, "checkpoint", str(state_path), str(candidate_path)), reason="cannot change stage_flags")
+        bare_work = base / "repo-bare"
+        init_repo(bare_work)
+        bare_path = require_path(fsd(bare_work, "start", "--run-root", str(bare_work / ".agents" / "kein" / "runs" / "fsd"), "--slug", "bare", "--input", str(plain_requirements), "--worktree", str(bare_work)))
+        gained = read_json(bare_path)
+        gained["stage_flags"] = {"ralplan": {"--primed": True}}
+        gained_path = base / "gained-candidate.json"
+        write(gained_path, gained)
+        refuse("a checkpoint adding stage_flags to a run that had none", fsd(bare_work, "checkpoint", str(bare_path), str(gained_path)), reason="cannot change stage_flags")
+        shapes = (
+            ("a stage_flags naming a skipped stage", "skipped", lambda payload: payload.update({"stage_flags": {"ralplan": {"--primed": True}}}), "not a ralplan or execute stage this run runs"),
+            ("a count recorded as a string", "pending", lambda payload: payload.update({"stage_flags": {"ralplan": {"--max-rounds": "3"}}}), "a count is a positive integer"),
+        )
+        for label, kind, mutate, reason in shapes:
+            plan_state = read_json(_sf_start(base, str(approved_plan))[0].stdout.strip()) if kind == "skipped" else json.loads(json.dumps(original))
+            mutate(plan_state)
+            candidate_path = base / "shape-candidate.json"
+            write(candidate_path, plan_state)
+            refuse(f"validating {label}", fsd(work, "validate", str(candidate_path)), reason=reason)
+
+
+# Section "stage-flags-gap": every invocation `gap` names for ralplan or execute carries that stage's recorded flags, in table order, and nothing else does. The expected text is written out here, not derived from the code under test.
+
+def _sfg_start(work, slug, input_text, flags, pipeline=None):
+    args = ["start", "--run-root", str(work / ".agents" / "kein" / "runs" / "fsd"), "--slug", slug, "--input", input_text, "--worktree", str(work), f"--flags={flags}"]
+    if pipeline is not None:
+        args += ["--pipeline", pipeline]
+    return require_path(must(f"starting {slug}", fsd(work, *args)))
+
+
+def _section_stage_flags_gap():
+    flags = "--reviewer codex --max-rounds 3 --execute '--executor lead'"
+    # A requirements run: the entry stage's flags in `next_action` and in the first row, execute's once ralplan completes, and `status` showing the key.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req-sfg.md"
+        write_requirements(requirements_path, "Approved")
+        plan_path = work / "plan-sfg.md"
+        state_path = _sfg_start(work, "sfg-req", str(requirements_path), flags)
+        ralplan_flags = "--reviewer codex --max-rounds 3"
+        if read_json(state_path)["next_action"] != f"invoke /kein:ralplan {requirements_path} {ralplan_flags}":
+            failures.append(f"start's next_action did not end with the entry stage's flags: {read_json(state_path)['next_action']!r}")
+        _pipeline_gap_expect_row("a flagged requirements run: the entry row", work, state_path, None, "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))} {ralplan_flags}")
+        wanted = {"ralplan": {"--reviewer": "codex", "--max-rounds": 3}, "execute": {"--reviewer": "codex", "--executor": "lead", "--max-rounds": 3}}
+        status = json.loads(fsd(work, "status", str(state_path)).stdout)
+        if status.get("stage_flags") != wanted:
+            failures.append(f"status did not show stage_flags: {status.get('stage_flags')}")
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        child = _pipeline_gap_ralplan_child(work, state_path, "sfg-req", plan_path, requirements_path)
+        complete_ralplan_child(work, child, plan_path)
+        _pipeline_gap_expect_row("a flagged requirements run: after ralplan", work, state_path, "ralplan", "execute",
+                                 f"invoke /kein:execute {shlex.quote(str(plan_path))} --reviewer codex --executor lead --max-rounds 3")
+
+    # An approved plan enters at execute and the flags are execute's only.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        plan_path = work / "plan-sfg-exec.md"
+        write_plan(plan_path, "Approved")
+        state_path = _sfg_start(work, "sfg-exec", str(plan_path), "--primed --max-rounds 2")
+        if read_json(state_path)["next_action"] != f"invoke /kein:execute {plan_path} --primed --max-rounds 2":
+            failures.append(f"an execute entry's next_action did not end with execute's flags: {read_json(state_path)['next_action']!r}")
+        _pipeline_gap_expect_row("a flagged execute entry", work, state_path, None, "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))} --primed --max-rounds 2")
+
+    # A run with no flags has no key in `status`.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req-sfg-plain.md"
+        write_requirements(requirements_path, "Approved")
+        state_path = flow_run(work, "sfg-plain", str(requirements_path))
+        if "stage_flags" in json.loads(fsd(work, "status", str(state_path)).stdout):
+            failures.append("status of a run without flags carries a stage_flags field")
+
+    # An idea run with execute flags: the interview and ralplan actions carry none, execute's carries them.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = _sfg_start(work, "sfgidea", "an idea text", "--execute '--executor lead --primed'")
+        row = flow_gap(work, state_path)
+        if row.get("next") != "interview" or "--" in row.get("action", ""):
+            failures.append(f"the interview-pending action carries a flag or names another stage: {row}")
+        must("entering interview", fsd(work, "enter", str(state_path), "interview"))
+        interview_dir = work / ".agents" / "kein" / "runs" / "interview" / "260101-000000-sfgidea"
+        interview_dir.mkdir(parents=True)
+        ledger = interview_dir / "ledger.md"
+        requirements_path = work / ".agents" / "kein" / "requirements" / "sfgidea.md"
+        requirements_path.parent.mkdir(parents=True)
+        write_active_ledger(ledger, "260101-000000-sfgidea", work, work, requirements_path)
+        must("attaching the interview ledger", fsd(work, "attach", str(state_path), "interview", str(ledger)))
+        write_requirements(requirements_path, "Approved")
+        write_completed_ledger(ledger, requirements_path)
+        _pipeline_gap_expect_row("an idea run: after the interview", work, state_path, "interview", "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+        must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
+        plan_path = work / ".agents" / "kein" / "plans" / "sfgidea.md"
+        plan_path.parent.mkdir(parents=True)
+        child = _pipeline_gap_ralplan_child(work, state_path, "sfgidea", plan_path, requirements_path)
+        complete_ralplan_child(work, child, plan_path)
+        _pipeline_gap_expect_row("an idea run: after ralplan", work, state_path, "ralplan", "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))} --executor lead --primed")
+
+    # A document stage ahead of ralplan carries no flag; the ralplan action after it carries ralplan's.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        state_path = _sfg_start(work, "sfgdoc", "an idea", "--ralplan '--primed'", pipeline="probe,ralplan,execute")
+        output = _dg_output(state_path)
+        _pipeline_gap_expect_row("a flagged run's document stage", work, state_path, None, "probe", _dg_action("kein:probe", "probe", "an idea", output))
+        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
+        _dg_document(state_path, "Approved")
+        _pipeline_gap_expect_row("a flagged run's ralplan after the document", work, state_path, "probe", "ralplan", f"invoke /kein:ralplan {shlex.quote(output)} --primed")
+
+
+# Section "stage-flags-chain": a chained `continue` gives the successor the same `stage_flags`, and its `gap` head, before the first newline, names ralplan with ralplan's flags.
+
+def _section_stage_flags_chain():
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req-sfc.md"
+        write_requirements_with_criteria(requirements_path, "Approved", ["first criterion", "second criterion"])
+        slice1_state = _sfg_start(work, "sfc", str(requirements_path), "--reviewer codex --max-rounds 3 --execute '--executor lead'")
+        drive_slice_through_execute(work, slice1_state, "sfc", requirements_path, work / "plan-sfc.md")
+        slice2_state = require_path(must("continuing the flagged slice", fsd(work, "continue", str(slice1_state), "--covered", "AC1", "--reason", "the rest needs another slice")))
+        wanted = {"ralplan": {"--reviewer": "codex", "--max-rounds": 3}, "execute": {"--reviewer": "codex", "--executor": "lead", "--max-rounds": 3}}
+        if read_json(slice2_state).get("stage_flags") != wanted:
+            failures.append(f"the successor's stage_flags did not match: {read_json(slice2_state).get('stage_flags')}")
+        head = flow_gap(work, slice2_state)["action"].split("\n", 1)[0]
+        expected = f"invoke /kein:ralplan {shlex.quote(str(requirements_path))} --reviewer codex --max-rounds 3"
+        if head != expected:
+            failures.append(f"the successor's gap head did not carry ralplan's flags: {head!r} != {expected!r}")
+        if read_json(slice2_state)["next_action"].split("\n", 1)[0] != expected:
+            failures.append("the successor's next_action head did not carry ralplan's flags")
+
+
 # Section "document-stage": a document stage is read from its file. Done is exactly one unindented `Status:` line reading `Approved`, aborted is `Aborted`, and anything else (no file, no line, any other value) is still running. The cases start each shape through the real `start` and drive `gap`, `status`, `close`, `halt`, the seams of the stages after a document, and `continue`.
 
 def _dg_action(skill, stage, target, output, using=None):
@@ -7090,6 +7451,9 @@ SECTIONS = [
     ("pipeline-gap", (), _section_pipeline_gap),
     ("document-start", (), _section_document_start),
     ("document-stage", (), _section_document_stage),
+    ("stage-flags-start", (), _section_stage_flags_start),
+    ("stage-flags-gap", (), _section_stage_flags_gap),
+    ("stage-flags-chain", (), _section_stage_flags_chain),
     ("help", (), _section_help),
 ]
 SECTION_NAMES = [name for name, _, _ in SECTIONS]

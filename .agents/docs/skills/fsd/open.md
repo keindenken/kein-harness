@@ -82,3 +82,9 @@ Stage 4 (7deacf4, 2869509, 281076c, a7b08e1, 33b2010, 844da54, 221ed6d) made fsd
 ## What would reopen the design
 
 The run went through three association designs before this one held: inference after the fact, then a strict-only rule that lost the flow's own runs, then linking at creation. If a live run (U6) shows the flow's own stage run going unlinked on the ordinary path, the first thing to check is whether the lead followed the U5 list above, and the second is post-bash's spelling coverage for the interview stage, before touching the belonging rule. A fourth design, stage 3 of the `ocs state` simplification (4cbda04 and 275c468), has each ralplan or execute run write a pointer to its flow at its own `start` and fsd read its children by that pointer, so the hook no longer links those two stages; for a child that did not join, check `ocs state fsd gap`'s diagnosis and whether the child's run directory sits beside the flow's before the interview segment of post-bash.
+
+## No preview of an `fsd-flags:` line
+
+`ocs state fsd start` is the only check of the flags: there is no read-only `ocs state fsd flags` or other command that resolves them without starting a run. Since a flag that only a stage this run does not run would take is dropped with a notice, only an unknown name, a parse error or a bad value refuses at `start`. The line is usually written by the orchestrating agent. A refusal is visible and recoverable: the launched session reports it and stops, the line is fixed, and the run is started again. So the command surface stays as it is until it is shown to be lacking.
+
+**Reopen when** a handoff-launched run stops at `start` on its `fsd-flags:` line. The shape then would be a check mode on `start` that resolves and prints without writing, not a new subcommand.

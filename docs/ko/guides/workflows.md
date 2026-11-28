@@ -59,11 +59,14 @@ Execute는 계획 또는 범위가 정해진 작업 브리프를 받습니다. �
 /kein:fsd "add a --json flag to the export command"
 /kein:fsd .agents/kein/requirements/260101-export-json.md
 /kein:fsd .agents/kein/plans/export-json.md
+/kein:fsd .agents/kein/plans/export-json.md --executor lead --max-rounds 3 --execute '--primed'
 ```
 
 `/kein:fsd`("full self driving")는 인터뷰, ralplan, execute, 마무리 순으로 실행합니다. 사용자는 두 지점에서 참여합니다. 앞쪽의 인터뷰와 그 승인, 그리고 끝의 최종 요약입니다. 그 사이에는 아무것도 묻지 않습니다. 물었을 결정은 기록된 가정으로 처리되거나 질문으로 보류되며, 둘 다 최종 메시지와 회고에 나타납니다. 회고는 런이 완료되면 `.agents/kein/retros/`로 옮겨지고, 일시 중지된 런은 런 디렉터리에 둡니다.
 
 인자가 시작 지점을 정합니다. 아이디어는 인터뷰에서, 승인된 요구사항은 ralplan에서, 승인된 계획은 execute에서 시작합니다. 앞 단계는 반복하지 않고 건너뜁니다.
+
+인자 뒤의 플래그는 ralplan과 execute 자신의 플래그(`--reviewer`, `--planner`, `--executor`, `--primed`, `--max-rounds`)입니다. 한 번 쓴 플래그는 그것을 받는 모든 단계로 가고, `--ralplan '<flags>'` 또는 `--execute '<flags>'`는 한 단계에 자기만의 값을 줍니다. 플래그는 런을 시작할 때 고정됩니다. 어느 단계도 받지 않는 플래그나 그 플래그가 받는 범위를 벗어난 값(`--max-rounds 0`이나 `--planner claude` 같은 것)은 인터뷰가 끝난 뒤가 아니라 시작할 때 런을 멈춥니다. 플래그는 입력이 가리키는 문서(요구사항, 계획, 파일로 쓴 아이디어)의 `fsd-flags:` 줄에 쓸 수도 있고, 둘 다 같은 플래그를 말하면 명령줄이 이깁니다. 우선순위는 [레퍼런스의 fsd](../reference/skills.md#fsd)를 참고하세요.
 
 `/kein:fsd`는 사용자만 시작할 수 있고, 모델이 스스로 호출하지 않습니다. 런이 질문에서 일시 중지된 채 끝나면 같은 세션에서 답하세요. 그러면 재개됩니다. 훅이 오작동하면 [커스터마이징](customizing.md#fsd-훅-끄기)을 참고하세요.
 
@@ -73,7 +76,9 @@ Execute는 계획 또는 범위가 정해진 작업 브리프를 받습니다. �
 /kein:fsd-handoff .agents/kein/requirements/260101-export-json.md export-json
 ```
 
-`/kein:fsd-handoff <requirements or plan path> [worktree name]`은 새 Orca 워크트리를 만들고, 문서를 그곳에 복사하고, 그 안에서 `/kein:fsd <path>`로 Claude 세션을 시작하고, 어디로 갔는지 보고한 뒤 멈춥니다. 런을 기다릴 필요가 없으며, 런이 살아 있는 동안 이 세션은 그 워크트리를 건드리면 안 됩니다. 새 세션은 그 문서만 보므로, 문서가 브리프 전체를 담고 있어야 합니다.
+`/kein:fsd-handoff <requirements or plan path> [worktree name] [fsd flags]`는 새 Orca 워크트리를 만들고, 문서를 그곳에 복사하고, 그 안에서 `/kein:fsd <path>`로 Claude 세션을 시작하고, 어디로 갔는지 보고한 뒤 멈춥니다. 런을 기다릴 필요가 없으며, 런이 살아 있는 동안 이 세션은 그 워크트리를 건드리면 안 됩니다. 새 세션은 그 문서만 보므로, 문서가 브리프 전체를 담고 있어야 합니다.
+
+런에 플래그를 주려면 워크트리 이름 뒤에 덧붙입니다. 시작된 세션은 경로만 보므로, 플래그는 문서를 복사하기 전에 문서의 첫 `##` 제목 위에 `fsd-flags: <flags>` 줄로 쓰이고, 런은 시작할 때 거기서 플래그를 읽습니다. 한 줄을 서로 다른 단계에서 시작하는 런의 문서들에 넣을 수 있습니다. 그 런이 실행하지 않는 단계만 받을 플래그는 거부되지 않고 알림과 함께 버려지기 때문입니다.
 
 Orca가 설치되어 실행 중이어야 합니다. 세션은 `orca agent launch`로 시작하며 Orca의 오케스트레이션 설정은 필요하지 않습니다. Orca가 `ready`인지는 `ocs doctor`가 알려 줍니다. 아이디어만 주면 먼저 그것을 요구사항 파일로 씁니다.
 
