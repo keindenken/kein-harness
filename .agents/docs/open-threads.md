@@ -193,3 +193,24 @@ Two reviewers read the new `docs/en/` against the code and found these outside t
 - `/kein:ping` answers `kein: pong (skills-dir, loaded in place)` in every install mode, which is false for a marketplace install.
 - Stale text: `plugin/skills/onboard/references/removal.md` names the rules link `rules/kein` (now `rules/kein-standing-prompt.md`); `onboard/SKILL.md` and `onboard.sh` say "four of the five hooks" (now four Python scripts of six); `onboard.sh`'s header says "three places" (the skill says four) and its guard list omits bg-shell-watch; `ocs-ask`/`ocs-team` comments say nine read-only and five write-capable roles (now 9 and 7); `.claude/skills/bump-version/SKILL.md` puts marketplace.json under `plugin/`; `plugin/skills/research/references/lanes.md` says the harness declares no MCP servers (`plugin/.mcp.json` declares two); `dev/libexec/check-findings`'s `#:` line says the kein-findings tree is held to two files.
 - The `spawn-guard` refuses any Bash command naming `ocs-ask`/`ocs-team` by basename, so a worker's `cat plugin/libexec/ocs-ask` is refused; both docs writers and one reviewer hit it while reading the scripts.
+
+## Splitting kein into a core plugin and a `kein-dev` plugin, and a writing skill — raised 2026-11-28
+
+The owner wants an interview on two scoped changes before any plan. Nothing is decided yet; this records the inputs gathered so far.
+
+- **Rename and split.**
+  - The current plugin would become a development-centred plugin, working name `kein-dev`.
+  - `dev/kein-dev` would become `dev/cmd`, which frees the name and is small: three `AGENTS.md` lines plus script paths.
+  - The CLI `ocs` would become `kein`, shared by every plugin of the family, with each plugin carrying its own subcommands. The CLI was not renamed before because it would collide with the plugin name.
+  - The size today: `kein:<skill|role>` appears 256 times in 28 files and `ocs` 791 times in 60 files under `plugin agents dev .claude` (`git grep -o`). Dated records under `.agents/docs` hold 215 more `ocs`, which stay as written.
+  - Facts from the docs (fetched 2026-11-28), on which the shape depends:
+    - A plugin may declare `dependencies` (`https://code.claude.com/docs/en/plugins/dependencies.md`). Install pulls a missing dependency in.
+    - Which of two enabled plugins' same-named `bin/` executables runs is not documented, and no variable locates plugin directories from Bash. A probe is handed off in `.agents/kein/handoff/261128-plugin-skills-and-bin-probes.md`.
+  - The research session's opinion: a core `kein` plugin owns `bin/kein` and the shared commands (`team`, `ask`, `state-dir`). The others declare `dependencies: ["kein"]` and ship their subcommands under `libexec/`. Whether core can find another plugin's `libexec/` is unsettled.
+- **Writing skill.**
+  - Writing rules for documents outside a repository (design documents, specs) would go into a skill that the lead loads. Today `writer` is scoped to repository documents, and the owner found the lead better at writing outside it.
+  - To keep one source, `agents/writer.md` could preload the same skill through the subagent `skills:` frontmatter field. Per `https://code.claude.com/docs/en/sub-agents.md`, that field injects the full skill content at startup. Whether it works for a plugin agent and a namespaced name is the other probe in the same handoff.
+  - `ocs` lanes do not read Claude frontmatter, so they would need `render-agents` to inline the skill.
+  - Inputs: `.agents/kein/research/261128-prose-and-skill-ideas.md` (humanizer and avoid-ai-writing lines) and `references/corpora/260926-github-agents/analysis/synthesis.md`.
+
+**Reopen when** the owner starts the interview, or the probe findings land.
