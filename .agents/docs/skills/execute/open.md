@@ -69,7 +69,9 @@ Nothing in `SKILL.md` or `references/review-contract.md` says how an artifact th
 
 Options, not yet decided: a sentence in the lead prompt or the review contract ("a demonstration you ran yourself is evidence only as files written under the run directory as it ran"); a pre-lane check the lead runs, byte-exact whole-line membership of every quoted line plus `LC_ALL=C grep -c $'[\x01-\x08\x0b-\x1f]'` over the logs; or nothing, since the verifier already catches it at the price of one round.
 
-**Reopen when** a verifier again blocks on an artifact that quotes terminal output no file holds.
+`--executor lead` makes the lead the author of more artifacts that quote its own tool output, since a task it implements is verified from its own runs.
+
+**Reopen when** a verifier again blocks on an artifact that quotes terminal output no file holds, or on the first `--executor lead` run whose verifier blocks on such a quote.
 
 ## The final audit's stopping rule is fed by the records task it appends
 

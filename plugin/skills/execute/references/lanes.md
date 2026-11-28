@@ -1,11 +1,11 @@
 # Execute Cross-Vendor Lanes
 
-Read this only when the invocation names a vendor for a lane.
+Read this only when the invocation names a vendor for a lane or `--executor lead`.
 A run without such a flag uses the native lanes described in the skill body and needs nothing here.
 
 ## Roster
 
-`--reviewer <vendors>` and `--executor <vendor>` take a comma-separated vendor list and default to `claude`.
+`--reviewer <vendors>` takes a comma-separated vendor list and defaults to `claude`. `--executor` takes one of `claude`, `codex` or `lead`, and defaults to `claude`, so `lead` never combines with `codex`.
 
 | Flag | Effect |
 | :--- | :--- |
@@ -13,12 +13,32 @@ A run without such a flag uses the native lanes described in the skill body and 
 | `--reviewer codex` | each selected reviewer role runs as codex instead |
 | `--reviewer claude,codex` | each selected reviewer role runs in both, both blocking |
 | `--executor codex` | the round's Executor runs as codex |
+| `--executor lead` | the lead implements a task itself or delegates it to a native `kein:executor` |
 
-The flag names vendors rather than roles, which is where this differs from RALPLAN. RALPLAN has a fixed Architect and Critic to name; here the reviewer roles are chosen per round from the evidence question, so the roster applies to whichever roles that selection produces.
+`--reviewer` names vendors rather than roles, which is where this differs from RALPLAN. RALPLAN has a fixed Architect and Critic to name; here the reviewer roles are chosen per round from the evidence question, so the roster applies to whichever roles that selection produces.
 
 Every lane blocks.
 
-`--executor <vendor>` takes exactly one vendor: the flag settles which vendor implements, and says nothing about how many tasks are under way. The command refuses a second worker only when it would carry the same package a live worker in this worktree already holds, reading the dispatch each prior lane recorded and asking whether it has settled. A live worker on a different package is not refused: the command prints a note saying so, and the lane proceeds, since whether two scopes meet is the ledger's question.
+`--executor` takes one value: the flag settles who implements, and says nothing about how many tasks are under way. The command refuses a second worker only when it would carry the same package a live worker in this worktree already holds, reading the dispatch each prior lane recorded and asking whether it has settled. A live worker on a different package is not refused: the command prints a note saying so, and the lane proceeds, since whether two scopes meet is the ledger's question.
+
+## The lead as implementer
+
+Under `--executor lead` this section outranks `SKILL.md` Task Loop steps 1 and 3, which dispatch a `kein:executor` and capture its self-verification.
+For a task the lead implemented it also outranks step 5's choice of Executor and the review contract's fresh `kein:executor` verification after correction, and the lead's `submit` of the verification path counts as that verification.
+The flag is a permission, not a mandate: per task the lead implements it or delegates it, and a delegated task goes to one native `kein:executor`.
+Delegation saves the lead the executor's exploration and trial runs; once the lead has read every file in the task's scope, the exploration is spent, and what delegation would still save is the edit and its verification output.
+
+The lead takes a task, before writing anything in its scope, with `ocs state execute dispatch <state.json> <task-id> --lead --cite <path[:line]>...`, citing files in the task's scope it read.
+A refusal about whether the run allows lead dispatch, or whether the scope holds a file the lead read that it can cite, means the task is delegated: a run not started with `--executor lead`, or a scope with no file to cite, which a scope of only new files is.
+A refusal about how the command was written is corrected and retried: flag pairing, task count, an empty, duplicated or misspelt value, a line on a symlink.
+
+The lead's self-verification is running the task's verification path and recording it with `submit`, as an Executor's is.
+
+A delegated task's correction stays with an Executor, the original or a fresh native one, because the citation check runs at dispatch only and a correction the lead writes into a delegated task would carry no record.
+A lead-implemented task's correction is the lead's or a fresh native Executor's.
+
+When the lead fixes a `REVISE` finding on its own task, this collides with the `fixed` disposition, where the lead reads the fixing diff: the author reads its own fix.
+No rule follows, because the final audit re-reads the whole change.
 
 ## The write-capable lane
 
@@ -73,6 +93,8 @@ Start the codex lanes first and the native lanes alongside them. `--trace` puts 
 ## Recording
 
 A verdict's `reviewer_role` becomes `<role>@<vendor>` — `code-reviewer@claude`, `critic@codex`. Findings carry the same identifier as the verdict they came from. No schema change is needed: verdicts are already a list and the role is already free text. Nothing in the workflow reads the vendor half, and it is worth the two characters only because a native lane leaves no trace of its own: the ledger is the sole record of which vendor judged.
+
+Two things about the lead as implementer are recorded and carried into the receipt: the run's permission (`executor`), because `dispatch --lead` reads it, and lead authorship (`lead_citations`), because its reader is whoever later judges whether the lead's choice to implement held.
 
 The Executor's vendor is not recorded, and putting it in the state would be a fact with no reader. `reconcile` resolves continuation without it, acceptance judges the worktree rather than its author, and a correction round may switch vendors either way. `ocs team` already holds the vendor, the model, and the home, written by the mechanism instead of by a lead who can forget — which is how the first observed run recorded none of it. The worktree fingerprint binds verification to the round exactly as before: a vendor Executor wrote to the same canonical worktree.
 
