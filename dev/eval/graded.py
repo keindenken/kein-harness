@@ -50,7 +50,8 @@ VOID = "void"                          # every replicate of some arm was void, s
 
 def void_replicate(graders, record):
     """The precondition graders this replicate failed, by name; empty when it is valid."""
-    return [g["name"] for g in graders if g.get("precondition") and not record["graders"][g["name"]]["passed"]]
+    # A precondition with no stored result was never run, as for a run stored before the grader existed, and cannot void it.
+    return [g["name"] for g in graders if g.get("precondition") and g["name"] in record["graders"] and not record["graders"][g["name"]]["passed"]]
 
 
 def load_case(directory):
@@ -82,7 +83,7 @@ def prepare_case_worktree(case_dir, destination, run_cmd):
     already reads a worktree — this keeps the two paths reading the same signal.
     """
     destination.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(case_dir / "fixture", destination / "fixture", dirs_exist_ok=True)
+    shutil.copytree(case_dir / "fixture", destination / "fixture", dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
     run_cmd(["git", "init", "--quiet", "--initial-branch", "eval"], cwd=destination)
     run_cmd(["git", "add", "-A"], cwd=destination)
     run_cmd(["git", "-c", "user.email=eval@kein", "-c", "user.name=eval",
@@ -266,6 +267,11 @@ def grade(grader, artifacts, record, judge_model, run_cmd):
         if "max" in grader:
             return len(used) >= grader.get("min", 0) and len(used) <= grader["max"], label
         return len(used) >= grader.get("min", 1), label
+
+    if kind == "exit_ok":
+        # The session's own exit status. Fail-closed: a record without one, as the self-test's empty run is, does not pass.
+        code = record.get("exit_code")
+        return type(code) is int and code == 0, f"exit status {code!r}"
 
     if kind == "llm":
         return _judge(grader, artifacts, record, judge_model, run_cmd)
@@ -1009,7 +1015,7 @@ def report(case, graders, records, roles=None):
     for grader in graders:
         name = grader["name"]
         if grader.get("precondition"):
-            per_arm = {arm: [r["graders"][name]["passed"] for r in runs] for arm, runs in records.items()}
+            per_arm = {arm: [r["graders"][name]["passed"] for r in runs if name in r["graders"]] for arm, runs in records.items()}
             label = PRECONDITION
         else:
             per_arm = {arm: [r["graders"][name]["passed"] for r in runs] for arm, runs in valid.items()}
