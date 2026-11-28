@@ -124,7 +124,10 @@ Under `--executor lead`, `dispatch --lead` records the lead's citations on the t
   - Plan rows: `plan §2.1 cites the fix by commit subject and test title`, `the S4 vitest row requiring …`.
   - A rule named rather than quoted: `RED before GREEN`, `AGENTS.md Cite code by ANCHOR, never by line number`.
   - Several are records findings: `are the dated closure notes accurate against the shipped code`, `register paragraphs true of the shipped code`. That is the same class the final-audit records loop above is about.
-- **Limits.** The instruction files were read at their current HEAD, not at each run's commit. Lane briefs are not stored in state, so a citation of a brief could not be checked against one.
+- **Limits.**
+  - All 22 `instruction:` values come from one directory, `descvi/descvi/.agents/kein/runs/lead/fsd/` (632 files). `runs/` is temporary, so other projects' runs are mostly gone.
+  - Among the distinct non-null `blocks` values that survive, 22 cite a clause, 22 `instruction:` and 10 `regression:`. So the prefix is as common as a clause there.
+  - The instruction files were read at their current HEAD, not at each run's commit. Lane briefs are not stored in state, so a citation of a brief could not be checked against one.
 
 **What a check would have to decide first.**
 - **Meaning (a).** `instruction:` means a repository or user instruction file, and its text must quote one (verbatim, folded, like a clause). Then about 21 of 22 past uses would be refused, and a brief's ask or a plan row would have to be written into the task's `completion_condition` if it is to block.
