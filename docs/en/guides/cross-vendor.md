@@ -123,5 +123,5 @@ Details that matter when you use them:
 - A role that is write-capable runs natively under `--reviewer`, whatever it names, because `ocs ask` refuses it.
 - A codex executor works best in its own worktree: `--worktree new --branch <type>/<slug>`. Its changes stay uncommitted on that branch for the lead to verify and commit, and the tree stays until the task is accepted, because a correction resumes the worker in it.
 - The lead must put the repository's instructions into every package it sends, since the bridge sends only the role prompt, worker layers and the task.
-- `--executor lead` is not a vendor. It lets the lead implement a task itself instead of delegating it, it does not combine with `--executor codex`, since `--executor` takes one value, and the skills reference describes it under `execute`.
+- `--executor lead` is not a vendor. It lets the lead implement a task itself instead of delegating it. It does not combine with `--executor codex`, since `--executor` takes one value. The skills reference describes it under `execute`.
 - Codex is the only other vendor for `--planner`; any other value is refused.

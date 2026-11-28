@@ -2791,7 +2791,7 @@ def main() -> int:
     dispatch_parser.add_argument("destination", type=Path)
     dispatch_parser.add_argument("task_ids", nargs="+", metavar="task-id")
     dispatch_parser.add_argument("--lead", action="store_true", help="the lead implements this one task itself; needs a run started with --executor lead and at least one --cite")
-    dispatch_parser.add_argument("--cite", action="append", default=None, metavar="PATH[:LINE]", help="a file of the task's scope the lead read, repeatable; only with --lead")
+    dispatch_parser.add_argument("--cite", action="append", default=None, metavar="PATH[:LINE]", help="a repository-relative path of a file in the task's scope the lead read, repeatable; only with --lead")
     dispatch_parser.add_argument("--next", dest="next_action", default=None)
 
     park_parser = commands.add_parser("park", help="pending|implementing|correcting -> parked; refuses a write-active task whose scope is not yet restored to its dispatch content and not clean against HEAD either")

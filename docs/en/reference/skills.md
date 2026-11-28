@@ -52,7 +52,7 @@ A lead-owned loop that carries a bounded code change or an executable plan throu
 
 For each task the lead seals the task's scope, dispatches one `kein:executor`, records the executor's fresh self-verification, then runs at least one independent reviewer chosen by risk. A `BLOCK` verdict opens a correction round and the next review is blind. `--reviewer` and `--executor claude|codex` name another vendor for a lane. `--executor lead` is not a vendor: it lets the lead implement a task itself, citing files in the task's scope that it read, or delegate the task to `kein:executor`, and it does not combine with `--executor codex`, since `--executor` takes one value. Review stays independent either way. `--primed` lets a correction go back to the reviewer that blocked it. `--max-rounds` caps review rounds. The state machine is `ocs state execute`.
 
-It writes run state under `runs/execute/`, and the executor, or the lead under `--executor lead`, changes the code under review. It does not invoke `ralplan`.
+It writes run state under `runs/execute/`, and the executor, or under `--executor lead` the lead for a task it took itself, changes the code under review. It does not invoke `ralplan`.
 
 ## findings
 
