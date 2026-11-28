@@ -1,0 +1,283 @@
+# 인기 스킬 레포에서 가져올 산문과 스킬 아이디어
+
+작성일: 2026-11-28. 상태: **미완.** 라운드 1과 2를 돌았고 둘 다 감사받았다. 라운드 2 감사의 정정은 반영했지만, 그 감사가 지목한 측정은 돌지 않았다(미해결 참고).
+
+이 문서는 오너 요청으로 한국어로 쓴다. 인용문은 검증할 수 있도록 원문(영어) 그대로 두고, 필요하면 한국어 풀이를 붙인다.
+
+## 질문
+
+이전 런(`.agents/kein/research/261125-popular-skill-repos.md`)이 리드의 사전 판단으로 걸러낸 두 축을 따라, 이미 클론해 둔 같은 열 개 레포에서 kein에 가져올 만한 것이 무엇인가.
+
+- **U-A 산문:** kein의 standing prompt, 스킬, 역할 파일에 넣었을 때 실제로 구속력을 갖는 개별 문장이나 짧은 규칙. 각 문장을 놓일 kein 파일과 줄에 짝짓고, `plugin/prompts/standing-prompt.md` 기준으로 거른다.
+- **U-B 스킬·도메인 아이디어:** kein에 없는 것.
+  - (a) kein이 아직 다루지 않는 개발 작업 종류. 오너는 kein이 이쪽을 거의 다루지 않는다고 본다.
+  - (b) 개발 밖의 도메인(마케팅, 학술 연구, 글쓰기 등). kein은 하나도 다루지 않는다.
+- 오너의 관심은 특히 산문에 있고, 아이디어에도 있다.
+
+원래 브리프(영어, 그대로):
+
+> From the same ten repos already cloned (msitarzewski/agency-agents, mattpocock/skills, affaan-m/ECC, DietrichGebert/ponytail, blader/humanizer, coreyhaines31/marketingskills, Imbad0202/academic-research-skills, wshobson/agents, mvanhorn/last30days-skill, cursor/plugins pstack), what is worth taking into kein along two axes the earlier run (.agents/kein/research/261125-popular-skill-repos.md) screened out by the lead's prior: (U-A) prose — individual sentences or short rules that would bind in a kein standing prompt, skill or role file, each mapped to the kein file and line it would sit beside, filtered by plugin/prompts/standing-prompt.md; (U-B) skill and domain ideas kein does not have — (a) kinds of development work kein does not cover yet (the owner says kein covers almost none of these), and (b) domains outside development such as marketing, academic research, writing (kein covers none). Owner is interested in prose especially, and in ideas.
+
+## 답
+
+**짧은 답.**
+- **산문 (U-A):** 가져올 문장은 이전 런이 본 것보다 많다. 다만 가장 강한 후보의 상당수는 kein 역할 파일에 이미 같은 말이 있다. 특히 `writer.md`와 `architect.md`, 그리고 `code-reviewer.md`의 masking 항목이 그렇다. 아래 A1~A10이 그 후보다. 라운드 1 감사의 정정 이후로 보면:
+  - kein에 완전히 없는 것은 A2, A6, A7이다.
+  - A1, A3, A4, A5, A8, A9, A10은 부분적으로 이미 있다. 넣으려면 기존 규칙과 부딪히는 자리를 정해야 한다.
+  - 열 개 모두, kein에서 실제로 구속하는지는 재지 않았다. 판단 지점을 부르는 eval 케이스가 아직 없다.
+  - 결정 지점이 kein에서 얼마나 자주 생기는지도 재지 못했다. 라운드 2가 센 것은 역할이 불린 횟수였고, 감사가 이것이 대리 지표라고 지적했다.
+  - 그러니 우선순위는 의견이다. 리드의 의견은 A4·A5(모든 워커의 보고와 verifier), A8(execute 완료 조건), A7 순이다. A2는 execute의 blind 리뷰에서는 성립하지 않고, ralplan의 deferral, closure 단계와 리드가 critic이나 사용자와 다투는 자리로 좁혀야 한다.
+- **스킬·도메인 (U-B):** 오너 말대로 (a)(b) 모두 kein에 거의 없다. 방법이 실제로 있는 후보는 B1~B12다. 개발 밖 도메인에서는 도메인 스킬 자체보다, 그 스킬들이 근거를 다루는 문장이 kein에 더 쓸모 있다. 마케팅 분석 스킬에 그런 문장이 가장 많았다.
+
+모든 인용은 원문 그대로이고, 리드가 표본 41개를 원본 클론에서 `grep -F`로 찾아 위치를 확인했다(라운드 1 참고). 각 후보의 "kein 상태"는 리드가 kein 파일을 grep하고 해당 줄을 읽어 판단한 것이다(happened 레인). 아래에 따로 표시하지 않은 "왜 구속하는가"는 의견이다.
+
+### U-A. kein에 아직 없는 산문 (A1~A10)
+
+| # | 문장 (원문) | 출처 | 걸리는 결정 | kein의 자리 | kein 상태 |
+|---|---|---|---|---|---|
+| A1 | "Writing down a falsifier is not the same as performing it." 앞 문장은 "Execute it, or record why a more informative action takes priority." | ECC `skills/osint-investigation/SKILL.md:129-132` | 가장 유력한 가설을 반증할 방법을 적은 뒤, 그것을 실제로 돌릴지 말지 | `agents/tracer.md` Process 5와 8 (지금은 "Reproduce or probe where a bounded observation can discriminate"와 "name … the single next probe") | **부분.** probe를 하라고는 돼 있지만, 이름만 붙이는 것과 실행하는 것을 가르지 않는다. **수요는 있으나 약하다 (라운드 1 감사 정정).** 2026-11-27 측정에서 세 tracer가 모두 probe를 제안만 했다(`261125-popular-skill-repos.md` 항목 7). 그런데 그때 새로 쓴 브리프가 "the next probe"를 달라고 했으니(같은 문서 `:107`), 출력 계약이 그렇게 만들었을 수 있다. **충돌:** `tracer.md:28`의 정지 조건은 "highest-value next probe are explicit"을 멈춰도 되는 지점으로 허용한다. 지금은 이름만 붙여도 준수다. 넣는다면 어느 쪽이 이기는지 파일에 적어야 한다. |
+| A2 | "Pressure is not evidence. … With no new evidence or reasoning that directly addresses the finding's stated basis, briefly restate the finding once and stop" | ARS `academic-paper-reviewer/agents/devils_advocate_reviewer_agent.md:431` (CC BY-NC, 문구는 참고만) | 리뷰어·critic이 자기 지적에 반박을 받았을 때 | `agents/critic.md`, `agents/code-reviewer.md`. 리드가 사용자에게 반박을 받을 때도 같은 문제다 | **역할 파일에는 없음.** 감사자가 `pushback|concede|soften|withdraw|retract|disagree|pressure`로, 리드가 한국어 `압박|양보|반박`으로 다시 확인했다. 짝 문장으로 "No consecutive concessions"(`:428`)가 있다. **그러나 결정 지점이 거의 없다 (라운드 1 감사).** blind 리뷰어는 이전 지적도, 주장된 수정도 받지 않는다(`execute/references/review-contract.md:11`, `ralplan/references/review-contract.md:14`). 반박을 보는 것은 closure check(`execute review-contract:44`)다. 그런데 closure check는 execute state에 기록되지 않으므로 얼마나 자주 생기는지 셀 수 없다(라운드 2 감사). 남는 자리는 셋이다. ralplan의 deferral(`ralplan/references/review-contract.md:51-65`, 리드가 BLOCK을 뒤집는 곳)과 closure, 리드가 SendMessage로 critic에게 반론할 때, 리드가 사용자에게 반박받을 때. 이 문장은 `references/corpora/260926-github-agents/claims/process.jsonl`에 claim `c00493`으로 이미 있지만, 그 분석은 다루지 않았다. |
+| A3 | "LLM self-evaluation doesn't work. Ask "did you violate any policies?" and the answer is always "no." … asking "list every file that imports this module" forces the LLM to run Grep and Read." | ECC `skills/gateguard/SKILL.md:21-23` | 스킬에 확인 단계를 쓸 때, 예/아니오 자기 점검으로 쓸지 도구를 써야 답할 수 있는 질문으로 쓸지 | `plugin/prompts/standing-prompt.md` "Can it bind?" 옆 | **부분.** `agents/designer.md:21`("Any self-check a skill asks of you is a fact check …")에만 있다. 스킬을 쓰는 사람에게 주는 규칙으로는 없다. 원문의 "verified experimentally"는 레포에서 재현되지 않는다. **standing-prompt 위반 (라운드 1 감사):** "the answer is always 'no'"는 검증되지 않은 절대 진술이라 그대로 옮기면 "A factual claim must carry its own check"에 걸린다. 옮긴다면 원리(사실을 요구하는 질문은 조회를 강제하고 확인 질문은 그러지 않는다)만 메커니즘으로 쓴다. |
+| A4 | "Writing "observed" for something you actually reasoned to is the one failure nobody can catch from reading your output, which is exactly why it's banned." | marketingskills `skills/conversion-tracking/SKILL.md:52` | 워커가 보고서에서 각 주장의 근거 상태를 적을 때 | `plugin/prompts/worker.md` (모든 워커에 적용) | **부분.** 관찰과 추론을 구분하라는 말은 `explore.md:25`, `tracer.md:21`, `writer.md:24`에 각각 있다. 하지만 워커 전체에 걸린 규칙은 아니고, "읽는 사람이 잡을 수 없다"는 메커니즘도 없다. 매 워커에 상주하는 비용이 들므로 `deliberate`가 필요하다. |
+| A5 | "When a check fails, suspect the observation method before the system." 함께 볼 문장: "A tag firing is not a conversion arriving. … Only the destination platform proves the conversion was received." | pstack `skills/principle-prove-it-works/SKILL.md:9`, marketingskills `conversion-tracking/SKILL.md:51` | 확인이 예상 밖으로 실패했을 때, 그리고 무엇을 "됐다"의 증거로 받을지 정할 때 | `agents/verifier.md`, `agents/qa-tester.md` | **부분.** `verifier.md:15,38`이 출처와 신선도를 따지지만, 실패 시 관측 방법을 먼저 의심하라는 순서와 증거는 받는 쪽에 있다는 원칙은 없다. |
+| A6 | "Belt-and-suspenders that "might help" is a hypothesis, not a fix. It does not ship. When evidence refutes a hypothesis, revert what it motivated." | pstack `skills/poteto-mode/playbooks/bug-fix.md:5` | 디버깅 중에 덧붙인 가드나 수정을 남길지 | `agents/executor.md` (correction 라운드), `agents/debugger.md` | **없음.** `refuted|revert what` grep 결과가 비었다. 감사자가 비슷한 표현을 찾았다. `executor.md:22`의 "Do not add speculative capability"와 `debugger.md:55`다. 하지만 반증된 가설이 낳은 변경을 되돌리라는 말은 없다. |
+| A7 | "If the test still passes, it proves nothing. … **Change the internals** and keep every observable result. If the test fails, it is pinned to the implementation." | pstack `skills/principle-test-behavior-not-implementation/SKILL.md:13-14` | 자기가 쓴 테스트를 판정하거나 남길지 정할 때 | `agents/test-engineer.md` | **없음.** 테스트를 약화하지 말라는 금지는 `executor.md:24,56`과 `qa-tester.md:25`에 있다. 하지만 테스트가 무엇을 증명하는지 두 번의 상상 편집으로 시험하는 방법은 없다. 감사자가 비슷한 표현을 찾았다. `test-engineer.md:15`의 "without duplicating implementation details"와 `:23`이다. 그래도 내부를 바꿔 보는 시험은 없다. |
+| A8 | "Boundary conditions defined alongside the done-criterion ("what it must NOT do") — anti-Goodhart; missing boundaries = a license to cheat." | ECC `skills/loop-design-check/SKILL.md:53` | 루프나 태스크의 완료 조건을 쓸 때 | `plugin/skills/execute/references/task-ledger-template.md`의 `completion_condition`, `plugin/skills/plan` | **부분 (라운드 1 감사 정정).** 비목표는 이미 요구된다. `planner.md:29,45`, `interview/SKILL.md:118,145`, `code-reviewer.md:33`, `verifier.md:34`. 빠진 것은 그것이 `completion_condition`까지 내려가지 않는다는 점뿐이다. **충돌:** `execute review-contract:36`은 지적이 완료 조건의 문구를 인용할 때만 BLOCK을 허용한다. 그러니 "하지 말 것"을 완료 조건에 넣으면 경계 위반이 BLOCK 사유가 된다. 의미가 바뀌는 변경이다. 이전 런의 항목 2(테스트 조작 함정 케이스)와 같은 실패를 겨냥한다. |
+| A9 | "**Dispatch the stage's declared inputs, not the accumulated pipeline.** … **Supersession means removal.** When a revision round replaces a draft, dispatch the current version only" | ARS `academic-pipeline/agents/pipeline_orchestrator_agent.md:762,764` | 리드가 워커 브리프를 조립할 때 | `plugin/prompts/lead.md` "Operating a worker" | **부분 (라운드 1 감사 정정).** 스킬 수준에서는 이미 장치가 있다. `ralplan/references/review-contract.md:14`("Do not include state history … revision note"), `ralplan/SKILL.md:49,57`, `execute/references/review-contract.md:62`("complete current text"). 빈 곳은 `plugin/prompts/lead.md`(5-23행 확인), 즉 스킬 밖에서 리드가 직접 쓰는 브리프뿐이다. 원문의 "measurably worsen"(`:760`)은 확인하지 않은 주장이고, 옮길 때 빼야 한다. |
+| A10 | "Stop when the run-to-run spread is larger than the effect." 함께 볼 문장: "Removing a piece that takes 10% of the run can make the run at most about 11% faster. A result past a limit measured something other than the work" | pstack `skills/principle-explain-the-number/SKILL.md:9`, `skills/benchmark-checklist/SKILL.md:23` | eval이나 측정 결과를 믿고 행동하기 전 | `.claude/skills/sharpen` (개발용, 배포하지 않음) | **부분 (라운드 1 감사 정정. 라운드 1의 "없음"은 틀렸다).** 영어 grep이 한국어 파일을 못 봤다. `.claude/skills/sharpen/references/verdicts.md:42`("리플리케이트가 적다. 런은 비싸고 분산은 크다.")와 `:56-87`(arm당 리플리케이트 수, "작은 효과를 큰 분산으로 재려고 n을 올리는 것이 가장 비싼 순서다")가 이미 있다. 새로운 것은 "편차가 효과보다 크면 멈춘다"는 정지 규칙과 상한 산수(10%를 빼면 최대 약 11%)뿐이다. **충돌:** 리플리케이트 정책과 만나는 자리를 적어야 한다. 수요: 2026-11-27 tracer 재측정에서 대조군도 같이 움직여 n=3으로는 효과를 가를 수 없었다. |
+
+### U-A. 이미 kein에 있는 것 (가져올 필요 없음)
+
+- **추론을 사실로 쓰지 않는다, 지어낸 구체보다 모호한 표현이 낫다, 고칠 게 없으면 그대로 둔다** (humanizer, wshobson avoid-ai-writing): `agents/writer.md:24-30`에 이미 있다("Never state an inference or an assumption as fact", ""No change needed" is a valid result").
+- **주장을 강하게 만들지 말고 글을 고쳐라** (ARS `draft_writer_agent.md:684`): `writer.md:40` "it may not make its claim stronger than its evidence"가 같다. 다만 ARS는 양방향이다("silently *weakening* misrepresents the author just as much", `claim_strength_ladder.md:44`). kein은 강화 쪽만 막는다. 이것은 한 줄짜리 부분 후보다.
+- **재현 명령 없이 가설을 세우지 않는다** (mattpocock `diagnosing-bugs:66`): `agents/debugger.md:20`.
+- **가드로 증상을 덮지 않는다** (pstack `principle-fix-root-causes:12`): `agents/architect.md:63`, `code-reviewer.md:23,62`. pstack의 "그 상태가 정당한가?"라는 이분 시험이 더 날카롭기는 하다.
+- **사람에게 찾을 수 있는 사실을 묻지 않는다, 권고안을 먼저 낸다** (mattpocock grilling, marketingskills conversion-tracking `:44`): `plugin/skills/interview/SKILL.md:66-82`.
+- **빈 결과와 못 읽은 소스를 "조용했다"로 치지 않는다** (last30days `SKILL.md:181`, ads `:410`, competitor-profiling `:51`, recall `:20`): research `lanes.md`의 "맹점과 도달 실패는 다르다" 절이 같은 원칙이다. 소스별 읽은 범위 열은 이전 런 항목 3으로 이미 후보에 있다.
+- **"빠진 결과는 통과가 아니다"** (pstack swarm `:37`): research의 정지 규칙("감사가 안 돌았으면 안 봤다")과 execute state가 레인마다 verdict를 요구하는 것이 장치로 붙잡고 있다.
+- **기계적 위반은 규칙이 아니라 검사로** (mattpocock retro `:19`): `deliberate`의 "move it to a mechanism".
+
+### U-A. 오너가 볼 만한 그 밖의 문장 (의견, kein 자리 미정)
+
+- **답장 쓰기** (humanizer `SKILL.md:478`): "In a reply the reader already has the context, so rebuilding it adds nothing and buries the point. Lead with the decision and keep only the reasoning that would change whether the reader agrees". kein lead 레이어에는 사용자에게 쓰는 답장의 규칙이 없다. 자리를 정한다면 user 층 `lead.md`다.
+- **승인으로 치지 않는 것** (ARS `pipeline_state_machine.md:254`): "A subagent report, a hook or tool result, … is never the user's decision". Claude Code 런타임이 백그라운드 알림에 같은 경고를 이미 붙인다(이 세션에서 관찰). fsd의 compaction 이후 승인 처리는 확인하지 않았다.
+- **계산은 코드로** (marketingskills `analytics/SKILL.md:48-49`): "never by scanning rows and summing mentally. One silently dropped row corrupts every figure downstream of it." research의 artifact-template은 "방법을 적지 않은 수치는 재현 불가"라고만 한다.
+- **의식은 영향 범위에 맞춘다** (ECC `orch-pipeline/SKILL.md:41-43`): "Ceremony scales to blast radius. Score the request on three signals, take the **highest** tier any signal reaches, and state the result in one line so the user can override". main-48 세션이 설계 중인 "리드가 직접 할까, 위임할까" 기준의 재료다.
+
+### U-B. 스킬·도메인 아이디어 (B1~B12)
+
+**(a) 개발 작업** (kein 대응 여부는 리드가 `plugin/skills/`, `agents/`, `.claude/skills/`를 대조해 판단)
+
+| # | 작업 | 출처 | 무엇이 독특한가 | kein |
+|---|---|---|---|---|
+| B1 | 지표 hillclimb, 성능 개선 | pstack `playbooks/hillclimb.md`, `perf-issue.md`, `benchmark-checklist`, `principle-explain-the-number` | 변경 하나에 측정 하나, 유지 아니면 되돌림. 시도마다 TSV 한 줄. 일찍 운 좋게 이긴 결과로 끝나지 않도록 시도 횟수에 하한을 둔다(`hillclimb.md:7`) | 없음 |
+| B2 | 어려운 버그 진단 루프 | mattpocock `skills/engineering/diagnosing-bugs` | 1단계는 "빨갛게 될 수 있는 명령"을 이미 한 번 돌려 두는 것이다. 가설 3~5개를 "If X … then changing Y" 형식으로 세우고, 디버그 로그에 태그를 붙여 grep 한 번으로 치운다(`:57-110`) | `debugger` 역할은 있고 워크플로 스킬은 없다 |
+| B3 | 프로젝트 검증 스킬 생성 | pstack `create-verification-skill`, `maintain-verification-skill` | 사용자 관점의 feature map, Launch/Doctor/Drive/Evidence/Cleanup 절. 한 번도 실행하지 않은 생성물은 초안이다(`:40`) | `qa-tester` 역할만 있다 |
+| B4 | 기록에서 설계 이유 찾기, 사람에게 다시 설명하기 | pstack `why`, `how`, `recall`, `ketchup`; mattpocock `teach`, `wait-what` | 코드가 아니라 커밋과 PR 기록에서 답한다. 사람이 결정해야 할 것마다 권고안과 근거를 붙인다 | `handoff`는 에이전트용이다. 사람용은 없다 |
+| B5 | 이슈·PR triage 상태 기계 | mattpocock `skills/engineering/triage` (+ `AGENT-BRIEF.md`, `.out-of-scope/`) | 범주 역할 둘과 상태 역할 다섯. 거절한 요청의 지식 베이스. 코드보다 오래가는 브리프 형식 | 없음 |
+| B6 | 아키텍처 deepening, 도메인 용어집·ADR | mattpocock `codebase-design`, `domain-modeling`, `improve-codebase-architecture` | 금지 동의어가 있는 공용 어휘. 삭제 시험. ADR은 되돌리기 어렵고, 맥락 없이는 놀랍고, 실제 트레이드오프가 있을 때만 쓴다(`domain-modeling:68-73`) | `architect` 역할은 있고 스킬은 없다 |
+| B7 | 결정 도구로서의 프로토타입 | mattpocock `prototype`, pstack `playbooks/prototype.md` | "결정이 없으면 프로토타입도 없다"(`prototype.md:7`). 로직은 HTML 파일 하나, UI는 한 경로에 변형 여럿 | 없음 |
+| B8 | 루프·자율 실행 설계 리뷰 | ECC `skills/loop-design-check` | 실패 모드 다섯(구호 같은 목표, 스스로 채점하는 검증자, Goodhart, 실행 중 질문, 낡은 기억)과 "만들 가치가 있는가" 게이트(`:37-42`, `:99-107`) | `fsd`가 무인 실행을 하지만, 실행 전 설계 검토는 없다 |
+| B9 | 스킬 준수 측정 | ECC `skills/skill-comply` | 지지·중립·경쟁 세 강도의 시나리오를 `claude -p`로 돌리고, 도구 호출 순서를 결정적으로 검사한다(`:11-17`) | `dev/eval`이 있다. 이것은 케이스 설계의 재료다 |
+
+**(b) 개발 밖 도메인**
+
+| # | 도메인 | 출처 | 무엇이 독특한가 |
+|---|---|---|---|
+| B10 | 측정·분석 (마케팅) | marketingskills `analytics`, `attribution`, `conversion-tracking`, `ads`, `ab-testing` | 근거 규율이 가장 촘촘하다. 같은 닫힌 관측 창끼리만 나눈다, 창이 다른 숫자는 더하지 않는다, 계산은 코드로, 원인을 못 찾았으면 못 찾았다고 쓴다 |
+| B11 | 회사·경쟁사·커뮤니티 리서치 | marketingskills `reverse-engineer-marketing`, `competitor-profiling`; ECC competitive 파이프라인; wshobson `social-evidence-research`; last30days | 관찰/추론/미발견 세 단 라벨이 네 스킬에 반복된다. 수집 전에 프로토콜을 적는다(`social-evidence-research:19`). 확인 대상의 부분마다 증거 기록을 남긴다 |
+| B12 | 학술 연구, 글쓰기, 의사결정 회의체 | ARS `claim_strength_ladder`, `sr-screener`, `ai_research_failure_modes`; humanizer; mattpocock `writing-fragments/beats/shape`; ECC `council`, marketingskills `marketing-council` | 주장 강도 사다리(양방향). 이중 블라인드 선별. 리드가 남의 의견을 읽기 전에 자기 입장을 적는다(`council:76-83`). 반대 입장 자리를 반드시 하나 둔다(`marketing-council:56`) |
+
+공급망·영업·의료·법률 같은 나머지 도메인은 대부분 페르소나와 프레임워크 요약이고, 레인이 설명만 보고 판단했다(ECC 25번, agency-agents 35번).
+
+**범위에 대한 의견.**
+- kein은 개발 하네스다. (b) 도메인 스킬을 직접 들이기보다, 들인다면 `kein-findings`처럼 별도 플러그인으로 두는 편이 맞아 보인다.
+- (b)에서 kein 본체에 바로 쓸 것은 도메인이 아니라 근거를 다루는 문장이다. A4·A5와 위의 "계산은 코드로"가 그렇다.
+- (a)의 B1, B2, B8은 kein의 `execute`·`fsd`와 직접 맞물린다.
+
+## 분해와 배정
+
+이 분해는 자료를 읽기 전에 세운 것이므로 가정이다. 라운드 감사가 이를 교정한다.
+
+| 단위 | 레인 | 담당 |
+|---|---|---|
+| U-A1. 각 레포에서 에이전트를 구속할 후보 문장. 실제 선택지와 따를 수단이 있고, 레포를 보면 알 수 있는 내용이 아니어야 한다. 원문 그대로, `파일:줄` 포함 | 규정된 것 (레포에는 실행 기록이 아니라 명세가 들어 있다) | 레포 크기로 나눈 `kein:document-specialist` 레인 넷 (아래) |
+| U-A2. kein에 이미 있는 말인지, 넣는다면 어디(`파일:줄`)인지. `plugin/prompts/standing-prompt.md`로 거른다 | 일어난 것 (kein 자체 파일) | 리드 |
+| U-B1. 각 레포의 스킬·에이전트가 하는 일을 작업 단위로 묶고, (a) 개발 작업과 (b) 개발 밖 도메인으로 나눈다 | 규정된 것 | 같은 레인 넷 |
+| U-B2. kein에 대응하는 것이 있는지, 그 아이디어가 kein 범위에 맞는지 | 일어난 것 (kein의 `plugin/skills/`, `agents/`, `.claude/skills/`) | 리드 |
+
+레인 분할. 괄호 안은 Markdown 파일 수이고, `find <clone> -name '*.md' -not -path '*/.git/*' | wc -l`로 셌다.
+- L1: ECC (2,928).
+- L2: academic-research-skills (1,159), humanizer (4).
+- L3: wshobson/agents (795), marketingskills (494).
+- L4: agency-agents (330), pstack (150), mattpocock/skills (130), last30days-skill (125), ponytail (60).
+
+**소스.** 이전 런의 클론을 그대로 쓴다. 위치는 `/private/tmp/claude-501/-Users-kein-Documents-workspace-dev-kein-harness-main/ca266b91-1490-46c4-a3aa-244ff08b2310/scratchpad/repos/`이고, 세션 scratchpad라 지워질 수 있다. HEAD:
+
+| 레포 | HEAD |
+|---|---|
+| agency-agents | `8ae6164` |
+| mattpocock/skills | `6f7f783` |
+| ECC | `4adeee6` |
+| ponytail | `ebd8654` |
+| humanizer | `a32f244` |
+| marketingskills | `8fd2fca` |
+| academic-research-skills | `18749d8` |
+| wshobson/agents | `c96b5f6` |
+| last30days-skill | `7c2e1c2` |
+| cursor/plugins | `b7b93c3` |
+
+**선행 스윕.**
+- `.agents/kein/research/261125-popular-skill-repos.md`는 kein에 기록된 수요를 기준으로 메커니즘에 순위를 매겼고, 산문은 리드의 사전 판단으로 걸렀다. 이 사실은 그 문서의 짧은 답에 2026-11-28 자로 적혀 있다. 거기서 지나가며 메모한 산문 후보는 이번 런의 결과가 아니라 입력이다. 항목 7의 research-synthesist 문장들, pstack `worker.md`와 `poteto-mode`의 문장들이 그렇다.
+- `references/corpora/260818-github-skills/`는 2026-08에 스킬 파일마다 "직접 해 본 사람만 쓸 수 있는" 문장을 하나씩 원문 그대로 뽑았다.
+  - 이번 질문과는 다르다. 그쪽은 남이 도출할 수 없는 도메인 지식을 찾았고, 이쪽은 구속력 있는 규칙을 찾는다. 석 달 전 자료이기도 하다.
+  - 열 개 중 아홉 레포의 기록이 들어 있다. `grep -c <owner/repo> provenance.tsv`로 센 결과는 agency-agents 0, mattpocock 98, ECC 25, ponytail 13, humanizer 2, marketingskills 108, academic-research-skills 422, wshobson 23, last30days 108, cursor/plugins 28이다.
+  - 그래서 U-A의 교차 확인용이지 대체물이 아니다.
+- `references/corpora/260926-github-agents/`(글쓰기 역할 에이전트 1,089개)와 `260926-github-designers/`(디자인 에이전트 405개)는 공개 코퍼스가 writer와 designer 역할에 대해 말하는 바를 이미 분석했다. U-B에서 나오는 글쓰기·디자인 아이디어는 새로 도출하지 않고 이 분석과 대조한다.
+
+## 라운드
+
+### 라운드 1
+
+- **물은 것:** 열 개 레포 전체에 대해 U-A1과 U-B1.
+- **레인:** 위의 L1~L4를 병렬로.
+- **돌아온 것:** 네 레인 모두 산문 후보 30개 안팎과 작업 묶음 30~40개를 돌려줬다.
+  - **읽은 범위** (레인 자기 보고):
+    - ECC: 2,928개 중 정독 약 14, 부분 약 22, 제목만 약 20. 나머지 약 280개 스킬, 약 60개 에이전트, `docs/` 1,535개는 이름이나 설명만 봤다.
+    - ARS: 약 760개가 eval·테스트 fixture였다. 정독 약 17, 부분 약 25. 나머지 에이전트 약 35개와 설계 문서는 이름만 봤다.
+    - humanizer: `SKILL.md`와 `AGENTS.md`를 정독했다.
+    - wshobson: 정독 19, 나머지 약 760개는 이름만.
+    - marketingskills: 정독 2, 부분 18, guardrail 문구 grep 약 120줄. `references/`는 읽지 않았다.
+    - mattpocock: 약 28개 정독.
+    - pstack: 플레이북 전부와 원칙 21개, 스킬 12개 정독.
+    - last30days: `SKILL.md` 앞 200줄과 레퍼런스 일부. 엔진 코드는 열지 않았다.
+    - agency-agents: 정독 5, 나머지 약 300개는 description만.
+    - ponytail: 스킬 5개 전부.
+  - **인용 검증 (리드):** 레인마다 10~11개, 모두 41개를 원본 클론에서 `grep -F`로 찾았다. 41개 모두 있었다. 두 개(ECC osint `:131`, frontend-design-direction `:67`)는 원문이 줄바꿈으로 나뉘어 있어서 한 줄 검색에는 걸리지 않았고, `sed`로 확인했다. 하나(analytics `:48`)는 실제 위치가 `:49`였다.
+  - **kein 대조 (리드):** 후보 주제마다 kein 파일 집합(`plugin/prompts`, `agents`, `plugin/skills`, `plugin-findings/skills`, `.claude/skills`, `~/.agents/kein/prompts`)을 `grep -rn -i -E`로 훑었다. 맞은 줄은 직접 읽었다. 결과가 답의 "kein 상태" 열이다.
+- **감사 (새 `kein:critic`, 2026-11-28), 요지 인용:**
+  - **소스 맹점:**
+    - 네 레인 모두 규정된 것 레인(SKILL.md와 에이전트 문서)만 읽었다. 그 문서는 어떤 문장이 실제로 행동을 바꿨는지 보여줄 수 없다. "왜 구속하는가"는 전부 의견이다.
+    - 클론이 모두 shallow라(`rev-list --count HEAD` = 1) 규칙이 사고 뒤에 들어왔는지, 나중에 뒤집혔는지 알 수 없다.
+    - 메울 레인: 출처 레포의 일어난 것(`gh api` 커밋 이력), kein의 일어난 것(sharpen 대조 arm). 다만 `dev/eval/cases/`에 tracer, critic, test-engineer, verifier, debugger, executor를 부르는 케이스가 없어서 A1, A2, A5, A6, A7은 지금은 잴 수 없다.
+    - kein 대조는 영어 `grep -E`만 써서, 한국어 파일을 볼 수 없었다.
+  - **분해 맹점:**
+    - 물은 것은 U-A1(수확), U-A2(겹침과 자리), U-B1(묶음), U-B2(겹침과 범위)였다.
+    - 묻지 않은 것은 후보마다 kein에 그 결정 지점이 실제로 생기는가, 그리고 들어간 뒤 구속하는지 어떻게 알 것인가다(일어난 것 레인: kein 실행 기록과 eval).
+    - open/closed thread가 이미 판정한 주제인지도 묻지 않았다.
+  - **겹침 판정 정정:**
+    - A10은 "없음"이 틀렸다(`sharpen/references/verdicts.md:42,56-87`).
+    - A9와 A8은 "없음"이 너무 강하다(스킬 수준 장치, 비목표 요구).
+    - A7과 A6은 대체로 맞지만, 비슷한 표현을 놓쳤다.
+    - A2는 역할 파일에 없음이 확인됐다. A3은 부분이 확인됐다.
+  - **standing-prompt 위반:**
+    - A3의 절대 진술.
+    - A1과 `tracer.md:28`의 충돌.
+    - A1의 수요 근거가 브리프 탓일 수 있다는 점.
+  - **약속 미이행:** 코퍼스 대조를 하지 않았다. A2의 문장은 `260926-github-agents`의 claim `c00493`이다. 나머지 A 인용 아홉 개는 어느 코퍼스에도 없다(`grep -rlF`).
+  - **맹점과 도달 실패:** shallow 클론은 도달 실패다(`gh`로 이력을 가져올 수 있다). 레인 보고가 디스크에 없는 것은 기록 공백이다. 이름만 본 파일들은 모집단 선택이다.
+
+### 라운드 2
+
+- **물은 것:** 라운드 1 감사가 레인과 함께 지목한 맹점 셋.
+  - 한국어를 포함한 kein 재대조와 thread 확인.
+  - 출처 파일의 커밋 이력.
+  - 후보마다 결정 지점이 kein에서 실제로 생기는가.
+- **레인:** 일어난 것. 리드가 직접 돌았다.
+- **돌아온 것:**
+  - **한국어 재대조:**
+    - 대상은 라운드 1 파일 집합에 `.agents/docs/open-threads.md`, `closed-threads.md`, `.agents/docs/skills/`를 더한 것이다. `반증|압박|양보|반박|자기 점검|관찰.{0,20}추론|되돌리|하지 말아야|비목표` 같은 한국어 패턴을 영어 패턴과 함께 썼다.
+    - 감사자가 찾은 것 말고는 새로 겹치는 것이 없었다.
+    - thread 중 이 주제들을 판정한 항목도 없었다. 맞은 것은 ralplan 비교 문서 두 줄인데, 다른 맥락의 "반박"과 "양보"였다.
+  - **출처 이력:** `gh api --paginate "repos/<repo>/commits?path=<path>&per_page=100"`로 가져왔다. 인용한 줄이 언제 들어왔는지는 shallow 클론으로 알 수 없어서, 파일 단위로만 봤다.
+
+    | 후보 | 커밋 수 | 기간 | 읽을 만한 것 |
+    |---|---|---|---|
+    | A1 ECC osint | 6 | 2026-09-21 하루 | **정정 (라운드 2 감사):** ECC가 새로 쓴 파일이 아니다. 추가 커밋 `559c295`의 `ATTRIBUTION.md`(HEAD에는 없음)에 따르면 shoyann/RZK-The-Hunter(`awesome-osint-operator` 1.4.0)를 각색한 것이고, 라이선스는 **CC BY-SA 4.0**이다. 문구를 옮기면 같은 조건으로 공유해야 한다. ARS처럼 생각만 가져가고 문장은 새로 써야 한다. 원문의 이력은 업스트림 레포에 있고, 읽지 않았다 |
+    | A2 ARS devils_advocate | 36 | 2026-02 ~ 11 | 압박 규칙은 `#274 … pressure-stable boundary reinforcement`(2026-06-08)에서 들어왔다. L2가 읽은 설계 문서 274는 "self-simulation is theater"라며 측정하지 않았다고 스스로 밝힌다 |
+    | A3 ECC gateguard | 40 | 2026-04 ~ 11 | `rewrite routineBashMsg to use fact-presentation pattern`(2026-04-21) |
+    | A4 marketingskills conversion-tracking | 25 | 2026-10 ~ 11 | 구체 사례(`don't count a Formidable conversion after a failed AJAX submit`)를 고친 커밋이 있다. 실제 실패를 고치며 다듬어진 파일이다 |
+    | A5, A6, A7, A10 pstack | 4~16 | 2026-05 ~ 11 | 넷 다 `cut 19 more instructions Opus 5.5 does not need (#419)`, `distill skill prompts to cut tokens (#538)` 같은 삭제 작업을 거치고도 남았다. 삭제 작업에서 살아남았다는 것은 약한 근거다(의견) |
+    | A8 ECC loop-design-check | 4 | 2026-06 ~ 09 | 특기할 것 없음 |
+    | A9 ARS pipeline_orchestrator | 86 | 2026-02 ~ 11 | `Context Hygiene dispatch discipline`(2026-06-09)에서 들어왔다 |
+
+  - **결정 지점이 kein에서 생기는가:**
+    - **역할 호출 횟수 (라운드 2 감사가 다시 셈).**
+      - 감사자는 `~/.claude/projects` jsonl에서 서로 다른 `tool_use` id를 셌다. 리드가 처음 센 패턴 맞은 횟수는 대략 세 배 부풀어 있었다. 한 번의 호출이 여러 줄에 기록되고, `api-request-blob`에도 남기 때문이다.
+
+        | 역할 | 서로 다른 호출 | 패턴이 맞은 횟수 |
+        |---|---|---|
+        | tracer | 5 | 17 |
+        | debugger | 18 | 70 |
+        | test-engineer | 24 | 67 |
+        | critic | 304 | 899 |
+
+      - 범위도 좁다. 모든 프로젝트를 합친 값이고, 대부분 `descvi-*`와 `worktree-*`에서 나왔다. kein-harness-main에서 불린 critic은 8번이다. `ocs team`/`ocs ask` 레인과 eval arm은 포함되지 않는다.
+      - **이 수는 결정 지점이 아니다.** 역할 파일이 몇 번 로드됐는지를 셀 뿐이다. "반증 방법을 적고 실행하지 않는" 결정은 리드의 진단, debugger, research에서도 생긴다. 테스트를 남길지는 execute에서 주로 executor가 정한다. 그래서 "A1의 결정 지점은 드물다"는 결론은 이 수에서 나오지 않는다.
+    - **보관된 execute state 57개의 리뷰 역할.** `find ~/Documents/workspace -path '*/.agents/kein/runs/*' -name state.json`으로 찾아 `reviewer_role`을 셌다.
+
+      | 역할 | 지적 수 |
+      |---|---|
+      | code-reviewer | 376 (+61 `@claude`) |
+      | verifier | 125 |
+      | architect | 50 |
+      | critic | 34 |
+      | test-engineer | 32 (+12) |
+
+      `"primed": true`는 0번이다.
+      - **정정 (라운드 2 감사):** `primed`는 런 전체에 거는 `--primed` 플래그다(`execute/scripts/state.py:1037,2070`). closure check마다 붙는 표시가 아니다. 2026-09-26(`4a41c57`)에 생겼다.
+      - 그리고 "execute state 57개"는 실제로는 execute 32, ralplan 15, fsd 10이다. 그래서 위 리뷰 역할 표에는 ralplan 리뷰어가 섞여 있다.
+      - 따라서 "A2는 execute 안에서 생기지 않았다"는 보이지 않았고, 재지 않은 것이다.
+- **이 라운드의 결과로 바뀐 판단:** 감사 뒤에 남은 것은 짧은 답의 우선순위 의견뿐이다. 결정 지점의 빈도는 재지 못했다.
+- **감사 (새 `kein:critic`, 2026-11-28), 요지 인용:**
+  - **소스 맹점:**
+    - 역할 호출 수는 세 배쯤 부풀었다(정정값은 위 표). 게다가 결정 지점이 아니라 역할 로드 횟수다. 그래서 "A1은 드물다"는 따라 나오지 않는다. A7도 같다. 테스트를 남길지는 주로 executor가 정한다.
+    - `primed` 0회로는 A2의 결정 지점이 없다는 것을 보일 수 없다. 플래그의 의미가 다르고, 생긴 시점이 늦고, 기록되지 않는 closure도 있고, 셈에 ralplan과 fsd state가 섞였다.
+    - 메울 레인은 일어난 것이다. 결정 자체를 transcript에서 센다. 예를 들어 제안된 probe와 실행된 probe, 이전 리뷰어에게 보낸 SendMessage, ralplan deferral.
+  - **도달 실패:**
+    - A1 출처는 업스트림 각색본이다(CC BY-SA 4.0). `commits?path=`는 각색을 따라가지 못한다. 업스트림 레포에 `gh api`를 쓰면 메울 수 있다.
+    - 인용한 줄의 날짜는 커밋별 patch나 non-shallow 클론의 `git log -S`로 알 수 있다.
+  - **분해 맹점:**
+    - kein에서 각 결정이 실제로 어디서 내려지는가. 어느 역할 파일에 들어갈지와는 다른 질문이다.
+    - A2가 ralplan의 deferral, closure 단계에서 생기는가.
+  - **라운드 1 감사에서 이어진 미이행:**
+    - B12를 `260926-*`와 대조하지 않았다. 예를 들어 `260926-github-agents/analysis/synthesis.md:437,263`과 `themes/style.md:136`이 이미 ARS의 주장 보정을 분석했다.
+    - U-A를 `260818`과 주제 수준에서 대조하지 않았다. `pass1/pass2.jsonl`에 "falsif"가 11번 나온다.
+    - `c00493`은 인용 9개를 담은 파일 단위 id다. 260926 분석은 그 파일의 다른 줄만 인용했다.
+  - **일관성:**
+    - 짧은 답에서 A4와 A5가 빠졌다.
+    - 라운드 표시가 틀렸다. A8~A10 정정은 라운드 1 감사에서 왔다.
+    - 상태 줄이 낡았다.
+- **리드가 반영한 것 (읽기만 했다):**
+  - 위 정정 전부.
+  - A1 출처의 `ATTRIBUTION.md`를 `gh api "repos/affaan-m/ECC/contents/skills/osint-investigation/ATTRIBUTION.md?ref=559c295"`로 직접 확인했다.
+  - 짧은 답, 라벨, 상태 줄을 고쳤다.
+- **돌지 않은 것:** 감사가 지목한 측정(결정 자체를 transcript에서 세기), 코퍼스 대조, 업스트림 이력. 모두 메울 레인이 있으므로 정지 규칙상 다음 라운드가 열려 있다. 리드는 여기서 오너의 판단을 받으려고 멈췄다. 깨끗하게 끝난 감사가 아니다.
+
+## 한계
+
+- **모집단:**
+  - 오너가 고른 레포 열 개를 커밋 하나씩 읽었다. 큰 레포는 표본만 읽었다. ECC는 2,928개 중 정독 약 14개, wshobson은 795개 중 19개, agency-agents는 330개 중 5개다. 나머지는 이름이나 description으로 판단했다. 그러니 "그 레포에 X가 없다"는 말은 이 문서에서 성립하지 않는다.
+  - 레인이 고른 것은 "방법처럼 보이는" 파일이다. 레인 스스로 이 편향을 밝혔다.
+- **"구속하는가"는 전부 의견이다.** kein에서 잰 후보는 없다. tracer, critic, test-engineer, verifier, debugger, executor를 부르는 eval 케이스가 없기 때문이다.
+- **남은 맹점:**
+  - 결정 지점이 kein에서 얼마나 자주 생기는지 모른다.
+  - 출처 문장이 사고 뒤에 들어왔는지 모른다.
+- **도달 실패:**
+  - 클론이 shallow라 인용한 줄의 날짜를 알 수 없다. 커밋별 patch나 non-shallow 클론이 있으면 열린다.
+  - A1 원문의 업스트림 이력을 읽지 않았다(`shoyann/RZK-The-Hunter`).
+- **기록 공백:** 네 레인의 전체 보고는 디스크에 없다. 실질은 답과 라운드 1 절에 옮겼다. 원본은 세션 transcript에만 있다.
+- **라이선스:** academic-research-skills는 CC BY-NC 4.0이다. ECC의 osint 스킬은 CC BY-SA 4.0 각색본이다. 둘 다 생각만 가져가고 문장은 새로 쓴다. 나머지 출처는 MIT다(이전 런 확인).
+
+## 미해결
+
+다음 세션의 브리프. 순서는 리드의 의견이다.
+
+1. **결정 지점 세기 (라운드 3 후보).** transcript에서 다음 세 가지를 센다. 이 결과가 우선순위 의견을 대체한다.
+   - A1, A5: tracer, debugger, 리드 턴에서 제안된 probe와 실행된 probe.
+   - A2: 이전 리뷰어에게 보낸 SendMessage와 ralplan deferral.
+   - A7: executor가 쓴 테스트와 test-engineer가 쓴 테스트.
+2. **A4, A5, A8은 `/kein:deliberate`로.** A8은 완료 조건에 "하지 말 것"을 넣으면 BLOCK 의미가 바뀐다. 이 결정이 먼저다.
+3. **eval 케이스.** 판단 역할 하나(tracer나 test-engineer)를 부르는 케이스가 있어야 A1이나 A7을 `sharpen`으로 잴 수 있다. 이전 런의 함정 eval 케이스(항목 2)와 같이 만들 수 있다.
+4. **코퍼스 대조.** B12와 `260926-*`, U-A와 `260818`(주제 수준).
+5. **B 아이디어는 범위 결정이 먼저다.** (a) B1, B2, B8은 kein의 `execute`, `fsd`와 맞물린다. (b) 도메인을 별도 플러그인으로 둘지는 오너가 정한다.
