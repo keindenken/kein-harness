@@ -223,6 +223,11 @@ def grade(grader, artifacts, record, judge_model, run_cmd):
         tool = grader["tool"]
         if tool in ("Skill",):
             used = record.get("skills_invoked") or []
+            # `slash: true` also counts a skill the prompt's own slash command expanded, which is how a
+            # pinned case enters and which never calls the `Skill` tool. Opt-in, so a grader asking
+            # whether the model chose a skill by its description is not passed by the prompt choosing it.
+            if grader.get("slash"):
+                used = used + (record.get("commands_expanded") or [])
         elif tool in ("Agent", "Task"):
             used = record.get("subagents_dispatched") or []
             # `agent:` narrows a dispatch count to one subagent type, namespaced or bare, the way

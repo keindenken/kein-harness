@@ -474,6 +474,36 @@ def summarize_events(path):
     }
 
 
+def commands_expanded(config_home):
+    """The skills a slash command in the prompt expanded into the lead's context, read from Claude Code's own transcript.
+
+    A pinned prompt, `/kein:execute ...`, never calls the `Skill` tool: the client expands the command before the model sees anything, so `summarize_events` records no skill and a `tool_used: Skill` grader fails exactly when entry worked. The stream-json event stream carries no trace of the expansion either; checked on a live `-p` run, it goes from `system/init` straight to the first assistant turn. The transcript under the config home's `projects/` does: a user entry whose text is `<command-name>/kein:execute</command-name>`, followed by a meta user entry that starts `Base directory for this skill:`, which is the skill's body arriving. A command counts only when both are there, so a slash command naming a skill the arm does not have, which reaches the model as plain text, does not count as entry.
+
+    Only session files at the top of each project directory are read. Subagent transcripts sit one level down, and a lane's context is not the lead's entry.
+    """
+    projects = Path(config_home) / "projects"
+    found = []
+    for transcript in sorted(projects.glob("*/*.jsonl")) if projects.is_dir() else []:
+        pending = None
+        for line in transcript.read_text(errors="replace").splitlines():
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if entry.get("type") != "user" or entry.get("isSidechain"):
+                continue
+            content = (entry.get("message") or {}).get("content")
+            text = content if isinstance(content, str) else "".join(
+                block.get("text", "") for block in content or [] if isinstance(block, dict))
+            if pending and entry.get("isMeta") and text.startswith("Base directory for this skill:"):
+                found.append(pending)
+                pending = None
+                continue
+            start, end = text.find("<command-name>/"), text.find("</command-name>")
+            pending = text[start + len("<command-name>/"):end].strip() if 0 <= start < end else None
+    return found
+
+
 def _argv_value(command, flag):
     """The value that followed `flag` in a recorded argv, one token per line."""
     lines = command.splitlines()
@@ -1119,6 +1149,9 @@ def run_case_mode(options, model, config_home_root):
         print(f"[{arm}] run {index + 1}/{replicates} started ({model})", file=sys.stderr)
         outcome = launch(arm, worktree, prompt, model, False, timeout, events,
                          homes[job], arms[arm]["plugin"], max_turns, denied, lead_prompt, findings)
+        # Read from this replicate's own config home before it is retired. A pinned prompt's entry
+        # is recorded nowhere else; see `commands_expanded`.
+        outcome["commands_expanded"] = commands_expanded(homes[job])
         artifacts = run_dir / "artifacts" / arm / str(index)
         produced = collect(worktree, artifacts)
         # A `command` grader runs against the whole final tree rather than the collected
