@@ -8,4 +8,12 @@
 # The implementation is Python under libexec/eval/ rather than a sibling `ocs-*` file, because `ocs help` lists everything matching `ocs-*` and a helper is not a subcommand.
 set -eu
 
-exec python3 "$KEIN_DEV_ROOT/eval/run.py" "$@"
+# The case loader needs PyYAML, and the python3 first on PATH is often a Homebrew or pyenv one without it while /usr/bin/python3 has it.
+# KEIN_PYTHON pins one; otherwise the first of these that can `import yaml` runs the eval, and none of them is a one-line failure rather than a traceback from deep in a run.
+for candidate in ${KEIN_PYTHON:-} python3 /usr/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+  if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import yaml' >/dev/null 2>&1; then
+    exec "$candidate" "$KEIN_DEV_ROOT/eval/run.py" "$@"
+  fi
+done
+echo "kein-dev eval: no python3 with PyYAML found; run 'python3 -m pip install --user pyyaml', or set KEIN_PYTHON to an interpreter that has it" >&2
+exit 1

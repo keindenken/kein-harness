@@ -134,6 +134,58 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         os.environ["PATH"] = saved_path
 
+# --- an arm inherits no plugin the operator's environment loads for it ------------------------------
+# Orca sets CLAUDE_CODE_PLUGIN_DIRS to its inline `orca-agent-view` plugin, and Claude Code reads it as --plugin-dir, so an arm launched from an Orca terminal carried that plugin beside the ones its case chose.
+# The command-line assertions above never saw it because it is not on the command line, and the PATH one only strips `bin/` entries.
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    saved = {key: os.environ.get(key) for key in module.PLUGIN_ENVIRONMENT}
+    for key in module.PLUGIN_ENVIRONMENT:
+        os.environ[key] = str(root / "operator-plugin")
+    os.environ["KEIN_UNRELATED_MARKER"] = "kept"
+    try:
+        environment = module.arm_environment(root / "worktree", root / "home")
+        for key in module.PLUGIN_ENVIRONMENT:
+            if key in environment:
+                failures.append(f"an arm inherited {key}, which loads the operator's plugin into it")
+        if environment.get("KEIN_UNRELATED_MARKER") != "kept":
+            failures.append("dropping the plugin variables also dropped unrelated environment")
+        if "CLAUDE_CODE_PLUGIN_DIRS" not in module.PLUGIN_ENVIRONMENT:
+            failures.append("CLAUDE_CODE_PLUGIN_DIRS is not on the list of variables an arm must not inherit")
+    finally:
+        del os.environ["KEIN_UNRELATED_MARKER"]
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+# --- nothing an arm can see names the case or the arm ----------------------------------------------
+# The working directory, the plugin's base directory, the config home and the findings store all reach the arm, so each is built under ids rather than names.
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    run_dir = root / "eval" / "261128-000000-case-some-case-name"
+    run_dir.mkdir(parents=True)
+    run_id, arena = module.new_arena(run_dir)
+    if "some-case-name" in str(arena) or arena.parent != run_dir.parent / ".arena":
+        failures.append(f"the arena sits where the case name can reach an arm: {arena}")
+    ids = {name: module.arena_id(run_id, name) for name in ("with-skill", "without-skill", "arm-b")}
+    if len(set(ids.values())) != 3:
+        failures.append(f"two arms share an arena id: {ids}")
+    if any(name in ident for name, ident in ids.items()) or ids["with-skill"] != module.arena_id(run_id, "with-skill"):
+        failures.append(f"an arena id carries its arm's name or is not stable: {ids}")
+    if module.arena_id(run_id, "with-skill") == module.arena_id("00000000", "with-skill"):
+        failures.append("an arena id does not depend on the run")
+    real_prepare_plugin = module.prepare_plugin
+    module.prepare_plugin = lambda path, model, source=None: Path(path)
+    try:
+        resolved = module.resolve_arms(SimpleNamespace(variant=None, arm=None), run_dir, "sonnet", arena=arena, run_id=run_id)
+        plugin = str(resolved["with-skill"]["plugin"])
+        if not plugin.startswith(str(arena)) or any(word in plugin for word in ("with-skill", "some-case-name", "treatment")):
+            failures.append(f"the plugin directory an arm is given names the arm or the case: {plugin}")
+    finally:
+        module.prepare_plugin = real_prepare_plugin
+
 # --- the default pair records the harness commit it ran, and whether it was dirty --------------
 # A `--variant` arm names the commit it pins in its own spec; the built-in pair copies whatever
 # the harness repository holds right now, which is exactly what a default run is usually
@@ -186,4 +238,4 @@ if failures:
     for failure in failures:
         print(f"check-eval-launch: {failure}", file=sys.stderr)
     raise SystemExit(1)
-print("check-eval-launch: the default arm is bare, a lead prompt reaches every arm or none, a case gets exactly the plugins it chose, no arm inherits the operator's findings, the default pair records the harness commit and dirty flag it ran, and no arm inherits the operator's plugin bin/ directories")
+print("check-eval-launch: the default arm is bare, a lead prompt reaches every arm or none, a case gets exactly the plugins it chose, no arm inherits the operator's findings, the default pair records the harness commit and dirty flag it ran, no arm inherits the operator's plugin bin/ directories or the plugins its environment loads, and nothing an arm can see names the case or the arm")
