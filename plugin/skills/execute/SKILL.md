@@ -26,6 +26,7 @@ Read from this working directory when the skill loaded; `ocs state-dir` answers 
 - Read [state-schema.md](references/state-schema.md) before creating or resuming state.
 - Read [task-ledger-template.md](references/task-ledger-template.md) before normalizing input.
 - Read [review-contract.md](references/review-contract.md) before review, closure check, or final audit.
+- Read [measurement.md](references/measurement.md) when a task's completion condition is a measured number, before writing that completion condition and again before reviewing the task.
 - Read [lanes.md](references/lanes.md) only when the invocation names a vendor for a lane or `--executor lead`, or the run's state holds `executor` — `--reviewer claude,codex` for review, `--executor codex` for the implementation itself, `--executor lead` to let the lead implement a task.
 - Run `ocs state execute --help` for checkpoint and reconciliation commands.
 

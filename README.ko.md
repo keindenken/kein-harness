@@ -78,7 +78,7 @@ Claude Code와 `python3` 3.9 이상이 필요합니다. Orca, Codex CLI, Antigra
 
 ## 들어 있는 것
 
-- **스킬**: 작업 자체를 위한 것(`interview`, `plan`, `ralplan`, `execute`, `fsd`, `fsd-handoff`), 근거와 프롬프트 관리를 위한 것(`research`, `deliberate`, `instructions`, `role-prompts`, `handoff`), 설정과 다른 벤더를 위한 것(`onboard`, `dispatch`).
+- **스킬**: 작업 자체를 위한 것(`interview`, `plan`, `ralplan`, `execute`, `fsd`, `fsd-handoff`), 근거와 프롬프트 관리를 위한 것(`research`, `diagnose`, `review`, `deliberate`, `instructions`, `role-prompts`, `handoff`), 설정과 다른 벤더를 위한 것(`onboard`, `dispatch`, `generate-verify-skill`).
 - **역할 서브에이전트 16개**: 읽기 전용 9개(분석, 리뷰, 추적, 검색)와 쓰기 가능 7개(구현, 계획, 테스트, 문서, 디자인). 각각 `deep`, `standard`, `fast` 모델 티어 중 하나에서 돕니다.
 - **레이어로 쌓은 프롬프트**: 리드와 워커는 서로 다른 상시 프롬프트를 받고, 각각 플러그인 코어, 사용자 전역 레이어, 프로젝트 레이어로 쌓입니다.
 - **`ocs`**, 다른 벤더와의 브리지: `ocs ask`는 Codex나 Antigravity에 읽기 전용 역할로 질문하고, `ocs team`은 Orca를 통해 감독받는 쓰기 가능 Codex 워커를 돌립니다.

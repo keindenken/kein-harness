@@ -125,3 +125,6 @@ Orca가 설치되어 실행 중이어야 합니다. 세션은 `orca agent launch
 | 격리된 워크트리에서 만들 문서 | `/kein:fsd-handoff` |
 | 새 세션이나 다른 벤더의 에이전트에서 이어갈 작업 | `/kein:handoff` |
 | 외부 출처가 필요한 질문 | `/kein:research` |
+| 무언가 망가지거나 실패하거나 느린데 원인이 보이지 않는다 | `/kein:diagnose "<symptom>"` |
+| 리뷰할 기존 변경, PR, 이슈, 의존성 bump, 렌더된 화면, 코드의 한 영역 | `/kein:review` |
+| 앱을 사용자처럼 띄우고 모는 방법을, 에이전트가 쓸 프로젝트 스킬로 | `/kein:generate-verify-skill` |

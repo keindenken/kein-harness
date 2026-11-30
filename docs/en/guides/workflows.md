@@ -125,3 +125,6 @@ Three skills help when you maintain the instructions that agents read.
 | A document to build in an isolated worktree | `/kein:fsd-handoff` |
 | Work to continue in a new session or another vendor's agent | `/kein:handoff` |
 | A question that needs outside sources | `/kein:research` |
+| Something broken, failing or slow, and the cause is not visible | `/kein:diagnose "<symptom>"` |
+| An existing change, pull request, issue, dependency bump, rendered screen or part of the codebase to review | `/kein:review` |
+| The app launched and driven the way a user does, as a project skill agents can use | `/kein:generate-verify-skill` |

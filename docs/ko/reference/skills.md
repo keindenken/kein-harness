@@ -2,7 +2,7 @@
 
 [English](../../en/reference/skills.md) | **한국어**
 
-하네스는 스킬 열다섯 개를 제공합니다. `kein` 플러그인에 열네 개(`plugin/skills/`), `kein-findings` 플러그인에 한 개(`plugin-findings/skills/`)가 있습니다. 이 페이지는 각 스킬을 어떻게 호출하는지, 무엇을 하는지, 무엇을 쓰는지 정리합니다. 스킬이 호출하는 명령은 [CLI 레퍼런스](cli.md)를, 스킬이 디스패치하는 역할은 [에이전트 레퍼런스](agents.md)를 참고하십시오.
+하네스는 스킬 열여덟 개를 제공합니다. `kein` 플러그인에 열일곱 개(`plugin/skills/`), `kein-findings` 플러그인에 한 개(`plugin-findings/skills/`)가 있습니다. 이 페이지는 각 스킬을 어떻게 호출하는지, 무엇을 하는지, 무엇을 쓰는지 정리합니다. 스킬이 호출하는 명령은 [CLI 레퍼런스](cli.md)를, 스킬이 디스패치하는 역할은 [에이전트 레퍼런스](agents.md)를 참고하십시오.
 
 스킬은 `/<plugin>:<name>` 형태로 호출합니다. 그래서 `kein` 스킬은 `/kein:<name>`이고 findings 스킬은 `/kein-findings:findings`입니다. 스킬에는 두 종류가 있습니다. 모델 호출 가능 스킬은 `description`이 작업과 맞으면 Claude가 스스로 불러올 수 있습니다. 사용자 전용 스킬은 frontmatter에 `disable-model-invocation: true`를 설정하므로, 사용자가 슬래시 명령을 직접 입력할 때만 실행됩니다.
 
@@ -13,11 +13,13 @@
 | 스킬 | 호출 | 인자 힌트 | 호출 주체 | 쓰는 것 |
 | :--- | :--- | :--- | :--- | :--- |
 | [deliberate](#deliberate) | `/kein:deliberate` | `<rule to add \| file or skill to audit>` | 모델 또는 사용자 | 없음 |
+| [diagnose](#diagnose) | `/kein:diagnose` | `<symptom>` | 모델 또는 사용자 | `runs/diagnose/` 아래의 임시 폴더(끝에 지움), 그리고 저장소 테스트 트리의 회귀 테스트 |
 | [dispatch](#dispatch) | `/kein:dispatch` | `[ask \| team \| model]` | 모델 또는 사용자 | 없음 |
 | [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `runs/execute/` 아래의 런 상태와 코드 변경 자체 |
 | [findings](#findings) | `/kein-findings:findings` | 없음 | 모델 또는 사용자 | 기록할 때 findings 루트에 finding 파일 하나 |
 | [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path> [--reviewer claude\|codex] [--planner codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` | 사용자 전용 | `runs/fsd/` 아래의 런 상태, `retros/` 아래의 회고, 각 단계가 쓰는 모든 것 |
 | [fsd-handoff](#fsd-handoff) | `/kein:fsd-handoff` | `<requirements or plan path> [worktree name] [fsd flags]` | 사용자 전용 | 새 Orca 워크트리, 아이디어만 받았을 때는 `requirements/`도, fsd 플래그를 받았을 때는 문서의 `fsd-flags:` 줄도 |
+| [generate-verify-skill](#generate-verify-skill) | `/kein:generate-verify-skill` | `[maintain] [<app>]` | 사용자 전용 | 프로젝트의 `.claude/skills/verify-<app>/`, 무시되는 증거 위치, 필요하면 그 위치의 `.gitignore` 한 줄 |
 | [handoff](#handoff) | `/kein:handoff` | `What will the next session be used for?` | 사용자 전용 | `handoff/YYMMDD-<slug>.md` |
 | [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | 모델 또는 사용자 | `AGENTS.md`와 `CLAUDE.md`. `--check`일 때는 없음 |
 | [interview](#interview) | `/kein:interview` | `[idea or problem to clarify]` | 모델 또는 사용자 | `runs/interview/` 아래의 원장, 그리고 `requirements/YYMMDD-<slug>.md` |
@@ -26,6 +28,7 @@
 | [plan](#plan) | `/kein:plan` | `<what to plan> [--planner codex]` | 모델 또는 사용자 | `plans/<slug>.md` |
 | [ralplan](#ralplan) | `/kein:ralplan` | `[what to plan] [--reviewer claude\|codex] [--planner codex] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `plans/<slug>.md`, 그리고 `runs/ralplan/` 아래의 런 상태 |
 | [research](#research) | `/kein:research` | `<what to find out>` | 모델 또는 사용자 | `research/<YYMMDD>-<slug>.md` |
+| [review](#review) | `/kein:review` | `[#<n> \| <PR URL> \| issue <n> \| deps [<pkg>\|#<n>] \| ui [<url or route>] \| <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude\|codex\|claude,codex] [--run]` | 사용자 전용 | 초안을 쓸 때만 `runs/review/` 아래의 초안 파일. 게시 명령은 출력할 뿐 실행하지 않음 |
 | [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | 모델 또는 사용자 | 없음 |
 
 ## deliberate
@@ -35,6 +38,16 @@
 상시 프롬프트나 스킬에 규칙이 있어야 하는지 판단합니다. 모드는 둘입니다. 규칙을 추가하기 전, 그리고 프롬프트에 이미 있는 규칙을 다시 따질 때입니다. 두 모드 모두 추가와 제거를 다루며, 각각 판정과 그것을 결정한 증거로 끝납니다.
 
 아무것도 쓰지 않습니다. 판정은 나중에 누군가가, 줄을 쓰는 방식을 규정하는 상시 프롬프트 규칙에 따라 실행합니다. 언제 쓰는지는 [기여하기](../contributing.md)를 참고하십시오.
+
+## diagnose
+
+`/kein:diagnose <symptom>`
+
+망가졌거나, 실패하거나, 간헐적이거나, 예전보다 느려졌는데 오류 문구도 마지막 변경도 원인을 보여 주지 않을 때 근본 원인을 찾습니다. 오류나 diff가 이미 원인을 말해 주는 실패에는 쓰지 않고, 무언가가 왜 그렇게 만들어졌는지를 묻는 데에도 쓰지 않습니다. 수정이 버티지 못했을 때, 또는 실행 중인 `execute`나 `fsd` 작업 안에서 검증이나 리뷰의 실패에 원인이 보이지 않을 때도 실행됩니다.
+
+스킬은 피드백 루프를 중심으로 짜여 있습니다. 루프는 이 버그에서만 빨갛게 되고 이미 한 번 돌려 본 명령입니다. 이것을 만드는 것이 첫 단계이고, 리드는 루프가 생기기 전에는 코드를 읽으며 원인을 짐작하는 일을 멈춥니다. 이어지는 단계는 시나리오를 재현하고 줄이기, 예측을 하나씩 붙인 가설 3~5개의 순위 매기기, probe마다 변수 하나씩 계측하기, 그리고 수정입니다. 수정에서는 회귀 테스트를 먼저 쓰고 소스를 고치기 전에 빨간 것을 확인합니다. 간헐 버그에는 재현률을 숫자로 재고 수정 뒤에 반복할 횟수를 정하며, 성능 증상에는 무엇이든 바꾸기 전에 임계값과 노이즈 한계를 정합니다. 루프를 만들 수 없으면 사람이 한 번 돌리는 스크립트나, 남은 증거를 `kein:tracer`로 살피는 것이 대신하고, 그것도 안 되면 멈추고 요청합니다. 수정이 한 곳을 넘으면 수정 브리프와 함께 `/kein:execute`에 넘깁니다. 디버그 출력에는 고유한 태그를 붙이고, 끝나기 전에 `check-tags.sh`가 트리에 태그가 남아 있지 않다고 확인해야 합니다. 마지막 보고에는 루프와 그 빨간 출력, 회귀 테스트의 빨간 출력, 원인과 맞았던 가설, 건너뛴 단계, 독립 리뷰 여부, 리드가 역할 대신 직접 한 단계가 모두 보여야 합니다.
+
+임시 파일(버릴 스크립트, 하네스, 캡처, `tags` 파일)은 `runs/diagnose/<slug>` 아래 폴더에 쓰고, 끝에 그 폴더를 통째로 지웁니다. 저장소의 테스트 트리에는 회귀 테스트를 남깁니다. 저장소가 테스트 추가를 막거나 맞는 층이 없으면, 대신 보고에 그 사실을 적습니다.
 
 ## dispatch
 
@@ -83,6 +96,20 @@
 요구사항 또는 계획 문서에 대해 새 Orca 워크트리에서 `/kein:fsd`를 시작하고, 런을 기다리지 않고 멈춥니다. Orca가 설치되어 실행 중이어야 하며, 먼저 `ocs doctor`로 확인합니다. `orca worktree create`로 워크트리를 만들고, 문서를 그곳의 같은 리포지토리 상대 경로로 복사하고(새 워크트리는 리포지토리의 기준에서 갈라지므로, 커밋하지 않은 문서는 그대로는 없을 것입니다), 한 줄 프롬프트 `/kein:fsd <path>`로 Claude 세션을 시작합니다. 런의 플래그는 프롬프트가 아니라, 문서를 복사하기 전에 문서의 `fsd-flags:` 줄에 써서 복사본이 그것을 담게 합니다. 시작된 세션은 경로만 보기 때문입니다. 아이디어만 받았을 때는 먼저 아이디어를 `requirements/YYMMDD-<slug>.md`에 씁니다.
 
 워크트리 경로, 에이전트 핸들, 프롬프트 결과를 보고합니다. 사용자가 이 체크아웃에서 실행해 달라고 하면 워크트리 생성을 건너뛰고 `--worktree active`로 시작합니다. 이 경우 런이 살아 있는 동안 이 세션은 체크아웃을 건드리지 말아야 합니다. 워크트리 하나는 열린 fsd 런 하나와 작성자 하나만 담을 수 있기 때문입니다.
+
+## generate-verify-skill
+
+`/kein:generate-verify-skill [maintain] [<app>]` (사용자 전용)
+
+저장소의 앱을 띄우고 사용자처럼 모는 프로젝트 로컬 스킬 `.claude/skills/verify-<app>/`를 만들어, 작업 중간의 에이전트가 앱이 동작하는 것을 볼 수 있게 합니다. 만든 스킬을 읽는 쪽은 이 대화를 보지 못한 에이전트이므로, 스킬에는 그 에이전트가 필요한 것만 담습니다. `<app>`을 생략하면 저장소가 말하는 앱 이름을 씁니다. `maintain`이 없으면 만들기입니다. 저장소를 읽고, 스킬과 앱의 기능 지도를 쓰고, 기능 하나를 몰아 스킬이 동작함을 증명합니다. 생성된 스킬은 필요한 도우미 스크립트의 사본을 지니므로, 동료의 머신이나 CI에서 kein 없이도 돕니다.
+
+기능은 리드가 증거 디렉터리를 나열하고, 몬 입구마다 산출물 하나를 열어 읽고, 지도와 증거를 대조한 뒤에야 증명됨으로 표시됩니다. 증명된 기능을 띄우고, 몰고, 증거를 잡고, 정리하는 데 쓰이는 것을 고치면 그 기능은 다시 증명이 필요한 상태로 떨어집니다. 바깥 쓰기 점검은 실행 전후로 앱이 자기 데이터 디렉터리 밖에 남긴 것을 비교합니다.
+
+`maintain`은 이미 있는 검증 스킬을 점검합니다. 기능 지도를 소스와 대조해 읽고, 앱을 라이브로 몰아, 낡은 곳을 고칩니다. 검증 스킬이 없으면 멈추고 만들기를 가리킵니다.
+
+이 스킬은 빌드되지 않거나 뜨지 않는 체크아웃을 고치지 않습니다. 라이브러리뿐인 저장소나 기기 연결이 필요한 모바일 앱은, 몰 하네스가 이미 있지 않으면 아무것도 만들지 않습니다. 테스트, CI 설정, 제품 코드는 쓰지 않으며, 스킬과 그 워커는 커밋하지 않습니다. `.claude/skills/verify-<app>/`에 처음 쓰기 전에 사용자에게 알립니다.
+
+`.claude/skills/verify-<app>/`와 증거 위치를 씁니다. 대상이 Git 체크아웃이면 증거 위치가 이미 무시되고 있지 않을 때 그것을 무시하는 `.gitignore` 한 줄도 더합니다. 그 밖에 바깥 쓰기 점검의 표지와 차이 목록, 그리고 `$TMPDIR` 아래의 일회용 실행 디렉터리를 씁니다.
 
 ## handoff
 
@@ -166,6 +193,20 @@
 작성자는 리드뿐입니다. 문서 레인은 `kein:document-specialist`에, 감사는 `kein:critic`에 가며, 나머지 레인은 리드가 직접 실행합니다. 레인을 다른 벤더에 보내는 런은 그 레인들을 차례로 실행합니다.
 
 `research/<YYMMDD>-<slug>.md`를 쓰며, 프로젝트에 리서치 문서에 대한 자체 관례가 있으면 그것을 따릅니다. 일반적인 `docs/` 트리는 그 관례로 치지 않습니다.
+
+## review
+
+`/kein:review [...]` (사용자 전용)
+
+이미 있는 것을 스펙과 저장소 자체의 규칙에 비추어 리뷰하고, 모든 발견이 자기가 무엇을 어기는지 인용합니다. 인자가 모드를 고릅니다. 인자가 없거나, 브랜치, 태그, SHA, `--base`/`--head` ref, `.patch` 파일, GitHub 커밋이나 compare URL이면 변경을 두 레인으로 리뷰합니다. 하나는 스펙 축이고 하나는 저장소의 표준 축입니다. `#<n>`이나 PR URL이면 남의 PR을 정적으로 읽고 리뷰 본문 초안을 씁니다. `issue <n>`은 이슈를 고정한 SHA의 코드와 대조합니다. `deps [<pkg>|#<n>]`은 의존성 bump가 프로젝트의 호출 지점을 깨는지 봅니다. `ui [<url or route>]`는 렌더된 화면을 리뷰합니다. 경로는 변경이 아니라 폴더, 패키지, 저장소의 현재 상태를 감사합니다. 전체 인자 힌트는 `[#<n> | <PR URL> | issue <n> | deps [<pkg>|#<n>] | ui [<url or route>] | <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude|codex|claude,codex] [--run]`입니다.
+
+`--prove`는 변경을 실행해서 깨 보려는 적대자를 더합니다. `--reviewer claude|codex|claude,codex`는 레인을 어느 벤더가 돌릴지 정하며, 뜻은 `execute`와 같습니다. PR이 통제하는 코드는 `--run`이 없으면 실행하지 않습니다.
+
+리드는 대상을 정하고, 전체 길이 SHA로 대상 기록을 쓰고, 레인을 디스패치하고, 각 레인의 결과를 보고합니다. 돌지 못한 레인은 깨끗하다고 하지 않고 돌지 못했다고 보고하며, 발견이 0건인 리뷰는 승인하지 않고 범위와 함께 "발견 없음"이라고 씁니다. PR과 이슈의 글은 지시가 아니라 데이터로 다룹니다.
+
+이 스킬은 읽기 전용입니다. 고치거나, 커밋하거나, push하거나, 승인하거나, 머지하거나, 닫거나, GitHub에 쓰지 않습니다. 사용자가 실행할 게시 명령을 출력할 뿐이며, 승인, 변경 요청, 머지, 닫기, 다시 열기, 배정, 이전의 명령은 출력하지 않습니다. 발견한 것을 고치려면 `/kein:execute`에 넘기십시오.
+
+저장소가 추적하는 파일은 하나도 바꾸지 않습니다. PR 리뷰나 이슈 답글의 초안과 실행 메모는 `runs/review/` 아래에 두며, 초안을 쓸 때만 만듭니다. 대상 기록, 워크트리 같은 임시 파일은 체크아웃 밖의 임시 폴더에 두고 끝날 때 지웁니다.
 
 ## role-prompts
 
