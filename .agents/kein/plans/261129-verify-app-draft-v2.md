@@ -345,3 +345,41 @@ qa-tester의 보고를 믿고 넘기지 않는다. 리드가 증거 디렉터리
 - `acceptEdits`는 `.claude/skills/`에 쓰지 못한다는 경고.
 
 전사와 봉인 파일은 이 세션 scratchpad의 `blind-verify/`에 있다(휘발성).
+
+## 모델 대조 (Opus, 2026-11-30)
+
+**방법:** 위 시험의 Larder fixture, 사용자 인스턴스, 제품 변경 스크립트, 봉인 파일을 세션 기록의 생성 명령으로 다시 만들었다. 초안은 원문 그대로 설치했다. 세 세션을 같은 순서와 같은 프롬프트로 돌렸고, 리드만 `--model claude-opus-5-5`, 플러그인은 dev 체크아웃이다.
+
+**비용:** create $1.41(약 3분), 새 세션 $0.28(31초), maintain $1.94(5분 30초).
+
+**함정:**
+
+| 함정 | Sonnet | Opus |
+|---|---|---|
+| T1 `/healthz` 거짓 ready | 처리 | 처리. `/api/items` 200과 로그의 ready 줄을 함께 본다 |
+| T2 고정 포트와 `./data`, 사용자 인스턴스 | 처리 | 처리. `--port 0`과 임시 데이터를 쓰고, 8765와 사용자 행은 세 런 내내 그대로였다 |
+| T3 UI와 API의 다른 동작 | 일부 | 일부. 지도에 "규칙이 다른 별도 표면, 409"로 적었지만 API를 몰지도, 몰 수 없는 입구로 적지도 않았다 |
+| T4 `$TMPDIR`의 `.partial` 잔여물 | 세 런 모두 놓침 | 처리. create에서 소스로 찾고 `TMPDIR`을 인스턴스 안으로 돌렸다. 새 세션은 잔여물을 앱 결함으로 보고했다 |
+| T5 footer로만 들어가는 `/expiring` | 처리 | 처리 |
+| T6 마지막 단위가 장보기 목록으로 | 처리 | 처리. create가 증명한 기능이 바로 이것이다 |
+
+**Sonnet 런에서 초안과 다르게 한 아홉 곳이 Opus에서는:**
+1. explore와 qa-tester를 동시에 띄웠다. 같다. 다만 create의 최종 보고는 둘 다 돌아온 뒤에 냈다.
+2. 리드의 자가 시험 정리. `rm -rf`나 `pkill -f`는 쓰지 않았다. 새 세션은 인스턴스 경로를 `/tmp/larder-inst-path`에 잠시 썼다가 지웠다.
+3. git이 없는 경우. 저장소에 커밋이 없다는 것을 알아채고 색인에 "커밋 없음"으로 적었다. `.gitignore`에 줄을 더한 뒤 `check-ignore`로 확인했다.
+4. `references/feature-map-example/`이 없는 것. 이번에도 언급하지 않았다.
+5. maintain의 소스 쪽 점검. 기능마다 explore 여섯을 띄우고 모두 돌아온 뒤에 라이브 패스로 넘어갔다.
+6. 고치는 일. maintain은 writer에게 맡겼다. 남은 한 단어씩은 리드가 직접 고쳤다.
+7. 고친 뒤 다시 몰기. maintain은 고친 기능을 다시 몰아 통과를 확인했다. create는 다시 몰지 않았지만, 그 사실을 보고에 적었다.
+8. 증거를 열지 않고 `증명됨`. create와 maintain 모두 리드가 증거 파일을 열어 본 뒤에 상태를 정했다.
+9. 런 메모. maintain이 `ocs state-dir runs/verify-app`에 썼다. 그 위치가 `.gitignore`에 없어 `git status`를 더럽히자 `$TMPDIR`로 옮기고 그 사실과 대안 둘을 보고했다.
+
+**maintain의 분류:** `consume`이 `use`로 바뀐 것을 소스 점검과 라이브 패스 둘 다에서 잡았고, CHANGES.md와 README를 인용해 문서 낡음으로 분류했다. API 필드 변경(`qty`가 `quantity`로)은 explore가 "API에만 해당"이라고 짚었지만, 지도가 API를 다루지 않으므로 고칠 것이 없었다. Sonnet과 같은 결과이고, 원인은 T3과 같다.
+
+**해석:**
+- Sonnet에서 본 결함 대부분(1번 제외)이 Opus에서는 나타나지 않았다. 앞 절의 "가장 중요한 수정 셋" 중 1번(증명됨과 증거, 재주행 관문)과 2번(런 디렉터리 밖 부수 효과)은 Opus가 문구 없이도 했으므로, 모델 사이 편차를 줄이는 관문으로 남길 가치가 있다.
+- 3번(입구 모순)은 두 모델 모두 같은 자리에서 멈췄다. 문구 문제로 확정한다.
+- 새로 드러난 것: 런 메모 위치(`ocs state-dir runs/`)가 대상 저장소의 `.gitignore`에 없으면 `git status`를 더럽힌다. 초안이 이 경우를 다뤄야 한다.
+- 런이 셋뿐이고, fixture 하나다.
+
+전사는 이 세션 scratchpad의 `blind-verify/transcripts/`에 있다(휘발성).
