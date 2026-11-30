@@ -44,6 +44,7 @@ when이 인자 형태와 말로 부른 형태를 함께 담는다.
 | 몰고 증거 잡기 | `kein:qa-tester`. 버전 관리되는 파일을 바꾸지 않고 결함을 고치지 않는다. 실패는 관찰로 보고하고, 고치는 일은 쓴 쪽으로 돌아간다 |
 
 브리프 문안은 [briefs.md](references/briefs.md)에 있다.
+워커를 띄운 뒤에는 워커의 완료 알림을 기다린다. `ScheduleWakeup`을 걸거나 이 스킬의 프롬프트를 다시 보내 기다리지 않는다. 그렇게 다시 불린 실행은 같은 일을 한 번 더 한다.
 qa-tester는 자기가 만든 임시 산출물을 지우므로, 브리프가 증거 디렉터리를 산출물로 선언해 그 정리가 증거에 닿지 않게 한다.
 
 - **쓰는 곳.** `.claude/skills/verify-<app>/`, 증거 위치 `<EVIDENCE>/`, 그 위치를 무시하는 `.gitignore` 한 줄(git 저장소일 때만), 바깥 쓰기 점검의 표지와 차이 목록, `$TMPDIR` 아래의 일회용 실행 디렉터리다. 테스트, CI 설정, 제품 코드는 쓰지 않는다. maintain은 검증 스킬 자신의 디렉터리만 고친다.
@@ -63,7 +64,13 @@ qa-tester는 자기가 만든 임시 산출물을 지우므로, 브리프가 증
   - 바깥 쓰기 점검의 차이와 인스턴스 `TMPDIR`에 남은 항목 목록을 봤고, 남은 항목을 처리하거나 보고했다.
 
   그러면 색인을 `증명됨 ... 실행: <실행 id> 증거: <리드가 연 파일 이름>`으로 바꾼다. 진짜 대상 대신 대역에서 증명했다면(작성자의 데워진 머신도 대역이다), 대역이 해 준 설정 단계 중 진짜 대상은 해 주지 않을 것을 모두 보고한다. 그 단계는 진짜 대상에서 한 번 돌기 전까지 검증되지 않았다.
-- **관문 C, 고치면 다시 몬다.** `증명됨`인 기능을 몰고, 증거를 잡고, 정리하는 데 쓰이는 것을 고쳤으면 문구만 바꿨어도 그 기능은 즉시 `재증명 필요 (<무엇을 고쳤는가>)`로 떨어진다. 범위는 그 기능 파일의 `How to get to it`, `Preconditions`, `Driving it with`, 그리고 검증 스킬의 Launch, Doctor, Drive, Evidence, Cleanup 섹션과 그것들이 부르는 스크립트다. 입구를 `Gotchas`의 몰 수 없는 입구로 옮기는 것도 포함한다. 같은 기능을 다시 몰고 관문 B를 다시 통과해야 돌아온다. 몰거나 증거를 잡거나 정리하는 데 쓰이지 않는 곳(`Sub-features`, `Gotchas`의 설명)을 고친 것은 걸리지 않는다. 떨어진 기능은 보고에 반드시 적는다.
+- **관문 C, 고치면 다시 몬다.** `증명됨`인 기능을 몰고, 증거를 잡고, 정리하는 데 쓰이는 것을 고쳤으면 문구만 바꿨어도 그 기능은 즉시 `재증명 필요 (<무엇을 고쳤는가>)`로 떨어진다. 입구를 `Gotchas`의 몰 수 없는 입구로 옮기는 것도 포함한다. 범위는 이렇다.
+  - **모든 기능이 떨어진다.** Launch, Doctor, Cleanup, Evidence 섹션을 고쳤을 때, 그리고 `sidefx.sh`, `cleanup-guard.sh`, launch, doctor, cleanup 스크립트를 고쳤을 때.
+  - **기능 파일을 고쳤으면 그 기능만** 떨어진다(`How to get to it`, `Preconditions`, `Driving it with`). Drive 섹션의 산문 한 줄만 고쳤으면 그 줄을 쓰는 기능만 떨어지고, 리드가 어느 기능인지 가려 보고에 적는다.
+  - **스크립트를 고쳤으면(위 공용 스크립트가 아니면) 그 스크립트를 이름으로 든 기능 파일의 기능이 모두** 떨어진다. 리드가 `grep -l <스크립트 이름> features/*.md`의 결과를 보고에 적는다.
+  - 쓰는지 모르겠으면 떨어뜨린다.
+
+  같은 기능을 다시 몰고 관문 B를 다시 통과해야 돌아온다. 몰거나 증거를 잡거나 정리하는 데 쓰이지 않는 곳(`Sub-features`, `Gotchas`의 설명)을 고친 것은 걸리지 않는다. 떨어진 기능은 보고에 반드시 적는다.
 
 ## 바깥 쓰기 점검
 
@@ -91,6 +98,8 @@ qa-tester는 자기가 만든 임시 산출물을 지우므로, 브리프가 증
 
 ```sh
 sh "${CLAUDE_SKILL_DIR}/scripts/evidence-loc.sh" <후보 경로>                       # 증거 위치 판정, 읽기만 한다 (create 2단계, maintain 실행 메모)
+sh "${CLAUDE_SKILL_DIR}/templates/stale.sh" --mark [--exclude <증거 위치>] <증거 디렉터리>/run-start [<경로>...]   # 증명 실행이 Launch 전에 부른다. run-start와 파일 목록(run-start.files)을 남긴다
+sh "${CLAUDE_SKILL_DIR}/templates/stale.sh" <증거 디렉터리>/run-start                       # maintain 사전 점검. 그 뒤 바뀌거나 생기거나 사라진 파일을 낸다. 없으면 종료 0
 sh "${CLAUDE_SKILL_DIR}/scripts/evidence-loc.sh" <후보 경로> --add-ignore          # 무시되지 않으면 .gitignore에 한 줄 더하고 다시 확인한다
 sh "${CLAUDE_SKILL_DIR}/templates/cleanup-guard.sh" new <app>                       # 일회용 실행 디렉터리를 만들고 .verify-run 표시를 넣고 경로를 출력한다
 sh "${CLAUDE_SKILL_DIR}/templates/sidefx.sh" mark <실행 디렉터리> [<이름>]         # 바깥 쓰기 점검 표지, Launch 바로 앞에서 한 번
@@ -99,7 +108,7 @@ sh "${CLAUDE_SKILL_DIR}/templates/cleanup-guard.sh" check <실행 디렉터리> 
 sh "${CLAUDE_SKILL_DIR}/templates/cleanup-guard.sh" rm <실행 디렉터리> <증거 위치> <경로>...
 sh "${CLAUDE_SKILL_DIR}/templates/cleanup-guard.sh" stop <pid 파일>
 # 생성되는 스킬로 복사한다 (create 3단계, maintain에서 점검이 없는 옛 스킬에 더할 때). 대상은 .claude/skills/verify-<app>/scripts/
-mkdir -p .claude/skills/verify-<app>/scripts && cp "${CLAUDE_SKILL_DIR}/templates/sidefx.sh" "${CLAUDE_SKILL_DIR}/templates/cleanup-guard.sh" .claude/skills/verify-<app>/scripts/
+mkdir -p .claude/skills/verify-<app>/scripts && cp "${CLAUDE_SKILL_DIR}/templates/sidefx.sh" "${CLAUDE_SKILL_DIR}/templates/cleanup-guard.sh" "${CLAUDE_SKILL_DIR}/templates/stale.sh" .claude/skills/verify-<app>/scripts/
 ```
 
 `sidefx.sh`와 `cleanup-guard.sh`는 리드 자신의 시험에서도 이 호출 줄 그대로 쓴다.

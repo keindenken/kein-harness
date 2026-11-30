@@ -37,6 +37,8 @@ sh .claude/skills/verify-<app>/scripts/launch.sh "$RUN"
 
 증명 기준: <실제 사용자 경로, 동작과 결과 상태, 부작용, 모의와 dry-run의 관찰.>
 
+증명 실행은 증거 디렉터리를 만든 직후, Launch 전에 저장소 최상위에서 부른다: `sh .claude/skills/verify-<app>/scripts/stale.sh --mark <EVIDENCE>/<기능>/<실행 id>/run-start . .claude/skills/verify-<app>`. 이 호출이 `run-start`와 파일 목록을 남긴다.
+
 바깥 쓰기 점검은 드라이브 뒤, 인스턴스를 내린 뒤, 파일을 지우기 앞에서 낸다. 점검 위치: <소스에서 찾은 위치 목록>, 하네스 셸의 `$TMPDIR`, 인스턴스의 `TMPDIR`.
 
 ```sh
@@ -64,4 +66,5 @@ sh .claude/skills/verify-<app>/scripts/cleanup-guard.sh rm "$RUN" <증거 위치
 
 - `scripts/launch.sh <실행 디렉터리>`, `scripts/doctor.sh`, <그 밖의 스크립트>: <호출 방법과 출력>
 - `scripts/sidefx.sh`: `mark <실행 디렉터리> [<이름>]`, `after <실행 디렉터리> [-m <이름>] <위치>...`. 차이는 `<실행 디렉터리>/sidefx-after-<이름>.txt`에도 쓴다.
+- `scripts/stale.sh`: `--mark <run-start 경로> [<경로>...]`(증명 실행이 Launch 전에), `<run-start 경로>`(바뀐 파일, `new:`, `deleted:`를 낸다).
 - `scripts/cleanup-guard.sh`: `new <app>`, `check <실행 디렉터리> <증거 위치>`, `rm <실행 디렉터리> <증거 위치> <경로>...`, `stop <pid 파일>`. `.verify-run` 표시가 없는 디렉터리와 `$HOME`, `$TMPDIR`, 저장소 최상위, 현재 디렉터리를 품은 디렉터리는 지우지 않는다. 표지가 있는데 `after` 결과가 없으면 `rm`을 거절한다.
