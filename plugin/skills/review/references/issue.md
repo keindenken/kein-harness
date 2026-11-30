@@ -35,7 +35,7 @@ gh issue view <n> --repo <host/owner/repo> --json number,title,body,author,state
 - 추적되는 인덱스와 작업 트리가 깨끗하다. assume-unchanged와 skip-worktree 플래그는 수정을 가릴 수 있으므로 그것도 실패다.
 - 읽는 모든 git 명령은 상속된 `GIT_*` 변수를 비우고 시스템과 전역 git 설정을 끈 깨끗한 환경에서 돈다. 상속된 `GIT_DIR`, `GIT_WORK_TREE`, `GIT_CONFIG*`는 `git -C`를 덮는다. 대체 객체(replace refs)는 끈다(`--no-replace-objects`).
 
-체크아웃이 이 조건을 못 채우면 리드가 [worktree.md](worktree.md)로 그 SHA의 워크트리를 만들거나, 그 SHA의 정확한 blob만 읽는다(`git --no-replace-objects show <SHA>:<경로>`나 SHA에 묶은 `gh api`). 사용자의 체크아웃을 reset, stash, clean, 전환하지 않는다. 추적되지 않는 파일은 증거가 아니다. 둘 다 못 하면 코드와 이력에 관한 결론은 `unverified`이고 결정은 NEEDS-INFO다. NOT-A-BUG나 ALREADY-FIXED를 쓰지 않는다.
+체크아웃이 이 조건을 못 채우면 리드가 `target.sh scratch`로 만든 루트에 [worktree.md](worktree.md)로 그 SHA의 워크트리를 만들거나, 그 SHA의 정확한 blob만 읽는다(`git --no-replace-objects show <SHA>:<경로>`나 SHA에 묶은 `gh api`). 사용자의 체크아웃을 reset, stash, clean, 전환하지 않는다. 추적되지 않는 파일은 증거가 아니다. 둘 다 못 하면 코드와 이력에 관한 결론은 `unverified`이고 결정은 NEEDS-INFO다. NOT-A-BUG나 ALREADY-FIXED를 쓰지 않는다.
 
 결과에 검증한 체크아웃 루트, HEAD SHA, 정규 저장소, 고른 ref와 SHA, 깨끗함의 결과, 증거 방식(워크트리, 또는 blob만)을 적는다. blob만이면 워크트리 실행은 검증되지 않았다고 적는다.
 
@@ -87,7 +87,7 @@ ALREADY-FIXED는 정확한 소스 커밋을 이름 붙이고 그 소속과 유�
 
 ## 7. 결과와 초안
 
-`runs/review` 아래에 쓴다. 파일 이름에 이슈 제목이나 아무 글이나 쓰지 않고 `<owner>-<repo>-issue-<번호>.md` 꼴로 만들며, 기존 파일을 덮어쓰지 않는다. 자격 증명과 개인정보는 쓰기 전에 가린다.
+SKILL.md의 Target 한 줄은 이 모드에 해당하지 않는다. 고정한 SHA는 아래 증거 절에 적는다. `runs/review` 아래에 쓴다. 파일 이름에 이슈 제목이나 아무 글이나 쓰지 않고 `<owner>-<repo>-issue-<번호>.md` 꼴로 만들며, 기존 파일을 덮어쓰지 않는다. 자격 증명과 개인정보는 쓰기 전에 가린다.
 
 ```markdown
 # 이슈 리뷰: #<번호> — <제목>

@@ -43,7 +43,7 @@
 
 [findings.md](findings.md)의 발견 형식을 쓴다. 출처의 네 부분은 이렇게 놓인다. "이게 무엇인가"는 Claim의 맥락, "문제"는 Evidence, "고침"은 Required correction, "건너뛰면"은 Impact다. `Blocks`는 대개 `None`이다. 저장소 지침을 어기거나 전에 되던 것이 깨졌으면 그것을 인용한다.
 
-시작은 `이 저장소가 하는 일:` 두세 문장과 가정한 부하다.
+시작은 `이 저장소가 하는 일:` 두세 문장과 가정한 부하다. SKILL.md의 diff용 Target 한 줄은 쓰지 않는다. 임시 파일이 필요하면 `target.sh scratch`로 루트를 만들고 끝에 `close`한다.
 
 발견은 심각도로 세 묶음이고 가장 중요한 것이 앞이다. 빈 묶음은 건너뛴다.
 

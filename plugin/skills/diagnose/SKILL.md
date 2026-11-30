@@ -1,6 +1,6 @@
 ---
 name: diagnose
-description: Use when something is broken, failing, flaky, or slower than it was and neither the error text nor your last change shows the cause — before naming a cause, writing a fix, or planning one. Also when a fix did not hold, or when a verification or review failure in a running task has no visible cause. Not for a failure whose cause the error or the diff already states (a test broken by your own edit, a missing module, a lint failure), and not for why something was built the way it was.
+description: Use when something is broken, failing, flaky, or slower than it was and neither the error text nor a change just made in this conversation (yours or the user's) shows the cause; the repository's earlier commits do not count as the cause being stated — before naming a cause, writing a fix, or planning one. Also when a fix did not hold, or when a verification or review failure in a running task has no visible cause. Not for a failure whose cause the error or a change made in this conversation already states (a test broken by your own edit, a missing module, a lint failure), and not for why something was built the way it was.
 argument-hint: "<symptom>"
 ---
 
@@ -17,12 +17,12 @@ argument-hint: "<symptom>"
 
 | 경로 | when | action |
 |---|---|---|
-| 일반 | 재현할 수 있는 버그. 명령 한 번으로 증상이 보이거나 만들 수 있다 | 1~6단계를 그대로 한다. 루프 선택지는 [loop.md](references/loop.md) |
+| 일반 | 재현할 수 있는 버그. 명령 한 번으로 증상이 보이거나 만들 수 있다 | 1~6단계를 그대로 하고 수정도 직접 한다(독립 리뷰 없음을 보고에 적는다). 루프 선택지는 [loop.md](references/loop.md) |
 | 간헐 | 가끔만 틀린다. 실행마다, 순서나 시각이나 병렬에 따라 다르다 | 재현률을 올려 숫자로 적고 초록은 약 3/p번 실패 없음으로 본다. [loop.md](references/loop.md)의 간헐, [regression.md](references/regression.md)의 새 프로세스 N번 |
 | 성능 | 느려졌다, 메모리가 는다 | 임계값과 노이즈 한계를 먼저 적고, 먼저 재고 나중에 고친다. [loop.md](references/loop.md)의 성능, [measurement.md](../execute/references/measurement.md) |
 | 루프 불가 | 재현 환경이 없다, 사람이 눌러야 한다, 남은 것이 로그뿐이다 | 사람이 누를 수 있으면 HITL 스크립트. 아니면 멈추고 사용자에게 요청한다. 증거가 로그뿐이면 `kein:tracer`로 순위와 다음 probe를 받는 것만이 루프 없이 3단계로 가는 예외다. [loop.md](references/loop.md)의 사람이 도는 루프와 루프를 만들 수 없을 때 |
 | 런 안 | fsd나 execute 런 안에서 검증이나 리뷰의 실패에 원인이 안 보인다 | 살아 있는 런이 이기고, fsd 안에서는 사용자에게 묻지 않는다. [in-run.md](references/in-run.md) |
-| execute로 넘김 | 원인과 증명이 섰고, 수정이 한 곳(한 함수나 한 설정)을 넘거나 회귀 테스트가 줄인 재현 하나로 끝나지 않는다. 그렇지 않으면 [regression.md](references/regression.md)의 "수정을 누가 하나"대로 직접 고친다 | 진단은 4단계에서 끝내고 수정, 검증, 리뷰는 `/kein:execute`. 입력은 [briefs.md](references/briefs.md)의 수정 브리프 |
+| execute로 넘김 | 사용자가 `/kein:execute`를 요청했다. 또는 수정이 버그를 넘어 동작을 바꾼다(공개 API나 계약 변경, 마이그레이션). 수정의 크기나 파일 수는 기준이 아니다 | 진단은 4단계에서 끝내고 수정, 검증, 리뷰는 `/kein:execute`. 입력은 [briefs.md](references/briefs.md)의 수정 브리프. 살아 있는 execute 런이 있으면 위의 런 안 행이다 |
 
 단계를 건너뛰었다면 어느 단계를 왜 건너뛰었는지 보고의 "건너뛴 단계"에 적는다.
 
@@ -46,6 +46,7 @@ argument-hint: "<symptom>"
 줄인 것은 "건너뛴 단계"에 적는다.
 코드를 읽고 짐작한 뒤에 루프를 만들어 보이는 것은 이 경우가 아니다.
 위 여섯은 줄이지 않는다.
+같은 원인의 다른 자리 찾기(4단계)도 줄이지 않는다.
 
 ## 공통 규칙
 
@@ -115,7 +116,8 @@ argument-hint: "<symptom>"
 
 루프를 돌려 빨갛게 되는 것을 본다.
 그것이 사용자가 말한 증상인지, 근처의 다른 실패가 아닌지 확인한다.
-다른 버그를 잡으면 다른 수정을 한다.
+원인이 다른 별개의 실패를 잡았으면 다른 버그이고 다른 수정을 한다.
+같은 원인을 소비하는 다른 자리는 다른 버그가 아니다(4단계).
 여러 번 돌려 재현되는지 보고(간헐이면 쓸 만한 재현률로), 증상(오류 메시지, 틀린 출력, 느린 시간)을 정확히 잡아 둔다.
 
 그다음 시나리오를 줄인다.
@@ -154,7 +156,17 @@ probe는 각각 3단계의 예측 하나에 대응해야 한다.
 
 맞은 가설이 버그의 위치를 말하지 않으면(예: "프로세스마다 순서가 다르다"는 원인이지만 어느 코드인지는 아니다), 위치에 대한 예측을 하나 더 세우고 그것을 probe한다.
 
-**원인이 서면 이 단계가 끝나기 전에** 태그 줄을 모두 지우고 아래를 돌린다.
+**원인이 서면 같은 원인의 다른 자리를 찾는다.**
+범위는 확정한 원인이 닿는 곳이다.
+바뀐 심볼, 계약, 값을 참조하는 호출자와 읽는 코드, 그리고 probe나 루프가 틀렸다고 보여 준 복사본을 검색해 목록을 만든다.
+그 목록의 자리는 같은 버그이고, 사용자가 말한 증상이 아니어도 고친다.
+자리마다 고치기 전에 그 자리의 빨강(확인 명령이나 회귀 테스트)을 먼저 본다. 고치지 않았으면 이유와 함께 보고한다.
+"말씀하신 문제가 아니라서"는 안 고칠 이유가 아니다.
+모양만 비슷하고 빨강을 보지 못한 자리는 고치지 않고 "의심, 확인 안 됨"으로 보고한다.
+원인이 닿지 않는 코드의 복사된 패턴을 바꾸는 것은 버그 수정을 넘어 동작을 바꾸는 일이므로 execute로 넘기는 규칙을 따른다.
+
+**이 단계가 끝나기 전에** 태그 줄을 모두 지우고 아래를 돌린다.
+계측을 하나도 넣지 않아 `tags` 파일이 없거나 비어 있어도 같은 명령을 돌린다. 스크립트가 변경분(`git diff HEAD`의 추가 줄과 추적되지 않는 파일)에서 `[DEBUG-`를 찾고, 하나도 없을 때만 "no instrumentation"과 종료 0으로 답한다. 보고의 계측 제거에는 그 출력을 쓴다.
 정리를 수정 뒤로 미루면 계측이 남은 트리가 검증과 리뷰를 통과한다.
 
 ```sh
@@ -162,7 +174,7 @@ sh "${CLAUDE_SKILL_DIR}/scripts/check-tags.sh" "<슬러그 폴더>/tags"
 ```
 
 종료 코드 0이 통과다.
-1이면 남은 태그의 위치가 출력된다.
+1이면 남은 태그(`tags`가 없을 때는 `[DEBUG-` 문자열)의 위치가 출력된다.
 2는 `tags` 파일이나 검색의 문제다.
 
 ## 5. 고치고 회귀 테스트를 남긴다
@@ -172,6 +184,7 @@ sh "${CLAUDE_SKILL_DIR}/scripts/check-tags.sh" "<슬러그 폴더>/tags"
 맞는 층이 없으면 그것이 발견이고 보고에 적는다.
 순서와 층, 새 프로세스 N번은 [regression.md](references/regression.md)에 있다.
 
+- 4단계의 같은 원인의 다른 자리도 회귀 테스트가 있어야 한다. 메커니즘 단언 하나가 자리들을 모두 덮으면 그것으로 충분하다.
 - 소스를 고치기 전에 별도 호출로 테스트를 돌려 빨강을 보고, 그 출력을 보고에 싣는다.
 - 초록을 얻으려고 기존 단언을 느슨하게 하지 않는다.
   수정 때문에 기존 테스트가 흔들리면 그 테스트를 고치지 말고 보고한다.
@@ -190,9 +203,10 @@ sh "${CLAUDE_SKILL_DIR}/scripts/red-on-old.sh" "<슬러그 폴더>" <BASE> -t <�
 끝났다고 말하기 전에 아래를 모두 리드가 확인한다.
 
 - 원래 재현이 더는 재현되지 않는다.
+- 4단계의 같은 원인의 다른 자리 목록이 있고, 자리마다 고쳤거나 이유와 함께 보고했다. 고친 자리는 확인했다.
 - 회귀 테스트가 통과한다.
   층이 없었다면 그 사실이 적혀 있다.
-- 4단계의 점검이 작업 트리 전체에서 종료 코드 0으로 끝난다: `sh "${CLAUDE_SKILL_DIR}/scripts/check-tags.sh" "<슬러그 폴더>/tags"`.
+- 4단계의 점검이 종료 코드 0으로 끝난다(계측이 없어도 돌린다. 출력이 "no instrumentation"이다): `sh "${CLAUDE_SKILL_DIR}/scripts/check-tags.sh" "<슬러그 폴더>/tags"`.
 - `runs/diagnose/<slug>` 폴더를 통째로 지웠다. `red-on-old.sh`를 썼다면 그 실행이 끝나 트리가 돌아온 것을 본 뒤에 지운다. 끊긴 실행의 `fix.patch`와 `aside/`는 수정의 유일한 사본일 수 있다.
   테스트 트리에 둔 재현 테스트는 지웠거나 회귀 테스트로 올렸다.
 - 성능 증상이면 고친 결과를 원래 상태와 같은 조건으로 재서 적었다.

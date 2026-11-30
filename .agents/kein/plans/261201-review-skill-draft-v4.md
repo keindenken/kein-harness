@@ -33,7 +33,36 @@
 | O4 레인 브리프 틀을 리드가 매번 다시 쓴다 | `lane-brief.md`(정적), `target.txt`(스크립트가 씀), `data.md`(리드가 씀), 다섯 줄 프롬프트. 아래 설명 |
 | O5 발견 형식과 규칙도 같은 종류다 | `findings.md`로 옮겼다 |
 | O6 호출은 플래그보다 말이 많다 | 모드 표를 `모드 / when / action`으로 바꿨다. 모호하면 추천한다 |
-| O7 전체가 길다 | SKILL.md는 301줄에서 137줄이다. 모드와 무관한 긴 절차는 references로, 설명은 지웠다 |
+| O7 전체가 길다 | SKILL.md는 301줄에서 143줄이다. 모드와 무관한 긴 절차는 references로, 설명은 지웠다 |
+
+## 재시험 반영
+
+출고된 v4를 headless `claude -p`로 여덟 번 돌린 블라인드 재시험(Opus 리드 넷, Sonnet 리드 넷, 결함 회수 6/6, main-only 커밋 오탐 0, 모든 레인 디스패치)의 채점을 반영했다. 방법, 런별 표, v2 시험과의 차이, 모델과 문구의 구분, 한계는 `.agents/docs/skills/review/261201-blind-retrial.md`에 있다. 수정은 시험하지 않았다.
+
+| 지적 | 처리 |
+|---|---|
+| R1 표준 축의 범위가 충돌한다. `findings.md`는 `~/.claude/…`를 `Blocks`로 허용하고 `axes.md`는 저장소의 문서로 한정한다. Opus 리드 둘이 사용자 전역 hard-wrap 규칙을 더해 깨끗한 브랜치에서 막는 발견을 냈다 | `findings.md`에서 `~/` 인용을 지웠다. 저장소 안의 파일만 인용할 수 있고 사용자 전역 파일은 리뷰어의 환경이므로 레인도 리드도 `Blocks`로 쓰거나 표준 파일 목록에 더하지 않는다고 적었다. `axes.md`의 표준 파일 찾기에도 같은 문장을 더했다 |
+| R2 정리가 결과 계약에 없다. 한 Sonnet 런은 `close`를 부르지 않았고 세 런은 네 줄을 결과에 싣지 않았다 | SKILL.md "결과 말하기"에 항목을 더했다(일곱 개가 되었다). 모든 경로에서 `target.sh close`를 부르고 네 줄을 그대로 적는다. 없는 결과는 끝난 것이 아니다 |
+| R3 `--prove`에서 `prove.md` 3절(리드는 적대자의 일을 대신하지 않는다)과 4절(리드가 모든 명령을 다시 돌린다)이 맞부딪쳐, 레인이 찾은 결함이 증명되지 않거나(Opus) 즉석에서 증명되었다(Sonnet) | 길을 정의했다. 적대자의 일은 안전한 이유가 되는 사실의 증명과 자기 공격이다. 레인이 이미 돌아와 있으면 그 `important` 이상 주장을 적대자의 브리프에 넘기고, 적대자가 놓쳤거나 레인과 같은 메시지에 띄워 목록이 없었으면 리드가 4절의 새 워크트리에서 재현 스크립트를 써서 명령과 출력을 "리드의 재현"으로 보인다(확신 4). 리드의 재현까지 시도하고도 돌리지 못한 것만 "읽었으나 돌리지 못함"이다. SKILL.md는 "사실을 찾은 뒤에 띄운다"를 "찾았으면 된다, 증명은 적대자의 일, 레인과 같은 메시지도 된다"로 풀어 썼다 |
+| R4 결과의 첫 줄이 "`target.txt`의 줄 그대로"여서 열 줄짜리 기록이 한 줄, 부분 블록, 산문으로 줄었고 한 런은 root를 `…`로 잘랐다 | 첫 줄을 한 줄로 정의했다. `대상: mode=… base_sha=<40자> head_sha=<40자> diff_sha256=<64자> clean=… untracked=…`(작업 트리 대상이 아니면 `n/a`). 임시 경로는 싣지 않는다. 전체 기록은 `<루트>/target.txt`에 있고 `close`가 지우므로 결과가 그 파일을 링크할 수는 없다(요청은 링크였으나 지워지는 파일이라 하지 않았다). 열린 점 |
+| R5 Sonnet 리드가 `data.md`를 쓰지 않았다(커밋 메시지가 있었는데 "없음") | 프롬프트의 줄을 "신뢰하지 않는 글이 하나라도 있으면 리드가 반드시 쓴다. 없을 때만 이 줄을 뺀다"로 바꾸고, "신뢰하지 않는 내용"에 커밋 메시지도 이 글이고 기본 모드에서는 `git log <base_sha>..<head_sha>`의 메시지를 넣는다고 적었다 |
+
+받지 않은 것: D4가 스펙 축에서 나오는 것(방어할 수 있는 읽기라서 바꾸지 않음), o-prove 리드의 라이브 체크아웃 `python3 -I -` 두 번(저장소 코드를 import하지 않은 텍스트 대조였고 규칙 문구는 그대로 둠, 열린 점), 새 오탐 s-clean의 `S1`과 `T1`(리드의 판단 문제이고 보고 전 관문 규칙이 이미 다룬다. 시험하지 못한 수정으로 줄지는 모른다).
+
+재시험 반영에 대한 `kein:critic`의 REVISE(SHOULD 4, NIT 3, 같은 메시지 적대자는 일관되다고 판정)를 이어 반영했다.
+
+| 지적 | 처리 |
+|---|---|
+| R6 SHOULD 모든 모드의 Target 첫 줄과 정리 계약을 `issue`, `ui`, `path`는 지킬 수 없다(`open`은 빈 diff에서 종료 코드 3으로 루트를 지우고, `worktree`와 `close`는 `open`의 루트가 필요하다) | SKILL.md "결과 말하기"의 첫 줄 규칙을 diff 모드(기본, `--prove`, `pr`, `deps #<n>`)로 좁히고 나머지는 각 reference가 정한다고 적었다(`ui.md`는 이미 정의하고 있었고 `issue.md`, `path.md`에 한 문장씩 더했다). `target.sh scratch`를 더했다. diff도 `target.txt`의 SHA도 없는 루트를 `marker`, `status.before`, `agents.before`와 함께 만들고 `worktree`와 `close`가 그대로 쓴다. 정리와 네 줄은 `open`이나 `scratch`로 루트를 만든 모든 모드의 필수 항목이다. `issue.md`의 고정 SHA 워크트리는 `scratch` 루트에 만든다 |
+| R7 SHOULD "`--prove`에서 리드가 아무도 실행하지 않는다"가 `prove.md` 4절의 리드 재현과 충돌한다 | 문장을 "라이브 체크아웃에서는 기본 모드와 `--prove`에서 아무도 실행하지 않는다. 기본 모드에서 리드는 읽기만 하고, `--prove`의 리드는 격리 워크트리에서만 돌린다"로 고쳤다 |
+| R8 SHOULD R3이 `--prove`에서 올바른 축 발견을 강등한다(읽어서 확인한 표준 축 발견이 `unverified`가 되거나 `minor`라서 빠진다) | `prove.md` 3절과 5절 머리에 적었다. 축 발견은 자기 절에서 자기 규칙을 따른다. 적대자나 리드의 재현으로 가는 것은 런타임 동작 주장뿐이다. 재현된 주장은 제자리에서 확신 4를 얻고, 재현할 수 없는 주장은 축의 결과를 유지한다. 5절의 표는 증명 대상인 런타임 주장에만 쓴다 |
+| R9 SHOULD s-clean의 막는 오탐(스스로 "도달할 수 없다"고 쓴 경로에 `Blocks`) | `findings.md`에 규칙을 더했다. `Blocks`를 단 발견은 Evidence에 변경의 공개 진입점이나 호출자에서 실패에 이르는 경로를 적는다. 도달할 수 없다고 적는 발견은 `Blocks: None`이고 UNCERTAINTY로 간다. 미래의 수정이 있어야 실패하는 "빠진 테스트"는 냄새 길을 통과하지 못하면 FINDINGS에 두지 않는다. SKILL.md "결과 말하기"에는 보고 전에 리드가 그 경로를 다시 읽고 없거나 도달할 수 없으면 `Blocks: None`으로 낮추는 항목을 더했다 |
+| R10 NIT 리드가 쓰는 발견도 `findings.md`를 따른다 | SKILL.md "결과 말하기"에 한 항목을 더했다(심각도는 세 값 중 하나, `Blocks`는 한 종류씩) |
+| R11 NIT 사용자 전역 규칙을 사용자 자신의 커밋 전 작업에 쓰는 것 | 열린 점에 오너가 정할 일로 적었다. R1은 그대로 선다(저장소 파일만 인용한다) |
+| R12 NIT 안전한 이유가 되는 사실의 확신 4를 누가 끌어올리나 | `prove.md` 2절에서 적대자가 주체이고 4절의 리드 재현이 대신한다. 둘 다 못 했을 때만 "unproven"이다 |
+| R13 NIT 레인 표가 사실을 인용한다 | SKILL.md "결과 말하기"와 `prove.md` 6절에, 적대자 줄에 적대자 프롬프트에 준 안전한 이유가 되는 사실을 그대로 인용하고 없었으면 없었다고 쓰게 했다 |
+
+`target.sh scratch`를 `sh`, `dash`, `bash`, `zsh`에서 이 저장소에 돌렸다. 루트에 `agents.before`, `marker`, `status.before`, `target.txt`가 생기고, `worktree <루트> pinned`는 SHA가 없으면 `not a 40-hex SHA`, 존재하지 않는 SHA면 `SHA is not a commit here`로 거절하고, `close`는 네 줄이 모두 정상이다. 저장소 밖에서는 marker가 `top=none`이고 `status_unchanged=n/a`다. 빈 디렉터리를 `.agents` 아래에 만들면 `stray_agents_dir=yes`다. `open`의 네 셸 출력은 변하지 않았다. `git init`으로 스크래치 저장소를 만드는 것은 이 세션의 훅이 거절해서 하지 못했다. `scratch`, `worktree`(성공 경로), `close`를 스크래치 git 저장소에서 `sh`와 `zsh`로 돌리는 시험은 리드가 한다.
 
 ## v4 재리뷰 반영 (C1–C10)
 
@@ -103,7 +132,7 @@ v2의 표 가운데 이번 개정이 덮어쓴 행은 둘이다. 시험 3의 "�
 
 ## v3 → v4 위치
 
-v3 SKILL.md의 모든 규칙이 어디로 갔는지다. 줄 수: v3 SKILL.md 301줄, v4 SKILL.md 137줄.
+v3 SKILL.md의 모든 규칙이 어디로 갔는지다. 줄 수: v3 SKILL.md 301줄, v4 SKILL.md 143줄.
 
 | 변경 | v3 | v4 위치 | 이유 |
 |---|---|---|---|
@@ -148,7 +177,7 @@ v3 SKILL.md의 모든 규칙이 어디로 갔는지다. 줄 수: v3 SKILL.md 301
 
 | 파일 | 줄 수 | v3의 같은 블록 |
 |---|---|---|
-| `plugin/skills/review/SKILL.md` | 137 | 301 |
+| `plugin/skills/review/SKILL.md` | 143 | 301 |
 | `plugin/skills/review/references/axes.md` | 76 | 62 |
 | `plugin/skills/review/references/lane-brief.md` | 새 파일 | (SKILL.md의 "레인 브리프 틀") |
 | `plugin/skills/review/references/findings.md` | 새 파일 | (SKILL.md의 "발견 형식") |
@@ -157,7 +186,7 @@ v3 SKILL.md의 모든 규칙이 어디로 갔는지다. 줄 수: v3 SKILL.md 301
 | `plugin/skills/review/references/run.md` | 새 파일 | (SKILL.md의 `--run` 소절) |
 | `plugin/skills/review/references/publish.md` | 새 파일 | (SKILL.md의 "게시") |
 | `plugin/skills/review/references/prove.md`, `pr.md`, `deps.md`, `ui.md`, `issue.md`, `path.md` | 91, 62, 63, 97, 143, 67 | 같다. 다른 파일을 가리키던 문장만 고쳤다 |
-| `plugin/skills/review/scripts/target.sh` | 215 | (수동 절차 블록, `ocs review-target` 명세) |
+| `plugin/skills/review/scripts/target.sh` | 230 | (수동 절차 블록, `ocs review-target` 명세) |
 
 `claude plugin validate plugin --strict`는 이 파일들이 놓인 상태에서 통과했다. 스킬 등록(`spawn-guard.py`, 문서)은 이 초안이 하지 않았다.
 
@@ -221,6 +250,9 @@ v3의 열린 점을 다시 확인했다. 닫힌 것은 하나다(`!` 명령의 �
 - **보고서를 어디에 남기나.** 초안은 `runs/review`(임시)에 둔다. 남기는 기록이 필요하면 어디에 둘지 정하지 않았다.
 - **발견되지 않는 문제.** 이 스킬은 사용자가 부르는 것이라 알려지지 않으면 쓰이지 않는다. README와 `execute`·`fsd`의 마지막 메시지가 가리키게 하는 것은 이 초안 밖의 일이다.
 - **본문 언어.** 한국어. 오너가 정한다.
+- **첫 줄의 링크.** 결과의 Target 한 줄이 가리키는 전체 기록 `<루트>/target.txt`는 `close`가 지운다. 결과가 그 파일을 링크하면 닫힌 링크가 된다. 사용자에게 보존할 전체 기록이 필요하면 `close` 전에 어디에 복사할지 정해야 한다.
+- **사용자 전역 규칙을 사용자 자신의 커밋 전 작업에 쓰는 것.** R1은 사용자 전역 파일을 어떤 경우에도 `Blocks`로 인용하지 못하게 했다. 사용자가 자기 작업 트리의 변경을 자기 규칙으로 리뷰받고 싶을 수 있다. 그 경우를 따로 허용할지는 오너가 정한다.
+- **리드의 라이브 체크아웃 `python3`.** 재시험의 o-prove 리드가 `python3 -I -`로 문서 텍스트를 대조했다. 코드 import는 없었다. 기본 모드와 `--prove`의 허용 목록(읽기, grep, 읽기 전용 git, sha256) 밖이라서, 허용에 넣을지 금할지 정하지 않았다.
 - **`target.sh`의 돌리지 못한 경로.** 리드가 스크래치 저장소에서 `worktree` 성공 경로, 갈라진 브랜치의 병합 기점(base 쪽에만 있는 커밋이 diff에 없음), `close`가 실제 워크트리를 지우는 경로를 확인했다(리드의 보고). 이 에이전트는 그것을 재현하지 않았다. Linux의 `sha256sum` 경로는 아무도 돌리지 못했다.
 - **`close`가 `git worktree prune`을 하지 않는다.** v3 명세는 했다. prune은 이 저장소의 모든 오래된 항목을 지워서 다른 세션의 것까지 건드린다고 보고 뺐다. `worktree remove --force`가 이 루트의 것만 등록에서 지운다. 지우지 못한 워크트리는 `leftover_worktrees`가 1 이상으로 드러난다. 이 판단이 맞는지는 오너가 정한다.
 - **레인이 `lane-brief.md`를 실제로 읽는지.** 프롬프트는 다섯 줄이고 규칙은 파일에 있다. 레인이 첫 줄의 "먼저 읽는다"를 건너뛰면 규칙이 닿지 않는다. `lane-brief.md`가 읽은 파일 목록에 `target.txt`를 적으라고 해서 리드가 확인할 수 있게 했을 뿐이고, 리드가 그것을 확인하는 규칙은 더하지 않았다. 시험하지 못했다.

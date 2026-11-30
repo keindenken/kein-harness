@@ -1,7 +1,7 @@
 #!/bin/sh
 #: Fix a review target (full SHAs, diff hash), make its scratch root, hand out worktrees, and clean up.
 #
-# Four subcommands. `open` resolves the target, writes <root>/target.txt and prints it. `worktree` makes a detached worktree under the root. `close` removes the worktrees and the root and checks what is left behind. Nothing here runs the repository's own code, calls `gh`, or uses the network.
+# Five subcommands. `open` resolves a diff target, writes <root>/target.txt and prints it. `scratch` makes the same kind of root with no diff, for modes that have none. `worktree` makes a detached worktree under the root. `close` removes the worktrees and the root and checks what is left behind. Nothing here runs the repository's own code, calls `gh`, or uses the network.
 #
 # Exit codes: 0 done, 1 `close` found something left behind, 2 bad input or an unresolved ref, 3 empty diff.
 set -eu
@@ -9,12 +9,14 @@ set -eu
 usage() {
   cat >&2 <<'EOF'
 usage: target.sh open [--head REF] [--base REF] [--patch FILE|-] [--base-sha SHA --head-sha SHA]
+       target.sh scratch
        target.sh worktree ROOT NAME [SHA]
        target.sh close ROOT
 
   open       no --head: the working tree against the merge base
              --head REF: that commit against the merge base, working tree ignored
              --patch: a diff from a file or stdin, for a target outside a repository or for a pull request (give its base and head SHAs)
+  scratch    a root with no diff, for issue, ui and path; `worktree` and `close` then work on it
   worktree   ROOT/wt-NAME at SHA (default: head_sha of ROOT/target.txt)
   close      remove the worktrees and ROOT, then print four check lines
 EOF
@@ -61,6 +63,29 @@ guard_root() {
   TOP=$(sed -n 's/^top=//p' "$ROOT/marker")
 }
 
+# Makes the scratch root and what `close` needs from it: the marker, the status before, the `.agents` listing.
+make_root() {
+  parent=$(tmp_parent) || die "cannot resolve the scratch parent"
+  root=$(mktemp -d "$parent/kein-review.XXXXXX")
+  nonce=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+  if [ -n "$top" ]; then
+    git -C "$top" status --short -- ':(top)' "$X" > "$root/status.before"
+    if [ -d "$top/.agents" ]; then before=yes; else before=no; fi
+    agents_listing > "$root/agents.before"
+  else
+    : > "$root/status.before"; before=no; : > "$root/agents.before"
+  fi
+  printf 'top=%s\nnonce=%s\nagents_dir_before=%s\n' "${top:-none}" "$nonce" "$before" > "$root/marker"
+}
+
+cmd_scratch() {
+  [ $# -eq 0 ] || usage
+  top=$(git rev-parse --show-toplevel 2>/dev/null || true)
+  make_root
+  printf 'root=%s\nmode=scratch\n' "$root" > "$root/target.txt"
+  cat "$root/target.txt"
+}
+
 cmd_open() {
   head_arg=; base_arg=; patch=; bsha=none; hsha=none
   while [ $# -gt 0 ]; do
@@ -105,18 +130,7 @@ cmd_open() {
   fi
 
   # Nothing above made anything on disk, so a refused or unresolved input leaves no root.
-  parent=$(tmp_parent) || die "cannot resolve the scratch parent"
-  root=$(mktemp -d "$parent/kein-review.XXXXXX")
-  nonce=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
-
-  if [ -n "$top" ]; then
-    git -C "$top" status --short -- ':(top)' "$X" > "$root/status.before"
-    if [ -d "$top/.agents" ]; then before=yes; else before=no; fi
-    agents_listing > "$root/agents.before"
-  else
-    : > "$root/status.before"; before=no; : > "$root/agents.before"
-  fi
-  printf 'top=%s\nnonce=%s\nagents_dir_before=%s\n' "${top:-none}" "$nonce" "$before" > "$root/marker"
+  make_root
 
   : > "$root/untracked.z"; : > "$root/target.untracked"
   case "$mode" in
@@ -209,6 +223,7 @@ cmd_close() {
 sub=$1; shift
 case "$sub" in
   open) cmd_open "$@" ;;
+  scratch) cmd_scratch "$@" ;;
   worktree) cmd_worktree "$@" ;;
   close) cmd_close "$@" ;;
   *) usage ;;

@@ -5,14 +5,36 @@
 #
 # Inside a git work tree it runs from the repository root and covers tracked and untracked files. Outside one it runs from ROOT (default: the current folder) and skips .git, .agents and node_modules.
 #
-# Exit codes: 0 clean (the search found nothing), 1 a tag is left behind (the matches are printed), 2 bad tags file or a search error.
+# A missing or empty TAGS file means nothing was instrumented, and that has to be shown rather than assumed. In that case the script looks for any `[DEBUG-` in what changed: the added lines of `git diff HEAD` and the untracked files, or, outside a git work tree, every file under ROOT (it cannot tell new from old there). It exits 0 with "no instrumentation" only when it finds nothing.
+#
+# Exit codes: 0 clean (the search found nothing), 1 a tag or, with no tags file, a `[DEBUG-` string is left behind (the matches are printed), 2 bad tags file or a search error.
 [ -z "${ZSH_VERSION:-}" ] || emulate -R sh
 set -eu
+NLX=$(printf '\n_'); NLX=${NLX%_}
 
 [ $# -ge 1 ] && [ $# -le 2 ] || { printf 'usage: check-tags.sh TAGS [ROOT]\n' >&2; exit 2; }
 tags=$1
-[ -f "$tags" ] || { printf 'check-tags.sh: no tags file at %s\n' "$tags" >&2; exit 2; }
-[ -s "$tags" ] || { printf 'check-tags.sh: %s is empty; an empty pattern list matches differently on each platform\n' "$tags" >&2; exit 2; }
+if [ ! -s "$tags" ]; then
+  # No tags were recorded. Look for any debug tag in the changes instead of trusting that.
+  found=
+  if top=$(git rev-parse --show-toplevel 2>/dev/null); then
+    cd "$top" || exit 2
+    found=$(git diff HEAD -U0 --no-color --no-ext-diff --no-textconv -- . ':(exclude).agents/kein' | grep -F '[DEBUG-' | grep '^+' | grep -v '^+++' || true)
+    untracked=$(git ls-files -o --exclude-standard | grep -v '^\.agents/kein/' | while IFS= read -r f; do
+      grep -nIF '[DEBUG-' "$f" 2>/dev/null | sed "s|^|$f:|" || true
+    done)
+    [ -z "$untracked" ] || found="$found${found:+$NLX}$untracked"
+  else
+    cd "${2:-.}" || exit 2
+    found=$(grep -rnIF --exclude-dir=.git --exclude-dir=.agents --exclude-dir=node_modules '[DEBUG-' . || true)
+  fi
+  if [ -n "$found" ]; then
+    printf 'check-tags.sh: no tags file, but a [DEBUG- string is in the changes:\n%s\n' "$found"
+    exit 1
+  fi
+  printf 'check-tags.sh: no instrumentation\n'
+  exit 0
+fi
 if grep -Eq '^[[:space:]]*$' "$tags"; then
   printf 'check-tags.sh: %s has a blank line; a blank pattern matches every line\n' "$tags" >&2
   exit 2
