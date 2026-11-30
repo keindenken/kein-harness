@@ -59,7 +59,7 @@ Eval run directories are created in the hub's `../eval/`, which is outside the r
 
 | Command | Purpose |
 | :--- | :--- |
-| `bump-version` | Move `plugin.json` and `marketplace.json` to a new version together. Refuses unless the three version fields already agree, and refuses when `check-spawn-guard` fails. |
+| `bump-version` | Move `plugin.json` and `marketplace.json` to a new version together. Refuses unless the three version fields already agree, refuses when `check-spawn-guard` fails, and refuses on any branch but `dev`. |
 | `check-agents` | Fail when the rendered agents have drifted from the role library. |
 | `check-bg-shell-watch` | Feed the background-shell watcher synthetic start and Stop payloads and fail if its notices move. |
 | `check-codex-git-sandbox` | Measure that a Codex worker cannot change git state under the sandbox `ocs team` launches it in, in a plain checkout and in a worktree. |
@@ -110,10 +110,10 @@ Run the `check-*` commands that cover what you changed.
 
 Write the message as a conventional prefix followed by a sentence that says what changed, for example `feat(execute): ...`.
 
-In this repository, an agent commits once a unit of work has been verified and does not wait to be asked. It does not push. Pushing happens only when releasing, inside the `bump-version` skill.
+In this repository, an agent commits once a unit of work has been verified and does not wait to be asked. Work happens on the `dev` branch, and an agent may push `dev` once its commits are verified. `main` is the branch marketplace installs read, so it moves only when the `bump-version` skill fast-forwards it to `dev` on release; nothing is committed to `main` directly.
 
 ## Releasing
 
-Raise the version with the `bump-version` skill. It runs `dev/kein-dev bump-version <new-version>`, which updates `plugin/.claude-plugin/plugin.json` and both version fields in `.claude-plugin/marketplace.json` together. The skill then commits the manifests as `chore: <new-version>` and pushes the current branch, along with any local commits that are ahead. It creates no tag unless asked. The `kein-findings` plugin carries its own version in `plugin-findings/.claude-plugin/plugin.json`, which `bump-version` does not touch.
+Raise the version with the `bump-version` skill. It runs `dev/kein-dev bump-version <new-version>`, which updates `plugin/.claude-plugin/plugin.json` and both version fields in `.claude-plugin/marketplace.json` together. The command refuses to run on any branch but `dev`. The skill then commits the manifests on `dev` as `chore: <new-version>`, pushes `dev`, fast-forwards `origin/main` to it, tags `v<new-version>` on the bump commit, and publishes a GitHub release. If `main` holds a commit `dev` lacks, the fast-forward is refused and the skill stops rather than force-pushing. The `kein-findings` plugin carries its own version in `plugin-findings/.claude-plugin/plugin.json`, which `bump-version` does not touch.
 
 Marketplace installs only receive new commits once the version string has moved. See [The version trap](architecture.md#the-version-trap).

@@ -49,6 +49,16 @@ fi
 
 current=$plugin_version
 
+# Releases are cut from dev and fast-forward main to it; a bump committed on main would put main ahead of dev and leave the next release's fast-forward refused.
+branch=$(git -C "$KEIN_REPO_ROOT" rev-parse --abbrev-ref HEAD)
+if [ "$branch" = "HEAD" ]; then
+  branch='(detached HEAD)'
+fi
+if [ "$branch" != "dev" ]; then
+  printf 'kein-dev bump-version: on branch %s, releases are cut from dev; not touching anything\n' "$branch" >&2
+  exit 1
+fi
+
 # A release ships whatever skills the tree holds, and spawn-guard refuses a worker any kein skill it has not been told is safe. Classifying a new one is a decision nobody is prompted for otherwise.
 if ! "$(dirname "$0")/check-spawn-guard" >/dev/null; then
   printf 'kein-dev bump-version: check-spawn-guard failed, not touching anything\n' >&2

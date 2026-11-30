@@ -59,7 +59,7 @@ eval 런 디렉터리는 허브의 `../eval/`에 만들어지며 리포지토리
 
 | 명령 | 목적 |
 | :--- | :--- |
-| `bump-version` | `plugin.json`과 `marketplace.json`을 새 버전으로 함께 옮깁니다. 세 버전 필드가 이미 일치하지 않으면 거부하며, `check-spawn-guard`가 실패할 때도 거부합니다. |
+| `bump-version` | `plugin.json`과 `marketplace.json`을 새 버전으로 함께 옮깁니다. 세 버전 필드가 이미 일치하지 않으면 거부하며, `check-spawn-guard`가 실패할 때와 `dev`가 아닌 브랜치에서 실행할 때도 거부합니다. |
 | `check-agents` | 렌더된 에이전트가 역할 라이브러리에서 드리프트했으면 실패합니다. |
 | `check-bg-shell-watch` | 백그라운드 셸 감시기에 합성 시작 및 Stop 페이로드를 주고, 그 알림이 움직이면 실패합니다. |
 | `check-codex-git-sandbox` | `ocs team`이 Codex 워커를 시작하는 샌드박스에서 워커가 일반 체크아웃과 워크트리 모두에서 git 상태를 바꿀 수 없음을 측정합니다. |
@@ -110,10 +110,10 @@ dev/kein-dev check-findings                       # findings checker and kein-fi
 
 메시지는 conventional prefix 뒤에 무엇이 바뀌었는지를 말하는 문장으로 씁니다. 예를 들면 `feat(execute): ...`입니다.
 
-이 리포지토리에서 에이전트는 한 작업 단위가 검증되면 요청을 기다리지 않고 커밋합니다. push는 하지 않습니다. push는 릴리스할 때, `bump-version` 스킬 안에서만 합니다.
+이 리포지토리에서 에이전트는 한 작업 단위가 검증되면 요청을 기다리지 않고 커밋합니다. 작업은 `dev` 브랜치에서 하며, 커밋이 검증되면 에이전트가 `dev`를 push해도 됩니다. `main`은 marketplace 설치가 읽는 브랜치이므로, 릴리스할 때 `bump-version` 스킬이 `dev`로 fast-forward하는 경우에만 움직이고 `main`에 직접 커밋하지 않습니다.
 
 ## 릴리스
 
-버전은 `bump-version` 스킬로 올립니다. 이 스킬은 `dev/kein-dev bump-version <new-version>`을 실행하며, 그것이 `plugin/.claude-plugin/plugin.json`과 `.claude-plugin/marketplace.json`의 두 버전 필드를 함께 갱신합니다. 이어서 스킬은 매니페스트를 `chore: <new-version>`으로 커밋하고, 앞서 있는 로컬 커밋과 함께 현재 브랜치를 push합니다. 요청하지 않으면 태그는 만들지 않습니다. `kein-findings` 플러그인은 `plugin-findings/.claude-plugin/plugin.json`에 자체 버전을 가지며, `bump-version`은 이것을 건드리지 않습니다.
+버전은 `bump-version` 스킬로 올립니다. 이 스킬은 `dev/kein-dev bump-version <new-version>`을 실행하며, 그것이 `plugin/.claude-plugin/plugin.json`과 `.claude-plugin/marketplace.json`의 두 버전 필드를 함께 갱신합니다. 이 명령은 `dev`가 아닌 브랜치에서는 실행을 거부합니다. 이어서 스킬은 매니페스트를 `dev`에 `chore: <new-version>`으로 커밋하고, `dev`를 push한 뒤 `origin/main`을 그 커밋으로 fast-forward하고, bump 커밋에 `v<new-version>` 태그를 달아 GitHub release를 만듭니다. `main`에 `dev`에 없는 커밋이 있으면 fast-forward가 거부되고, 스킬은 force-push하지 않고 멈춥니다. `kein-findings` 플러그인은 `plugin-findings/.claude-plugin/plugin.json`에 자체 버전을 가지며, `bump-version`은 이것을 건드리지 않습니다.
 
 마켓플레이스 설치는 버전 문자열이 움직인 뒤에만 새 커밋을 받습니다. [버전 함정](architecture.md#버전-함정)을 참고하십시오.

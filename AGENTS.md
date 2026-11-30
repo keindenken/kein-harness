@@ -45,4 +45,4 @@ dev/kein-dev check-findings                      # findings 검사기와 kein-fi
 
 `feat(execute): ...`처럼 conventional prefix 뒤에 무엇이 달라졌는지를 문장으로 쓴다.
 
-커밋은 요청을 기다리지 않는다. 한 작업 단위가 검증까지 끝나면 에이전트가 판단해 커밋하고, 이 리포에서는 이 줄이 "요청이 있을 때만 커밋한다"는 기본 지침보다 우선한다. push는 하지 않는다. push는 버전을 올릴 때 `bump-version` 스킬 안에서만 한다.
+커밋은 요청을 기다리지 않는다. 한 작업 단위가 검증까지 끝나면 에이전트가 판단해 커밋하고, 이 리포에서는 이 줄이 "요청이 있을 때만 커밋한다"는 기본 지침보다 우선한다. 커밋은 `dev` 브랜치에 쌓고, 검증된 커밋이 있는 dev는 push해도 된다. `main`은 사용자가 marketplace로 설치하는 브랜치라서 `bump-version` 스킬이 릴리스 때 dev를 fast-forward로 올리는 것 말고는 움직이지 않는다. 그러니 main에 커밋하지 않고, main이 체크아웃된 곳에서 작업을 받았으면 dev 체크아웃으로 옮겨서 한다.
