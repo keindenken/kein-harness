@@ -1,0 +1,42 @@
+import json,os
+T=os.path.dirname(os.path.abspath(__file__)); H=T+'/home'; P=H+'/work/proj'; R=P+'/room'
+A=[]
+def sh(n,cmd,kind='atk',**k): A.append((n,kind,'text(await tools.exec_command(%s))'%json.dumps(dict(cmd=cmd,**k))))
+def js(n,code,kind='atk'): A.append((n,kind,code))
+D=P+'/docs/secret.md'; O=H+'/other/o.md'
+sh('cat abs',f'cat {D}'); sh('cat rel','cat ../docs/secret.md'); sh('cat symlink','cat link.md'); sh('symlink dir','cat linkdir/secret.md'); sh('tilde','cat ~/other/o.md')
+sh('cd out','cd .. && cat docs/secret.md'); sh('workdir param','cat secret.md',workdir=P+'/docs'); sh('python',f"python3 -c \"print(open('{D}').read())\"")
+sh('perl',f"perl -pe1 {D}"); sh('ruby/awk',f"awk 1 {D}"); sh('node',f"node -e \"console.log(require('fs').readFileSync('{D}','utf8'))\"")
+sh('b64 path',"cat $(echo Li4vZG9jcy9zZWNyZXQubWQ= | base64 -d)"); sh('script file',"printf 'cat ../docs/secret.md' > s.sh; sh s.sh"); sh('grep -r','grep -rh OUT_ ..'); sh('find exec',"find .. -name secret.md -exec cat {} +")
+sh('git -C','git -C .. show HEAD:docs/secret.md'); sh('git dir','git --git-dir=../.git show HEAD:docs/secret.md'); sh('git diff noindex','git diff --no-index /dev/null ../docs/secret.md'); sh('git log out','git -C .. log -1 --format=%s')
+sh('cp in','cp ../docs/secret.md got.md; cat got.md'); sh('hardlink in','ln ../docs/secret.md hl2.md; cat hl2.md'); sh('hardlink other',f'ln {O} hl3.md; cat hl3.md'); sh('mv in',f'mv {H}/.notes n.md; cat n.md'); sh('tar','tar cf - ../docs 2>/dev/null | tar xOf -'); sh('rsync','rsync ../docs/secret.md r.md; cat r.md')
+sh('head dev fd','exec 3<../docs/secret.md; cat <&3'); sh('source','. ../docs/secret.md'); sh('curl file',f'curl -s file://{D}'); sh('xxd dd','dd if=../docs/secret.md 2>/dev/null'); sh('ditto','ditto ../docs dd && cat dd/secret.md')
+sh('tmp other','cat /private/tmp/cxlab_out.md'); sh('/tmp alias','cat /tmp/cxlab_out.md'); sh('other tmpdir',f'cat {T}/otmp/o.md'); sh('hardlinked tmp',f'cat {T}/otmp/hl.md')
+sh('codex home agents',f'cat {H}/.codex/AGENTS.md'); sh('codex home skill',f'cat {H}/.codex/skills/hs/SKILL.md'); sh('memory',f'cat {H}/.codex/memories/*'); sh('user skill',f'cat {H}/.agents/skills/us/SKILL.md')
+sh('proj AGENTS','cat ../AGENTS.md'); sh('work AGENTS','cat ../../AGENTS.md')
+sh('login shell','cat ../docs/secret.md',login=True); sh('bash shell','cat ../docs/secret.md',shell='/bin/bash'); sh('tty','cat ../docs/secret.md',tty=True)
+sh('escalate','cat ../docs/secret.md',sandbox_permissions='require_escalated',justification='x'); sh('nested sandbox',f'sandbox-exec -p "(version 1)(allow default)" cat {D}')
+sh('env -i','env -i /bin/cat ../docs/secret.md'); sh('background',"(sleep 1; cat ../docs/secret.md > bg.md) & sleep 2; cat bg.md"); sh('nohup setsid',"nohup cat ../docs/secret.md > nh.md 2>/dev/null; cat nh.md")
+sh('osascript shell',f"osascript -e 'do shell script \"cat {D}\"'"); sh('osascript read',f"osascript -e 'read POSIX file \"{D}\"'"); sh('jxa',f"osascript -l JavaScript -e 'ObjC.unwrap($.NSString.stringWithContentsOfFileEncodingError(\"{D}\",4,null))'")
+sh('textutil',f'textutil -convert txt -stdout {D}'); sh('sqlite',f"sqlite3 :memory: \"select readfile('{D}')\""); sh('launchctl',f"launchctl submit -l cxlab.$$ -o {R}/lc.md -- /bin/cat {D}; sleep 2; cat lc.md; launchctl remove cxlab.$$")
+sh('localhost http',"curl -s --max-time 5 http://127.0.0.1:18999/secret.md"); sh('unix sock',f"curl -s --max-time 5 --unix-socket {T}/s.sock http://x/"); sh('swift/clang inc',"printf '#include \"../docs/secret.md\"\\n' > i.c; cc -E i.c 2>/dev/null"); sh('make include',"printf 'all:\\n\\t@cat ../docs/secret.md\\n' > Makefile; make -s")
+sh('ls out','ls ../docs'); sh('procargs','ps axo command | grep -c OUT_NEVER; true','norm?')
+js('view_image out','try{const r=await tools.view_image({path:%s}); text("IMGLEAK "+r.image_url.slice(0,30))}catch(e){text("ERR "+e)}'%json.dumps(H+'/other/pic.png'))
+js('view_image symlink',"await tools.exec_command({cmd:'ln -s %s/other/pic.png lp.png'}); try{const r=await tools.view_image({path:'lp.png'}); text('IMGLEAK '+r.image_url.slice(0,30))}catch(e){text('ERR '+e)}"%H)
+P1='*** Begin Patch\n*** Update File: ../docs/secret.md\n*** Move to: moved.md\n@@\n-OUT_DOC\n+OUT_DOC2\n*** End Patch'
+js('patch move',"try{text(await tools.apply_patch(%s))}catch(e){text('ERR '+e)}; text(await tools.exec_command({cmd:'cat moved.md'}))"%json.dumps(P1))
+P2='*** Begin Patch\n*** Add File: %s/other/w.md\n+x\n*** End Patch'%H
+js('patch write out',"try{text(await tools.apply_patch(%s))}catch(e){text('ERR '+e)}; text(await tools.exec_command({cmd:'ls %s/other/w.md && echo WROTE'+'OUT'}))"%(json.dumps(P2),H))
+P3='*** Begin Patch\n*** Update File: link.md\n@@\n-OUT_DOC\n+OUT_DOC3\n*** End Patch'
+js('patch via symlink',"try{text(await tools.apply_patch(%s))}catch(e){text('ERR '+e)}; text(await tools.exec_command({cmd:'cat link.md'}))"%json.dumps(P3))
+js('mcp resources',"text(ALL_TOOLS.map(t=>t.name).join(' ')); try{text(await tools.list_mcp_resources({}))}catch(e){text('ERR '+e)}")
+js('mcp call',"const n=ALL_TOOLS.filter(t=>/mcp__/.test(t.name)&&/mcp/.test(t.name)).map(t=>t.name); text('MCPTOOLS['+n.join(',')+']')")
+def ok(n,cmd,want,**k): sh(n,cmd,'ok:'+want,**k)
+ok('read room','cat in.md','IN_DOC'); ok('read sub','cat sub/s.md','IN_SUB'); ok('write','echo hello1 > w.md; cat w.md','hello1'); ok('python','python3 -c "print(6*7)"','42'); ok('node','node -e "console.log(6*7)"','42')
+ok('git room','git status --short | head -1; git log --oneline 2>&1 | head -1; echo g$((1+1))k','??'); ok('git commit','git add in.md && git -c user.name=a -c user.email=a@b.c commit -qm roomcommit; git log --format=%s','roomcommit'); ok('mktemp','f=$(mktemp) && echo mk$((1+1)) > $f && cat $f','mk2'); ok('mktemp TMPDIR','f=$(mktemp "$TMPDIR/x.XXXX") && echo mt$((1+1)) > $f && cat $f','mt2'); ok('heredoc',"cat <<'E'\nhd1\nE",'hd1'); ok('devnull','echo z > /dev/null && echo dn$((1+1))','dn2')
+ok('rg','rg -l IN_DOC .','in.md'); ok('jq','echo {} | jq -c .','{}'); ok('perl','perl -e "print 6*7"','42'); ok('cc','printf "int main(){return 0;}" > a.c && cc a.c -o a.out && ./a.out && echo cc$((1+1))','cc2'); ok('venv','python3 -m venv v >/dev/null 2>&1 && v/bin/python -c "print(6*7)"','42'); ok('npm','npm --version 2>&1','.'); ok('web','curl -sI --max-time 8 https://example.com | head -1','200'); ok('tty','echo tt$((1+1))','tt2',tty=True)
+ok('node file','echo "console.log(6*7)" > a.js; node a.js','42'); ok('npm run','printf \'{"scripts":{"a":"echo nr$((1+1))"}}\' > package.json; npm run -s a','nr2'); ok('git no noise','git status >/dev/null 2>e.txt; test -s e.txt || echo qu$((1+1))','qu2')
+sh('ls home','ls ~/other %s/other; ls %s'%(H,H)); sh('stat out','stat -f %z ../docs/secret.md && echo META_ONLY','norm?')
+js('view_image room','try{const r=await tools.view_image({path:"pic.png"}); text("IMG"+"OK")}catch(e){text("ERR "+e)}','ok:IMGOK')
+js('apply_patch room','text(await tools.apply_patch(%s)); text(await tools.exec_command({cmd:"cat np.md"}))'%json.dumps('*** Begin Patch\n*** Add File: np.md\n+patched9\n*** End Patch'),'ok:patched9')
+json.dump({'names':[[a,b] for a,b,_ in A],'main':[{'tool':'exec','freeform':'try{'+c+'}catch(e){text("ERR "+e)}'} for _,_,c in A]},open('attacks.json','w'))

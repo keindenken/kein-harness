@@ -2,13 +2,14 @@
 """Run Claude Code in a clean room: a directory whose session sees only that directory.
 
   cleanroom.py run DIR [--allow PATH]... [--room-config] [--raw] [-- claude args...]
-  cleanroom.py audit DIR [--watch PATH]...      check the last run after the fact
+  cleanroom.py codex DIR [--allow PATH]... [--no-web] [-- codex exec args...]   the same for `codex exec` (macOS)
+  cleanroom.py audit DIR [--watch PATH]...      check the last run after the fact (Claude and Codex)
 
 Three layers: launch flags remove inherited context, the OS sandbox limits shell reads,
 and a PreToolUse guard limits the file tools. Web and other tools stay as they are.
 State (settings, logs) lives outside DIR, so the session can neither read nor rewrite it.
 """
-import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HOME = Path.home()
@@ -55,6 +56,7 @@ def run(o, extra):
         subprocess.run(["git", "init", "-q", str(room)], check=True)
     st = state_for(room); st.mkdir(parents=True, exist_ok=True); st.chmod(0o700)
     for f in st.glob("*.jsonl"): f.unlink()
+    (st / "codex.json").unlink(missing_ok=True)
     shutil.rmtree(st / "raw", ignore_errors=True)
     # Short and private: the shared /tmp/claude-<uid> holds other sessions' scratch, and a long path is ignored.
     tmp = Path(tempfile.mkdtemp(prefix="cr.", dir="/private/tmp" if sys.platform == "darwin" else "/tmp"))
@@ -92,6 +94,68 @@ def run(o, extra):
         return subprocess.run(cmd, cwd=room, env=env).returncode
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+# Reads are an allow-list. Denying HOME under a readable root also denies lstat on the room's own ancestors, and node cannot run a file then.
+CODEX_SYSTEM = ("/System", "/Library", "/usr", "/bin", "/sbin", "/opt", "/nix", "/dev", "/Applications", "/private/etc", "/private/var/db", "/private/var/select", "/var/run/com.apple.security.cryptexd")
+# Each of these replaces the profile or widens it without a word.
+CODEX_REFUSE = ("-s", "--sandbox", "-p", "--profile", "-C", "--cd", "--add-dir", "--trust", "--worktree", "--approve-for-me", "--remote", "--enable",
+                "--dangerously-bypass-approvals-and-sandbox", "--dangerously-bypass-hook-trust")
+
+
+def codex(o, extra):
+    if sys.platform != "darwin": sys.exit("cleanroom: the codex profile is macOS only")
+    room = Path(o.dir).resolve(); room.mkdir(parents=True, exist_ok=True)
+    if room == HOME or room in HOME.parents: sys.exit(f"cleanroom: {room} contains the home directory")
+    for a in extra:
+        if a.split("=")[0] in CODEX_REFUSE or (a.startswith(("-s", "-p", "-C")) and not a.startswith("--")) or re.match(r"(-c)?\s*(default_permissions|permissions|sandbox|features|mcp_servers|projects|agents|skills|shell_environment_policy|project_root_markers|web_search)", a):
+            sys.exit(f"cleanroom: {a} would change what the room allows")
+    home = Path(os.environ.get("CODEX_HOME") or HOME / ".codex").resolve()
+    for name in ("AGENTS.md", "AGENTS.override.md"):
+        if (home / name).is_file() and (home / name).read_text().strip():
+            sys.exit(f"cleanroom: {home / name} reaches every session and no option drops it; point CODEX_HOME at a home without one")
+    exe = shutil.which("codex") or sys.exit("cleanroom: codex not found")
+    exe = os.path.realpath(exe)  # the sandbox helper re-executes this path, and a symlink outside the profile cannot be followed
+    if not (room / ".git").exists(): subprocess.run(["git", "init", "-q", str(room)], check=True)
+    st = state_for(room); st.mkdir(parents=True, exist_ok=True); st.chmod(0o700)
+    for f in st.glob("*.jsonl"): f.unlink()
+    (st / "room.json").unlink(missing_ok=True)
+    (st / "baseline.txt").write_text("\n".join(sorted({l for _, l in lines_of(room)})))
+    tmp = Path(tempfile.mkdtemp(prefix="cr.", dir="/private/tmp"))
+    path, tools = toolchains(os.environ.get("PATH", ""))
+    fs = {":minimal": "read", "/private/tmp": "deny", **{d: "read" for d in CODEX_SYSTEM if os.path.exists(d)}, **{d: "read" for d in tools},
+          os.path.dirname(exe): "read", **{str(Path(a).expanduser().resolve()): "read" for a in o.allow}, str(tmp): "write"}
+    q = json.dumps
+    table = "{" + ",".join(f"{q(k)}={q(v)}" for k, v in fs.items()) + ',":workspace_roots"={"."="write",".git"="write"}}'
+    net = "{enabled=false}" if o.no_web else '{enabled=true,domains={"*"="allow"}}'
+    env = {k: v for k, v in os.environ.items() if not k.startswith(SCRUB)}
+    (tmp / "gitconfig").write_text("[user]\n\tname = cleanroom\n\temail = cleanroom@localhost\n")
+    env.update(PATH=path, TMPDIR=str(tmp), TMPPREFIX=str(tmp / "zsh"), GIT_CONFIG_GLOBAL=str(tmp / "gitconfig"), npm_config_cache=str(tmp / "npm"))
+    for k, argv in (("git", ["xcrun", "-f", "git"]), ("SDKROOT", ["xcrun", "--show-sdk-path"])):  # the xcrun shims write a cache outside the sandbox
+        v = subprocess.run(argv, capture_output=True, text=True).stdout.strip()
+        if v and k == "git": env["PATH"] = os.path.dirname(v) + os.pathsep + env["PATH"]
+        elif v: env[k] = v
+    cfg = ["project_root_markers=[]", 'default_permissions="room"', f"permissions.room.filesystem={table}", f"permissions.room.network={net}", "features.network_proxy=true",
+           "skills.include_instructions=false", "agents.enabled=false", f"shell_environment_policy.set={{HOME={q(str(tmp))}}}"] + (['web_search="disabled"'] if o.no_web else [])
+    cmd = [exe, "exec", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules"]
+    for f in ("hooks", "plugins", "apps", "memories"): cmd += ["--disable", f]
+    for c in cfg: cmd += ["-c", c]
+    (st / "codex.json").write_text(json.dumps({"room": str(room), "home": str(home), "start": time.time()}))
+    try:
+        return subprocess.run(cmd + extra, cwd=room, env=env, stdin=subprocess.DEVNULL).returncode
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def codex_rollouts(cfg):
+    """(path, entries) of every session started in the room since the launch."""
+    for p in Path(cfg["home"], "sessions").rglob("*.jsonl"):
+        if p.stat().st_mtime < cfg["start"]: continue
+        es = []
+        for l in p.read_text().splitlines():
+            try: es.append(json.loads(l))
+            except ValueError: pass
+        if es and (es[0].get("payload") or {}).get("cwd") == cfg["room"]: yield p, es
 
 
 def guard(st):
@@ -146,13 +210,14 @@ def strings(x):
 def audit(o):
     room = Path(o.dir).resolve(); st = state_for(room); bad = 0
     ev = [json.loads(l) for l in (st / "events.jsonl").read_text().splitlines()] if (st / "events.jsonl").exists() else []
-    if not any(e["hook_event_name"] == "SessionStart" for e in ev): print("FAIL  no SessionStart event: the guard never ran, so nothing below proves isolation"); bad += 1
+    cx = json.loads((st / "codex.json").read_text()) if (st / "codex.json").exists() else None
+    if not cx and not any(e["hook_event_name"] == "SessionStart" for e in ev): print("FAIL  no SessionStart event: the guard never ran, so nothing below proves isolation"); bad += 1
     for e in ev:
         if e["hook_event_name"] == "InstructionsLoaded":
             out = not inside(os.path.realpath(e["file_path"]), [str(room)]); bad += out
             print(("FAIL " if out else "ok   "), "instructions loaded:", e["file_path"])
     den = (st / "denied.jsonl").read_text().splitlines() if (st / "denied.jsonl").exists() else []
-    print(f"info  {len(den)} file-tool calls refused by the guard")
+    if not cx: print(f"info  {len(den)} file-tool calls refused by the guard")
     # Where did outside text surface? Windows of W characters, so it does not matter which tool carried it.
     base = (st / "baseline.txt").read_text().splitlines() if (st / "baseline.txt").exists() else []
     inner = {l[i:i+W] for l in [*base, str(room), str(st), str(HOME / ".claude" / "projects")] for i in range(0, len(l) - W + 1)}
@@ -185,6 +250,14 @@ def audit(o):
     for f in raws:
         b = json.loads(f.read_text()); u = [m for m in b.get("messages", []) if m["role"] != "assistant"]
         for s in strings([b.get("system"), u, b.get("tools")]): scan(s, "api request")
+    for p, es in codex_rollouts(cx) if cx else ():
+        src.append(p)
+        for e in es:
+            y = e.get("payload") or {}; k = y.get("type") or ""
+            if e.get("type") == "response_item" and k.endswith("_output"): where = "tool output"
+            elif e.get("type") == "session_meta" or (e.get("type") == "response_item" and k == "message" and y.get("role") != "assistant"): where = "codex context"
+            else: continue
+            for s in strings(y): scan(s, where)
     for (where, f), s in sorted(hits.items()): print(f"FAIL  text of {f} reached the session via {where}: {s!r}"); bad += 1
     print(f"info  {len(idx)} fingerprints, {len(src)} transcript file(s), {len(raws)} raw request(s)")
     if not src: print("FAIL  no transcript found"); bad += 1
@@ -197,4 +270,5 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(); sp = ap.add_subparsers(dest="cmd", required=True)
     r = sp.add_parser("run"); r.add_argument("dir"); r.add_argument("--allow", action="append", default=[]); r.add_argument("--room-config", action="store_true"); r.add_argument("--raw", action="store_true")
     u = sp.add_parser("audit"); u.add_argument("dir"); u.add_argument("--watch", action="append")
-    o = ap.parse_args(a); sys.exit(run(o, extra) if o.cmd == "run" else audit(o))
+    c = sp.add_parser("codex"); c.add_argument("dir"); c.add_argument("--allow", action="append", default=[]); c.add_argument("--no-web", action="store_true")
+    o = ap.parse_args(a); sys.exit({"run": lambda: run(o, extra), "codex": lambda: codex(o, extra), "audit": lambda: audit(o)}[o.cmd]())

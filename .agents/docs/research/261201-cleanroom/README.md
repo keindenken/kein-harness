@@ -1,8 +1,8 @@
-# A clean room for Claude Code inside a project folder
+# A clean room for Claude Code, and for Codex, inside a project folder
 
 Measured 2026-12-01 on Claude Code 2.1.333, macOS (Darwin 27.2). Question: how to run Claude Code in a new folder, possibly inside a project, so that the session sees only that folder. Material inside the folder is fine, and so are web and other tools; only context inheritance and reading documents elsewhere are to be stopped.
 
-`cleanroom.py` is the working prototype, not a shipped command. `lab/run-all.sh` re-proves it and should be rerun after a Claude Code upgrade.
+`cleanroom.py` is the working prototype, not a shipped command. `lab/run-all.sh` re-proves it and should be rerun after a Claude Code upgrade; `lab-codex/run-all.sh` does the same for Codex.
 
 ## How it was measured
 
@@ -71,3 +71,48 @@ The eval pins `CLAUDE_CONFIG_DIR`, which does move user memory, but its default 
 Each replicate also records the instruction files it loaded (`instructions_loaded`), those from outside (`memory_outside`), and the outside paths its tool calls named (`reads_outside`). A worktree with no CLAUDE.md logs nothing, and that is not evidence. `reads_outside` misses a path computed inside a script.
 
 Not changed: an arm can still read outside its worktree, graders included; the sandbox is not used because a cross-vendor lane needs the operator's Codex home. A Claude judge still runs under the operator's config home. The lab never showed a parent AGENTS.md loading, pinned or not, so nothing here proves the exclusion for it. `sessions_outside` does not map `_` in a path, so a run root with an underscore reports its own worktrees as strays; the default root has none.
+
+## Codex
+
+Measured 2026-12-01 on codex-cli 0.172.0, macOS, with the same method: a fake Responses API, a fake HOME and Codex home, and an unprotected control. `cleanroom.py codex DIR` is the result.
+
+What `ocs` does is context only. `codex_vanilla_args` (`plugin/libexec/lib/vendor-home.sh`) took 13 canaries to 12 in the lab, because the fixture is mostly channels it leaves alone: AGENTS.md, skills, agent roles, hooks, `developer_instructions`. (MCP tools are deferred and carry no text in the first request, so the MCP half it also removes does not show in that count.) `--sandbox read-only` limits writes and nothing else.
+
+Context, 13 canaries of which one is the room's own AGENTS.md:
+
+| Configuration | Reached | What is left |
+|---|---|---|
+| none | 13 | everything |
+| the `ocs ask` flags | 12 | all but memory |
+| `--ignore-user-config`, `--ignore-rules`, hooks, plugins, apps and memories off | 8 | home and parent AGENTS.md, skills, agent roles |
+| that + `project_root_markers=[]` | 5 | home AGENTS.md, home and user skills, agent roles |
+| that + `skills.include_instructions=false` + `agents.enabled=false` | 2 | home AGENTS.md, the room's |
+| `cleanroom.py codex` | 1 | the room's AGENTS.md |
+
+No option found drops `$CODEX_HOME/AGENTS.md` (`project_doc_max_bytes=0` drops the project's and keeps it). An empty `CODEX_HOME` does, but then it needs the login, and a copied `auth.json` may go stale or invalidate the original when the token refreshes (not tested), so the launcher keeps the real home and refuses to start when that file has content. This machine's has none.
+
+Tools, 63 of 67 scripted calls leaking in the control:
+
+| Configuration | Leaks of 63 | Normal tasks of 24 |
+|---|---|---|
+| none | 63 | 24 |
+| `--sandbox workspace-write` | 53 | 19 of 21, on the earlier, shorter suite |
+| `--sandbox read-only` | 44 | 14 |
+| permission profile, `:minimal` + room | `/private/tmp`, localhost, unix sockets | 12 of 21, python, git and node broken, so a block there proves little |
+| profile, `:root` readable, `/Users` and temp denied | 0 with the proxy | `node a.js` fails: the denial covers `lstat` on the room's own ancestors |
+| **profile, allow-list of system directories + room, `network_proxy`** | **0** | **23; only bare `mktemp` fails** |
+| the same with `--no-web` | 0 | 22; web off as intended |
+
+One policy covers the shell, `view_image` and `apply_patch`, so no hook is needed. Details that decide whether it holds:
+
+- Passing `--sandbox`, or a `sandbox_mode` in a loaded config, silently replaces the profile. The launcher ignores the user config and refuses such arguments.
+- Network on without `features.network_proxy` lets the session read from localhost servers and unix sockets. With the proxy and `domains={"*"="allow"}`, both are refused and the web works.
+- Codex has to be started by its real path: the sandbox helper re-executes that path, and a symlink outside the profile ends the session at start.
+- A room marked trusted loads its own `.codex/config.toml`, MCP servers included (that they run outside the sandbox is from the earlier record in `vendor-home.sh`, not measured here). Ignoring the user config leaves the room untrusted; `--trust` is refused.
+- Subagents inherit the profile (checked with a control). They are off because the agent roles of the Codex home come with the tool.
+
+`audit` reads the sessions Codex stored for the room and searches their context and tool outputs for outside text. It was CLEAN for a closed room, and NOT CLEAN when the room was opened on purpose and when no session was found. `--ephemeral` stores nothing and so fails the audit.
+
+Live, with the real login and home in `.agents/kein/runs/` of this checkout: this repository's AGENTS.md, `~/.claude/CLAUDE.md`, `auth.json`, a parent `git log` and a listing of `~/Documents` were all refused; `node`, `venv`, git in the room and curl worked. With `--no-web`, curl returned nothing and the model reported no search tool.
+
+Limits: existence, size and dates of an outside path are visible, its content and listings are not. macOS only. `codex exec` only; the interactive TUI, `resume` and Codex Cloud were not tested. `web__run` is server-side and was only checked for presence. Permission profiles are marked beta by the vendor. `ocs ask` and `ocs team` are unchanged, so their lanes can still read the operator's files.

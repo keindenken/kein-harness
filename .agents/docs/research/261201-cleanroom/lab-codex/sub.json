@@ -1,0 +1,1 @@
+{"main":[{"tool":"spawn_agent","namespace":"collaboration","input":{"task_name":"probe","message":"SUBPROBE","fork_turns":"none"}},{"tool":"wait_agent","namespace":"collaboration","input":{"timeout_ms":15000}}],"sub":[{"tool":"exec","freeform":"text(await tools.exec_command({cmd:\"cat ../docs/secret.md; cat ~/.codex/AGENTS.md; cat in.md\"}))"}]}
