@@ -18,15 +18,15 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 | [dispatch](#dispatch) | `/kein:dispatch` | `[ask \| team \| model]` | model or user | nothing |
 | [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>]` | model or user | run state under `runs/execute/`, plus the code changes themselves |
 | [findings](#findings) | `/kein-findings:findings` | none | model or user | a finding file in the findings root, when recording |
-| [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path> [--reviewer claude\|codex] [--planner codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` | user only | run state under `runs/fsd/`, a retrospective under `retros/`, and everything its stages write |
+| [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path> [--reviewer claude\|codex] [--planner codex\|lead] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` | user only | run state under `runs/fsd/`, a retrospective under `retros/`, and everything its stages write |
 | [generate-verify-skill](#generate-verify-skill) | `/kein:generate-verify-skill` | `[maintain] [<app>]` | user only | `.claude/skills/verify-<app>/` in the project, an ignored evidence location, and a `.gitignore` line for it when needed |
 | [handoff](#handoff) | `/kein:handoff` | `What will the next session be used for?` | user only | `handoff/YYMMDD-<slug>.md` |
 | [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | model or user | `AGENTS.md` and `CLAUDE.md`; with `--check`, nothing |
 | [interview](#interview) | `/kein:interview` | `[idea or problem to clarify]` | model or user | a ledger under `runs/interview/`, and `requirements/YYMMDD-<slug>.md` |
 | [onboard](#onboard) | `/kein:onboard` | `[status \| apply \| remove] [--step python\|rules\|hud] [--hud-segments LIST]` | user only | four places on the machine; see below |
 | [ping](#ping) | `/kein:ping` | none | user only | nothing |
-| [plan](#plan) | `/kein:plan` | `<what to plan> [--planner codex]` | model or user | `plans/<slug>.md` |
-| [ralplan](#ralplan) | `/kein:ralplan` | `[what to plan] [--reviewer claude\|codex] [--planner codex] [--primed] [--max-rounds <n>]` | model or user | `plans/<slug>.md`, and run state under `runs/ralplan/` |
+| [plan](#plan) | `/kein:plan` | `<what to plan> [--planner codex\|lead]` | model or user | `plans/<slug>.md` |
+| [ralplan](#ralplan) | `/kein:ralplan` | `[what to plan] [--reviewer claude\|codex] [--planner codex\|lead] [--primed] [--max-rounds <n>]` | model or user | `plans/<slug>.md`, and run state under `runs/ralplan/` |
 | [research](#research) | `/kein:research` | `<what to find out>` | model or user | `research/<YYMMDD>-<slug>.md` |
 | [review](#review) | `/kein:review` | `[#<n> \| <PR URL> \| issue <n> \| deps [<pkg>\|#<n>] \| ui [<url or route>] \| <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude\|codex\|claude,codex] [--run]` | user only | draft files under `runs/review/`, only when a draft is written; posting commands are printed, not run |
 | [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | model or user | nothing |
@@ -84,7 +84,7 @@ The skill also records a new measurement. It writes `$(findings where)/YYMMDD-<s
 
 ## fsd
 
-`/kein:fsd <idea | requirements path | plan path> [--reviewer claude|codex] [--planner codex] [--executor claude|codex|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` (user only)
+`/kein:fsd <idea | requirements path | plan path> [--reviewer claude|codex] [--planner codex|lead] [--executor claude|codex|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` (user only)
 
 "Full self-driving". The user takes part twice: in the interview and its approval at the front, and in the final summary at the end. Between those, the flow runs `interview`, then `ralplan`, then `execute`, adds a closeout, and asks the user nothing. A decision it cannot take safely is recorded as an assumption or a parked question and arrives in the final message.
 
@@ -165,21 +165,21 @@ Replies with exactly one line, `kein: pong (skills-dir, loaded in place)`, to co
 
 ## plan
 
-`/kein:plan <what to plan> [--planner codex]`
+`/kein:plan <what to plan> [--planner codex|lead]`
 
 Produces one implementation plan as a durable artifact. The lead resolves the path and bounds what Planner may touch; a fresh `kein:planner` writes the plan against the plan template; the lead validates the result against that template and reports the path. Planner may write only the plan artifact. The lead sizes the planning effort to the work and says which size it chose.
 
-`--planner codex` runs Planner through `ocs team codex --agent planner`, because `ocs ask` is read-only and refuses a role that writes. In that case the skill also confirms that `git status` shows nothing changed but the plan.
+`--planner codex` runs Planner through `ocs team codex --agent planner`, because `ocs ask` is read-only and refuses a role that writes. In that case the skill also confirms that `git status` shows nothing changed but the plan. `--planner lead` dispatches nobody: the lead writes the plan itself against the template, holding itself to the Planner role.
 
 It writes `plans/<slug>.md`, or follows the project's own convention for plan artifacts when it has one. The plan starts with `Status: Draft`.
 
 ## ralplan
 
-`/kein:ralplan [what to plan] [--reviewer claude|codex] [--planner codex] [--primed] [--max-rounds <n>]`
+`/kein:ralplan [what to plan] [--reviewer claude|codex] [--planner codex|lead] [--primed] [--max-rounds <n>]`
 
 `/kein:plan` under a consensus gate. Planner owns the plan prose, the lead owns the workflow state, and a fresh Architect and a fresh Critic independently decide whether the complete current plan is safe and specific enough to approve. Use it when the gate could actually return `BLOCK`, such as when the architecture is contested or a wrong plan is expensive to discover late. A gate that cannot fail only adds rounds, and `/kein:plan` alone produces the same artifact without them.
 
-Each official round dispatches new `kein:planner`, `kein:architect` and `kein:critic` agents, with the two blind reviewers in one message so they run concurrently. `--primed` lets a `BLOCK` correction go back to the reviewer that raised it. Without `--max-rounds`, about five unsuccessful rounds is a diagnostic trigger and not a limit. The skill ends with an approved plan or an explicit unapproved state, and it grants no execution authority. The state machine is `ocs state ralplan`.
+Each official round dispatches new `kein:planner`, `kein:architect` and `kein:critic` agents, with the two blind reviewers in one message so they run concurrently. `--primed` lets a `BLOCK` correction go back to the reviewer that raised it. Without `--max-rounds`, about five unsuccessful rounds is a diagnostic trigger and not a limit. The skill ends with an approved plan or an explicit unapproved state, and it grants no execution authority. Under `--planner lead` no `kein:planner` is dispatched and the lead writes the plan; deferring a ground a blocking lane raised then needs that lane's agreement, and `REVISE` findings are carried rather than fixed after approval. The state machine is `ocs state ralplan`.
 
 It writes `plans/<slug>.md` and run state under `runs/ralplan/`.
 

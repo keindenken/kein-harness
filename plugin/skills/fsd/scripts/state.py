@@ -70,7 +70,7 @@ FSD_OPTIONAL = frozenset({"chain", "continued", "pipeline", "stage_flags"})
 # The hints show neither the comma-separated list form nor the `:advisory` suffix of a vendors flag: ralplan/references/lanes.md:8-17 and execute/references/lanes.md:8,20 are where they are fixed.
 STAGE_FLAGS = {
     "--reviewer":   {"ralplan": ("vendors", ("claude", "codex"), True), "execute": ("vendors", ("claude", "codex"), False)},
-    "--planner":    {"ralplan": ("choice", ("codex",))},
+    "--planner":    {"ralplan": ("choice", ("codex", "lead"))},
     "--executor":   {"execute": ("choice", ("claude", "codex", "lead"))},
     "--primed":     {"ralplan": ("switch",), "execute": ("switch",)},
     "--max-rounds": {"ralplan": ("count",), "execute": ("count",)},

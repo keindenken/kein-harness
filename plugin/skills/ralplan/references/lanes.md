@@ -1,6 +1,6 @@
-# RALPLAN Cross-Vendor Lanes
+# RALPLAN Cross-Vendor Lanes and Other Planners
 
-Read this only when the invocation names a vendor for a lane.
+Read this only when the invocation names a vendor for a lane or a Planner other than `kein:planner`, or the run's state holds `planner`.
 A run without such a flag uses the native lanes described in the skill body and needs nothing here.
 
 ## Roster
@@ -20,7 +20,7 @@ Every unsuffixed lane blocks, which is the rule the skill body already states fo
 `--planner codex` belongs to the `/plan` skill, and this skill passes it through.
 The first draft comes from the codex Planner `/plan` starts with `ocs team`, and every revision resumes that same worker, so it revises the plan it wrote instead of re-reading it cold: `ocs team codex --resume <run-dir> --task-file <the correction brief>`, where `<run-dir>` is the directory the last Planner invocation printed. After a compaction or a resume, that is the newest `runs/team/*-planner` under this tree's `ocs state-dir` whose `command.txt` carries a `session=` line.
 `ocs ask` cannot serve Planner: it runs the vendor read-only and refuses a role that writes.
-`codex` is the only other vendor; refuse any other `--planner` value and say so rather than silently planning natively.
+`codex` is the only other vendor, and `lead` is not a vendor but a mode, set out under "The lead as Planner" below; refuse any other `--planner` value and say so rather than silently planning natively.
 
 ## Mechanism
 
@@ -67,3 +67,29 @@ It is excluded from the approval decision and from nothing else.
 A nonzero exit from `ocs ask` is not a lane result.
 A blocking lane that failed to run has not passed, so the round is incomplete until it runs.
 An unavailable advisory lane is reported and nothing more: a lane that cannot block by returning `BLOCK` must not be able to block by failing either.
+
+## The lead as Planner
+
+`--planner lead` makes the lead the Planner: `/plan --planner lead` has the lead write the first draft, `start --planner lead` records the mode as `planner: "lead"` in the run's state, and every revision is the lead's own, so no `kein:planner` is dispatched.
+The Architect and Critic lanes stay fresh and blind, and `--primed`, `--max-rounds` and `--reviewer` mean what they always do.
+
+Here this section outranks the rules that assume Planner is someone else:
+
+- `SKILL.md` step 4's limit that the lead edits only `Status`: the lead also writes the plan body, and a body edit moves the review hash like any revision.
+- Step 6's "ask Planner to revise" and Dispatch's `kein:planner`: the lead revises the same artifact itself.
+- Step 7's deferral by the lead alone and its post-approval fix, below.
+- `review-contract.md`'s "corrected in the text after approval and recorded as a fix" for a `REVISE` finding, and its "a deferral is the lead overruling the ground the lane named", which here needs the lane's agreement.
+
+**Asking a blocking lane to agree.**
+Only a blocking lane's ground needs it: an advisory lane's verdict does not gate approval and the lane exists to inform, so its deferral stays the `reason` and `caught_by` the lead writes alone.
+Before `approve`, resume each blocking lane whose ground you mean to defer and send it the finding as the lane wrote it, the deferral's `reason` and `caught_by`, and the unchanged plan path and review hash.
+A native lane is resumed with `SendMessage`; this is not an official round, so Dispatch's "never continue an existing agent" does not apply.
+The lane answers `AGREE` or `DISAGREE` with one line of reason.
+Only an `AGREE` is recorded, as `agreed_by`, `{lane, answer}` on the deferral inside the finding passed to `approve --findings`: `lane` is the finding's own lane key and `answer` the lane's one line.
+A `DISAGREE` leaves the ground standing, and step 6 answers it; at `fsd`'s round-5 exit the decision policy's refused-deferral end does.
+Replace the lane with a fresh agent of the same lane key (`<role>@<vendor>`), given the same material, when resuming is not possible: the lane is a codex lane, which `ocs ask` runs `--ephemeral` and cannot continue; `SendMessage` refuses the agent; or you no longer hold the agent's id after a compaction or a resume.
+The state refuses a blocking lane's deferral without an `agreed_by` that names that lane and carries an answer.
+That you asked is not something it can see.
+
+**`fix` under this mode.**
+A `REVISE` finding is carried as it stands and `fix` is refused: the author would be the only reader of its own fix, so the finding goes to execution on the receipt instead.
