@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """fsd's stage-transition hooks -- modes `stop`, `pre-write`, `post-skill`, `post-bash` -- for the placement a probe selected: declared in `fsd`'s own SKILL.md frontmatter, not in `plugin/hooks/hooks.json`. The probe found frontmatter Stop and PreToolUse still fire after the model invokes a nested, model-invocable skill, and that a frontmatter `PostToolUse` `Skill` hook's input reliably carries the exact `skill` string the model wrote -- verbatim, in both the qualified (`kein:<stage>`) and bare (`<stage>`) forms it can take -- so `post-skill` below reads that field directly rather than requiring the lead to run `ocs state fsd enter <stage>` unconditionally. A probe on 2026-09-19 further confirmed a frontmatter `PostToolUse` `Bash` hook receives `tool_input.command` (the exact shell text run) and `tool_response.stdout` (its captured stdout); `post-bash` below reads `tool_input.command` and ignores `tool_response.stdout`.
 
-Every mode allows by default and only ever acts on positive evidence. `stop` and `pre-write` act on `fsd`'s own `gap()`, imported here read-only exactly as `fsd/scripts/state.py` itself imports `execute`'s and `ralplan`'s internals -- nothing here re-derives what counts as a gap. `stop` alone also blocks on one further condition `gap()` deliberately never raises a row for: an `active` run with no gap whose own `stages` map and `lifecycle` still show a genuinely running stage that is neither `interview` nor an interactive document stage (`_running_stage`, `_active_no_gap_reason`) -- derived here, in this file, from those two fields directly, since `gap()`'s own rows only ever fire for a stage that has not started yet or has already finished, never for one that is merely still going. That block is lifted when the payload's `background_tasks` lists a running subagent or `ocs team`/`ocs ask` shell the lead is waiting on (`_lane_still_running`). `post-skill` and `post-bash` act on `fsd`'s own `enter`/`attach`, imported the same way -- nothing here re-derives what counts as a stage entry or a belonging association. Every path exits 0: `stop` blocks by printing `{"decision": "block", "reason": ...}`, `pre-write` denies by printing `hookSpecificOutput.permissionDecision: "deny"`, and every other outcome -- allow, an off-switch, no run, a corrupt or unreadable state, any exception -- is silent success. A block or deny reason that names `ocs state fsd closeout <state>` has `<state>` substituted with the resolved state.json path before it is printed, so the reason is a command the lead can run as-is rather than a template.
+Every mode allows by default and only ever acts on positive evidence. `stop` and `pre-write` act on `fsd`'s own `gap()`, imported here read-only exactly as `fsd/scripts/state.py` itself imports `execute`'s and `ralplan`'s internals -- nothing here re-derives what counts as a gap. `stop` alone also blocks on one further condition `gap()` deliberately never raises a row for: an `active` run with no gap whose own `stages` map and `lifecycle` still show a genuinely running stage that is neither `interview` nor an interactive document stage (`_running_stage`, `_active_no_gap_reason`) -- derived here, in this file, from those two fields directly, since `gap()`'s own rows only ever fire for a stage that has not started yet or has already finished, never for one that is merely still going. That block is lifted when the payload's `background_tasks` lists a running subagent or `ocs team`/`ocs ask` shell the lead is waiting on (`_lane_still_running`). Both Stop blocks are bounded (`_stop_guard_allows`): a user turn, identified by the payload's `prompt_id`, gets at most `STOP_BLOCK_CEILING` blocks, and a block that would repeat the previous one while `state.json` is unchanged is allowed, so the guard re-arms whenever the run moves and can never trap a session; `stop_hook_active` is not read, because it stays true for the rest of a turn after one block. `post-skill` and `post-bash` act on `fsd`'s own `enter`/`attach`, imported the same way -- nothing here re-derives what counts as a stage entry or a belonging association. Every path exits 0: `stop` blocks by printing `{"decision": "block", "reason": ...}`, `pre-write` denies by printing `hookSpecificOutput.permissionDecision: "deny"`, and every other outcome -- allow, an off-switch, no run, a corrupt or unreadable state, any exception -- is silent success. A block or deny reason that names `ocs state fsd closeout <state>` has `<state>` substituted with the resolved state.json path before it is printed, so the reason is a command the lead can run as-is rather than a template.
 
 `post-bash` is what records the interview stage's association the moment its ledger is first validated, instead of `fsd`'s own state machine inferring it afterward from a directory listing or a worktree claim (see `state.py`'s "Stage association" section comment). A `ralplan` or `execute` run is not read from here at all: it writes its own `flow` pointer when it starts and `fsd` finds it by that pointer, so no Bash command text is parsed for those two stages, and a `start` command fed to this mode leaves the fsd state exactly as it was. It watches every Bash call for one command, `ocs validate interview ledger <path>`, since interview has no `start` builder of its own -- its ledger is written directly by the interview skill -- and this validator is the one command `interview/SKILL.md`'s own `<Ledger>` section says always runs against it, both before relying on an active ledger and before accepting a terminal receipt, so its own `<path>` argument stands in for a printed destination. The command text is split on its own literal newlines first, with each heredoc body (`<<'EOF'`/`<<EOF` through its own terminator line) skipped outright rather than read as commands, and each remaining line is tokenized with a punctuation-aware `shlex.shlex` pass (`punctuation_chars=True`, `whitespace_split=True`) that splits `;`, `&&`, `||`, and `|` into their own tokens wherever they appear in the line -- including one glued straight onto the previous word (`cd x; ocs ...`), which a plain `shlex.split` pass leaves stuck to its neighbour instead of surfacing as its own token. A chained command (`cd x && ocs validate interview ledger <path>`) is matched segment by segment against the command's own leading tokens, after a segment's own leading `VAR=value` assignments are stripped, rather than a substring search of the whole line; a quoted argument -- a ledger path holding a space -- comes back unquoted the way the shell itself would hand it to the underlying command; and every matching segment across the whole command is considered, in order, not only the first one found. A relative argument is resolved against the cwd that Bash call actually ran in, falling back to the project root only when that cwd is unusable; a shell-substituted argument (`$(...)`, a backtick, `$VAR`/`${VAR}`) names its value only at the shell's own hands, never in the literal command text, so it cannot be resolved at all and the command yields no candidate. Each candidate is checked with `fsd`'s own strict interview belonging test (`_interview_candidate_belongs`) before ever being attached; a candidate that fails it -- a ledger that is not active, or one whose repository or output path is not this flow's -- is left exactly as unassociated as if `post-bash` had never run at all. `post-bash` never blocks and never raises.
 """
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -36,6 +37,12 @@ _HEREDOC_MARKER = re.compile(r"<<(-)?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 
 # A leading `VAR=value` assignment -- one or more of which a shell strips off the front of a segment before running the command itself, the same way `env FOO=1 BAR=2 real-command` or a bare `FOO=1 real-command` line never reads `FOO=1` as the command's own first word.
 _VAR_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+# The Stop guard blocks at most this many times per user turn (keyed by the payload's `prompt_id`), then allows every later Stop of that turn: the hard escape, since `stop_hook_active` stays true for the rest of a turn after one block and the harness's own cap resets on every tool call, so neither bounds a block whose cause the lead cannot clear.
+STOP_BLOCK_CEILING = 3
+
+# The per-turn counter, in the fsd run directory beside `state.json`.
+STOP_GUARD_FILE = "stop-guard.json"
 
 
 def _looks_shell_substituted(token: str) -> bool:
@@ -393,10 +400,48 @@ def _is_lane_command(command: str) -> bool:
     return found
 
 
-def mode_stop(payload: Dict[str, Any]) -> None:
-    # `stop_hook_active` is checked first, before either block below, so a blocked stop the harness immediately retries is allowed straight through. This is the guarantee that keeps a block from looping -- the existing gap block below already relies on it, and the new no-gap block does too.
-    if payload.get("stop_hook_active") is True:
+def _stop_guard_allows(payload: Dict[str, Any], state_path: Path, reason: str) -> bool:
+    """Whether the Stop guard lets this Stop through instead of blocking with `reason`, and, when it does not, records the block it is about to make.
+    One record is kept per run, `{prompt_id, blocks, reason, state_sha256}` for the latest user turn: a Stop whose `prompt_id` differs starts that turn's count from zero. Within a turn it allows once `STOP_BLOCK_CEILING` blocks were made, and allows a repeat of the previous block's own reason while `state.json`'s bytes hash the same as at that block, since nothing the lead did moved the run, so a block repeated over an unchanged state could never be cleared. A state that changed since the previous block re-arms the guard.
+    Every failure of this bookkeeping allows: a missing `prompt_id`, an unreadable or corrupt record (which is replaced by an empty one so the guard re-arms from the next Stop), any exception."""
+    try:
+        prompt_id = payload.get("prompt_id")
+        if not isinstance(prompt_id, str) or not prompt_id:
+            return True
+        guard_path = state_path.parent / STOP_GUARD_FILE
+        digest = hashlib.sha256(state_path.read_bytes()).hexdigest()
+        record = None
+        if guard_path.exists():
+            try:
+                loaded = json.loads(guard_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict) and isinstance(loaded.get("blocks"), int) and not isinstance(loaded.get("blocks"), bool) and loaded["blocks"] >= 0 and isinstance(loaded.get("prompt_id"), str):
+                    record = loaded
+            except (OSError, UnicodeError, ValueError):
+                pass
+            if record is None:
+                guard_path.write_text(json.dumps({"prompt_id": prompt_id, "blocks": 0, "reason": None, "state_sha256": digest}), encoding="utf-8")
+                return True
+        blocks = 0
+        if record is not None and record["prompt_id"] == prompt_id:
+            if record["blocks"] >= STOP_BLOCK_CEILING:
+                return True
+            if record.get("reason") == reason and record.get("state_sha256") == digest:
+                return True
+            blocks = record["blocks"]
+        guard_path.write_text(json.dumps({"prompt_id": prompt_id, "blocks": blocks + 1, "reason": reason, "state_sha256": digest}), encoding="utf-8")
+        return False
+    except Exception:
+        return True
+
+
+def _block_stop_bounded(payload: Dict[str, Any], state_path: Path, reason: str) -> None:
+    if _stop_guard_allows(payload, state_path, reason):
         _allow()
+    _block_stop(reason)
+
+
+def mode_stop(payload: Dict[str, Any]) -> None:
+    # `stop_hook_active` is not read: it stays true for the rest of a turn once one Stop was blocked, so allowing on it made the guard fire once per turn. Every block below goes through `_block_stop_bounded`, which allows after `STOP_BLOCK_CEILING` blocks in a user turn and when the run has not moved since the previous block, so a block still cannot trap a session.
     resolved = _resolve(payload)
     if resolved is None:
         _allow()
@@ -404,12 +449,12 @@ def mode_stop(payload: Dict[str, Any]) -> None:
     gap_result = fsd_module.gap(state, state_path)
     action = _gap_action(fsd_module, state_path, gap_result)
     if action:
-        _block_stop(action)
+        _block_stop_bounded(payload, state_path, action)
     # No gap does not mean nothing is left to do: `gap()` only ever raises a row for a stage that has not started yet or has already finished, never for one that is genuinely still running, so a no-gap result over an `active` run can still be a turn ending mid-stage rather than a turn ending at a real stopping point. `interview` and a document stage whose entry says `interactive` are the exceptions: their job is to wait on the user, so a turn ending while one of them is the stage running is correct behaviour, and stays allowed. `running_stage` is also excluded when it is `None` -- ordinarily "nothing entered yet", already caught by the `gap: True` block above, but also, defensively, a hand-authored state no builder writes (every stage `skipped`, still `active`, no gap): `_active_no_gap_reason` reads `running_stage` by name throughout, and `None` there would print "None is the stage running" instead of naming anything real.
     running_stage = _running_stage(fsd_module, state)
     # A running subagent or `ocs team`/`ocs ask` lane means the lead is legitimately waiting, so this block lets the turn end (see `_lane_still_running`).
     if state.get("lifecycle") == "active" and running_stage not in (None, "interview") and not _is_interactive_document(fsd_module, state, running_stage) and not _lane_still_running(payload):
-        _block_stop(_active_no_gap_reason(state_path, running_stage))
+        _block_stop_bounded(payload, state_path, _active_no_gap_reason(state_path, running_stage))
     _allow()
 
 

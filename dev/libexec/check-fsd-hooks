@@ -296,9 +296,17 @@ def run_hook_raw(work, mode, raw_stdin, config_dir=None):
                            capture_output=True, text=True, cwd=str(work), env=_hook_env(work, config_dir), timeout=30)
 
 
-def stop_payload(work, stop_hook_active=False):
-    return {"hook_event_name": "Stop", "stop_hook_active": stop_hook_active, "session_id": "s",
-            "cwd": str(work), "last_assistant_message": "x", "transcript_path": "/tmp/t.jsonl"}
+_MISSING = object()
+_PROMPT_IDS = iter(range(1, 10**9))
+
+
+def stop_payload(work, stop_hook_active=False, prompt_id=None):
+    # A Stop payload carries the `prompt_id` of its user turn. The default is a new id on every call, so each Stop built without one is the first of its own turn -- which is what every assertion that predates the per-turn guard assumed -- and a case that needs several Stops of one turn passes the same `prompt_id` to each. `_MISSING` leaves the key out.
+    payload = {"hook_event_name": "Stop", "stop_hook_active": stop_hook_active, "session_id": "s",
+               "cwd": str(work), "last_assistant_message": "x", "transcript_path": "/tmp/t.jsonl"}
+    if prompt_id is not _MISSING:
+        payload["prompt_id"] = f"turn-{next(_PROMPT_IDS)}" if prompt_id is None else prompt_id
+    return payload
 
 
 def pretool_payload(work, tool_name, tool_input=None):
@@ -319,8 +327,8 @@ def postbash_payload(work, command, stdout=""):
             "cwd": str(work), "tool_use_id": "t1"}
 
 
-def assert_stop_blocks(label, work, expected_action_substring, config_dir=None, forbidden_substring=None, required_substrings=()):
-    result = run_hook(work, "stop", stop_payload(work), config_dir)
+def assert_stop_blocks(label, work, expected_action_substring, config_dir=None, forbidden_substring=None, required_substrings=(), prompt_id=None, stop_hook_active=False):
+    result = run_hook(work, "stop", stop_payload(work, stop_hook_active=stop_hook_active, prompt_id=prompt_id), config_dir)
     if result.returncode != 0:
         failures.append(f"{label}: stop hook exited {result.returncode} instead of blocking: {result.stderr!r}")
         return
@@ -344,8 +352,8 @@ def assert_stop_blocks(label, work, expected_action_substring, config_dir=None, 
             failures.append(f"{label}: stop block reason did not carry {required!r}: {reason!r}")
 
 
-def assert_stop_allows(label, work, stop_hook_active=False, config_dir=None):
-    result = run_hook(work, "stop", stop_payload(work, stop_hook_active=stop_hook_active), config_dir)
+def assert_stop_allows(label, work, stop_hook_active=False, config_dir=None, prompt_id=None):
+    result = run_hook(work, "stop", stop_payload(work, stop_hook_active=stop_hook_active, prompt_id=prompt_id), config_dir)
     if result.returncode != 0 or result.stdout.strip():
         failures.append(f"{label}: stop hook did not allow: exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}")
 
@@ -897,16 +905,86 @@ def _section_postskill_skipped_stage():
         assert_postskill_silent("post-skill on an unrecognized skill name is a no-op", work, "kein:explore")
 
 # ---------------------------------------------------------------------------
-# Case: Stop always allows when `stop_hook_active` is true, even on a real gap.
+# Case: the Stop guard re-arms on progress and is bounded per user turn. `stop_hook_active` stays true for the rest of a turn once one Stop was blocked (finding 261202-stop-hook-active-stays-true-after-tool-calls), so it no longer allows by itself; the guard keys its count by the payload's `prompt_id` (finding 261202-stop-payload-prompt-id-is-constant-per-user-turn) in `stop-guard.json` beside the run's `state.json`. Over one real gap: the first Stop of a turn blocks and a second over the same unchanged state allows; a state moved by a real `ocs state fsd assume` between them blocks again; after 3 blocks every later Stop of the turn allows even with a moved state; a new `prompt_id` blocks from zero; a payload without `prompt_id` and a corrupt counter file allow; and the off-switch marker allows over every one of them.
 
-def _section_stop_hook_active_bypass():
+def _advance_state(work, state_path, label):
+    # A real fsd command that rewrites `state.json` and leaves the gap where it was.
+    must(label, fsd(work, "assume", str(state_path), "--stage", "interview", "--decision", label, "--chosen", "x",
+                    "--reversal-cost", "none", "--where", "nowhere"))
+
+
+def _section_stop_guard_rearm():
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
         run_root = work / ".agents" / "kein" / "runs" / "fsd"
-        fsd_start(work, run_root, "active-twice", "an idea")
+        state_path = fsd_start(work, run_root, "rearm", "an idea")
+        gap_text = "invoke /kein:interview"
 
-        assert_stop_allows("stop_hook_active true allows despite a real gap", work, stop_hook_active=True)
+        # `stop_hook_active: true` alone no longer allows: the first Stop of a new turn blocks whatever the flag says.
+        result = run_hook(work, "stop", stop_payload(work, stop_hook_active=True, prompt_id="flag-only"))
+        if '"block"' not in result.stdout:
+            failures.append(f"stop-guard-rearm: stop_hook_active true alone allowed a first Stop of its turn: {result.stdout!r} {result.stderr!r}")
+
+        # Same turn, state unchanged, same gap: first Stop blocks, second allows.
+        assert_stop_blocks("stop-guard-rearm: first Stop of a turn blocks", work, gap_text, prompt_id="turn-a")
+        assert_stop_allows("stop-guard-rearm: second Stop over an unchanged state allows", work, stop_hook_active=True, prompt_id="turn-a")
+        assert_stop_allows("stop-guard-rearm: the third Stop over the same unchanged state still allows", work, prompt_id="turn-a")
+
+        # Same turn, state moved by a real command, gap still present: blocks again.
+        _advance_state(work, state_path, "first move")
+        assert_stop_blocks("stop-guard-rearm: a moved state re-arms the guard", work, gap_text, prompt_id="turn-a")
+        assert_stop_allows("stop-guard-rearm: and a repeat over that state allows", work, prompt_id="turn-a")
+
+        # Three blocks per turn, then every later Stop allows even with a moved state.
+        _advance_state(work, state_path, "second move")
+        assert_stop_blocks("stop-guard-rearm: third block of the turn", work, gap_text, prompt_id="turn-a")
+        _advance_state(work, state_path, "third move")
+        assert_stop_allows("stop-guard-rearm: the fourth Stop of a turn allows despite a moved state", work, prompt_id="turn-a")
+        _advance_state(work, state_path, "fourth move")
+        assert_stop_allows("stop-guard-rearm: and so does every later one", work, prompt_id="turn-a")
+        counter_path = state_path.parent / "stop-guard.json"
+        counter = read_json(counter_path) if counter_path.is_file() else {}
+        if counter.get("blocks") != 3 or counter.get("prompt_id") != "turn-a":
+            failures.append(f"stop-guard-rearm: the counter did not stop at three blocks for turn-a: {counter}")
+
+        # A new prompt_id blocks again from zero, with the state as it was.
+        assert_stop_blocks("stop-guard-rearm: a new prompt_id blocks from zero", work, gap_text, prompt_id="turn-b")
+        assert_stop_allows("stop-guard-rearm: and its repeat over an unchanged state allows", work, prompt_id="turn-b")
+
+        # A payload with no prompt_id allows.
+        _advance_state(work, state_path, "fifth move")
+        assert_stop_allows("stop-guard-rearm: a missing prompt_id allows", work, prompt_id=_MISSING)
+        assert_stop_allows("stop-guard-rearm: a non-string prompt_id allows", work, prompt_id=False)
+
+        # A corrupt counter file allows, and the guard re-arms from the next Stop.
+        (state_path.parent / "stop-guard.json").write_text("{not json")
+        assert_stop_allows("stop-guard-rearm: a corrupt counter file allows", work, prompt_id="turn-c")
+        assert_stop_blocks("stop-guard-rearm: and the repaired counter blocks the next Stop", work, gap_text, prompt_id="turn-c")
+        (state_path.parent / "stop-guard.json").write_text("[]")
+        assert_stop_allows("stop-guard-rearm: a counter that is not an object allows", work, prompt_id="turn-d")
+        # A negative count would never reach the ceiling, so it reads as corrupt too: it allows and the repaired counter then limits the turn to 3 blocks.
+        (state_path.parent / "stop-guard.json").write_text(json.dumps({"prompt_id": "turn-n", "blocks": -100, "reason": None, "state_sha256": "x"}))
+        assert_stop_allows("stop-guard-rearm: a negative blocks count allows", work, prompt_id="turn-n")
+        for index in range(3):
+            _advance_state(work, state_path, f"repaired move {index}")
+            assert_stop_blocks(f"stop-guard-rearm: the repaired counter blocks again ({index})", work, gap_text, prompt_id="turn-n")
+        _advance_state(work, state_path, "repaired move last")
+        assert_stop_allows("stop-guard-rearm: and the repaired counter stops at the ceiling", work, prompt_id="turn-n")
+
+        # A counter that cannot be read or rewritten raises past the inner corrupt-file handling into the outer fail-open one, so the Stop allows: here the counter path is a directory, which neither reads nor writes.
+        (state_path.parent / "stop-guard.json").unlink()
+        (state_path.parent / "stop-guard.json").mkdir()
+        assert_stop_allows("stop-guard-rearm: a counter that raises on read and write allows", work, prompt_id="turn-f")
+        (state_path.parent / "stop-guard.json").rmdir()
+
+        # The off-switch marker still wins over every one of them: a first Stop of a fresh turn over a real gap, with a clean counter.
+        config_dir = Path(tmp) / "config"
+        (config_dir / "kein" / "fsd").mkdir(parents=True)
+        (config_dir / "kein" / "fsd" / "hooks-off").touch()
+        assert_stop_allows("stop-guard-rearm: the off-switch allows a first Stop of a turn", work, config_dir=config_dir, prompt_id="turn-e")
+        if (state_path.parent / "stop-guard.json").exists():
+            failures.append("stop-guard-rearm: the off-switch Stop still wrote a counter")
 
 # ---------------------------------------------------------------------------
 # Case: the off-switch marker allows despite a real gap; removing it restores the block.
@@ -1655,7 +1733,7 @@ def _section_stop_background_tasks():
         blocked("a gap state with a running subagent", stop_with(work, [subagent]), "invoke /kein:interview")
 
 
-# Case: the active-no-gap block itself, isolated from the fixtures above that exercise it along the way. An active run with `execute` entered and no association at all (so `gap()` reports no gap, with a `diagnosis`) blocks Stop exactly once: the block itself, naming the running stage rather than the run's own stale `next_action` or `gap`'s own diagnosis, the demand to keep it moving with its lane-liveness check, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives (`closeout.md`'s "Bringing the run to rest"); the machine-wide off-switch is deliberately not offered, since it silently disables every hook mode for every fsd run -- then the identical payload with `stop_hook_active: true` allows, which is the guarantee that keeps the block from looping (`mode_stop` checks `stop_hook_active` before either block, and a comment beside this one says so). The off-switch marker allows outright too, over the same no-gap active state. `halted` and `aborted` -- the two terminal lifecycles `paused-lifecycle` above does not already cover -- allow regardless of which stage is entered, the same as `completed` (proved in postbash-ordinary-path-joins-by-pointer) and `paused` (proved just above): all four are `_find_nonterminal_fsd_run`'s job to keep out of `_resolve` in the first place, `paused` aside, which is why this block's own `lifecycle == "active"` guard never even has cause to fire for them. Three further fixtures below walk the real CLI to rest along that shared tail: a structural refusal (a task scoped to AGENTS.md) where `close` refuses and `halt` succeeds, ending `halted`; a fixable refusal (a retrospective missing an id) where `halt` itself answers that `close` would succeed, and fixing the retrospective -- not halting -- is what actually pauses the run; and the end exit with no question at all, where `close` refuses because execute is still live and `halt` ends it.
+# Case: the active-no-gap block itself, isolated from the fixtures above that exercise it along the way. An active run with `execute` entered and no association at all (so `gap()` reports no gap, with a `diagnosis`) blocks Stop: the block itself, naming the running stage rather than the run's own stale `next_action` or `gap`'s own diagnosis, the demand to keep it moving with its lane-liveness check, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives (`closeout.md`'s "Bringing the run to rest"); the machine-wide off-switch is deliberately not offered, since it silently disables every hook mode for every fsd run -- then the same turn's next Stop over the unchanged state allows, which is the guarantee that keeps the block from looping (`_stop_guard_allows`, which both blocks go through). The off-switch marker allows outright too, over the same no-gap active state. `halted` and `aborted` -- the two terminal lifecycles `paused-lifecycle` above does not already cover -- allow regardless of which stage is entered, the same as `completed` (proved in postbash-ordinary-path-joins-by-pointer) and `paused` (proved just above): all four are `_find_nonterminal_fsd_run`'s job to keep out of `_resolve` in the first place, `paused` aside, which is why this block's own `lifecycle == "active"` guard never even has cause to fire for them. Three further fixtures below walk the real CLI to rest along that shared tail: a structural refusal (a task scoped to AGENTS.md) where `close` refuses and `halt` succeeds, ending `halted`; a fixable refusal (a retrospective missing an id) where `halt` itself answers that `close` would succeed, and fixing the retrospective -- not halting -- is what actually pauses the run; and the end exit with no question at all, where `close` refuses because execute is still live and `halt` ends it.
 
 def _section_active_no_gap_block():
     with tempfile.TemporaryDirectory() as tmp:
@@ -1705,8 +1783,9 @@ def _section_active_no_gap_block():
                         f"  expected: {expected_reason!r}"
                     )
 
-        # Identical payload, `stop_hook_active: true`: allows. This is the guarantee that keeps the block from looping -- proved here for the new block specifically, not only for the pre-existing gap block (stop-hook-active-bypass above).
-        assert_stop_allows("active-no-gap: identical payload with stop_hook_active allows", work, stop_hook_active=True)
+        # The same turn over the same unchanged state allows, which is what keeps the block from looping -- proved here for the active-no-gap block specifically, not only for the gap block (stop-guard-rearm above). `stop_hook_active: true` on a payload of a new turn does not allow by itself.
+        assert_stop_blocks("active-no-gap: a first Stop of a new turn blocks with stop_hook_active set", work, "execute is the stage running", prompt_id="active-no-gap-turn", stop_hook_active=True)
+        assert_stop_allows("active-no-gap: the same turn over an unchanged state allows", work, stop_hook_active=True, prompt_id="active-no-gap-turn")
 
         # The off-switch marker allows outright too, over the identical no-gap active state -- proved here for the new block specifically, not only for the pre-existing gap block (stop-off-switch above).
         config_dir = Path(tmp) / "config"
@@ -2876,7 +2955,7 @@ SECTIONS = [
     ("live-running-stages", (), _section_live_running_stages),
     ("postskill-off-switch", (), _section_postskill_off_switch),
     ("postskill-skipped-stage", (), _section_postskill_skipped_stage),
-    ("stop-hook-active-bypass", (), _section_stop_hook_active_bypass),
+    ("stop-guard-rearm", (), _section_stop_guard_rearm),
     ("stop-off-switch", (), _section_stop_off_switch),
     ("no-fsd-run", (), _section_no_fsd_run),
     ("corrupt-state-json", (), _section_corrupt_state_json),
@@ -2972,7 +3051,7 @@ def main():
     if mode == "only":
         print(f"{SCRIPT_NAME}: ran {', '.join(run_order)}")
     else:
-        print("check-fsd-hooks: stop blocks on every gap row -- both flavors of the closeout row, execute completed and execute blocked with a parked task -- with the resolved state path substituted into the reason; once a run is active with no gap, stop blocks again on whichever stage is genuinely running -- ralplan, execute, or closeout -- naming that running stage, the demand to keep it moving and check a waited-on lane is still alive, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives in closeout.md's own \"Bringing the run to rest\", never the run's own stale next_action or gap's own diagnosis, except while interview is the one running, which still allows outright, the same as a freshly entered stage still pending, a paused lifecycle, and a completed, halted, or aborted one, regardless of the evidence underneath; the no-gap block lets a turn end while background_tasks lists a running subagent or an ocs team/ocs ask shell made only of those calls with cd and tee segments, and still blocks on any other shell, a mixed chain, a finished or malformed entry, and every gap row; stop_hook_active and the off-switch both allow through either block, and neither block ever loops; unparseable or non-object stdin allows outright rather than falling through to an under-specified payload; pre-write denies only the write tools on the existing gap and names the same gap action the paired Stop assertion does, is never touched by the active-no-gap block, and its own off-switch allows a Write despite a real gap; post-skill records both the qualified and bare skill-name forms for both the entry stage and a downstream one, never blocks including through a skipped stage, and its own off-switch leaves state.json untouched; the pause -> answer -> resume -> post-skill(execute) sequence, with the run still blocked, also blocks Stop, naming execute as the stage running; and a chained state's own ralplan-pending row blocks Stop and denies pre-write, both naming the ordinary ralplan invocation and the requirements path, with every remaining acceptance criterion appearing as its own exact list line, an already-covered one appearing in neither, and `<state>` substituted only in the part of the action before the chain suffix separator; and a session moved into a linked worktree, whose hook process still names the launch checkout, has every hook read the run under the payload cwd first and fall back to CLAUDE_PROJECT_DIR when the cwd holds none; and a document stage is entered by post-skill under its skill's full or short name only, Stop lets a turn end while an interactive document stage or the interview runs and blocks while a non-interactive one does, and pre-write allows only the output of the document that completed the firing row, by resolved path, and says that document is Approved or Aborted and that writes stop until the next stage is entered")
+        print("check-fsd-hooks: stop blocks on every gap row -- both flavors of the closeout row, execute completed and execute blocked with a parked task -- with the resolved state path substituted into the reason; once a run is active with no gap, stop blocks again on whichever stage is genuinely running -- ralplan, execute, or closeout -- naming that running stage, the demand to keep it moving and check a waited-on lane is still alive, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives in closeout.md's own \"Bringing the run to rest\", never the run's own stale next_action or gap's own diagnosis, except while interview is the one running, which still allows outright, the same as a freshly entered stage still pending, a paused lifecycle, and a completed, halted, or aborted one, regardless of the evidence underneath; the no-gap block lets a turn end while background_tasks lists a running subagent or an ocs team/ocs ask shell made only of those calls with cd and tee segments, and still blocks on any other shell, a mixed chain, a finished or malformed entry, and every gap row; the Stop guard allows a repeat of its own block over an unchanged run state within one prompt_id, blocks again once the state moves, allows every Stop of a turn after three blocks, restarts from zero on a new prompt_id, allows on a missing prompt_id or a corrupt counter file, and does not read stop_hook_active; the off-switch allows through either block, and neither block ever loops; unparseable or non-object stdin allows outright rather than falling through to an under-specified payload; pre-write denies only the write tools on the existing gap and names the same gap action the paired Stop assertion does, is never touched by the active-no-gap block, and its own off-switch allows a Write despite a real gap; post-skill records both the qualified and bare skill-name forms for both the entry stage and a downstream one, never blocks including through a skipped stage, and its own off-switch leaves state.json untouched; the pause -> answer -> resume -> post-skill(execute) sequence, with the run still blocked, also blocks Stop, naming execute as the stage running; and a chained state's own ralplan-pending row blocks Stop and denies pre-write, both naming the ordinary ralplan invocation and the requirements path, with every remaining acceptance criterion appearing as its own exact list line, an already-covered one appearing in neither, and `<state>` substituted only in the part of the action before the chain suffix separator; and a session moved into a linked worktree, whose hook process still names the launch checkout, has every hook read the run under the payload cwd first and fall back to CLAUDE_PROJECT_DIR when the cwd holds none; and a document stage is entered by post-skill under its skill's full or short name only, Stop lets a turn end while an interactive document stage or the interview runs and blocks while a non-interactive one does, and pre-write allows only the output of the document that completed the firing row, by resolved path, and says that document is Approved or Aborted and that writes stop until the next stage is entered")
 
 
 if __name__ == "__main__":
