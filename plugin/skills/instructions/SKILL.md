@@ -8,11 +8,11 @@ argument-hint: "[--check [path]]"
 
 Without `--check` this authors; with it, it reviews. Both judge against `${CLAUDE_PLUGIN_ROOT}/prompts/standing-prompt.md`, so read that file whole before either, even if it loaded earlier in the session: it loads once, on the first file it matches, which may have been long ago.
 
-The content lives in AGENTS.md, and CLAUDE.md is the single line `@AGENTS.md`. Claude Code reads CLAUDE.md and imports AGENTS.md through that line, while Codex and other vendors read AGENTS.md directly, so one file serves every agent working in the repository.
+The content lives in AGENTS.md, and CLAUDE.md is the single line `@AGENTS.md`. Codex and other vendors read AGENTS.md directly; Claude Code reads it directly only when no CLAUDE.md or CLAUDE.local.md sits in the working directory or above and the session supports it, so the import keeps it loaded either way, and one file serves every agent working in the repository.
 
 ## Authoring
 
-**1. Settle the two files at the repository root.** A CLAUDE.md whose only non-blank line is `@AGENTS.md` counts as empty.
+**1. Settle the two files at the repository root.** CLAUDE.md here means `CLAUDE.md` or `.claude/CLAUDE.md`, since Claude Code loads either: a `.claude/CLAUDE.md` with content is moved like a root one, and the anchor is always the root CLAUDE.md, because an import resolves against the file that holds it. A CLAUDE.md whose only non-blank line is `@AGENTS.md` counts as empty.
 
 | State | Action |
 | :--- | :--- |

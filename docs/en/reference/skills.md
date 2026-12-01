@@ -122,7 +122,7 @@ It writes `handoff/YYMMDD-<slug>.md` under the state directory, so the next agen
 
 `/kein:instructions [--check [path]]`
 
-Without `--check`, it writes a repository's agent instructions into `AGENTS.md`, with `CLAUDE.md` as the single line `@AGENTS.md`. Claude Code reads `CLAUDE.md` and imports `AGENTS.md` through that line, while Codex and other vendors read `AGENTS.md` directly. It settles the two files first (moving an existing `CLAUDE.md` into `AGENTS.md` when only that one has content, and asking the user when both do), inspects the repository before asking, asks one question at a time about what inspection could not establish, and writes the answers under the standing-prompt rule.
+Without `--check`, it writes a repository's agent instructions into `AGENTS.md`, with `CLAUDE.md` as the single line `@AGENTS.md`. Codex and other vendors read `AGENTS.md` directly. Claude Code reads it directly only when there is no `CLAUDE.md` or `CLAUDE.local.md` and the session supports it, so the import keeps it loaded either way. It settles the two files first (moving an existing `CLAUDE.md` into `AGENTS.md` when only that one has content, and asking the user when both do), inspects the repository before asking, asks one question at a time about what inspection could not establish, and writes the answers under the standing-prompt rule.
 
 With `--check`, it reviews an instruction file against the standing-prompt rule and reports findings, each with the clause it fails and the change it would make. It edits nothing during review. A path is reviewed only when it matches the `paths:` list in the rule's frontmatter.
 

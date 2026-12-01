@@ -122,7 +122,7 @@
 
 `/kein:instructions [--check [path]]`
 
-`--check`가 없으면 리포지토리의 에이전트 지침을 `AGENTS.md`에 쓰고, `CLAUDE.md`는 한 줄 `@AGENTS.md`로 둡니다. Claude Code는 `CLAUDE.md`를 읽고 그 줄을 통해 `AGENTS.md`를 가져오며, Codex와 다른 벤더는 `AGENTS.md`를 직접 읽습니다. 먼저 두 파일을 정리하고(`CLAUDE.md`만 내용이 있으면 `AGENTS.md`로 옮기고, 둘 다 있으면 사용자에게 묻습니다), 묻기 전에 리포지토리를 살펴보고, 살펴봐서는 알 수 없는 것을 한 번에 한 질문씩 묻고, 답을 상시 프롬프트 규칙에 따라 씁니다.
+`--check`가 없으면 리포지토리의 에이전트 지침을 `AGENTS.md`에 쓰고, `CLAUDE.md`는 한 줄 `@AGENTS.md`로 둡니다. Codex와 다른 벤더는 `AGENTS.md`를 직접 읽습니다. Claude Code는 `CLAUDE.md`도 `CLAUDE.local.md`도 없고 세션이 지원할 때만 `AGENTS.md`를 직접 읽으므로, 이 import가 어느 경우든 `AGENTS.md`를 싣게 합니다. 먼저 두 파일을 정리하고(`CLAUDE.md`만 내용이 있으면 `AGENTS.md`로 옮기고, 둘 다 있으면 사용자에게 묻습니다), 묻기 전에 리포지토리를 살펴보고, 살펴봐서는 알 수 없는 것을 한 번에 한 질문씩 묻고, 답을 상시 프롬프트 규칙에 따라 씁니다.
 
 `--check`가 있으면 지침 파일을 상시 프롬프트 규칙에 비추어 리뷰하고, 어긴 조항과 고칠 내용을 담은 finding을 보고합니다. 리뷰 중에는 아무것도 편집하지 않습니다. 경로는 규칙 frontmatter의 `paths:` 목록과 일치할 때만 리뷰합니다.
 
