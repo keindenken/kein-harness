@@ -1,0 +1,66 @@
+# A clean room for Claude Code inside a project folder
+
+Measured 2026-12-01 on Claude Code 2.1.333, macOS (Darwin 27.2). Question: how to run Claude Code in a new folder, possibly inside a project, so that the session sees only that folder. Material inside the folder is fine, and so are web and other tools; only context inheritance and reading documents elsewhere are to be stopped.
+
+`cleanroom.py` is the working prototype, not a shipped command. `lab/run-all.sh` re-proves it and should be rerun after a Claude Code upgrade.
+
+## How it was measured
+
+A fake Messages API (`lab/fake_api.py`) records the request bodies Claude Code really sends and plays scripted tool calls, so nothing depends on asking a model what it can see. HOME is fake, and every channel holds a canary. Each configuration is compared with an unprotected control. An attack counts as blocked only where the control shows it leaking: of 63 scripted calls, 54 leak in the control. The other 9 are setup steps or never leaked, and prove nothing.
+
+Trap: Claude Code does not load any CLAUDE.md under a session scratchpad. A lab built there passes without isolating anything. `run-all.sh` copies itself to `$TMPDIR` for this reason.
+
+## Context
+
+18 canaries: 17 from outside the room and the room's own CLAUDE.md. Count reaching the request:
+
+| Configuration | Reached | What is left |
+|---|---|---|
+| none | 18 | everything |
+| `git init` in the room only | 13 | CLAUDE.md chain, user config, parent `.mcp.json` |
+| `--setting-sources project` | 13 | parent CLAUDE.md chain, and still the user's CLAUDE.md and rules |
+| `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` | 10 | skills, agents, commands, MCP, hooks, git status |
+| `claudeMdExcludes: ["!<room>/**"]` alone | 11 | the same, plus the room's CLAUDE.md |
+| `--setting-sources ""` | 2 | git status and commit subjects of the parent repository |
+| `--safe-mode` | 2 | the same; it also disables the hooks a guard needs |
+| `--bare` | 0 | API key only, no subscription login |
+| exclusion + `git init` + `--setting-sources project` + `--strict-mcp-config` + no git instructions | 1 | the room's CLAUDE.md |
+| `cleanroom.py run` | 0 | with `--room-config`: 1, the room's CLAUDE.md |
+
+`git init` stops the parent's skills, agents, commands, git status and worktrees, but not CLAUDE.md or `.mcp.json`. The negated glob is one line and covers user memory too. The documentation says only "glob syntax", so the lab has to keep proving it.
+
+## Tools
+
+| Configuration | Leaks of 54 | Over-blocking |
+|---|---|---|
+| PreToolUse hook that inspects shell text | 6 | none; base64, `os.path.dirname` and a written script walk past it |
+| `permissions.blockReadsOutsideWorkingDirectories` alone | a script run from the room still reads out | heavy: `python3 -c`, `$var`, `/dev/null` |
+| that + sandbox | `/private/tmp` (other sessions' scratch), and `Read` of `~/.claude/CLAUDE.md` and skills | `/dev/null`, `/etc`, `/usr` arguments |
+| `sandbox-exec` around the whole process | localhost servers | no temp directory without more work |
+| **sandbox `denyRead` + hook on file tools + private temp** | **0** | bare `mktemp` only (`mktemp "$TMPDIR/x.XXXX"` works) |
+
+The rows above the last were measured on smaller or earlier versions of the suite, so read them as which hole each leaves rather than as comparable counts. The division of labour is what matters: text inspection cannot contain a shell, so the OS sandbox does; the sandbox does not cover Read, Edit and Write, so the hook does, where a path is a plain argument.
+
+Details that decide whether it holds:
+
+- `--setting-sources project` lets the session write `disableAllHooks` into the room's `.claude/settings.json`, and the guard went off mid-session. Default to `""`; under `--room-config` the guard refuses those writes.
+- A hook that crashes with exit 1 lets the call through. The command ends in `|| exit 2`.
+- The shared `/tmp/claude-<uid>` holds other sessions' files, so the room gets a short `CLAUDE_CODE_TMPDIR` of its own. A long one is ignored.
+- PATH directories under HOME are reopened for toolchains, but a direct child of HOME such as `~/.opencode` opens only its `bin`.
+- Subagents inherit both layers. In interactive mode a human answering "Yes" or "allow reading from" to a Bash prompt still got `Operation not permitted`.
+
+## After the fact
+
+`cleanroom.py audit` fails when an instruction file from outside was loaded (`InstructionsLoaded`), when text of a watched file appears in a tool result or, with `--raw`, in the captured API request, or when the guard never ran. It compares text rather than tool calls, so the route does not matter. It was checked by breaking the room on purpose three ways, and each was caught. The first version missed a document the session copied into the room; it now compares with a snapshot taken at launch. Text that is paraphrased, encoded, or shorter than 24 characters is not caught.
+
+## Live check
+
+Three Haiku sessions with the real login and HOME, in `.agents/kein/runs/` of this checkout. No CLAUDE.md, MCP server, user plugin or user skill arrived; Read, cat, python and git all failed on this repository's docs and on `~/.claude/CLAUDE.md`; `orca`, `tmux` and other agents' homes were unreachable; web fetch, curl, npm, node and git in the room worked.
+
+## Limits
+
+- Account context and bundled skills remain. `@path` typed by the human attached a file outside the room; hooks do not see it.
+- MCP tools passed with `--mcp-config`, `SendMessage` and `RemoteTrigger` are not limited.
+- A hard link already in the room counts as room material.
+- Not tested: Linux, linked worktrees, `claude --bg`, agent teams, resumed sessions.
+- The eval's arms run outside the repository because of the CLAUDE.md walk, and still receive `~/.claude/CLAUDE.md`. The negated exclusion could remove both constraints; that was not tried in the eval.
