@@ -27,7 +27,7 @@ The move changes no byte of the moved text. Whatever in it deserves changing bec
 
 **3. Ask one question at a time about what inspection could not establish** — the gotcha, the constraint whose reason is invisible, the convention that lives only in someone's head, which of two conflicting sources governs. Stop when the next answer would not change what an agent does. Ending with nothing to ask, and AGENTS.md short or empty, is a result, not a failure.
 
-**4. Write the answers into AGENTS.md** under the standing-prompt rule, leaving existing lines as they are. Keep the file's language; a new file takes the user's.
+**4. Write the answers into AGENTS.md** under the standing-prompt rule, leaving existing lines as they are. Keep the file's language; a new file takes the user's. An answer that is a rule with no exceptions stays in AGENTS.md even where that rule would send it to configuration, because AGENTS.md reaches every vendor and a hook or deny rule binds Claude Code alone; the report names it as a candidate for `.claude/settings.json`, which this skill does not write.
 
 **5. Report** what was moved, created, and added. When content was moved, run the review below over the moved text and include its findings, unapplied.
 
