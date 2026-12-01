@@ -15,7 +15,7 @@ Start a run on the given document in a new Orca worktree, then stop. This is a f
 - `--model <model>[:<effort>]` overrides the model. The model is an alias (`opus`, `sonnet`) or a model id (`claude-opus-5-5`); the effort after the colon is `low`, `medium`, `high`, `xhigh` or `max`. Without the colon the session keeps its default effort. Examples: `opus:high`, `sonnet:medium`, `claude-opus-5-5:high`, `opus`.
 - fsd's own stage flags (`--ralplan '<flags>'`, `--execute '<flags>'`) are not this skill's mode flags. A bare `--execute` is the mode; the flags of the run go in one `--flags '<flags>'` string.
 
-1. **The document carries the brief.** Anything the new session should know beyond the document goes into the document itself, not into the prompt. If the user gave only an idea, `--fsd` writes it to `$(ocs state-dir requirements)/YYMMDD-<slug>.md` first. `--execute` skips the interview and the planning only after they have happened, so run `/kein:interview` and `/kein:plan` (or `/kein:ralplan`) here until the plan is approved, and toss the plan.
+1. **The document carries the brief.** Anything the new session should know beyond the document goes into the document itself, not into the prompt. If the user gave only an idea, `--fsd` writes it to `$(ocs state-dir requirements)/YYMMDD-<slug>.md` first. `--execute` skips the interview and the planning only after they have happened, so run `/kein:interview` and `/kein:plan` (or `/kein:ralplan`) here until the plan is approved, and toss the plan. `/kein:ralplan --planner lead` is the planning route that keeps this session's interview context.
 2. **Run the script once.** It does everything else:
 
    ```sh

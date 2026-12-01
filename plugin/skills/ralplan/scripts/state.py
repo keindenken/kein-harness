@@ -81,8 +81,9 @@ COMPLETED_FIELDS = frozenset({
 # Present only when the run uses them, so a run that does not is shaped exactly as before.
 # `primed` and `max_rounds` are the invocation's flags, fixed at `start` (`max_rounds` may only be raised, at a round open); `fixes` is what a fix-it approval changed after the lanes read the plan.
 # `flow` is the pointer to the fsd run this run joined, written once at `start` and carried unchanged into every receipt.
-NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "fixes", "flow"})
-COMPLETED_OPTIONAL = frozenset({"primed", "fixes", "round", "flow"})
+# `planner` is present only as `lead`, fixed at `start` and carried into the receipt: the lead wrote the plan itself, so a blocking lane's deferral needs that lane's agreement and no fix follows approval.
+NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "fixes", "flow", "planner"})
+COMPLETED_OPTIONAL = frozenset({"primed", "fixes", "round", "flow", "planner"})
 FIX_FIELDS = frozenset({"from", "to", "findings"})
 ABORTED_FIELDS = frozenset({
     "schema_version",
@@ -112,6 +113,8 @@ FINDING_FIELDS = frozenset({
 # Present only on a finding the lead is approving over, which is why it is not in the required set.
 FINDING_OPTIONAL = frozenset({"deferral"})
 DEFERRAL_FIELDS = frozenset({"reason", "caught_by"})
+# Under `--planner lead` a blocking lane's deferral also carries the lane's own agreement, because the plan's author is the lead and the lead cannot be the only one to overrule a ground.
+AGREED_BY_FIELDS = frozenset({"lane", "answer"})
 # The review contract already defined blocking as these five and then never asked which one a finding hit, so severity was a feeling.
 # Naming the ground makes it a claim the lead can check, and stops "this concerns a gate" from being interchangeable with "this moves a gate's bounded paths".
 BLOCKING_GROUNDS = frozenset({
@@ -301,7 +304,7 @@ def _validate_input(value: Any) -> List[str]:
     return errors
 
 
-def _validate_findings(value: Any) -> List[str]:
+def _validate_findings(value: Any, lead: bool = False) -> List[str]:
     if not isinstance(value, list):
         return ["Findings must be a list"]
     errors: List[str] = []
@@ -319,22 +322,36 @@ def _validate_findings(value: Any) -> List[str]:
             errors.append(
                 f"Finding {index} blocking must be null or one of {', '.join(sorted(BLOCKING_GROUNDS))}"
             )
-        errors.extend(_validate_deferral(finding.get("deferral"), blocking, index))
+        errors.extend(_validate_deferral(finding.get("deferral"), blocking, index, finding.get("lane"), lead))
     return errors
 
 
-def _validate_deferral(value: Any, blocking: Any, index: int) -> List[str]:
+def _validate_deferral(value: Any, blocking: Any, index: int, lane: Any = None, lead: bool = False) -> List[str]:
     if value is None:
         return []
     # Deferring is the lead overruling a ground a lane staked; a finding that staked none has nothing to overrule and is carried, not deferred.
     if blocking is None:
         return [f"Finding {index} carries a deferral without a blocking ground"]
-    if not isinstance(value, dict) or set(value) != DEFERRAL_FIELDS:
+    # Only a blocking lane's ground gates approval, so only its deferral needs the lane's agreement; an advisory lane's stays the lead's alone.
+    parsed = _parse_lane(lane)
+    agreed = lead and parsed is not None and not parsed[2]
+    if agreed and isinstance(value, dict) and set(value) == DEFERRAL_FIELDS:
+        return [f"Finding {index} deferral needs agreed_by from its own blocking lane {lane}: under --planner lead the raising reviewer agrees to a deferral"]
+    if not isinstance(value, dict) or set(value) != (DEFERRAL_FIELDS | {"agreed_by"} if agreed else DEFERRAL_FIELDS):
         return [f"Finding {index} deferral must use the exact deferral field set"]
     errors = []
     for key in DEFERRAL_FIELDS:
         if not isinstance(value.get(key), str) or not value[key].strip():
             errors.append(f"Finding {index} deferral requires non-empty {key}")
+    if agreed:
+        agreement = value["agreed_by"]
+        if not isinstance(agreement, dict) or set(agreement) != AGREED_BY_FIELDS:
+            errors.append(f"Finding {index} deferral agreed_by must use the exact agreed_by field set")
+        else:
+            if agreement["lane"] != lane:
+                errors.append(f"Finding {index} deferral agreed_by must name its own lane {lane}")
+            if not isinstance(agreement["answer"], str) or not agreement["answer"].strip():
+                errors.append(f"Finding {index} deferral agreed_by requires a non-empty answer")
     return errors
 
 
@@ -414,6 +431,8 @@ def _validate_run_options(payload: Dict[str, Any]) -> List[str]:
     errors: List[str] = []
     if "primed" in payload and payload["primed"] is not True:
         errors.append("`primed` is present only as true")
+    if "planner" in payload and payload["planner"] != "lead":
+        errors.append("`planner` is present only as lead")
     if "max_rounds" in payload and (type(payload["max_rounds"]) is not int or payload["max_rounds"] < 1):
         errors.append("`max_rounds` must be a positive integer")
     return errors
@@ -484,6 +503,8 @@ def validate_state(payload: Any) -> List[str]:
             errors.append("Nonterminal state must use the exact resumable field set")
             return errors
         errors.extend(_validate_run_options(payload))
+        if payload.get("planner") == "lead" and "fixes" in payload:
+            errors.append("a lead-authored plan carries no fixes")
         if "flow" in payload:
             errors.extend(_flow.validate_flow(payload["flow"]))
         for key in ("working_directory", "repository", "next_action"):
@@ -508,7 +529,7 @@ def validate_state(payload: Any) -> List[str]:
         if not roster_errors:
             for lane in verdicts:
                 errors.extend(_validate_verdict(verdicts[lane], lane, digest))
-        errors.extend(_validate_findings(payload.get("findings")))
+        errors.extend(_validate_findings(payload.get("findings"), payload.get("planner") == "lead"))
         errors.extend(_validate_closure(payload.get("closure")))
         if not roster_errors and any(value is not None for value in verdicts.values()):
             # Keyed on a verdict being recorded, not on `Status`: the run that found this approved under `In Review`, and the incoherent word was only caught at `close`, when nothing could rewrite it.
@@ -530,6 +551,8 @@ def validate_state(payload: Any) -> List[str]:
             errors.append("Completed receipts must use the exact compact field set")
             return errors
         errors.extend(_validate_run_options(payload))
+        if payload.get("planner") == "lead" and "fixes" in payload:
+            errors.append("a lead-authored plan carries no fixes")
         if "flow" in payload:
             errors.extend(_flow.validate_flow(payload["flow"]))
         if "round" in payload and (type(payload["round"]) is not int or payload["round"] < 1):
@@ -547,7 +570,7 @@ def validate_state(payload: Any) -> List[str]:
         elif isinstance(approvals, dict):
             for lane in approvals:
                 errors.extend(_validate_verdict(approvals[lane], lane, digest))
-        errors.extend(_validate_findings(payload.get("findings")))
+        errors.extend(_validate_findings(payload.get("findings"), payload.get("planner") == "lead"))
         if _unresolved(payload.get("findings")):
             errors.append("Completed receipt cannot retain a blocking finding without a deferral")
         errors.extend(_verdict_coherence(approvals, _reviewed_findings(payload)))
@@ -655,7 +678,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                 errors.append("A fix moves exactly the findings it names out of the standing list")
         elif candidate_fixes != previous_fixes:
             errors.append("`fixes` changes only by a fix after approval")
-        for key in ("primed",):
+        for key in ("primed", "planner"):
             if previous.get(key) != candidate.get(key):
                 errors.append(f"Transition cannot change {key}")
         if previous.get("max_rounds") != candidate.get("max_rounds"):
@@ -753,7 +776,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             errors.append("Completion requires an Approved previous state")
         if candidate.get("plan", {}).get("review_sha256") != previous_plan.get("review_sha256"):
             errors.append("Completion receipt must retain the approved review hash")
-        for key in ("fixes", "primed", "round"):
+        for key in ("fixes", "primed", "round", "planner"):
             if previous.get(key) != candidate.get(key):
                 errors.append(f"Completion receipt must carry {key} as the approved state held it")
     return errors
@@ -900,7 +923,7 @@ def _advance(destination: Path, mutate, next_action: Optional[str], default_acti
 def start(destination: Path, plan: Path, summary: str, lanes: List[str],
           reference: Optional[Path], working_directory: Path, repository: Path,
           next_action: Optional[str], primed: bool = False, max_rounds: Optional[int] = None,
-          flow: Optional[Dict[str, Any]] = None) -> None:
+          flow: Optional[Dict[str, Any]] = None, planner: Optional[str] = None) -> None:
     if destination.exists():
         raise ValueError(f"{destination} already exists; a run is started once")
     digest = sha256_file(reference) if reference is not None else hashlib.sha256(summary.encode("utf-8")).hexdigest()
@@ -930,6 +953,8 @@ def start(destination: Path, plan: Path, summary: str, lanes: List[str],
         candidate["max_rounds"] = max_rounds
     if flow is not None:
         candidate["flow"] = flow
+    if planner is not None:
+        candidate["planner"] = planner
     _refresh(candidate)
     _commit(destination, candidate)
 
@@ -971,7 +996,7 @@ def block(destination: Path, findings_path: Path, next_action: Optional[str]) ->
 
     default = (
         f"--max-rounds {state.get('max_rounds')} reached with a BLOCK standing: report the standing findings and stop; continuing takes a revision and `open --max-rounds <higher>`"
-        if at_bound else "ask Planner to revise the same artifact"
+        if at_bound else "revise the same artifact yourself" if state.get("planner") == "lead" else "ask Planner to revise the same artifact"
     )
     _advance(destination, mutate, next_action, default)
 
@@ -1042,6 +1067,8 @@ def fix(destination: Path, findings_path: Path, next_action: Optional[str]) -> N
     The lanes' verdicts stay bound to the text they read; the plan moves to the corrected text, and the move is recorded with the findings it answered, which leave the standing list. The lead reads the diff -- no lane reviews a fix, because the finding never touched whether the plan could be approved.
     """
     state = _load_json(destination)
+    if state.get("planner") == "lead":
+        raise ValueError("--planner lead carries REVISE findings as they stand; a lead-authored plan is not fixed after approval")
     if state.get("plan", {}).get("status") != "Approved":
         raise ValueError("A fix follows an approval; approve first, with the findings it stands over")
     fixed = _load_findings(findings_path)
@@ -1154,6 +1181,8 @@ def main() -> int:
                               help="after a BLOCK correction, the reviewer that raised it may check the fix and approve")
     start_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",
                               help="stop unapproved when a BLOCK still stands at this round")
+    start_parser.add_argument("--planner", choices=("lead",), default=None,
+                              help="the lead writes the plan itself: a blocking lane's deferral needs that lane's agreement and no fix follows approval")
     flow_group = start_parser.add_mutually_exclusive_group()
     flow_group.add_argument("--flow", type=str, default=None, metavar="FSD_STATE",
                             help="join this fsd run (its state.json) instead of detecting one")
@@ -1213,7 +1242,7 @@ def main() -> int:
                 start(destination, args.plan, args.summary,
                       [lane.strip() for lane in args.lanes.split(",") if lane.strip()],
                       args.reference, args.working_directory or here, repository,
-                      args.next_action, args.primed, args.max_rounds, pointer)
+                      args.next_action, args.primed, args.max_rounds, pointer, args.planner)
                 if notice is not None:
                     print(notice, file=sys.stderr)
                 print(destination)

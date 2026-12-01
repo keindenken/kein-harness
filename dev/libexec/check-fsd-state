@@ -1009,6 +1009,70 @@ def _section_scenario7_ralplan_non_convergence_deferrals():
             failures.append("the completed receipt lost a deferral")
 
 # ---------------------------------------------------------------------------
+# Scenario 7b: under `--planner lead` the round-5 exit's unattended deferral of a blocking lane's ground is refused without that lane's agreement, and the decision policy's terminal ends the run -- a whole-run question, the plan's Status back to Draft, `ralplan abort`, `closeout` -- so `close` pauses on the unanswered question while the ralplan receipt is aborted.
+
+def _section_scenario7b_lead_round5_refused_deferral():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        work = (tmp / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req-lead.md"
+        write_requirements(requirements_path, "Approved")
+        fsd_state = require_path(must("starting the lead round-5 fsd run", fsd(work, "start", "--run-root", str(work / ".agents" / "kein" / "runs" / "fsd"), "--slug", "leadr5",
+                                                                           "--input", str(requirements_path), "--worktree", str(work), "--flags=--planner lead")))
+        must("entering ralplan for the lead round-5 run", fsd(work, "enter", str(fsd_state), "ralplan"))
+        plan_path = work / "plan.md"
+        state_path = work / ".agents" / "kein" / "runs" / "ralplan" / "680101-000001-leadr5" / "state.json"
+        F = '"lane":"critic@claude","claim":"c","evidence":"e","impact":"i","required_correction":"r"'
+
+        def header(status, reason, body):
+            write_plan(plan_path, status, reason, body)
+
+        header("Draft", "drafted", "v0")
+        must("starting the lead ralplan run", ralplan(work, "start", str(state_path), "--plan", str(plan_path), "--input", str(requirements_path), "--summary", "s",
+                                                       "--lanes", "architect@claude,critic@claude", "--flow", str(fsd_state), "--planner", "lead"))
+        body_version = 0
+        for round_number in range(1, 6):
+            header("In Review", f"reviewing round {round_number}", f"v{body_version}")
+            must(f"opening round {round_number}", ralplan(work, "open", str(state_path)))
+            findings_path = tmp / f"f{round_number}.json"
+            findings_path.write_text(f"[{{{F},\"blocking\":\"safety\"}}]")
+            must(f"blocking round {round_number}", ralplan(work, "block", str(state_path), "--findings", str(findings_path)))
+            body_version += 1
+            header("In Review", "revised", f"v{body_version}")
+            must(f"revising round {round_number}", ralplan(work, "revised", str(state_path)))
+
+        header("In Review", "reviewing round 6", f"v{body_version}")
+        must("opening round 6", ralplan(work, "open", str(state_path)))
+        deferred_path = tmp / "f6.json"
+        deferred_path.write_text(json.dumps([
+            {"lane": "architect@claude", "claim": "stories S-1 and S-2 both rest on the same architecture ground", "evidence": "S-1 and S-2 each assume the port lands first", "impact": "i1", "required_correction": "r1",
+             "blocking": "architecture", "deferral": {"reason": "does not hold for an unattended run", "caught_by": "fsd assumption A1; execute final audit"}},
+        ]))
+        header("Approved", "approved at round 6 with deferrals", f"v{body_version}")
+        refuse("approving round 6 with a blocking lane's deferral and no agreed_by", ralplan(work, "approve", str(state_path), "--findings", str(deferred_path)), reason="--planner lead")
+
+        qid = must("recording the whole-run question for the refused deferral", fsd(work, "question", str(fsd_state), "--stage", "ralplan",
+            "--question", "architect@claude would not agree to defer the architecture ground: how should the plan settle it?", "--options", "revise,drop", "--recommended", "revise",
+            "--why-irreversible", "the blocking lane would not agree to defer the ground and no story split clears it, so approval cannot be reached without the owner",
+            "--parks", "whole run")).stdout.strip()
+        header("Draft", "architecture ground refused a deferral", f"v{body_version}")
+        must("aborting the lead ralplan run", ralplan(work, "abort", str(state_path), "--reason", "architect@claude would not agree to defer the architecture ground"))
+        receipt = read_json(state_path)
+        if receipt.get("lifecycle") != "aborted":
+            failures.append(f"the lead ralplan receipt did not abort: {receipt.get('lifecycle')}")
+        must("entering closeout", fsd(work, "closeout", str(fsd_state)))
+        retro = fsd_state.parent / "retro-draft.md"
+        retro.write_text(f"{qid} pending; the lead's round-5 deferral was refused.\n")
+        must("closing over the unanswered question", fsd(work, "close", str(fsd_state), "--retro", str(retro)))
+
+        paused = read_json(fsd_state) if fsd_state.exists() else {}
+        if paused.get("lifecycle") != "paused":
+            failures.append(f"close did not pause the fsd run on the unanswered whole-run question: {paused.get('lifecycle')}")
+        if not any(q.get("id") == qid and not q.get("answer") for q in paused.get("questions", [])):
+            failures.append(f"the fsd run does not hold {qid} unanswered: {paused.get('questions')}")
+
+# ---------------------------------------------------------------------------
 # Scenario 8: guard's action actually clears the failure, using the shrunk, chained recovery -- abort, then start the replacement without the offending task, with no marker file and no `attach` step named at all: the replacement is pinned here with an explicit `attach` call, which this section reads it through (the replacement joining by the pointer its own start writes is proven end to end in check-fsd-hooks).
 # Parking the offending task does not clear the failure, since its scope is unchanged while parked and guard reads every task regardless of status.
 
@@ -6349,6 +6413,7 @@ def _section_stage_flags_start():
         _sf_expect("an override within the command line", base, str(plain_requirements),
                    {"ralplan": {"--primed": True, "--planner": "codex"}, "execute": {"--primed": True}}, flags="--primed --ralplan '--primed --planner codex'")
         _sf_expect("a bare switch through the equals form", base, "an idea", {"ralplan": {"--primed": True}, "execute": {"--primed": True}}, flags="--primed")
+        _sf_expect("a lead planner", base, str(plain_requirements), {"ralplan": {"--planner": "lead"}}, flags="--planner lead")
 
         # The full precedence over a document whose line is a shared flag plus an override.
         override_document = base / "req-override.md"
@@ -6515,6 +6580,15 @@ def _section_stage_flags_gap():
         complete_ralplan_child(work, child, plan_path)
         _pipeline_gap_expect_row("a flagged requirements run: after ralplan", work, state_path, "ralplan", "execute",
                                  f"invoke /kein:execute {shlex.quote(str(plan_path))} --reviewer codex --executor lead --max-rounds 3")
+
+    # A lead planner is ralplan's flag alone, and the printed action ends with it.
+    with tempfile.TemporaryDirectory() as tmp:
+        work = (Path(tmp) / "repo").resolve()
+        init_repo(work)
+        requirements_path = work / "req-sfg-lead.md"
+        write_requirements(requirements_path, "Approved")
+        state_path = _sfg_start(work, "sfg-lead", str(requirements_path), "--planner lead")
+        _pipeline_gap_expect_row("a lead planner run: the entry row", work, state_path, None, "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))} --planner lead")
 
     # An approved plan enters at execute and the flags are execute's only.
     with tempfile.TemporaryDirectory() as tmp:
@@ -7400,6 +7474,7 @@ SECTIONS = [
     ("scenario4-guard-scope-violations", (), _section_scenario4_guard_scope_violations),
     ("scenario5-blocked-null-decision-ref", (), _section_scenario5_blocked_null_decision_ref),
     ("scenario7-ralplan-non-convergence-deferrals", (), _section_scenario7_ralplan_non_convergence_deferrals),
+    ("scenario7b-lead-round5-refused-deferral", (), _section_scenario7b_lead_round5_refused_deferral),
     ("scenario8-guard-action-clears-failure-restart", (), _section_scenario8_guard_action_clears_failure_restart),
     ("scenario8d-guard-action-literal-recovery-text", (), _section_scenario8d_guard_action_literal_recovery_text),
     ("guard-withdraw", (), _section_guard_withdraw),

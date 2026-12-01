@@ -27,7 +27,7 @@ Use it when an idea is vague, conflicting or missing its boundaries. It reads th
 /kein:plan "export --json flag, per .agents/kein/requirements/260101-export-json.md"
 ```
 
-`/kein:plan` dispatches a planner that writes one implementation plan to `.agents/kein/plans/<slug>.md`, and the lead checks it against the plan template. Use it when the approach is mostly settled. The plan is written as a `Draft`. `--planner codex` has Codex write it instead (see [Cross-vendor workers](cross-vendor.md)).
+`/kein:plan` dispatches a planner that writes one implementation plan to `.agents/kein/plans/<slug>.md`, and the lead checks it against the plan template. Use it when the approach is mostly settled. The plan is written as a `Draft`. `--planner codex` has Codex write it instead (see [Cross-vendor workers](cross-vendor.md)), and `--planner lead` has the lead write it itself.
 
 ## Ralplan: a plan that has been challenged
 

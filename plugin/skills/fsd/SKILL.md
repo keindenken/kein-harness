@@ -1,7 +1,7 @@
 ---
 name: fsd
 description: Carry work from an idea, approved requirements, or an approved plan to an audited change, asking the user nothing after the interview's approval; every decision it could not take safely arrives in its final message.
-argument-hint: "<idea | requirements path | plan path> [--reviewer claude|codex] [--planner codex] [--executor claude|codex|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']"
+argument-hint: "<idea | requirements path | plan path> [--reviewer claude|codex] [--planner codex|lead] [--executor claude|codex|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']"
 disable-model-invocation: true
 hooks:
   Stop:

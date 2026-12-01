@@ -18,15 +18,15 @@
 | [dispatch](#dispatch) | `/kein:dispatch` | `[ask \| team \| model]` | 모델 또는 사용자 | 없음 |
 | [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `runs/execute/` 아래의 런 상태와 코드 변경 자체 |
 | [findings](#findings) | `/kein-findings:findings` | 없음 | 모델 또는 사용자 | 기록할 때 findings 루트에 finding 파일 하나 |
-| [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path> [--reviewer claude\|codex] [--planner codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` | 사용자 전용 | `runs/fsd/` 아래의 런 상태, `retros/` 아래의 회고, 각 단계가 쓰는 모든 것 |
+| [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path> [--reviewer claude\|codex] [--planner codex\|lead] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` | 사용자 전용 | `runs/fsd/` 아래의 런 상태, `retros/` 아래의 회고, 각 단계가 쓰는 모든 것 |
 | [generate-verify-skill](#generate-verify-skill) | `/kein:generate-verify-skill` | `[maintain] [<app>]` | 사용자 전용 | 프로젝트의 `.claude/skills/verify-<app>/`, 무시되는 증거 위치, 필요하면 그 위치의 `.gitignore` 한 줄 |
 | [handoff](#handoff) | `/kein:handoff` | `What will the next session be used for?` | 사용자 전용 | `handoff/YYMMDD-<slug>.md` |
 | [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | 모델 또는 사용자 | `AGENTS.md`와 `CLAUDE.md`. `--check`일 때는 없음 |
 | [interview](#interview) | `/kein:interview` | `[idea or problem to clarify]` | 모델 또는 사용자 | `runs/interview/` 아래의 원장, 그리고 `requirements/YYMMDD-<slug>.md` |
 | [onboard](#onboard) | `/kein:onboard` | `[status \| apply \| remove] [--step python\|rules\|hud] [--hud-segments LIST]` | 사용자 전용 | 머신의 네 곳. 아래를 참고하십시오 |
 | [ping](#ping) | `/kein:ping` | 없음 | 사용자 전용 | 없음 |
-| [plan](#plan) | `/kein:plan` | `<what to plan> [--planner codex]` | 모델 또는 사용자 | `plans/<slug>.md` |
-| [ralplan](#ralplan) | `/kein:ralplan` | `[what to plan] [--reviewer claude\|codex] [--planner codex] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `plans/<slug>.md`, 그리고 `runs/ralplan/` 아래의 런 상태 |
+| [plan](#plan) | `/kein:plan` | `<what to plan> [--planner codex\|lead]` | 모델 또는 사용자 | `plans/<slug>.md` |
+| [ralplan](#ralplan) | `/kein:ralplan` | `[what to plan] [--reviewer claude\|codex] [--planner codex\|lead] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `plans/<slug>.md`, 그리고 `runs/ralplan/` 아래의 런 상태 |
 | [research](#research) | `/kein:research` | `<what to find out>` | 모델 또는 사용자 | `research/<YYMMDD>-<slug>.md` |
 | [review](#review) | `/kein:review` | `[#<n> \| <PR URL> \| issue <n> \| deps [<pkg>\|#<n>] \| ui [<url or route>] \| <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude\|codex\|claude,codex] [--run]` | 사용자 전용 | 초안을 쓸 때만 `runs/review/` 아래의 초안 파일. 게시 명령은 출력할 뿐 실행하지 않음 |
 | [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | 모델 또는 사용자 | 없음 |
@@ -84,7 +84,7 @@
 
 ## fsd
 
-`/kein:fsd <idea | requirements path | plan path> [--reviewer claude|codex] [--planner codex] [--executor claude|codex|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` (사용자 전용)
+`/kein:fsd <idea | requirements path | plan path> [--reviewer claude|codex] [--planner codex|lead] [--executor claude|codex|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` (사용자 전용)
 
 "Full self-driving"입니다. 사용자는 두 번 참여합니다. 앞쪽의 인터뷰와 그 승인, 그리고 끝의 최종 요약입니다. 그 사이에 이 흐름은 `interview`, `ralplan`, `execute`를 차례로 실행하고 마무리 단계를 더하며, 사용자에게 아무것도 묻지 않습니다. 안전하게 내릴 수 없는 결정은 가정이나 보류된 질문으로 기록되어 최종 메시지로 전달됩니다.
 
@@ -165,21 +165,21 @@
 
 ## plan
 
-`/kein:plan <what to plan> [--planner codex]`
+`/kein:plan <what to plan> [--planner codex|lead]`
 
 구현 계획 하나를 지속되는 산출물로 만듭니다. 리드가 경로를 정하고 Planner가 건드릴 수 있는 범위를 제한하면, 새 `kein:planner`가 계획 템플릿에 맞춰 계획을 쓰고, 리드가 결과를 그 템플릿에 비추어 검증한 뒤 경로를 보고합니다. Planner는 계획 산출물만 쓸 수 있습니다. 리드는 계획 노력의 크기를 작업에 맞추고 어떤 크기를 골랐는지 밝힙니다.
 
-`--planner codex`는 `ocs team codex --agent planner`로 Planner를 실행합니다. `ocs ask`는 읽기 전용이라 쓰기를 하는 역할을 거부하기 때문입니다. 이 경우 스킬은 `git status`에서 계획 외에 바뀐 것이 없는지도 확인합니다.
+`--planner codex`는 `ocs team codex --agent planner`로 Planner를 실행합니다. `ocs ask`는 읽기 전용이라 쓰기를 하는 역할을 거부하기 때문입니다. 이 경우 스킬은 `git status`에서 계획 외에 바뀐 것이 없는지도 확인합니다. `--planner lead`는 아무도 디스패치하지 않습니다. 리드가 계획 템플릿에 맞춰 계획을 직접 쓰며, Planner 역할을 스스로 따릅니다.
 
 `plans/<slug>.md`를 쓰며, 프로젝트에 계획 산출물에 대한 자체 관례가 있으면 그것을 따릅니다. 계획은 `Status: Draft`로 시작합니다.
 
 ## ralplan
 
-`/kein:ralplan [what to plan] [--reviewer claude|codex] [--planner codex] [--primed] [--max-rounds <n>]`
+`/kein:ralplan [what to plan] [--reviewer claude|codex] [--planner codex|lead] [--primed] [--max-rounds <n>]`
 
 합의 게이트 아래의 `/kein:plan`입니다. Planner는 계획 본문을, 리드는 워크플로 상태를 소유하며, 새 Architect와 새 Critic이 완전한 현재 계획이 승인하기에 충분히 안전하고 구체적인지 독립적으로 판단합니다. 아키텍처가 논쟁 중이거나 잘못된 계획을 늦게 발견하는 비용이 클 때처럼 게이트가 실제로 `BLOCK`을 낼 수 있을 때 사용하십시오. 실패할 수 없는 게이트는 라운드만 늘리며, `/kein:plan`만 쓰면 같은 산출물을 그것 없이 얻습니다.
 
-공식 라운드마다 새 `kein:planner`, `kein:architect`, `kein:critic` 에이전트를 디스패치하며, 블라인드 리뷰어 둘은 한 메시지에 담아 동시에 실행합니다. `--primed`는 `BLOCK` 수정 결과를 그것을 낸 리뷰어에게 되돌려 보내게 합니다. `--max-rounds`가 없으면 실패한 라운드가 대략 다섯 번 쌓인 것은 한도가 아니라 진단 신호입니다. 스킬은 승인된 계획 또는 명시적인 미승인 상태로 끝나며, 실행 권한은 주지 않습니다. 상태 머신은 `ocs state ralplan`입니다.
+공식 라운드마다 새 `kein:planner`, `kein:architect`, `kein:critic` 에이전트를 디스패치하며, 블라인드 리뷰어 둘은 한 메시지에 담아 동시에 실행합니다. `--primed`는 `BLOCK` 수정 결과를 그것을 낸 리뷰어에게 되돌려 보내게 합니다. `--max-rounds`가 없으면 실패한 라운드가 대략 다섯 번 쌓인 것은 한도가 아니라 진단 신호입니다. 스킬은 승인된 계획 또는 명시적인 미승인 상태로 끝나며, 실행 권한은 주지 않습니다. `--planner lead`에서는 `kein:planner`를 디스패치하지 않고 리드가 계획을 쓰며, 그때 block하는 레인이 지적한 근거를 보류하려면 그 레인의 동의가 필요하고 `REVISE` 발견은 승인 뒤에 고치지 않고 그대로 안고 갑니다. 상태 머신은 `ocs state ralplan`입니다.
 
 `plans/<slug>.md`와 `runs/ralplan/` 아래의 런 상태를 씁니다.
 

@@ -68,6 +68,13 @@ When an official round numbered 5 or higher resolves with a standing BLOCK:
 2. Split every standing ground by the list above.
 3. For each reversible ground, record an assumption. Defer the ground with `deferral.reason` saying why it does not hold for an unattended run, and `caught_by` = `fsd assumption A<n>; execute final audit`.
 4. For each irreversible ground, record a question. Defer the ground with `caught_by` = `fsd question Q<n>; tasks from <stories> start parked`.
+
+   When the run's ralplan state holds `planner`, each deferral of a blocking lane's ground in steps 3 and 4 needs that lane's agreement first, which `ralplan`'s `references/lanes.md` describes under "The lead as Planner".
+   A ground whose lane will not agree is not deferred.
+   If it comes from one story whose removal the one-story split above allows, remove that story by that procedure, `block` included despite step 1, at the cost of one round.
+   Otherwise there is nothing to approve, so end the run instead: record a question with `--parks 'whole run'` naming the ground, the lane and its one-line reason, whose `--why-irreversible` says that the ground's blocking lane would not agree to defer it and that no story split clears it; set the plan's `Status` to `Draft — <the refused ground>`; run `ocs state ralplan abort <state> --reason <the refused deferral>`, since `block` would move the run to `revising`; then run `ocs state fsd closeout <state>`.
+   `close` pauses on that question, and once it is answered a new `ralplan` run replaces the aborted one.
+
 5. From that round's `reviewing` phase, run `ocs state ralplan approve <state> --findings <file>` with every standing ground deferred. The deferrals are in the findings `approve` records, which the ralplan receipt carries, and the parked stories are in this flow's questions; the approving `Status` line names neither.
 6. After `ocs state execute start`, park the tasks normalized from those stories, then run `ocs state fsd guard <state>`.
 

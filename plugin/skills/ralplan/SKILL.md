@@ -1,7 +1,7 @@
 ---
 name: ralplan
 description: Use when an implementation plan needs evidence-grounded architecture and quality consensus before it is trusted for execution.
-argument-hint: "[what to plan] [--reviewer claude|codex] [--planner codex] [--primed] [--max-rounds <n>]"
+argument-hint: "[what to plan] [--reviewer claude|codex] [--planner codex|lead] [--primed] [--max-rounds <n>]"
 ---
 
 # RALPLAN
@@ -31,7 +31,7 @@ Read each before the point its line names:
 - [state-schema.md](references/state-schema.md) before creating or resuming a run.
 - [plan-gate.md](references/plan-gate.md) before setting a status or computing a hash. The artifact's own contract arrives with the `/plan` invocation; this covers only what the gate adds to it.
 - [review-contract.md](references/review-contract.md) before assembling each official review package.
-- [lanes.md](references/lanes.md) only when the invocation names a vendor for a lane — `--reviewer codex`, `--reviewer claude,codex`, `--planner codex`.
+- [lanes.md](references/lanes.md) only when the invocation names a vendor for a lane or a Planner other than `kein:planner` — `--reviewer codex`, `--reviewer claude,codex`, `--planner codex`, `--planner lead` — or the run's state holds `planner`, since a resumed run keeps the mode it started with.
 
 ## Workflow
 
@@ -48,7 +48,7 @@ Each round, until the plan is approved or the run ends unapproved:
 4. Validate the artifact. The lead may edit only the workflow-owned `Status` line. Set it to the bare `Status: In Review`, open the round, and assemble one separate package per lane from the review contract.
 5. Dispatch a fresh Architect and fresh Critic under their native read-only boundaries. They are blind to each other, previous rounds, claimed fixes, and expected outcomes. Each receives the plan's path and the same review-content plan hash. A lane's `BLOCK` blocks approval until the ground it named is answered.
 6. If a blocking ground is standing, `block` with the round's consolidated findings and ask Planner to revise the same artifact. Checkpoint when the round resolves, not when a lane returns. Any review-content change invalidates every prior verdict. Advance the round only when a new official lane set is dispatched. Under `--max-rounds`, a ground still standing at the last allowed round ends the run instead: set `Status: Draft`, then `block`, which records the run blocked; report the standing findings and stop unapproved.
-7. Otherwise approve, and a round that returned findings can still be that round. A `REVISE` finding reaches approval without a round: carry it as it stands, or, after `approve`, have Planner correct it in the text, leaving the `Status` line alone, read the diff yourself, and then record it with `fix`. A recorded fix cannot be taken back, so a diff you would not approve goes back to Planner before `fix`, not after. A `BLOCK` reaches approval only with a deferral recorded against the ground it named, and its `Caught by` belongs in the plan's pre-mortem before the approval, not after. Set `Status: Approved — <who agreed, and when>` in one line; what the approval stands over and its deferrals live in state and the receipt, and bounded Evidence Gates in the plan body, not in that line. Checkpoint the Approved state, then compact it to the completed receipt.
+7. Otherwise approve, and a round that returned findings can still be that round. A `REVISE` finding reaches approval without a round: carry it as it stands, or, after `approve`, have Planner correct it in the text, leaving the `Status` line alone, read the diff yourself, and then record it with `fix`. A recorded fix cannot be taken back, so a diff you would not approve goes back to Planner before `fix`, not after. A `BLOCK` reaches approval only with a deferral recorded against the ground it named, and its `Caught by` belongs in the plan's pre-mortem before the approval, not after. A blocking lane's deferral is agreed by someone other than the plan's author — you, while `kein:planner` or a codex Planner writes the plan, and the lane that raised the ground, when you write it — and a lead-authored plan's `REVISE` findings are carried rather than fixed after approval. Set `Status: Approved — <who agreed, and when>` in one line; what the approval stands over and its deferrals live in state and the receipt, and bounded Evidence Gates in the plan body, not in that line. Checkpoint the Approved state, then compact it to the completed receipt.
 
 Fresh official reviewers are mandatory after every review-content revision, except that a run started with `--primed` may send a `BLOCK` correction back to the reviewer that raised it, primed with the `round-<n>-plan.md` and `round-<n>-findings.json` that `block` left beside the run, and count its verdict. A blocking lane that raised nothing that round still gets a fresh lane.
 
@@ -56,7 +56,7 @@ Fresh official reviewers are mandatory after every review-content revision, exce
 
 Dispatch `kein:planner`, `kein:architect`, and `kein:critic` with the Agent tool, one new agent per call, supplying the complete package the review contract defines for it. Never continue an existing agent for an official round: a fresh agent is what keeps a reviewer blind to earlier history. `--primed` is the one exception, and only for the reviewer whose `BLOCK` the correction answers. Planner's first dispatch is not one of these — the `/plan` skill owns the first draft and dispatches Planner itself.
 
-An invocation may name another vendor for a review lane, or `--planner codex` for Planner, whose revisions then resume the codex worker that wrote the draft rather than dispatching `kein:planner`. Without such a flag every lane is native, and the rest of this section is the whole story.
+An invocation may name another vendor for a review lane, or a Planner other than `kein:planner` (`--planner codex`, `--planner lead`), whose revisions then resume the codex worker that wrote the draft, or are written by the lead, instead of going to a dispatched `kein:planner`. Without such a flag every lane is native, and the rest of this section is the whole story.
 
 Put the blind lanes in one message: they then run concurrently, and neither can have seen the other's response, so the contract's blindness between them holds by construction rather than by the lead's care.
 

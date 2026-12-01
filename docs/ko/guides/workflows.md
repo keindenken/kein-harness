@@ -27,7 +27,7 @@ requirements      a plan            a reviewed change
 /kein:plan "export --json flag, per .agents/kein/requirements/260101-export-json.md"
 ```
 
-`/kein:plan`은 구현 계획 하나를 `.agents/kein/plans/<slug>.md`에 쓰는 플래너를 디스패치하고, 리드가 그 계획을 계획 템플릿에 맞춰 점검합니다. 접근 방식이 대부분 정해졌을 때 쓰세요. 계획은 `Draft`로 쓰입니다. `--planner codex`를 쓰면 Codex가 대신 씁니다([크로스 벤더 워커](cross-vendor.md) 참고).
+`/kein:plan`은 구현 계획 하나를 `.agents/kein/plans/<slug>.md`에 쓰는 플래너를 디스패치하고, 리드가 그 계획을 계획 템플릿에 맞춰 점검합니다. 접근 방식이 대부분 정해졌을 때 쓰세요. 계획은 `Draft`로 쓰입니다. `--planner codex`를 쓰면 Codex가 대신 쓰고([크로스 벤더 워커](cross-vendor.md) 참고), `--planner lead`를 쓰면 리드가 직접 씁니다.
 
 ## Ralplan: 검증을 거친 계획
 

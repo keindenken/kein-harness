@@ -134,6 +134,8 @@ header Approved "Two lanes, one REVISE carried." "fix body v0"
 printf '[{"lane":"critic@claude",%s,"blocking":null}]\n' "$F" > "$WORK/fx-revise.json"
 printf '[{"lane":"critic@claude",%s,"blocking":null},{"lane":"architect@claude",%s,"blocking":"safety",%s}]\n' "$F" "$F" "$DEFER" > "$WORK/fx-both.json"
 printf '[{"lane":"architect@claude",%s,"blocking":"safety",%s}]\n' "$F" "$DEFER" > "$WORK/fx-deferred.json"
+printf '[{"lane":"critic@claude",%s,"blocking":null},{"lane":"architect@claude",%s,"blocking":"safety","deferral":{"reason":"the ground does not hold: the gate reads it after the port lands","caught_by":"S1a, whose gate drives it","agreed_by":{"lane":"architect@claude","answer":"agree"}}}]\n' "$F" "$F" > "$WORK/fx-both-agreed.json"
+refuse "agreed_by on a default run's deferral" approve "$ST2" --findings "$WORK/fx-both-agreed.json"
 must approve "$ST2" --findings "$WORK/fx-both.json"
 refuse "a fix with no content change" fix "$ST2" --findings "$WORK/fx-revise.json"
 header Approved "Two lanes, one REVISE carried." "fix body v1, the REVISE item corrected"
@@ -141,6 +143,7 @@ refuse "a fix naming a deferred BLOCK finding" fix "$ST2" --findings "$WORK/fx-d
 printf '[{"lane":"critic@claude","claim":"never raised","evidence":"e","impact":"i","required_correction":"r","blocking":null}]\n' > "$WORK/fx-stranger.json"
 refuse "a fix naming a finding the approval did not stand over" fix "$ST2" --findings "$WORK/fx-stranger.json"
 must fix "$ST2" --findings "$WORK/fx-revise.json"
+cp "$ST2" "$WORK/st2-fixed.json"
 refuse "re-approving over a fixed plan at the corrected hash" approve "$ST2" --findings "$WORK/fx-deferred.json"
 if $CMD approve "$ST2" --findings "$WORK/fx-deferred.json" 2>&1 | grep -q "not restated after a fix"; then :; else
   printf 'check-ralplan-state: a restated approval after a fix is not refused for that reason\n' >&2
@@ -226,7 +229,7 @@ done <<'EOF'
 validate-plan||[-h] path
 reconcile||[-h] path
 checkpoint|promote a hand-authored candidate; the escape hatch for a state no transition names|[-h] destination candidate
-start|first checkpoint of a run|[-h] [--run-root RUN_ROOT] [--slug SLUG] --plan PLAN --summary SUMMARY --lanes LANES [--input REFERENCE] [--working-directory WORKING_DIRECTORY] [--repository REPOSITORY] [--primed] [--max-rounds MAX_ROUNDS] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]
+start|first checkpoint of a run|[-h] [--run-root RUN_ROOT] [--slug SLUG] --plan PLAN --summary SUMMARY --lanes LANES [--input REFERENCE] [--working-directory WORKING_DIRECTORY] [--repository REPOSITORY] [--primed] [--max-rounds MAX_ROUNDS] [--planner {lead}] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]
 open|open the next official round|[-h] [--lanes LANES] [--max-rounds MAX_ROUNDS] [--next NEXT_ACTION] destination
 block|record the round's consolidated findings and return to Planner|[-h] --findings FINDINGS [--next NEXT_ACTION] destination
 revised|Planner's revision has landed; clears the findings|[-h] [--closure CLOSURE] [--next NEXT_ACTION] destination
@@ -249,6 +252,7 @@ start|comma-separated roster, e.g. architect@claude,critic@claude
 start|requirements path; omit to hash the summary instead
 start|after a BLOCK correction, the reviewer that raised it may check the fix and approve
 start|stop unapproved when a BLOCK still stands at this round
+start|the lead writes the plan itself: a blocking lane's deferral needs that lane's agreement and no fix follows approval
 start|join this fsd run (its state.json) instead of detecting one
 start|do not join an fsd run
 open|a new roster for this round; a blocking role may change vendor here and may not leave
@@ -517,6 +521,109 @@ want_json "fix (after fix)" "$FIXED" flow "$POINTER"
 must close "$FIXED"
 want_json "fix (completed receipt)" "$FIXED" lifecycle '"completed"'
 want_json "fix (completed receipt)" "$FIXED" flow "$POINTER"
+
+# --planner lead: the lead wrote the plan, so a blocking lane's deferral carries that lane's own agreement, an advisory lane's does not, and no fix follows approval.
+ST5="$WORK/260101-000004-lead/state.json"
+LEAD_ROSTER=architect@claude,critic@claude,critic@codex:advisory
+refuse "a planner other than lead at start" start "$WORK/260101-000098-codex/state.json" --plan "$PLAN" --summary "Lead task" --lanes "$LEAD_ROSTER" --planner codex
+header Draft "Drafted." "lead body v0"
+must start "$ST5" --plan "$PLAN" --summary "Lead task" --lanes "$LEAD_ROSTER" --planner lead
+header "In Review" "" "lead body v0"
+must open "$ST5"
+want_json "lead run (after open)" "$ST5" planner '"lead"'
+
+# The mode is fixed for the run: a candidate that drops it is refused by name.
+python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+state.pop("planner", None)
+json.dump(state, open(sys.argv[2], "w"))' "$ST5" "$WORK/lead-dropped.json"
+capture checkpoint "$ST5" "$WORK/lead-dropped.json"
+{ [ "$status" -ne 0 ] && grep -q 'Transition cannot change planner' "$WORK/err"; } || fail "lead run: a checkpoint dropping planner exited $status and said: $(cat "$WORK/err")"
+want_json "lead run (after the refused drop)" "$ST5" planner '"lead"'
+
+# Each findings file stands over a carried REVISE from the blocking critic and an advisory lane's deferral, with the architect's deferral varying in what the architect agreed to.
+LEAD_REASON='"reason":"the ground does not hold: the gate reads it after the port lands","caught_by":"S1a, whose gate drives it"'
+lead_findings() {
+  printf '[{"lane":"critic@claude",%s,"blocking":null},{"lane":"architect@claude",%s,"blocking":"architecture","deferral":{%s%s}},{"lane":"critic@codex:advisory",%s,"blocking":"safety","deferral":{%s}}]\n' "$F" "$F" "$LEAD_REASON" "$1" "$F" "$LEAD_REASON"
+}
+lead_findings '' > "$WORK/lead-bare.json"
+lead_findings ',"agreed_by":{"lane":"critic@claude","answer":"agree"}' > "$WORK/lead-otherlane.json"
+lead_findings ',"agreed_by":{"lane":"architect@claude","answer":""}' > "$WORK/lead-noanswer.json"
+lead_findings ',"agreed_by":{"lane":"architect@claude"}' > "$WORK/lead-missinganswer.json"
+lead_findings ',"agreed_by":{"lane":"architect@claude","answer":"agree: the gate reads it after the port lands"}' > "$WORK/lead-agreed.json"
+printf '[{"lane":"critic@claude",%s,"blocking":null}]\n' "$F" > "$WORK/lead-revise.json"
+
+header Approved "Approved at round 1." "lead body v0"
+capture approve "$ST5" --findings "$WORK/lead-bare.json"
+{ [ "$status" -ne 0 ] && grep -qF -e '--planner lead' "$WORK/err"; } || fail "lead run: a blocking lane's deferral with no agreed_by exited $status and said: $(cat "$WORK/err")"
+refuse "an agreed_by naming the other lane" approve "$ST5" --findings "$WORK/lead-otherlane.json"
+refuse "an agreed_by with an empty answer" approve "$ST5" --findings "$WORK/lead-noanswer.json"
+refuse "an agreed_by missing its answer" approve "$ST5" --findings "$WORK/lead-missinganswer.json"
+must approve "$ST5" --findings "$WORK/lead-agreed.json"
+
+# A REVISE finding is carried as it stands: the post-approval fix is closed under the mode, even with the text corrected.
+header Approved "Approved at round 1." "lead body v1, the REVISE item corrected"
+capture fix "$ST5" --findings "$WORK/lead-revise.json"
+{ [ "$status" -ne 0 ] && grep -qF -e '--planner lead' "$WORK/err"; } || fail "lead run: a fix exited $status and said: $(cat "$WORK/err")"
+header Approved "Approved at round 1." "lead body v0"
+cp "$ST5" "$WORK/lead-approved.json"
+must close "$ST5"
+want_json "lead run (completed receipt)" "$ST5" lifecycle '"completed"'
+want_json "lead run (completed receipt)" "$ST5" planner '"lead"'
+want_json "lead run (completed receipt)" "$ST5" fixes '<absent>'
+python3 -c 'import json, sys
+findings = {item["lane"]: item for item in json.load(open(sys.argv[1]))["findings"]}
+agreed = findings["architect@claude"]["deferral"].get("agreed_by")
+raise SystemExit(0 if (
+    agreed == {"lane": "architect@claude", "answer": "agree: the gate reads it after the port lands"}
+    and "agreed_by" not in findings["critic@codex:advisory"]["deferral"]
+    and "deferral" not in findings["critic@claude"]
+) else 1)' "$ST5" || fail "lead run: the receipt does not hold the agreed_by, the advisory deferral without one and the carried REVISE"
+capture reconcile "$ST5"
+[ "$status" -eq 0 ] || fail "lead run: the receipt does not reconcile: $(cat "$WORK/out") $(cat "$WORK/err")"
+
+# The receipt keeps the mode and takes no fixes: a completion that drops planner, and a completed receipt that carries fixes, are each refused by name, from the approved state the receipt came from.
+LEAD_DONE="$WORK/260101-000006-leaddone/state.json"
+mkdir -p "$(dirname "$LEAD_DONE")"
+cp "$WORK/lead-approved.json" "$LEAD_DONE"
+python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+state.pop("planner", None)
+json.dump(state, open(sys.argv[2], "w"))' "$ST5" "$WORK/lead-receipt-dropped.json"
+capture checkpoint "$LEAD_DONE" "$WORK/lead-receipt-dropped.json"
+{ [ "$status" -ne 0 ] && grep -q 'Completion receipt must carry planner' "$WORK/err"; } || fail "lead run: a completion dropping planner exited $status and said: $(cat "$WORK/err")"
+python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+state["fixes"] = [{"from": "a", "to": "b", "findings": []}]
+json.dump(state, open(sys.argv[2], "w"))' "$ST5" "$WORK/lead-receipt-fixes.json"
+capture checkpoint "$LEAD_DONE" "$WORK/lead-receipt-fixes.json"
+{ [ "$status" -ne 0 ] && grep -q 'a lead-authored plan carries no fixes' "$WORK/err"; } || fail "lead run: a completed receipt carrying fixes exited $status and said: $(cat "$WORK/err")"
+
+# A fix grafted onto a lead run is refused by the state itself, not only by the builder; the immutability error the graft also trips is a different string.
+LEAD_FIXED="$WORK/260101-000005-leadfix/state.json"
+mkdir -p "$(dirname "$LEAD_FIXED")"
+cp "$WORK/st2-fixed.json" "$LEAD_FIXED"
+python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+state["planner"] = "lead"
+json.dump(state, open(sys.argv[2], "w"))' "$WORK/st2-fixed.json" "$WORK/lead-grafted.json"
+header Approved "Two lanes, one REVISE carried." "fix body v1, the REVISE item corrected"
+capture checkpoint "$LEAD_FIXED" "$WORK/lead-grafted.json"
+{ [ "$status" -ne 0 ] && grep -q 'a lead-authored plan carries no fixes' "$WORK/err"; } || fail "lead run: a graft of fixes onto a lead state exited $status and said: $(cat "$WORK/err")"
+
+# A second lead run: its initial checkpoint takes the mode only as lead, and a BLOCK sends the revision to the lead rather than to Planner.
+ST6="$WORK/260101-000008-leadblock/state.json"
+header Draft "Drafted." "lead block body v0"
+must start "$ST6" --plan "$PLAN" --summary "Lead block task" --lanes architect@claude,critic@claude --planner lead
+cp "$ST6" "$WORK/lead-initial.json"
+must checkpoint "$WORK/260101-000009-cpok/state.json" "$WORK/lead-initial.json"
+sed 's/"planner": "lead"/"planner": "codex"/' "$WORK/lead-initial.json" > "$WORK/codex-initial.json"
+grep -q '"planner": "codex"' "$WORK/codex-initial.json" || fail "lead run: the codex-planner candidate was not made"
+refuse "an initial checkpoint carrying a planner other than lead" checkpoint "$WORK/260101-000010-cpcodex/state.json" "$WORK/codex-initial.json"
+header "In Review" "" "lead block body v0"
+must open "$ST6"
+must block "$ST6" --findings "$WORK/f.json"
+want_json "lead run (after block)" "$ST6" next_action '"revise the same artifact yourself"'
 
 if [ "$failures" -ne 0 ]; then
   printf 'check-ralplan-state: %d check(s) failed\n' "$failures" >&2

@@ -32,7 +32,7 @@ Active, blocked, and interrupted state uses exactly these top-level fields:
 }
 ```
 
-`primed`, `max_rounds` (set by the start flags), `fixes` (written by `fix`) and `flow` are present only when used.
+`primed`, `max_rounds`, `planner` (set by the start flags), `fixes` (written by `fix`) and `flow` are present only when used. `planner` is present only as `lead`, fixed for the run and carried into the completed receipt; `--planner codex` is not recorded.
 
 `start` records the current directory as `working_directory` and `repository` unless `--working-directory` or `--repository` is given; neither can change afterwards. It stores `plan.path` absolute.
 
@@ -42,14 +42,14 @@ Active, blocked, and interrupted state uses exactly these top-level fields:
 
 Each key of `verdicts` is a lane, `<role>@<vendor>`, with `:advisory` appended for a lane that reports without gating approval: `architect@claude`, `critic@codex:advisory`.
 
-A finding has `lane` (a roster key), `claim`, `evidence`, `impact`, `required_correction` and `blocking`, which is `null` or one of `scope`, `architecture`, `acceptance semantics`, `safety`, `evidence gate paths`. A finding that names a ground refuses approval unless the lead defers it with `deferral`, exactly `reason` and `caught_by`. A closure entry has `lane`, `finding`, `disposition` (one of `CLOSED`, `PARTIAL`, `NOT CLOSED`, `REWORDED-ONLY`) and `evidence`. A `--findings` or `--closure` file is a JSON array of these.
+A finding has `lane` (a roster key), `claim`, `evidence`, `impact`, `required_correction` and `blocking`, which is `null` or one of `scope`, `architecture`, `acceptance semantics`, `safety`, `evidence gate paths`. A finding that names a ground refuses approval unless the lead defers it with `deferral`, exactly `reason` and `caught_by`. In a lead-authored run (`planner` is `lead`), the deferral of a blocking lane's finding also carries `agreed_by`, exactly `lane` (the finding's own) and `answer` (that lane's non-empty one-line agreement), while an advisory lane's deferral does not. A closure entry has `lane`, `finding`, `disposition` (one of `CLOSED`, `PARTIAL`, `NOT CLOSED`, `REWORDED-ONLY`) and `evidence`. A `--findings` or `--closure` file is a JSON array of these.
 
 Allowed nonterminal phases are `initializing`, `drafting`, `drafted`, `reviewing`, `revising`, `gathering_evidence`, `blocked`, and `interrupted`. Use the closest current activity; put the operationally exact continuation in `next_action`.
 
 ## Driving the run
 
 ```sh
-ocs state ralplan start   --run-root <run-root> --slug <slug> --plan <path> --summary <text> --lanes architect@claude,critic@claude [--input <path>] [--primed] [--max-rounds <n>] [--flow <fsd state.json> | --no-flow]
+ocs state ralplan start   --run-root <run-root> --slug <slug> --plan <path> --summary <text> --lanes architect@claude,critic@claude [--input <path>] [--primed] [--max-rounds <n>] [--planner lead] [--flow <fsd state.json> | --no-flow]
 ocs state ralplan open    <state.json> [--lanes <roster>] [--max-rounds <higher>] # the next official round; a blocking role may change vendor here
 ocs state ralplan block   <state.json> --findings <file>  # the round's consolidated findings
 ocs state ralplan revised <state.json> [--closure <file>] # Planner's revision landed; omitting --closure clears it
@@ -65,9 +65,9 @@ ocs state ralplan abort   <state.json> --reason <text>
 
 `approve` reads `Status` from the plan, so set `Status: Approved — ...` first. A second `approve` on the same round and review hash restates the approval until a `fix` is recorded, replacing the verdicts and the findings together. `--verdict <lane>=<verdict>` overrides one lane and is the only way to record an advisory lane, which is otherwise left unset.
 
-`revised` rewrites `closure` on every call, and an approved state refuses any closure entry but `CLOSED`, so a non-`CLOSED` one is cleared by setting `Status` back to `In Review` and running `revised` without `--closure`, then `open` for a fresh round before approving again. `fix --findings` takes the `REVISE` entries exactly as `approve` recorded them, with no ground and no deferral.
+`revised` rewrites `closure` on every call, and an approved state refuses any closure entry but `CLOSED`, so a non-`CLOSED` one is cleared by setting `Status` back to `In Review` and running `revised` without `--closure`, then `open` for a fresh round before approving again. `fix --findings` takes the `REVISE` entries exactly as `approve` recorded them, with no ground and no deferral. `fix` is refused on a run whose `planner` is `lead`, and a lead-mode state or receipt carrying `fixes` is invalid: a lead-authored plan carries no fixes, so its `REVISE` findings stand as `approve` recorded them.
 
-`close` compacts an approved run to a `completed` receipt (plan hashes, `approvals`, the findings the plan stands over, `round`, and `fixes`/`primed` when present); `abort` compacts to an `aborted` receipt. Neither is hand-written, and a receipt takes no further transition.
+`close` compacts an approved run to a `completed` receipt (plan hashes, `approvals`, the findings the plan stands over, `round`, and `fixes`/`primed`/`planner` when present); `abort` compacts to an `aborted` receipt. Neither is hand-written, and a receipt takes no further transition.
 
 `checkpoint <state.json> <candidate.json>` promotes a hand-authored state for a shape no command writes (`interrupted`, `gathering_evidence`). It leaves the candidate file behind, so delete it once it succeeds.
 
