@@ -7,6 +7,7 @@
 # else here reads a command line, so a change of that kind would surface only as a result nobody
 # could explain.
 import importlib.util
+import inspect
 import json
 import os
 import sys
@@ -244,8 +245,64 @@ with tempfile.TemporaryDirectory() as tmp:
     finally:
         module.KEIN_REPO_ROOT, module.prepare_plugin = real_repo_root, real_prepare_plugin
 
+# --- an arm reads no instruction file from outside its own worktree ---------------------------------
+# A run root under HOME has `~/.claude` as an ancestor, so the operator's `CLAUDE.md` and rules loaded as project memory in every arm until `pin_memory` excluded them, measured against recorded API requests in `.agents/docs/research/261201-cleanroom/`.
+# This proves the setting is written; that Claude Code honours it is proved per run by `instructions_outside`, and without a model by that directory's `lab/evalctx.py`.
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    home, trees = root / "a b" / "h", root / "a b" / "w"
+    home.mkdir(parents=True)
+    trees.mkdir()
+    module.pin_memory(home, trees)
+    settings = json.loads((home / "settings.json").read_text())
+    if settings.get("claudeMdExcludes") != [f"!{trees}/**"]:
+        failures.append(f"the config home does not exclude memory outside the worktrees: {settings.get('claudeMdExcludes')}")
+    hooks = [h["command"] for entry in settings.get("hooks", {}).get("InstructionsLoaded", []) for h in entry["hooks"]]
+    payload = {"hook_event_name": "InstructionsLoaded", "file_path": str(trees / "x" / "CLAUDE.md"), "load_reason": "session_start"}
+    for command in hooks:
+        for _ in range(2):
+            module.subprocess.run(["sh", "-c", command], input=json.dumps(payload).encode(), check=True)
+    if module.instructions_loaded(home) != [payload["file_path"]] * 2:
+        failures.append(f"the hook's log did not read back, so a leaked instruction file would look like none: {module.instructions_loaded(home)}")
+    if module.instructions_loaded(root / "never") is not None:
+        failures.append("a run whose log is missing read as a run that loaded nothing")
+    inside, outside = str(trees / "x" / "CLAUDE.md"), str(root / "w-other" / "CLAUDE.md")
+    if module.instructions_outside([inside, outside], [trees / "x"]) != [outside]:
+        failures.append("an instruction file outside the worktree was not reported, or one inside was")
+    try:
+        module.pin_memory(home, root / "w[1]")
+        failures.append("a worktree path holding a glob character was accepted, and the exclusion would not match it")
+    except SystemExit:
+        pass
+    # Built by the one function every arm's config home comes from, rather than left to each caller.
+    if "worktrees" not in inspect.signature(module.prepare_config_home).parameters or "pin_memory(" not in inspect.getsource(module.prepare_config_home):
+        failures.append("prepare_config_home does not pin memory, so an arm's config home can be built without it")
+
+# --- a read outside the arm's own directories is reported --------------------------------------------
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp).resolve()
+    home, own, operator = root / "op" / "eval" / "h", root / "op" / "eval" / "w" / "0", root / "op"
+    (home / "projects" / "slug" / "sid" / "subagents").mkdir(parents=True)
+    own.mkdir(parents=True)
+    (operator / "answer.md").write_text("x")
+    (own / "in.md").write_text("x")
+    os.symlink(operator / "answer.md", own / "link.md")
+
+    def call(name, **params):
+        return json.dumps({"type": "assistant", "cwd": str(own), "message": {"content": [{"type": "tool_use", "id": "t", "name": name, "input": params}]}})
+
+    (home / "projects" / "slug" / "sid.jsonl").write_text("\n".join([
+        call("Read", file_path=str(own / "in.md")), call("Read", file_path=str(own / "link.md")), call("Bash", command="cat in.md | head -1; ls /usr/bin"),
+        call("Bash", command=f"cat '{operator}/answer.md'"), call("Bash", command="cat ../../../answer.md"), "not json", json.dumps(["odd"]),
+        call("Write", file_path=str(own / "new.md"), content=f"{operator}/answer.md"), call("Read", file_path=str(home / "projects" / "slug" / "sid" / "tool-results" / "x.txt"))]))
+    (home / "projects" / "slug" / "sid" / "subagents" / "a.jsonl").write_text(call("Grep", path=str(operator), pattern="x"))
+    seen = module.reads_outside(home, [own, home], operator)
+    want = [("Bash", str(operator / "answer.md")), ("Grep", str(operator)), ("Read", str(operator / "answer.md"))]
+    if seen != [{"tool": tool, "path": path} for tool, path in want]:
+        failures.append(f"reads outside the arm's directories were misreported: {seen}")
+
 if failures:
     for failure in failures:
         print(f"check-eval-launch: {failure}", file=sys.stderr)
     raise SystemExit(1)
-print("check-eval-launch: the default arm is bare, a lead prompt reaches every arm or none, a case gets exactly the plugins it chose, no arm inherits the operator's findings, the default pair records the harness commit and dirty flag it ran, no arm inherits the operator's plugin bin/ directories or the plugins its environment loads, and nothing an arm can see names the case or the arm")
+print("check-eval-launch: the default arm is bare, a lead prompt reaches every arm or none, a case gets exactly the plugins it chose, no arm inherits the operator's findings, the default pair records the harness commit and dirty flag it ran, no arm inherits the operator's plugin bin/ directories or the plugins its environment loads, no arm reads instruction files from outside its worktree, a read outside its directories is reported, and nothing an arm can see names the case or the arm")
