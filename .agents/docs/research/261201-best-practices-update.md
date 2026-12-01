@@ -43,6 +43,8 @@ Date: 2026-12-01
 
 ### 1. 서브에이전트 `effort` 필드가 생겼고, 렌더러 주석은 낡았다
 
+> 2026-12-01 처리됨. 프로브로 적용을 확인했고 렌더가 모든 역할에 `effort`를 넣는다. 아래는 처리 전 기록이다. 결과는 `.agents/docs/closed-threads.md`와 `.agents/docs/skills/dispatch/closed.md`에 있다.
+
 문서에서 확인한 것:
 
 - `sub-agents.md`의 지원 frontmatter 표에 `effort`가 있다. "Overrides the session effort level"(세션 effort를 덮어쓴다)이라고 적혀 있다.

@@ -3,6 +3,7 @@
 name: code-reviewer
 description: Read-only correctness, quality, conventions, and maintainability review.
 model: opus
+effort: high
 disallowedTools: Write, Edit, NotebookEdit
 ---
 

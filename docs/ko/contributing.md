@@ -13,7 +13,7 @@
 
 ## 역할 바꾸기
 
-역할은 파일 하나, `agents/<role>.md`이며 frontmatter 필드 `description`, `tier`, `sandbox_mode`와 그 뒤의 프롬프트 본문으로 이루어집니다. frontmatter를 포함해 그 파일을 편집하십시오. `plugin/agents/`와 `plugin/agents.json`은 렌더 출력이므로 손으로 편집하지 마십시오.
+역할은 파일 하나, `agents/<role>.md`이며 frontmatter 필드 `description`, `tier`, `sandbox_mode`, 선택 필드 `effort`와 그 뒤의 프롬프트 본문으로 이루어집니다. frontmatter를 포함해 그 파일을 편집하십시오. `plugin/agents/`와 `plugin/agents.json`은 렌더 출력이므로 손으로 편집하지 마십시오.
 
 편집한 뒤에는 다음을 실행합니다.
 
@@ -24,7 +24,7 @@ dev/kein-dev check-agents
 
 `render-agents`는 렌더된 서브에이전트와 매니페스트를 다시 생성합니다. `check-agents`는 임시 디렉터리에 다시 렌더해 커밋된 사본과 diff를 떠서, 드리프트가 있으면 실패합니다. 기록된 해시가 없는 이유는 [아키텍처](architecture.md#역할-라이브러리와-렌더)를 참고하십시오.
 
-프롬프트 산문에 모델 이름을 쓰지 마십시오. 모델은 frontmatter의 역할 `tier`에서 옵니다. 역할의 frontmatter 키는 `description`, `tier`, `sandbox_mode`로 제한되며 각각 한 번씩만 씁니다.
+프롬프트 산문에 모델 이름을 쓰지 마십시오. 모델은 frontmatter의 역할 `tier`에서 옵니다. 역할의 frontmatter 키는 `description`, `tier`, `sandbox_mode`, `effort`로 제한되며 각각 많아야 한 번 쓰고, `effort`만 생략할 수 있습니다.
 
 ## 상태와 기록
 
@@ -92,6 +92,7 @@ eval 런 디렉터리는 허브의 `../eval/`에 만들어지며 리포지토리
 | `KEIN_ROLE_LIBRARY` | `render-agents`가 이 체크아웃의 `agents/` 대신 다른 역할 라이브러리를 보게 합니다. `eval`이 이것을 설정해 `--variant` arm이 자기 커밋의 역할 프롬프트에서 렌더하게 합니다. |
 | `KEIN_ROLE_MANIFEST` | `render-agents`가 역할 frontmatter 대신 별도 매니페스트 파일을 읽게 합니다. frontmatter가 이 필드들을 담기 전의 커밋을 위한 것입니다. |
 | `KEIN_TIER_MODEL` | `render-agents`가 모든 티어를 Claude 모델 하나로 매핑하게 해서, 차이를 보는 평가가 스킬뿐 아니라 모델로도 달라지지 않게 합니다. |
+| `KEIN_TIER_EFFORT` | `render-agents`가 모든 역할에 노력 수준 하나를 주게 하거나, `session`이면 아무것도 주지 않아 모든 서브에이전트가 리드의 수준을 따르게 합니다. `eval`은 `KEIN_TIER_MODEL`과 함께 `session`을 설정합니다. |
 | `KEIN_EVAL_ROOT` | eval 런 디렉터리를 기본값 `../eval`에서 옮깁니다. |
 
 그 밖의 것은 이 변수들을 설정하지 않아야 합니다. 파생 루트 `KEIN_REPO_ROOT`와 `KEIN_DEV_ROOT`는 `kein-dev`가 직접 내보냅니다.

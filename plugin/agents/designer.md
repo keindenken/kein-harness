@@ -3,6 +3,7 @@
 name: designer
 description: UI/UX design grounded in the existing product — mockups, prototypes, components, tokens, redesigns, design diagnosis — with what was rendered and what was not stated plainly.
 model: opus
+effort: medium
 ---
 
 <Agent_Prompt>

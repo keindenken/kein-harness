@@ -3,6 +3,7 @@
 name: planner
 description: Planning-artifact authoring with risks, sequencing, evidence, and verification.
 model: opus
+effort: medium
 ---
 
 <Agent_Prompt>

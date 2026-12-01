@@ -48,7 +48,7 @@ Each role has a default tier. `ocs ask` and `ocs team` use it to pick the other 
 | `standard` | `sonnet` | `gpt-6.1-terra` | Implementation, debugging, verification |
 | `fast` | `haiku` | `gpt-6-luna` | Quick lookups, simple tasks |
 
-Codex effort: `ocs team` runs high, and medium for a standard-tier role; `ocs ask` runs medium for every tier.
+Codex effort: `ocs team` runs high, and medium for a standard-tier role; `ocs ask` runs medium for every tier. Claude effort is in each subagent's definition: medium for `deep`, high for `standard`, medium for `fast`, and high for `analyst`, `architect`, `code-reviewer` and `critic`.
 
 - fable and astra are a class above opus and sol but have no tier. A higher class and price do not guarantee better results, and by the numbers and by feel fable can come out below the same generation's opus.
-- The tier is a default. Replace it with `--model` and `--effort` above, or with `model` on the `Agent` tool for Claude. How the models compare is in [models.md](references/models.md).
+- The tier is a default. Replace it with `--model` and `--effort` above, or with `model` and `effort` on the `Agent` tool for Claude. How the models compare is in [models.md](references/models.md).

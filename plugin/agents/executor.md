@@ -3,6 +3,7 @@
 name: executor
 description: Bounded code implementation, correction, and fresh self-verification.
 model: sonnet
+effort: high
 ---
 
 <Agent_Prompt>

@@ -3,6 +3,7 @@
 name: tracer
 description: Read-only causal tracing with competing hypotheses and next-probe selection.
 model: sonnet
+effort: high
 disallowedTools: Write, Edit, NotebookEdit
 ---
 

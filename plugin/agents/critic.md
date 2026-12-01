@@ -3,6 +3,7 @@
 name: critic
 description: Read-only adversarial quality gate for plans or explicitly scoped review.
 model: opus
+effort: high
 disallowedTools: Write, Edit, NotebookEdit
 ---
 

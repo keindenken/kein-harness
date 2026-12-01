@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 #: Render the canonical role library into a vendor's agent definitions.
 #
-# `agents/<role>.md` at the repository root is the source of truth, one file per role: a vendor-neutral frontmatter of `description`, `tier` and `sandbox_mode`, then the role text. `tier` and `sandbox_mode` are facts about a role rather than about a vendor, and each vendor's render translates them.
+# `agents/<role>.md` at the repository root is the source of truth, one file per role: a vendor-neutral frontmatter of `description`, `tier` and `sandbox_mode`, an optional `effort`, then the role text. `tier` and `sandbox_mode` are facts about a role rather than about a vendor, and each vendor's render translates them.
 #
 # `plugin/agents/` is what Claude Code auto-discovers as subagents: the same body under Claude's frontmatter. A second vendor gets its own target the same way, which is why the destination is an argument rather than a constant.
 #
@@ -30,20 +30,23 @@ legacy_manifest = sys.argv[2]
 destination = pathlib.Path(sys.argv[3])
 
 FIELDS = ("description", "tier", "sandbox_mode")
+# `effort` overrides the tier's default level for one role. Claude's render is its only reader: the Codex side sets effort per command in `ocs`, so it is not written to `agents.json`.
+OPTIONAL = ("effort",)
 SANDBOX_MODES = ("read-only", "workspace-write")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
 def split_frontmatter(role, text):
     """The role's fields and its body. Only `key: value` lines, and each value is taken verbatim to the end of the line: it is not YAML, so a quote is part of the value. A YAML parser is not in the standard library."""
     lines = text.split("\n")
     if lines[0] != "---" or "---" not in lines[1:]:
-        sys.exit(f"kein-dev render-agents: {role}: no frontmatter; {role}.md opens with `---`, then {', '.join(FIELDS)}")
+        sys.exit(f"kein-dev render-agents: {role}: no frontmatter; {role}.md opens with `---`, then {', '.join(FIELDS)} and optionally {', '.join(OPTIONAL)}")
     end = lines.index("---", 1)
     fields = {}
     for line in lines[1:end]:
         key, sep, value = line.partition(": ")
-        if not sep or key not in FIELDS or key in fields:
-            sys.exit(f"kein-dev render-agents: {role}: frontmatter line {line!r}; expected each of {', '.join(FIELDS)} once")
+        if not sep or key not in FIELDS + OPTIONAL or key in fields:
+            sys.exit(f"kein-dev render-agents: {role}: frontmatter line {line!r}; expected each of {', '.join(FIELDS)} once, and {', '.join(OPTIONAL)} at most once")
         fields[key] = value.strip()
     missing = [key for key in FIELDS if not fields.get(key)]
     if missing:
@@ -76,8 +79,11 @@ NO_MUTATION = "Write, Edit, NotebookEdit"
 
 # Claude's half of the tier mapping.
 # The Codex half is gpt-6.2-sol / gpt-6.1-terra / gpt-6-luna, and carries a wrinkle this side does not: their default reasoning effort is low / low / medium, so `deep` and `standard` would arrive below `fast` unless the Codex side sets effort explicitly.
-# Claude has no per-agent effort field; effort comes from the session.
 TIER_MODEL = {"deep": "opus", "standard": "sonnet", "fast": "haiku"}
+
+# Every rendered role carries an `effort`, because without one a subagent on a model other than the lead's runs at that model's own level and never at the lead's (Haiku 5.5 ran at its default medium under a high lead, measured on 2.1.333); on the lead's model it would take the lead's level, so a role's depth would depend on who launched it.
+# deep is medium because Opus 5.5 peaks there on FrontierCode and gains little past it elsewhere; standard is high because medium to high is Sonnet 5.5's largest step on FrontierCode and CursorBench and a large one everywhere, and past high only Terminal-Bench keeps climbing. Roles that review or hunt for gaps set `effort: high` in their own frontmatter. fast has no measurement and keeps the medium it already ran at. The curves are in `.agents/docs/skills/dispatch/261201-claude-5-5-effort-curves.md`.
+TIER_EFFORT = {"deep": "medium", "standard": "high", "fast": "medium"}
 
 # KEIN_TIER_MODEL collapses every tier onto one model.
 # A differential evaluation needs it: `--model` sets only the lead, a subagent's frontmatter wins, and `deep` roles are Opus — so a Sonnet lead was dispatching Opus lanes while the control arm improvised cheaper ones.
@@ -89,11 +95,19 @@ forced = os.environ.get("KEIN_TIER_MODEL")
 if forced:
     TIER_MODEL = {tier: forced for tier in TIER_MODEL}
 
+# KEIN_TIER_EFFORT does the same for effort, role overrides included: a level forces every role to it, and `session` writes no `effort` line, so every subagent takes the lead's level.
+# `session` is what an eval arm wants beside KEIN_TIER_MODEL: once the models collapse onto the lead's, the control arm's improvised subagents run at the lead's level, and a harness arm whose roles carried their own would differ by effort as well as by skill.
+forced_effort = os.environ.get("KEIN_TIER_EFFORT")
+if forced_effort and forced_effort not in EFFORTS + ("session",):
+    sys.exit(f"kein-dev render-agents: KEIN_TIER_EFFORT '{forced_effort}' is none of {', '.join(EFFORTS)}, session")
+
 for role, fields in manifest.items():
     if fields["tier"] not in TIER_MODEL:
         sys.exit(f"kein-dev render-agents: {role}: unknown tier '{fields['tier']}'")
     if fields["sandbox_mode"] not in SANDBOX_MODES:
         sys.exit(f"kein-dev render-agents: {role}: unknown sandbox_mode '{fields['sandbox_mode']}'")
+    if fields.get("effort", "medium") not in EFFORTS:
+        sys.exit(f"kein-dev render-agents: {role}: unknown effort '{fields['effort']}'")
 
 # The manifest travels with the agents it describes: `ocs` reads `sandbox_mode` to refuse a write-capable role through a one-shot, and `tier` to pick a model. Neither is recoverable from the Claude frontmatter, which holds their translation and not them.
 (destination.parent / "agents.json").write_text(json.dumps(
@@ -116,6 +130,9 @@ for role in sorted(manifest):
         f"description: {manifest[role]['description']}",
         f"model: {TIER_MODEL[tier]}",
     ]
+    effort = forced_effort or manifest[role].get("effort") or TIER_EFFORT[tier]
+    if effort != "session":
+        lines.append(f"effort: {effort}")
     if manifest[role]["sandbox_mode"] == "read-only":
         lines.append(f"disallowedTools: {NO_MUTATION}")
     lines += ["---", "", body, ""]

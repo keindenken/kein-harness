@@ -4,11 +4,12 @@
 
 The harness has sixteen roles. Each role is one file in the role library at `agents/<role>.md`, and `kein-dev render-agents` renders the library into Claude subagents (`plugin/agents/<role>.md`, invoked as `kein:<role>`) and into the manifest `plugin/agents.json`. For how the render works and why, see [Architecture](../architecture.md#the-role-library-and-the-render). To change a role, see [Contributing](../contributing.md#changing-a-role).
 
-Each role file opens with a vendor-neutral frontmatter of three fields:
+Each role file opens with a vendor-neutral frontmatter of three fields and one optional field:
 
 - `description`: what the role is for, one sentence.
 - `tier`: `deep`, `standard` or `fast`. A tier names a capability class, never a model, and each vendor maps it to its own models (see [Model tiers](#model-tiers)).
 - `sandbox_mode`: `read-only` or `workspace-write`.
+- `effort` (optional): `low`, `medium`, `high`, `xhigh` or `max`. It replaces the tier's default reasoning effort for this role on the Claude side (see [Model tiers](#model-tiers)). `analyst`, `architect`, `code-reviewer` and `critic` set `high`.
 
 ## Roles
 
@@ -49,7 +50,7 @@ The tier is mapped onto a model by each side that launches a role. The Claude ma
 - A call with no `--agent` has no role and so no tier. `ocs ask` and `ocs team` then use the `deep` tier's model.
 - `--model` replaces the model the tier would give, and `--effort` replaces the reasoning effort.
 - Codex effort: `ocs ask` runs every tier at `medium`. `ocs team` runs `high`, except that a standard-tier role runs at `medium` when its model comes from the tier (no `--model`). A `--effort` flag, or the recorded effort of a resumed worker, wins over these defaults.
-- A Claude subagent takes its model from the tier, so a role's frontmatter carries `model: opus`, `sonnet` or `haiku`. Claude has no per-agent effort field; effort comes from the session.
+- A Claude subagent takes its model from the tier, so a role's frontmatter carries `model: opus`, `sonnet` or `haiku`. It also carries an `effort`: the role's own if it sets one, otherwise `medium` for `deep`, `high` for `standard` and `medium` for `fast`. Without one, a subagent on a model other than the lead's would run at that model's default and never at the lead's level. The lead can still pass `effort` on one `Agent` call, which replaces the role's level for that call.
 
 ## Read-only translation on Claude
 

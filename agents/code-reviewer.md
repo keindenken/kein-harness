@@ -2,6 +2,7 @@
 description: Read-only correctness, quality, conventions, and maintainability review.
 tier: deep
 sandbox_mode: read-only
+effort: high
 ---
 
 <Agent_Prompt>

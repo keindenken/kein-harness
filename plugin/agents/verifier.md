@@ -3,6 +3,7 @@
 name: verifier
 description: Read-only evaluation of whether evidence proves completion claims. It changes no file, so a proof that needs a changed tree, such as a RED control, comes from a writer lane.
 model: sonnet
+effort: high
 disallowedTools: Write, Edit, NotebookEdit
 ---
 

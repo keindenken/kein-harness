@@ -13,7 +13,7 @@ This page is for people who change the harness itself. It restates the rules in 
 
 ## Changing a role
 
-A role is one file, `agents/<role>.md`, with the frontmatter fields `description`, `tier` and `sandbox_mode`, then the prompt body. Edit that file, frontmatter included. `plugin/agents/` and `plugin/agents.json` are render output, so do not edit them by hand.
+A role is one file, `agents/<role>.md`, with the frontmatter fields `description`, `tier`, `sandbox_mode` and an optional `effort`, then the prompt body. Edit that file, frontmatter included. `plugin/agents/` and `plugin/agents.json` are render output, so do not edit them by hand.
 
 After an edit:
 
@@ -24,7 +24,7 @@ dev/kein-dev check-agents
 
 `render-agents` regenerates the rendered subagents and the manifest. `check-agents` re-renders into a scratch directory and diffs against the committed copy, and fails on drift. See [Architecture](architecture.md#the-role-library-and-the-render) for why there is no recorded hash.
 
-Do not write a model name in prompt prose. The model comes from the role's `tier` in the frontmatter. A role is limited to the frontmatter keys `description`, `tier` and `sandbox_mode`, each given once.
+Do not write a model name in prompt prose. The model comes from the role's `tier` in the frontmatter. A role is limited to the frontmatter keys `description`, `tier`, `sandbox_mode` and `effort`, each given at most once, and only `effort` may be left out.
 
 ## State and records
 
@@ -92,6 +92,7 @@ These variables are read by the development tools only.
 | `KEIN_ROLE_LIBRARY` | Points `render-agents` at a role library other than this checkout's `agents/`. `eval` sets it so a `--variant` arm renders from the role prompts of its own commit. |
 | `KEIN_ROLE_MANIFEST` | Makes `render-agents` read a separate manifest file instead of the role frontmatter, for a commit from before the frontmatter held those fields. |
 | `KEIN_TIER_MODEL` | Makes `render-agents` map every tier to one Claude model, so a differential evaluation does not differ by model as well as by skill. |
+| `KEIN_TIER_EFFORT` | Makes `render-agents` give every role one effort level, or with `session` none, so every subagent takes the lead's level. `eval` sets `session` beside `KEIN_TIER_MODEL`. |
 | `KEIN_EVAL_ROOT` | Moves the eval run directories from the default `../eval`. |
 
 Nothing else should set them. The derived roots `KEIN_REPO_ROOT` and `KEIN_DEV_ROOT` are exported by `kein-dev` itself.

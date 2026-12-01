@@ -53,7 +53,7 @@ Artifacts still land at the repository root rather than inside `plugin/`, becaus
 
 ### The role library and the render
 
-The role library at `agents/` is the source, one file per role. `plugin/agents/` is what `kein-dev render-agents` produces from it under Claude's frontmatter, where `tier` becomes a `model:` and a `read-only` `sandbox_mode` becomes `disallowedTools:`. Edit the library, not the render.
+The role library at `agents/` is the source, one file per role. `plugin/agents/` is what `kein-dev render-agents` produces from it under Claude's frontmatter, where `tier` becomes a `model:` and an `effort:` (the role's own `effort` wins over the tier's), and a `read-only` `sandbox_mode` becomes `disallowedTools:`. Edit the library, not the render.
 
 There is no second rendered copy for the other vendor. `ocs ask` and `ocs team` strip the frontmatter at dispatch and hand the body over, because that block is Claude's translation of a role and not the role itself, and the two bodies were byte-identical for as long as both existed. The facts the frontmatter was translated from are not recoverable from it, which is why the render also writes them to `plugin/agents.json`. `ocs` reads `sandbox_mode` from it to refuse a write-capable role through a one-shot, and `tier` to pick a model.
 
@@ -209,7 +209,7 @@ The role's frontmatter carries a vendor-neutral `tier`, which each renderer maps
 
 Routing lives in configuration, where the runtime model, effort and sandbox are set separately from the prompt. A model is never named inside prompt prose, so the role prompts do not name one.
 
-The Codex side carries a wrinkle that the Claude side does not. Codex's models default to `low`, `low` and `medium` reasoning effort for `deep`, `standard` and `fast` respectively, so `deep` and `standard` would arrive below `fast` unless effort is set explicitly. `ocs ask` therefore pins `medium` for every tier, which leaves the tier to mean model capability, the one thing it can mean on both sides. `ocs team` defaults to `high` and runs standard-tier roles at `medium`, since that tier's model gains little from more. Claude has no per-agent effort field, and effort comes from the session.
+The Codex side carries a wrinkle that the Claude side does not. Codex's models default to `low`, `low` and `medium` reasoning effort for `deep`, `standard` and `fast` respectively, so `deep` and `standard` would arrive below `fast` unless effort is set explicitly. `ocs ask` therefore pins `medium` for every tier, which leaves the tier to mean model capability, the one thing it can mean on both sides. `ocs team` defaults to `high` and runs standard-tier roles at `medium`, since that tier's model gains little from more. The Claude side sets effort in the render instead: every role carries one, because a subagent on a model other than the lead's runs at that model's default and not at the lead's level. The defaults follow the 5.5 generation's launch-table curves, where Opus peaks at `medium` on FrontierCode, and `medium` to `high` is Sonnet's largest step on FrontierCode and CursorBench and a large one everywhere.
 
 ### Sharing names with oh-my-claudecode
 

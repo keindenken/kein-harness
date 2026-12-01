@@ -12,11 +12,10 @@ Needed: explore-shaped cases of graded difficulty under `dev/eval/cases/`, run a
 
 The tiers were set against what DeepSWE showed of the previous generation: `sonnet` was dominated there, and `haiku` is not on any board. Since then Sonnet 5.5 has come within reach of Opus 5.5 on the vendor's own tables and sits third on the Arena agent board, so `standard` = `sonnet` is probably sound now and the earlier worry about it is withdrawn. What is not settled:
 
-- Claude `fast` is `haiku`, which is the 4.5 generation and on no board. Nothing here says whether it is worth a lane, or whether a low-effort `sonnet` would serve better.
-- Codex `standard` is `gpt-5.6-terra` and `fast` is `gpt-6-luna`. Luna's Arena row is rank 25 and Terra was not among the rows read; the operator's impression is that 6-generation luna is rated above terra. Whether `standard` should move off terra is not known.
-- Whether Claude can set a subagent's reasoning effort. The renderer's comment says no (`dev/libexec/render-agents`) and has not been re-checked against the current Claude Code. If it can, `sonnet` at a chosen effort becomes a cheaper `standard`.
+- Claude `fast` is `haiku`, which now runs Haiku 5.5 and is on no board. Nothing here says whether it is worth a lane, or whether a low-effort `sonnet` would serve better.
+- Codex `standard` is `gpt-6.1-terra` and `fast` is `gpt-6-luna`. Luna's Arena row is rank 25 and Terra was not among the rows read; the operator's impression is that 6-generation luna is rated above terra. Whether `standard` should move off terra is not known.
 
-**Reopen when** a lane on `fast` or `standard` is next judged wrong for its cost or depth, or a Claude Code release notes an effort field on subagent definitions.
+**Reopen when** a lane on `fast` or `standard` is next judged wrong for its cost or depth.
 
 ## The tier table in the skill can drift from the code
 
@@ -26,7 +25,7 @@ The tiers were set against what DeepSWE showed of the previous generation: `sonn
 
 ## Models with no DeepSWE row
 
-`gpt-6.1-sol`, `gpt-6-luna`, Haiku, the Claude 5.5 generation and `fable` 5.1 have no DeepSWE row, so the catalog has no effort curve for them. It has the vendor's launch numbers for the two 5.5 models and Arena rows for all of them but Haiku, which say how they rank and not where their effort curve flattens.
+`gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6-luna`, Haiku, the Claude 5.5 generation and `fable` 5.1 have no DeepSWE row, so the catalog has no effort curve for them. It has Arena rows for all of them but Haiku, and the Sonnet 5.5 launch page charts both 5.5 models at every effort (`261201-claude-5-5-effort-curves.md`), but only on the vendor's harness and with no margin.
 
 **Reopen when** DeepSWE publishes any of them.
 

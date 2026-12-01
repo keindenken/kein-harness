@@ -53,7 +53,7 @@ plugin/                everything Claude Code loads. The symlink points HERE,
 
 ### 역할 라이브러리와 렌더
 
-`agents/`의 역할 라이브러리가 소스이며 역할마다 파일 하나입니다. `plugin/agents/`는 `kein-dev render-agents`가 이것을 Claude의 frontmatter로 만든 결과로, `tier`는 `model:`이 되고 `read-only`인 `sandbox_mode`는 `disallowedTools:`가 됩니다. 렌더 결과가 아니라 라이브러리를 편집하십시오.
+`agents/`의 역할 라이브러리가 소스이며 역할마다 파일 하나입니다. `plugin/agents/`는 `kein-dev render-agents`가 이것을 Claude의 frontmatter로 만든 결과로, `tier`는 `model:`과 `effort:`가 되고(역할에 `effort`가 있으면 티어 값보다 우선합니다) `read-only`인 `sandbox_mode`는 `disallowedTools:`가 됩니다. 렌더 결과가 아니라 라이브러리를 편집하십시오.
 
 다른 벤더를 위한 두 번째 렌더 사본은 없습니다. `ocs ask`와 `ocs team`은 디스패치할 때 frontmatter를 떼어내고 본문을 넘깁니다. 그 블록은 역할 자체가 아니라 Claude용으로 역할을 변환한 것이고, 둘이 함께 있던 동안 두 본문은 바이트 단위로 같았기 때문입니다. frontmatter가 변환된 원래의 사실은 frontmatter에서 복원할 수 없으므로, 렌더는 그것을 `plugin/agents.json`에도 씁니다. `ocs`는 쓰기 가능 역할을 단발 호출로 보내는 것을 거부하기 위해 여기서 `sandbox_mode`를, 모델을 고르기 위해 `tier`를 읽습니다.
 
@@ -209,7 +209,7 @@ Antigravity 제공자는 `agy -p`를 실행하는데, 이것은 자체 읽기 �
 
 라우팅은 런타임 모델, 노력, 샌드박스가 프롬프트와 별도로 설정되는 설정에 있습니다. 모델은 프롬프트 산문 안에 이름으로 나오지 않으므로 역할 프롬프트는 모델을 명시하지 않습니다.
 
-Codex 쪽에는 Claude 쪽에 없는 주름이 있습니다. Codex의 모델은 `deep`, `standard`, `fast`에 대해 각각 `low`, `low`, `medium` 추론 노력을 기본으로 하므로, 노력을 명시적으로 설정하지 않으면 `deep`과 `standard`가 `fast`보다 낮은 상태로 도착합니다. 그래서 `ocs ask`는 모든 티어에 `medium`을 고정하며, 이로써 티어는 양쪽에서 의미할 수 있는 유일한 것, 곧 모델 성능을 뜻하게 됩니다. `ocs team`은 기본값 `high`이고 standard 티어 역할은 `medium`으로 실행하는데, 그 티어의 모델은 더 많은 노력에서 얻는 것이 적기 때문입니다. Claude에는 에이전트별 노력 필드가 없으며 노력은 세션에서 정해집니다.
+Codex 쪽에는 Claude 쪽에 없는 주름이 있습니다. Codex의 모델은 `deep`, `standard`, `fast`에 대해 각각 `low`, `low`, `medium` 추론 노력을 기본으로 하므로, 노력을 명시적으로 설정하지 않으면 `deep`과 `standard`가 `fast`보다 낮은 상태로 도착합니다. 그래서 `ocs ask`는 모든 티어에 `medium`을 고정하며, 이로써 티어는 양쪽에서 의미할 수 있는 유일한 것, 곧 모델 성능을 뜻하게 됩니다. `ocs team`은 기본값 `high`이고 standard 티어 역할은 `medium`으로 실행하는데, 그 티어의 모델은 더 많은 노력에서 얻는 것이 적기 때문입니다. Claude 쪽은 대신 렌더에서 노력을 정합니다. 리드와 다른 모델의 서브에이전트는 리드의 수준이 아니라 그 모델의 기본값으로 실행되므로, 모든 역할이 노력을 하나씩 가집니다. 기본값은 5.5 세대 출시 표의 곡선을 따랐습니다. Opus는 FrontierCode에서 `medium`이 최고점이고, Sonnet은 `medium`에서 `high`로 가는 구간이 FrontierCode와 CursorBench에서 가장 크게 오르고 다른 벤치에서도 크게 오릅니다.
 
 ### oh-my-claudecode와 이름 공유
 

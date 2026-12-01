@@ -2,6 +2,7 @@
 description: Read-only requirements-gap and acceptance-criteria analysis before planning.
 tier: deep
 sandbox_mode: read-only
+effort: high
 ---
 
 <Agent_Prompt>

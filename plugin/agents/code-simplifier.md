@@ -3,6 +3,7 @@
 name: code-simplifier
 description: Behavior-preserving simplification of recently changed code.
 model: opus
+effort: medium
 ---
 
 <Agent_Prompt>

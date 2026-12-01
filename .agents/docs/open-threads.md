@@ -259,14 +259,12 @@ What to read for: in this project's lead transcripts after 2026-11-28, objection
 
 ## best-practices 개정판 대조에서 나온 후속 작업 — 2026-12-01 제기
 
-2026-10월 말에 전면 재작성된 Claude Code best-practices를 하네스와 대조했다. 결과는 `.agents/docs/research/261201-best-practices-update.md`에 있고, 아무것도 고치지 않았다. 번호는 그 문서의 항목 번호다. fsd Stop 훅 건(항목 6)은 `.agents/docs/skills/fsd/open.md`에 따로 있다.
+2026-10월 말에 전면 재작성된 Claude Code best-practices를 하네스와 대조했다. 결과는 `.agents/docs/research/261201-best-practices-update.md`에 있다. 항목 1은 닫혀 `closed-threads.md`로 옮겼다. 번호는 그 문서의 항목 번호다. fsd Stop 훅 건(항목 6)은 `.agents/docs/skills/fsd/open.md`에 따로 있다.
 
 - 근거가 확정돼 결정만 남은 것:
-  - 1: 서브에이전트 `effort` 필드가 생겼다. `dev/libexec/render-agents:79`의 "없다"는 주석은 낡았고, Sonnet·Haiku 티어 역할은 리드의 effort를 받지 않는다.
   - 3: 이 리포에 `.claude/settings.json`이 없다. 렌더 결과에 대한 deny, 렌더 자동화 훅, main 커밋 거절이 후보다.
   - 4: `bump-version`에 `disable-model-invocation`이 없다. 오너 결정.
 - 프로브나 측정이 먼저인 것:
-  - 1의 후반: 플러그인 에이전트에서 `effort`가 실제로 적용되는지.
   - 5: 가드 훅에 `onFailure: "block"`을 붙일지, 그리고 strict validate가 받아주는지.
   - 7: 서브에이전트 캐시 TTL 5분과 워커 재개 비용.
   - 8: eval의 `--max-budget-usd` 백스톱.

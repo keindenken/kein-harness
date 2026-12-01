@@ -52,6 +52,8 @@
 
 Claude 서브에이전트에서 읽기 전용이란 Write, Edit, NotebookEdit 도구가 제거된다는 뜻입니다. Bash는 남는데, 이 역할들이 진단, 테스트, 히스토리 조회를 실행해야 하기 때문입니다. 그래서 읽기 전용 역할이 셸로 파일을 바꾸지 못하게 하는 것은 도구가 강제하는 것이 아니라 프롬프트의 몫입니다. 벤더 워커의 경우, `ocs ask codex`는 Codex를 읽기 전용 샌드박스에서 실행하고, `ocs ask antigravity`는 `agy`에 자체 읽기 전용 모드가 없으므로 쓰기를 거부하는 macOS seatbelt 프로파일로 `agy`를 감쌉니다. 모든 역할의 목록은 [에이전트 레퍼런스](reference/agents.md)에 있습니다.
 
+Claude 쪽에서는 티어가 기본 추론 노력도 정합니다. `deep`은 `medium`, `standard`는 `high`, `fast`는 `medium`입니다. 검토하거나 빈틈을 찾는 역할(`analyst`, `architect`, `code-reviewer`, `critic`)은 자기 frontmatter에 `high`를 둡니다.
+
 모델 이름은 역할 프롬프트에 쓰지 않습니다. 모델은 티어에서 정해지므로, 모델을 바꾸는 일은 설정을 바꾸는 일입니다.
 
 ## 상태 디렉터리

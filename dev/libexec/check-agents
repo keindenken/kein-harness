@@ -9,9 +9,9 @@ set -eu
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/kein-check.XXXXXX")
 trap 'rm -rf "$scratch"' EXIT INT TERM
 
-# Rendered without KEIN_TIER_MODEL, which an eval arm sets to collapse the tiers: comparing against a collapsed render would report every role as drifted.
+# Rendered without KEIN_TIER_MODEL or KEIN_TIER_EFFORT, which an eval arm sets to collapse the tiers: comparing against a collapsed render would report every role as drifted.
 mkdir -p "$scratch/plugin"
-KEIN_TIER_MODEL= "$KEIN_DEV_ROOT/libexec/render-agents" "$scratch/plugin/agents" >/dev/null
+KEIN_TIER_MODEL= KEIN_TIER_EFFORT= "$KEIN_DEV_ROOT/libexec/render-agents" "$scratch/plugin/agents" >/dev/null
 
 drifted=''
 for expected in "$scratch/plugin/agents"/*.md; do
