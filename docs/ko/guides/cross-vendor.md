@@ -40,6 +40,8 @@ ocs ask antigravity --agent critic --task-file brief.md
 
 `ocs ask codex`는 `codex exec`를 현재 디렉터리에서, 읽기 전용 샌드박스를 쓰는 임시 세션으로 실행합니다. 홈은 상속된 것이 아니라 사용자의 일반 Codex 홈(`~/.codex` 또는 `KEIN_CODEX_HOME`)에 고정해 실행하는데, 단발 조언 호출이 튜닝된 리드 설정을 가져와서는 안 되기 때문입니다. 또한 홈의 플러그인, 앱, `config.toml`이 선언한 모든 MCP 서버, 메모리, 알리미를 끕니다. 홈을 있는 그대로 두고 시작하려면 `KEIN_CODEX_VANILLA=off`를 설정하세요. 그래도 두 가지는 워커에 닿습니다. 홈의 `hooks.json`과 `AGENTS.md`이며, `AGENTS.md`는 저장소의 것과 병합됩니다.
 
+읽기 전용 샌드박스는 읽기가 아니라 쓰기를 제한하므로, 레인은 사용자가 읽을 수 있는 파일을 모두 읽을 수 있습니다. macOS에서 `--confine`은 읽기를 저장소로 제한하고, `--allow <path>`는 경로를 하나 더합니다. 저장소의 컨텍스트도 보면 안 되는 세션에는 `/kein:cleanroom`을 쓰세요.
+
 ### Antigravity
 
 `ocs ask antigravity`는 `agy -p`를 실행합니다. `agy`에는 자체 읽기 전용 모드가 없고, print 모드에서는 기본적으로 파일 편집과 셸 쓰기를 승인합니다. 그래서 `ocs ask`는 `agy`의 자체 상태 디렉터리와 임시 디렉터리를 제외한 모든 쓰기를 거부하는 macOS seatbelt 프로파일 아래에서 실행하고, `agy` 자체의 터미널 샌드박스는 끕니다(중첩된 샌드박스는 모든 명령을 실패시킵니다). 따라서 다음과 같습니다.

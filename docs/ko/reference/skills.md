@@ -2,7 +2,7 @@
 
 [English](../../en/reference/skills.md) | **한국어**
 
-하네스는 스킬 열여덟 개를 제공합니다. `kein` 플러그인에 열일곱 개(`plugin/skills/`), `kein-findings` 플러그인에 한 개(`plugin-findings/skills/`)가 있습니다. 이 페이지는 각 스킬을 어떻게 호출하는지, 무엇을 하는지, 무엇을 쓰는지 정리합니다. 스킬이 호출하는 명령은 [CLI 레퍼런스](cli.md)를, 스킬이 디스패치하는 역할은 [에이전트 레퍼런스](agents.md)를 참고하십시오.
+하네스는 스킬 열아홉 개를 제공합니다. `kein` 플러그인에 열여덟 개(`plugin/skills/`), `kein-findings` 플러그인에 한 개(`plugin-findings/skills/`)가 있습니다. 이 페이지는 각 스킬을 어떻게 호출하는지, 무엇을 하는지, 무엇을 쓰는지 정리합니다. 스킬이 호출하는 명령은 [CLI 레퍼런스](cli.md)를, 스킬이 디스패치하는 역할은 [에이전트 레퍼런스](agents.md)를 참고하십시오.
 
 스킬은 `/<plugin>:<name>` 형태로 호출합니다. 그래서 `kein` 스킬은 `/kein:<name>`이고 findings 스킬은 `/kein-findings:findings`입니다. 스킬에는 두 종류가 있습니다. 모델 호출 가능 스킬은 `description`이 작업과 맞으면 Claude가 스스로 불러올 수 있습니다. 사용자 전용 스킬은 frontmatter에 `disable-model-invocation: true`를 설정하므로, 사용자가 슬래시 명령을 직접 입력할 때만 실행됩니다.
 
@@ -12,6 +12,7 @@
 
 | 스킬 | 호출 | 인자 힌트 | 호출 주체 | 쓰는 것 |
 | :--- | :--- | :--- | :--- | :--- |
+| [cleanroom](#cleanroom) | `/kein:cleanroom` | `<what to run> [claude \| codex]` | 모델 또는 사용자 | 세션마다 폴더 하나, 그리고 `~/.cache/cleanroom/` 아래의 실행기 상태 |
 | [deliberate](#deliberate) | `/kein:deliberate` | `<rule to add \| file or skill to audit>` | 모델 또는 사용자 | 없음 |
 | [diagnose](#diagnose) | `/kein:diagnose` | `<symptom>` | 모델 또는 사용자 | `runs/diagnose/` 아래의 임시 폴더(끝에 지움), 그리고 저장소 테스트 트리의 회귀 테스트 |
 | [dispatch](#dispatch) | `/kein:dispatch` | `[ask \| team \| model]` | 모델 또는 사용자 | 없음 |
@@ -30,6 +31,12 @@
 | [research](#research) | `/kein:research` | `<what to find out>` | 모델 또는 사용자 | `research/<YYMMDD>-<slug>.md` |
 | [review](#review) | `/kein:review` | `[#<n> \| <PR URL> \| issue <n> \| deps [<pkg>\|#<n>] \| ui [<url or route>] \| <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude\|codex\|claude,codex] [--run]` | 사용자 전용 | 초안을 쓸 때만 `runs/review/` 아래의 초안 파일. 게시 명령은 출력할 뿐 실행하지 않음 |
 | [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | 모델 또는 사용자 | 없음 |
+
+## cleanroom
+
+`/kein:cleanroom <what to run> [claude | codex]`
+
+이 머신의 기존 컨텍스트를 보면 안 되는 Claude 또는 Codex 세션을 실행합니다. 블라인드 리뷰, 사전 정보 없는 두 번째 의견, 프롬프트나 스킬 시험, 주어진 자료만으로 하는 재현이 그 예입니다. 세션은 [`ocs cleanroom`](cli.md#ocs-cleanroom)을 통해 자기 폴더에서 실행되며, 상속되는 지침, 스킬, 메모리가 닿지 않고 폴더 밖의 읽기는 거부됩니다. 스킬은 폴더에 무엇을 넣을지, 어떻게 시작할지, 결과를 블라인드라고 부르기 전에 돌릴 감사를 다룹니다.
 
 ## deliberate
 

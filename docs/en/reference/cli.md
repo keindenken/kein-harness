@@ -19,6 +19,7 @@ ocs <command> [args...]
 | Command | Summary |
 | :--- | :--- |
 | [`ask`](#ocs-ask) | Ask another vendor's CLI a question as a canonical role. Advisory only. |
+| [`cleanroom`](#ocs-cleanroom) | Run Claude Code or Codex in a clean room: a folder whose session sees only that folder. |
 | [`doctor`](#ocs-doctor) | Report how the harness resolved itself in the current session. |
 | [`home-run`](#ocs-home-run) | Bind this Orca pane to its own home Run, creating it once, so mail reaches the lead before its first lane and after every one. |
 | [`state`](#ocs-state) | Run a workflow's state machine. |
@@ -33,7 +34,7 @@ If more than one kein harness has a `bin/` on PATH, `ocs` refuses to run. It pri
 ### ocs ask
 
 ```sh
-ocs ask <provider> [--agent <role>] [--trace] [--model M] [--effort E] (<task...> | --task-file <path>)
+ocs ask <provider> [--agent <role>] [--trace] [--confine [--allow PATH]...] [--model M] [--effort E] (<task...> | --task-file <path>)
 ```
 
 A one-shot, advisory question to another vendor's CLI, answered under a canonical role. The response is printed to stdout. The prompt it assembles is the role prompt, then the user-wide and project worker layers, then the task, each separated by a blank line. It injects no repository instructions, because only the caller knows whether a repository's conventions bear on the question; put them in the task.
@@ -43,6 +44,8 @@ A one-shot, advisory question to another vendor's CLI, answered under a canonica
 | `<provider>` | `codex` or `antigravity`. |
 | `--agent <role>` | A read-only role. A write-capable role is refused, and an unknown role is refused with the list of accepted ones. Without it, the task goes with only the worker layers, at the `deep` tier's model. |
 | `--trace` | Record the assembled prompt, the invocation, the response and stderr under `runs/ask/<YYMMDD-HHMMSS>-<role or general>/` in the state directory, and print `trace: <dir>` to stderr. Without it nothing is written anywhere. |
+| `--confine` | Codex on macOS only. Limit the lane's reads to the current directory, its repository and that repository's git directory, with nothing writable but a temporary directory and no command network. Codex then runs under a permission profile instead of `--sandbox read-only`, which limits writes but leaves every file readable. The home's `config.toml`, rules and hooks are ignored, whatever `KEIN_CODEX_VANILLA` says; its `AGENTS.md` still arrives. |
+| `--allow PATH` | With `--confine`, one more readable path. Repeatable. A path that does not exist, or that contains the home directory, is refused. |
 | `--model M` | Replace the model the role's tier resolves to. |
 | `--effort E` | Replace the reasoning effort. Codex defaults to `medium`. For Antigravity the model name sets the effort, and `--effort` is passed only when given. |
 | `--task-file <path>` | Read the task from a file, or from stdin when the path is `-`. Pass a task or `--task-file`, not both. |
@@ -54,6 +57,30 @@ Codex runs as `codex exec --ephemeral --sandbox read-only` with `CODEX_HOME` pin
 Antigravity runs `agy -p`, which has no read-only mode of its own and approves edits by default in print mode. `ocs ask` therefore runs it under a macOS seatbelt profile that denies every write except agy's own state and temp directories. This needs `sandbox-exec` and `agy` on PATH, so it works on macOS only, and it refuses to run in a directory under `~/.gemini`, `~/Library/Caches` or `/private/var/folders`, which the profile leaves writable. The measurements behind these settings are recorded in the comments of `plugin/libexec/ocs-ask`.
 
 The command exits with the provider's status on failure, and exits 1 when the provider returns no final message.
+
+### ocs cleanroom
+
+```sh
+ocs cleanroom claude DIR [--allow PATH]... [--room-config] [--raw] [-- claude args...]
+ocs cleanroom codex  DIR [--allow PATH]... [--no-web] [-- codex exec args...]
+ocs cleanroom audit  DIR [--watch PATH]...
+```
+
+Starts a separate session in `DIR`, which is created and made a git repository when needed. Inherited context (CLAUDE.md, AGENTS.md, rules, skills, agents, commands, MCP servers, hooks, memories, git status) does not reach it, and reads outside `DIR` are refused. Web access stays on.
+
+| Argument | Meaning |
+| :--- | :--- |
+| `--allow PATH` | One more readable path. Repeatable. For `claude` the file tools can write there too. |
+| `--room-config` | `claude` only. Load the folder's own CLAUDE.md and `.claude/`, and refuse writes to its settings. |
+| `--raw` | `claude` only. Record the API request bodies for the audit. |
+| `--no-web` | `codex` only. Turn off command network and web search. |
+| `--watch PATH` | `audit` only. A file or directory whose text must not appear in the session. Repeatable. The default is the folder's parent and the user's CLAUDE.md and rules. |
+
+`codex` works on macOS only. It refuses arguments that would replace or widen the permission profile, and refuses to start while the Codex home's `AGENTS.md` or `AGENTS.override.md` has content, because no option drops it. `claude` has been tested on macOS only.
+
+`audit` prints `CLEAN` and exits 0, or `NOT CLEAN` and exits 1. It fails when no session is found, so a run that never started does not pass. It compares text: a leak that was paraphrased, encoded or shorter than 24 characters is not seen.
+
+State is kept in `~/.cache/cleanroom/`, or under `CLEANROOM_STATE`. How each piece was measured is in `.agents/docs/research/261201-cleanroom/` in the harness repository.
 
 ### ocs team
 

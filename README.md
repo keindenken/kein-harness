@@ -76,7 +76,7 @@ Everything a run decides lives in the repository under `.agents/kein/`, so anoth
 
 ## What is in the box
 
-- **Skills** for the work itself (`interview`, `plan`, `ralplan`, `execute`, `fsd`, `fsd-handoff`), for evidence and prompt hygiene (`research`, `diagnose`, `review`, `deliberate`, `instructions`, `role-prompts`, `handoff`), and for setup and other vendors (`onboard`, `dispatch`, `generate-verify-skill`).
+- **Skills** for the work itself (`interview`, `plan`, `ralplan`, `execute`, `fsd`, `fsd-handoff`), for evidence and prompt hygiene (`research`, `diagnose`, `review`, `deliberate`, `instructions`, `role-prompts`, `handoff`), and for setup and other vendors (`onboard`, `dispatch`, `cleanroom`, `generate-verify-skill`).
 - **16 role subagents**: nine read-only (analysis, review, tracing, search) and seven that write (implementation, planning, tests, docs, design), each on a `deep`, `standard` or `fast` model tier.
 - **Layered prompts**: the lead and the workers get separate standing prompts, built from the plugin core, your user-wide layer and the project's layer.
 - **`ocs`**, the bridge to other vendors: `ocs ask` puts a question to Codex or Antigravity as a read-only role, and `ocs team` runs a supervised, write-capable Codex worker through Orca.

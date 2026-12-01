@@ -19,6 +19,7 @@ ocs <command> [args...]
 | 명령 | 요약 |
 | :--- | :--- |
 | [`ask`](#ocs-ask) | Ask another vendor's CLI a question as a canonical role. Advisory only. |
+| [`cleanroom`](#ocs-cleanroom) | Run Claude Code or Codex in a clean room: a folder whose session sees only that folder. |
 | [`doctor`](#ocs-doctor) | Report how the harness resolved itself in the current session. |
 | [`home-run`](#ocs-home-run) | Bind this Orca pane to its own home Run, creating it once, so mail reaches the lead before its first lane and after every one. |
 | [`state`](#ocs-state) | Run a workflow's state machine. |
@@ -33,7 +34,7 @@ kein 하네스의 `bin/`이 PATH에 둘 이상 있으면 `ocs`는 실행을 거�
 ### ocs ask
 
 ```sh
-ocs ask <provider> [--agent <role>] [--trace] [--model M] [--effort E] (<task...> | --task-file <path>)
+ocs ask <provider> [--agent <role>] [--trace] [--confine [--allow PATH]...] [--model M] [--effort E] (<task...> | --task-file <path>)
 ```
 
 다른 벤더의 CLI에 정식 역할로 보내는, 조언 전용 단발 질문입니다. 응답은 stdout으로 출력됩니다. 조립되는 프롬프트는 역할 프롬프트, 사용자 전체 및 프로젝트 워커 레이어, 작업 순이며 각각 빈 줄로 구분됩니다. 리포지토리 지침은 주입하지 않습니다. 리포지토리의 관례가 질문과 관련 있는지는 호출자만 알기 때문입니다. 필요하면 작업에 넣으십시오.
@@ -43,6 +44,8 @@ ocs ask <provider> [--agent <role>] [--trace] [--model M] [--effort E] (<task...
 | `<provider>` | `codex` 또는 `antigravity`. |
 | `--agent <role>` | 읽기 전용 역할. 쓰기 가능 역할은 거부되고, 알 수 없는 역할은 받는 역할 목록과 함께 거부됩니다. 없으면 작업은 워커 레이어만 붙어 `deep` 티어의 모델로 갑니다. |
 | `--trace` | 조립된 프롬프트, 호출, 응답, stderr를 상태 디렉터리의 `runs/ask/<YYMMDD-HHMMSS>-<role or general>/` 아래에 기록하고 `trace: <dir>`를 stderr에 출력합니다. 없으면 어디에도 쓰지 않습니다. |
+| `--confine` | macOS의 Codex 전용. 레인이 읽을 수 있는 곳을 현재 디렉터리, 그 리포지토리, 그 리포지토리의 git 디렉터리로 제한합니다. 쓸 수 있는 곳은 임시 디렉터리뿐이고 명령은 네트워크를 쓰지 못합니다. 이때 Codex는 `--sandbox read-only` 대신 permission profile로 실행됩니다. `--sandbox read-only`는 쓰기만 제한하고 모든 파일을 읽을 수 있게 두기 때문입니다. `KEIN_CODEX_VANILLA` 값과 관계없이 홈의 `config.toml`, 규칙, 훅은 무시되며, 홈의 `AGENTS.md`는 그래도 닿습니다. |
+| `--allow PATH` | `--confine`과 함께, 읽을 수 있는 경로를 하나 더합니다. 여러 번 줄 수 있습니다. 없는 경로나 홈 디렉터리를 포함하는 경로는 거부됩니다. |
 | `--model M` | 역할의 티어가 정하는 모델을 대체합니다. |
 | `--effort E` | 추론 노력을 대체합니다. Codex 기본값은 `medium`입니다. Antigravity는 모델 이름이 노력을 정하며 `--effort`는 주어졌을 때만 전달됩니다. |
 | `--task-file <path>` | 작업을 파일에서 읽고, 경로가 `-`이면 stdin에서 읽습니다. 작업과 `--task-file`을 함께 주지 마십시오. |
@@ -54,6 +57,30 @@ Codex는 `CODEX_HOME`을 `$KEIN_CODEX_HOME`, 없으면 `~/.codex`로 고정하�
 Antigravity는 `agy -p`를 실행하는데, 이것은 자체 읽기 전용 모드가 없고 print 모드에서 편집을 기본으로 승인합니다. 그래서 `ocs ask`는 agy 자신의 상태 및 임시 디렉터리를 제외한 모든 쓰기를 거부하는 macOS seatbelt 프로파일 아래에서 실행합니다. `sandbox-exec`와 `agy`가 PATH에 있어야 하므로 macOS에서만 동작하며, 프로파일이 쓰기를 허용해 둔 `~/.gemini`, `~/Library/Caches`, `/private/var/folders` 아래 디렉터리에서는 실행을 거부합니다. 이 설정의 근거가 된 측정은 `plugin/libexec/ocs-ask`의 주석에 기록되어 있습니다.
 
 실패하면 제공자의 상태로 종료하며, 제공자가 최종 메시지를 돌려주지 않으면 1로 종료합니다.
+
+### ocs cleanroom
+
+```sh
+ocs cleanroom claude DIR [--allow PATH]... [--room-config] [--raw] [-- claude args...]
+ocs cleanroom codex  DIR [--allow PATH]... [--no-web] [-- codex exec args...]
+ocs cleanroom audit  DIR [--watch PATH]...
+```
+
+`DIR`에서 별도 세션을 시작합니다. 폴더가 없으면 만들고, git 리포지토리가 아니면 초기화합니다. 상속되는 컨텍스트(CLAUDE.md, AGENTS.md, 규칙, 스킬, 에이전트, 명령, MCP 서버, 훅, 메모리, git 상태)는 세션에 닿지 않고, `DIR` 밖의 읽기는 거부됩니다. 웹 접근은 그대로입니다.
+
+| 인자 | 의미 |
+| :--- | :--- |
+| `--allow PATH` | 읽을 수 있는 경로를 하나 더합니다. 여러 번 줄 수 있습니다. `claude`에서는 파일 도구가 그곳에 쓸 수도 있습니다. |
+| `--room-config` | `claude` 전용. 폴더 자신의 CLAUDE.md와 `.claude/`를 불러오고, 그 설정 파일에 쓰는 것을 거부합니다. |
+| `--raw` | `claude` 전용. 감사에 쓸 API 요청 본문을 기록합니다. |
+| `--no-web` | `codex` 전용. 명령의 네트워크와 웹 검색을 끕니다. |
+| `--watch PATH` | `audit` 전용. 세션에 나타나면 안 되는 텍스트가 든 파일이나 디렉터리. 여러 번 줄 수 있습니다. 기본값은 폴더의 상위와 사용자의 CLAUDE.md 및 규칙입니다. |
+
+`codex`는 macOS에서만 동작합니다. permission profile을 바꾸거나 넓히는 인자를 거부하고, Codex 홈의 `AGENTS.md`나 `AGENTS.override.md`에 내용이 있으면 시작하지 않습니다. 그것을 빼는 옵션이 없기 때문입니다. `claude`는 macOS에서만 시험했습니다.
+
+`audit`은 `CLEAN`을 출력하고 0으로, 또는 `NOT CLEAN`을 출력하고 1로 종료합니다. 세션을 찾지 못하면 실패하므로 시작하지 못한 실행이 통과하지 않습니다. 텍스트를 비교하므로 바꿔 쓰거나 인코딩한 누출, 24자보다 짧은 누출은 보지 못합니다.
+
+상태는 `~/.cache/cleanroom/`, 또는 `CLEANROOM_STATE` 아래에 둡니다. 각 부분을 어떻게 측정했는지는 하네스 리포지토리의 `.agents/docs/research/261201-cleanroom/`에 있습니다.
 
 ### ocs team
 

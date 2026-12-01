@@ -62,6 +62,7 @@ eval 런 디렉터리는 허브의 `../eval/`에 만들어지며 리포지토리
 | `bump-version` | `plugin.json`과 `marketplace.json`을 새 버전으로 함께 옮깁니다. 세 버전 필드가 이미 일치하지 않으면 거부하며, `check-spawn-guard`가 실패할 때와 `dev`가 아닌 브랜치에서 실행할 때도 거부합니다. |
 | `check-agents` | 렌더된 에이전트가 역할 라이브러리에서 드리프트했으면 실패합니다. |
 | `check-bg-shell-watch` | 백그라운드 셸 감시기에 합성 시작 및 Stop 페이로드를 주고, 그 알림이 움직이면 실패합니다. |
+| `check-cleanroom` | `ocs cleanroom`과 `ocs ask --confine`이 자신을 넓히는 것을 거부하고 프로파일로 시작하는지 검사합니다. macOS 전용이며 모델을 호출하지 않습니다. |
 | `check-codex-git-sandbox` | `ocs team`이 Codex 워커를 시작하는 샌드박스에서 워커가 일반 체크아웃과 워크트리 모두에서 git 상태를 바꿀 수 없음을 측정합니다. |
 | `check-codex-vanilla` | `codex_vanilla_args` 아래에서 Codex 레인이 보는 것을 렌더하고, 운영자의 플러그인, 앱, MCP 서버, 메모리가 여전히 닿으면 실패합니다. |
 | `check-eval-launch` | arm의 명령줄이 실행이 요청한 것만 정확히 담고 기본으로는 아무것도 담지 않음을 증명합니다. |

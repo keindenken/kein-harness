@@ -58,6 +58,8 @@ ocs ask codex q'
 refuse "a worker running ocs after a quoted <<"  sub Bash command 'echo "use <<EOF for heredocs"
 ocs team codex x'
 refuse "a worker running libexec ocs-team"      sub Bash command '$KEIN_ROOT/libexec/ocs-team codex x'
+refuse "a worker running ocs cleanroom"        sub Bash command 'ocs cleanroom codex d -- hi'
+refuse "a worker running libexec ocs-cleanroom" sub Bash command 'plugin/libexec/ocs-cleanroom claude d'
 refuse "a worker running ocs-ask by relative path" sub Bash command 'plugin/libexec/ocs-ask codex x'
 refuse "a worker running ocs-team through bash"  sub Bash command 'bash plugin/libexec/ocs-team codex x'
 refuse "a worker running ocs-ask through env"    sub Bash command 'env FOO=1 /abs/plugin/libexec/ocs-ask codex'

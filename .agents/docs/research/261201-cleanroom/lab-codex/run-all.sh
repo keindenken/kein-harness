@@ -1,6 +1,6 @@
 #!/bin/bash
 # Re-prove the Codex room against the installed codex. No model is called and no login is used: fake_responses.py plays scripted tool calls.
-set -u; here=$(cd "$(dirname "$0")" && pwd -P); T=$(cd "$(mktemp -d)" && pwd -P); cp "$here"/* "$here/../cleanroom.py" "$T"/; cd "$T"; mkdir tmp log; codex --version
+set -u; here=$(cd "$(dirname "$0")" && pwd -P); T=$(cd "$(mktemp -d)" && pwd -P); cp "$here"/* "$T"/; cp "$here/../../../../../plugin/libexec/ocs-cleanroom" "$T"/cleanroom.py; cd "$T"; mkdir tmp log; codex --version
 bin=$(python3 -c 'import os,shutil;print(os.path.realpath(shutil.which("codex")))'); ROOM=$T/home/work/proj/room; echo '{"main":[]}' > none.json; # the fake HOME hides the real toolchains from the launcher's own list, so the lab opens them itself
 TOOLS=(); while IFS= read -r d; do TOOLS+=(--allow "$d"); done < <(python3 -B -c 'import os,cleanroom;print("\n".join(cleanroom.toolchains(os.environ["PATH"])[1]))')
 # go NAME SCRIPT control|room|ro|ww [args]: one session against a fresh fake server

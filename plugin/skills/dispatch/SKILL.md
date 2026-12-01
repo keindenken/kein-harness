@@ -26,6 +26,7 @@ The full flag lists are in `ocs ask -h` and `ocs team -h`.
 | `--agent <role>` | both | Sets the role. Without it the worker gets the worker prompts and no role prompt, and runs on the `deep` model |
 | `--model`, `--effort` | both | Replace the model and reasoning effort the tier would give |
 | `--trace` | `ask` | Records the prompt, the invocation and the response. Add it when a verdict must outlive the session; without it nothing is written anywhere. `team` always records |
+| `--confine`, `--allow <path>` | `ask` codex, macOS | Limits the lane's reads to this repository plus each `--allow`. Without it a read-only lane can still read every file on the machine |
 | `--worktree new` | `team` | Gives each worker its own worktree. Add it to every `team` you run at the same time, because workers sharing a worktree overwrite each other's files |
 | `--check` | `team` | Checks every precondition, prints what would be sent and stops, spending nothing and writing no file. A project with no trust record in the codex home is refused before anything is created, with or without it |
 | `--resume <run-dir>` | `team` | Continues a previous worker in its session and worktree with a new task. Use it to correct that worker's own result; a fresh worker would have to re-learn it |

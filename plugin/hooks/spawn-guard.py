@@ -8,7 +8,7 @@ Scope is `agent_id`, which a subagent's tool events carry and the lead's do not 
 - `Agent` or `Task` for any type but a lookup role. An omitted `subagent_type` is general-purpose, which writes.
 - `Skill` for any kein skill not listed as non-dispatching, so a skill added later is refused until someone classifies it; `kein-dev bump-version` refuses to release while one is unclassified. A kein skill is `kein:<name>`, or a bare `<name>` that this plugin's `skills/` holds, since the hook sees the literal the model wrote. Every other skill passes: a role such as `designer` loads skills as reference, which is why `disallowedTools: Skill` in role frontmatter was never an option, and a skill that dispatches still has to go through `Agent` or `ocs`.
 - `Workflow`, which fans out by definition.
-- `ocs team` and `ocs ask` in a Bash command, including inside `sh -c` and `eval`, which start another vendor's worker.
+- `ocs team`, `ocs ask` and `ocs cleanroom` in a Bash command, including inside `sh -c` and `eval`, which start a worker.
 
 Not covered: `SendMessage` to a worker that already exists, which is also how siblings coordinate; whatever a worker on another vendor does, since no Claude hook runs there; and a worker starting an agent through another CLI (`claude -p`, `codex exec`, `orca`), which nothing in a worker's context suggests and which a measurement probe legitimately runs.
 
@@ -25,7 +25,7 @@ import sys
 LOOKUP_TYPES = {"Explore", "kein:explore", "kein:document-specialist", "claude-code-guide"}
 # Every kein skill is in exactly one of these; `check-spawn-guard` fails otherwise. Only the first is read at runtime.
 NON_DISPATCHING_SKILLS = {"deliberate", "instructions", "interview", "handoff", "onboard", "ping", "role-prompts"}
-DISPATCHING_SKILLS = {"execute", "ralplan", "plan", "fsd", "fsd-handoff", "research", "dispatch", "diagnose", "generate-verify-skill", "review"}
+DISPATCHING_SKILLS = {"execute", "ralplan", "plan", "fsd", "fsd-handoff", "research", "dispatch", "diagnose", "generate-verify-skill", "review", "cleanroom"}
 KEIN_SKILLS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skills")
 
 
@@ -70,9 +70,9 @@ def _ocs_dispatches(command: str, depth: int = 0) -> list[str]:
     hits = []
     for i, token in enumerate(tokens):
         name = os.path.basename(token)
-        if name in ("ocs-team", "ocs-ask"):
+        if name in ("ocs-team", "ocs-ask", "ocs-cleanroom"):
             hits.append(name.replace("-", " "))
-        elif name == "ocs" and i + 1 < len(tokens) and tokens[i + 1] in ("team", "ask"):
+        elif name == "ocs" and i + 1 < len(tokens) and tokens[i + 1] in ("team", "ask", "cleanroom"):
             hits.append(f"ocs {tokens[i + 1]}")
         elif depth < 2 and name in SHELLS:
             # The command string of `eval`, or of `sh -c` found by a short-option cluster so `--norc` is not taken for it, is a command too.

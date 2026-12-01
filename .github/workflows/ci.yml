@@ -45,6 +45,9 @@ jobs:
           # Scenario 21 needs a temp directory reached through a symlink, as macOS's /tmp is; on Linux the check refuses to pass.
           - os: macos-latest
             check: check-fsd-state
+          # The codex profile is macOS only; elsewhere the check measures nothing.
+          - os: macos-latest
+            check: check-cleanroom
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -62,6 +62,7 @@ Eval run directories are created in the hub's `../eval/`, which is outside the r
 | `bump-version` | Move `plugin.json` and `marketplace.json` to a new version together. Refuses unless the three version fields already agree, refuses when `check-spawn-guard` fails, and refuses on any branch but `dev`. |
 | `check-agents` | Fail when the rendered agents have drifted from the role library. |
 | `check-bg-shell-watch` | Feed the background-shell watcher synthetic start and Stop payloads and fail if its notices move. |
+| `check-cleanroom` | Check that `ocs cleanroom` and `ocs ask --confine` refuse what would widen them and launch with the profile. macOS only; no model is called. |
 | `check-codex-git-sandbox` | Measure that a Codex worker cannot change git state under the sandbox `ocs team` launches it in, in a plain checkout and in a worktree. |
 | `check-codex-vanilla` | Render what a Codex lane sees under `codex_vanilla_args` and fail if the operator's plugins, apps, MCP servers or memories still reach it. |
 | `check-eval-launch` | Prove an arm's command line carries exactly what the run asked for and nothing by default. |

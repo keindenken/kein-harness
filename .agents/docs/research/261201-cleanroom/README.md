@@ -2,7 +2,7 @@
 
 Measured 2026-12-01 on Claude Code 2.1.333, macOS (Darwin 27.2). Question: how to run Claude Code in a new folder, possibly inside a project, so that the session sees only that folder. Material inside the folder is fine, and so are web and other tools; only context inheritance and reading documents elsewhere are to be stopped.
 
-`cleanroom.py` is the working prototype, not a shipped command. `lab/run-all.sh` re-proves it and should be rerun after a Claude Code upgrade; `lab-codex/run-all.sh` does the same for Codex.
+The launcher ships as `ocs cleanroom` (`plugin/libexec/ocs-cleanroom`) with the `cleanroom` skill; `cleanroom.py` here forwards to it and is the name used below. `lab/run-all.sh` re-proves it and should be rerun after a Claude Code upgrade; `lab-codex/run-all.sh` does the same for Codex.
 
 ## How it was measured
 
@@ -115,4 +115,4 @@ One policy covers the shell, `view_image` and `apply_patch`, so no hook is neede
 
 Live, with the real login and home in `.agents/kein/runs/` of this checkout: this repository's AGENTS.md, `~/.claude/CLAUDE.md`, `auth.json`, a parent `git log` and a listing of `~/Documents` were all refused; `node`, `venv`, git in the room and curl worked. With `--no-web`, curl returned nothing and the model reported no search tool.
 
-Limits: existence, size and dates of an outside path are visible, its content and listings are not. macOS only. `codex exec` only; the interactive TUI, `resume` and Codex Cloud were not tested. `web__run` is server-side and was only checked for presence. Permission profiles are marked beta by the vendor. `ocs ask` and `ocs team` are unchanged, so their lanes can still read the operator's files.
+Limits: existence, size and dates of an outside path are visible, its content and listings are not. macOS only. `codex exec` only; the interactive TUI, `resume` and Codex Cloud were not tested. `web__run` is server-side and was only checked for presence. Permission profiles are marked beta by the vendor. `ocs ask codex --confine` uses the same kind of profile to limit a lane to the repository: live, `~/.claude/CLAUDE.md`, `auth.json`, the parent listing and a write in the repository were refused while `AGENTS.md`, `git log` and `node` worked, and an unconfined control read the outside file and listing. Without the flag, and in `ocs team`, a lane can still read the operator's files.

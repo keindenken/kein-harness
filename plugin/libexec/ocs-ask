@@ -2,7 +2,7 @@
 #: Ask another vendor's CLI a question as a canonical role. Advisory only.
 #
 # Usage:
-#   ocs ask <provider> [--agent <role>] [--trace] [--model M] [--effort E] (<task...> | --task-file <path>)
+#   ocs ask <provider> [--agent <role>] [--trace] [--confine [--allow PATH]...] [--model M] [--effort E] (<task...> | --task-file <path>)
 #
 # The assembled prompt is the role prompt, then the user's and project's worker layers (`lib/agent-layers.sh`), then the task, each separated by a blank line.
 # Without `--agent` it is the layers and the task, answered at the `GENERAL_TIER` model: the counterpart of Claude's `general-purpose`, for a question no canonical role fits.
@@ -42,12 +42,13 @@ GENERAL_TIER='deep'
 
 usage() {
   cat >&2 <<EOF
-usage: ocs ask <provider> [--agent <role>] [--trace] [--model M] [--effort E] (<task...> | --task-file <path>)
+usage: ocs ask <provider> [--agent <role>] [--trace] [--confine [--allow PATH]...] [--model M] [--effort E] (<task...> | --task-file <path>)
 
   providers: $PROVIDERS
   roles:     read-only roles only; run with an unknown role to list them.
              Without --agent the task goes with only the worker layers, at the $GENERAL_TIER tier.
   --model:   override the model the role's tier resolves to
+  --confine: codex on macOS only; limit reads to this repository. --allow adds a path.
   --effort:  override the reasoning effort (codex default: $DEFAULT_EFFORT;
              antigravity: the tier's model name sets it)
 
@@ -62,6 +63,8 @@ role=''
 trace=0
 task=''
 task_file=''
+confine=0
+allow=''
 model=''
 effort=''
 
@@ -70,6 +73,11 @@ while [ $# -gt 0 ]; do
     --agent) role=${2:-}; [ -n "$role" ] || { printf 'ocs ask: missing role after --agent\n' >&2; exit 1; }; shift 2 ;;
     --agent=*) role=${1#--agent=}; shift ;;
     --trace) trace=1; shift ;;
+    --confine) confine=1; shift ;;
+    --allow) [ -n "${2:-}" ] || { printf 'ocs ask: missing path after --allow\n' >&2; exit 1; }; allow="$allow$2
+"; shift 2 ;;
+    --allow=*) allow="$allow${1#--allow=}
+"; shift ;;
     --model) model=${2:-}; [ -n "$model" ] || { printf 'ocs ask: missing value after --model\n' >&2; exit 1; }; shift 2 ;;
     --model=*) model=${1#--model=}; shift ;;
     --effort) effort=${2:-}; [ -n "$effort" ] || { printf 'ocs ask: missing value after --effort\n' >&2; exit 1; }; shift 2 ;;
@@ -105,6 +113,9 @@ case " $PROVIDERS " in
   *) printf "ocs ask: provider '%s' is not enabled. Enabled: %s\n" "$provider" "$PROVIDERS" >&2
      exit 1 ;;
 esac
+
+[ "$confine" -eq 1 ] || [ -z "$allow" ] || { printf 'ocs ask: --allow only applies with --confine\n' >&2; exit 1; }
+[ "$confine" -eq 0 ] || [ "$provider" = codex ] || { printf 'ocs ask: --confine is codex only\n' >&2; exit 1; }
 
 if [ "$provider" = antigravity ]; then
   TIER_DEEP_MODEL=$AGY_TIER_DEEP_MODEL
@@ -184,14 +195,33 @@ codex)
   codex_home=${KEIN_CODEX_HOME:-$HOME/.codex}
   environment="CODEX_HOME=$codex_home"
 
-  set -- codex exec --ephemeral --skip-git-repo-check --sandbox read-only \
-    -m "$model" -c model_reasoning_effort="$effort"
-  vanilla=$(codex_vanilla_args "$codex_home")
-  while IFS= read -r arg; do
-    [ -z "$arg" ] || set -- "$@" "$arg"
-  done <<EOF
+  if [ "$confine" -eq 1 ]; then
+    # `--sandbox read-only` limits writes and leaves every file on the machine readable, and passing it would silently replace the profile that limits reads.
+    mkdir "$work/tmp"
+    set --
+    while IFS= read -r arg; do
+      [ -z "$arg" ] || set -- "$@" --allow "$arg"
+    done <<EOF
+$allow
+EOF
+    confined=$("$KEIN_ROOT/libexec/ocs-cleanroom" codex-confine-args --tmp "$(cd -P "$work/tmp" && pwd)" "$@") || exit 1
+    set --
+    while IFS= read -r arg; do
+      if [ $# -eq 0 ]; then set -- "$arg" exec --ephemeral --skip-git-repo-check -m "$model" -c model_reasoning_effort="$effort"
+      else set -- "$@" "$arg"; fi
+    done <<EOF
+$confined
+EOF
+  else
+    set -- codex exec --ephemeral --skip-git-repo-check --sandbox read-only \
+      -m "$model" -c model_reasoning_effort="$effort"
+    vanilla=$(codex_vanilla_args "$codex_home")
+    while IFS= read -r arg; do
+      [ -z "$arg" ] || set -- "$@" "$arg"
+    done <<EOF
 $vanilla
 EOF
+  fi
   set -- "$@" -C "$PWD" -o "$last" "$prompt"
 
   # stdin is closed because `codex exec` appends a non-terminal stdin to the prompt and reads it to EOF first, even when the prompt is an argument.

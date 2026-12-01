@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+#: Check that `ocs cleanroom` and `ocs ask --confine` refuse what would widen them and launch with the profile. No model is called.
+#
+# A stub codex records its arguments. Whether the profile really blocks is the labs' question (`.agents/docs/research/261201-cleanroom/lab*/run-all.sh`), which need the real CLIs.
+set -u
+: "${KEIN_ROOT:?}"
+[ "$(uname)" = Darwin ] || { echo "check-cleanroom: the codex profile is macOS only; nothing measured"; exit 0; }
+T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "${T:?}"' EXIT
+mkdir -p "$T/bin" "$T/home/.codex" "$T/repo" "$T/doc"; git init -q "$T/repo"
+cat > "$T/bin/codex" <<'EOF'
+#!/bin/sh
+for a in "$@"; do printf '%s\n' "$a"; done > "$ARGV_OUT"
+while [ $# -gt 0 ]; do [ "$1" = -o ] && echo answer > "$2"; shift; done
+EOF
+chmod +x "$T/bin/codex"
+export HOME=$T/home PATH="$T/bin:/usr/bin:/bin:$(dirname "$(command -v python3)")" CLEANROOM_STATE=$T/state ARGV_OUT=$T/argv KEIN_CODEX_HOME=$T/home/.codex
+unset CODEX_HOME
+fails=0; fail(){ echo "check-cleanroom: $1" >&2; fails=$((fails+1)); }
+room=$KEIN_ROOT/libexec/ocs-cleanroom; ask=$KEIN_ROOT/libexec/ocs-ask; cd "$T/repo"
+has(){ grep -qF -- "$1" "$T/argv" || fail "$2: launched without $1"; }
+hasnt(){ ! grep -qxF -- "$1" "$T/argv" || fail "$2: launched with $1"; }
+
+"$room" codex "$T/room" -- -m m hi >/dev/null 2>&1 || fail "codex: the plain launch failed"
+for a in 'default_permissions="room"' --ignore-user-config 'project_root_markers=[]' features.network_proxy=true; do has "$a" codex; done
+hasnt --sandbox codex
+for a in '-s read-only' '-sdanger-full-access' '--sandbox=read-only' '-c sandbox_mode=x' '-csandbox_mode=x' '-c permissions.room.filesystem=x' '-c default_permissions=x' '--add-dir=/tmp' '--trust' '--dangerously-bypass-approvals-and-sandbox'; do
+  rm -f "$T/argv"; "$room" codex "$T/room" -- $a hi >/dev/null 2>&1 && fail "codex accepted $a"; [ ! -e "$T/argv" ] || fail "codex launched despite $a"
+done
+for d in "$HOME" "$T"; do "$room" codex "$T/room" --allow "$d" -- hi >/dev/null 2>&1 && fail "codex accepted --allow $d, which holds HOME"; done
+"$room" codex "$T/room" --allow "$T/none" -- hi >/dev/null 2>&1 && fail "codex accepted a missing --allow"
+echo rules > "$HOME/.codex/AGENTS.md"; "$room" codex "$T/room" -- hi >/dev/null 2>&1 && fail "codex started with a home AGENTS.md"
+rm "$HOME/.codex/AGENTS.md"
+
+"$ask" codex --confine --allow "$T/doc" hi >/dev/null 2>&1 || fail "ask --confine: the launch failed"
+for a in 'default_permissions="confine"' 'permissions.confine.network={enabled=false}' '":workspace_roots"={"."="read"}' "\"$T/doc\"=\"read\"" "\"$T/repo\"=\"read\""; do has "$a" "ask --confine"; done
+hasnt --sandbox "ask --confine"
+"$ask" codex hi >/dev/null 2>&1 || fail "ask: the plain launch failed"
+has --sandbox ask; hasnt 'default_permissions="confine"' ask
+rm -f "$T/argv"; "$ask" codex --allow "$T/doc" hi >/dev/null 2>&1 && fail "ask took --allow without --confine"
+"$ask" codex --confine --allow "$T/none" hi >/dev/null 2>&1 && fail "ask --confine took a missing --allow"
+"$ask" antigravity --confine hi >/dev/null 2>&1 && fail "ask antigravity took --confine"
+[ ! -e "$T/argv" ] || fail "a refused ask still launched codex"
+
+"$room" audit "$T/room" >/dev/null 2>&1 && fail "audit passed a room with no session"
+[ "$fails" -eq 0 ] || { echo "check-cleanroom: $fails check(s) failed" >&2; exit 1; }
+echo "check-cleanroom: refusals and launch arguments hold"

@@ -2,7 +2,7 @@
 
 **English** | [한국어](../../ko/reference/skills.md)
 
-The harness ships eighteen skills: seventeen in the `kein` plugin (`plugin/skills/`) and one in the `kein-findings` plugin (`plugin-findings/skills/`). This page lists each one with how to invoke it, what it does, and what it writes. For the commands the skills call, see the [CLI reference](cli.md). For the roles they dispatch, see the [agents reference](agents.md).
+The harness ships nineteen skills: eighteen in the `kein` plugin (`plugin/skills/`) and one in the `kein-findings` plugin (`plugin-findings/skills/`). This page lists each one with how to invoke it, what it does, and what it writes. For the commands the skills call, see the [CLI reference](cli.md). For the roles they dispatch, see the [agents reference](agents.md).
 
 A skill is invoked as `/<plugin>:<name>`, so the `kein` skills are `/kein:<name>` and the findings skill is `/kein-findings:findings`. Two kinds of skill exist. A model-invocable skill can be loaded by Claude on its own when its `description` matches the work. A user-only skill sets `disable-model-invocation: true` in its frontmatter, so it runs only when you type its slash command.
 
@@ -12,6 +12,7 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 
 | Skill | Invocation | Argument hint | Invoked by | Writes |
 | :--- | :--- | :--- | :--- | :--- |
+| [cleanroom](#cleanroom) | `/kein:cleanroom` | `<what to run> [claude \| codex]` | model or user | a folder per session, and launcher state under `~/.cache/cleanroom/` |
 | [deliberate](#deliberate) | `/kein:deliberate` | `<rule to add \| file or skill to audit>` | model or user | nothing |
 | [diagnose](#diagnose) | `/kein:diagnose` | `<symptom>` | model or user | a scratch folder under `runs/diagnose/` that it deletes at the end, and a regression test in the repository's test tree |
 | [dispatch](#dispatch) | `/kein:dispatch` | `[ask \| team \| model]` | model or user | nothing |
@@ -30,6 +31,12 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 | [research](#research) | `/kein:research` | `<what to find out>` | model or user | `research/<YYMMDD>-<slug>.md` |
 | [review](#review) | `/kein:review` | `[#<n> \| <PR URL> \| issue <n> \| deps [<pkg>\|#<n>] \| ui [<url or route>] \| <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude\|codex\|claude,codex] [--run]` | user only | draft files under `runs/review/`, only when a draft is written; posting commands are printed, not run |
 | [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | model or user | nothing |
+
+## cleanroom
+
+`/kein:cleanroom <what to run> [claude | codex]`
+
+Runs a Claude or Codex session that must not see this machine's existing context: a blind review, an unprimed second opinion, a prompt or skill trial, or a reproduction from given material only. The session runs in a folder of its own through [`ocs cleanroom`](cli.md#ocs-cleanroom), where inherited instructions, skills and memories do not reach it and reads outside the folder are refused. The skill covers what to put in the folder, how to start it, and the audit to run before calling a result blind.
 
 ## deliberate
 

@@ -40,6 +40,8 @@ A long brief is a document, not a shell word. `--task-file <path>` reads it from
 
 `ocs ask codex` runs `codex exec` in an ephemeral session with a read-only sandbox, in the current directory. It runs with its home pinned to your plain Codex home (`~/.codex`, or `KEIN_CODEX_HOME`), never an inherited one, because a one-shot advisory call must not pick up a tuned lead setup. It also switches off the home's plugins, apps, every MCP server its `config.toml` declares, memories and the notifier. Set `KEIN_CODEX_VANILLA=off` to launch with the home exactly as it is. Two things still reach the worker: the home's `hooks.json` and its `AGENTS.md`, merged with the repository's.
 
+The read-only sandbox limits writes, not reads, so the lane can read any file you can. On macOS, `--confine` limits its reads to the repository, and `--allow <path>` adds a path. For a session that must not see the repository's context either, use `/kein:cleanroom`.
+
 ### Antigravity
 
 `ocs ask antigravity` runs `agy -p`, which has no read-only mode of its own and by default approves file edits and shell writes in print mode. `ocs ask` therefore runs it under a macOS seatbelt profile that denies every write except agy's own state and temp directories, with agy's own terminal sandbox off (a nested sandbox fails every command). That means:
