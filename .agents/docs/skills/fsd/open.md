@@ -89,8 +89,8 @@ The run went through three association designs before this one held: inference a
 
 **Reopen when** a handoff-launched run stops at `start` on its `fsd-flags:` line. The shape then would be a check mode on `start` that resolves and prints without writing, not a new subcommand.
 
-## Stop 훅의 `stop_hook_active` 조기 허용이 게이트를 턴당 한 번으로 만들 수 있다 — 2026-12-01 제기
+## Stop 훅의 `stop_hook_active` 조기 허용이 게이트를 턴당 한 번으로 만든다 — 2026-12-01 제기, 2026-12-02 확인
 
-`scripts/hook.py:397-398`은 `stop_hook_active`가 true면 다른 검사 없이 종료를 허용한다. 루프 방지가 목적인데, `hooks.md`가 이제 하네스 자체의 상한을 명시한다. 연속 8회 계속시키면 다음 차단을 무시하고 턴을 끝내며, 이 카운트는 도구를 호출할 때마다 리셋된다(`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`). `stop_hook_active`가 한 번 차단된 뒤 그 턴 내내 true로 남는다면, 사용자에게 묻지 않는 fsd 런(사실상 긴 한 턴)에서 단계 중간 종료는 두 번째부터 통과한다. 문서 문구만으로는 리셋 여부를 알 수 없어 미확인이다. 근거와 프로브는 `.agents/docs/research/261201-best-practices-update.md` 항목 6에 있다.
+`scripts/hook.py:397-398`은 `stop_hook_active`가 true면 다른 검사 없이 종료를 허용한다. 루프 방지가 목적인데, `hooks.md`가 이제 하네스 자체의 상한을 명시한다. 연속 8회 계속시키면 다음 차단을 무시하고 턴을 끝내며, 이 카운트는 도구를 호출할 때마다 리셋된다(`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`). `stop_hook_active`가 한 번 차단된 뒤 그 턴 내내 true로 남는다면, 사용자에게 묻지 않는 fsd 런(사실상 긴 한 턴)에서 단계 중간 종료는 두 번째부터 통과한다. 2026-12-02 프로브(2.1.333)에서 한 번 차단한 뒤에는 도구 호출을 끼워도 그 턴의 모든 Stop에서 true로 남았다(findings `261202-stop-hook-active-stays-true-after-tool-calls`). 그러니 지금 훅은 턴당 한 번만 막는다. 조기 허용을 그냥 빼면, 막을 이유가 풀리지 않는 차단이 도구 호출마다 하네스 상한 카운트를 리셋해서 끝없이 돌 수 있다. 대안은 훅이 직전 차단의 사유와 fsd state 지문을 런 디렉터리에 남기고, 같은 사유가 state가 그대로인 채 다시 나오면 허용하는 것이다. 그러면 state가 움직일 때마다 게이트가 다시 무장한다.
 
-**Reopen when** 프로브가 판정을 낸다. 차단 두 번 사이에 도구 호출을 끼우고 두 번째 종료의 `stop_hook_active`를 기록한다. 턴 내내 true로 남으면 조기 허용을 빼고 하네스 상한에 맡기고, 리셋되면 이 항목을 `closed.md`로 옮긴다.
+**Reopen when** 이 수정을 집는다. `check-fsd-hooks`의 `stop-hook-active-bypass`와 active-no-gap 케이스가 지금의 조기 허용을 고정하고 있으니 같이 바뀐다.

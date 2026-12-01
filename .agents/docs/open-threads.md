@@ -266,7 +266,6 @@ What to read for: in this project's lead transcripts after 2026-11-28, objection
   - 4: `bump-version`에 `disable-model-invocation`이 없다. 오너 결정.
 - 프로브나 측정이 먼저인 것:
   - 5: 가드 훅에 `onFailure: "block"`을 붙일지, 그리고 strict validate가 받아주는지.
-  - 7: 서브에이전트 캐시 TTL 5분과 워커 재개 비용.
   - 8: eval의 `--max-budget-usd` 백스톱.
 - 지켜볼 것: 2. `--bare`가 `-p`의 기본값이 되면 eval arm이 OAuth와 플러그인 훅을 잃는다.
 - 판정이 필요한 것: 9. 역할 라이브러리를 서브에이전트의 네 가지 이득(병렬, 출력 격리, 안 본 리뷰어, 도구 제한)으로 다시 보는 일. `/kein:deliberate`의 몫이다.

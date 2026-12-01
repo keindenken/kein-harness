@@ -252,3 +252,7 @@ The direction is a home Run per lead: bound once at session start, so the lead i
 ## best-practices 대조 항목 1: 서브에이전트 effort — 2026-12-01 닫힘
 
 플러그인 에이전트 frontmatter의 `effort`가 리드와 다른 모델에서도 적용되고, 필드가 없으면 다른 모델의 서브에이전트는 리드 값이 아니라 그 모델 기본값(5.5 세대는 medium)으로 돈다는 것을 프로브로 확인했다(findings `261201-plugin-subagent-effort-field-applies`, 2.1.333). 렌더가 모든 역할에 `effort`를 넣는다. 티어 기본값은 deep medium, standard high, fast medium이고, analyst·architect·code-reviewer·critic은 역할 frontmatter에서 high다. eval arm은 `KEIN_TIER_EFFORT=session`으로 예전처럼 리드 수준을 따른다. 근거 곡선은 `.agents/docs/skills/dispatch/261201-claude-5-5-effort-curves.md`, 상세는 `.agents/docs/skills/dispatch/closed.md`.
+
+## best-practices 대조 항목 7: 서브에이전트 캐시 TTL — 2026-12-02 닫힘
+
+서브에이전트 요청은 구독에서도 5분 TTL이다. 지난 14일 transcript(`~/.claude/projects/*/*/subagents/*.jsonl`)에서 요청 사이 간격과 캐시 쓰기를 역할별로 셌다. API 단가(5분 쓰기 1.25배, 1시간 쓰기 2배, 읽기 0.1배)로 1시간 TTL의 손익을 계산하면, executor와 planner, designer는 5~60분 공백에서 다시 쓴 토큰(executor 169M, planner 65M)을 아끼는 대신 나머지 쓰기에 0.75배를 더 내서 거의 본전이거나 조금 손해이고, code-reviewer·critic·architect·verifier는 재개가 거의 5분 안이라 15~29% 손해다. 공백에는 재개뿐 아니라 5분 넘는 도구 실행도 들어 있다. 그래서 바꾸지 않는다. 구독의 사용량 가중치는 공개되지 않아 API 단가로 대신했다. 재개 간격이 길어지는 쓰임새가 생기면 같은 스크립트로 다시 잰다.

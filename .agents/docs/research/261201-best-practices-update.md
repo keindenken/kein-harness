@@ -123,6 +123,8 @@ Date: 2026-12-01
 
 ### 6. fsd Stop 훅이 `stop_hook_active`를 보면 바로 통과시킨다
 
+> 2026-12-02 프로브로 확인됨: 한 번 차단한 뒤 턴 내내 true로 남는다. 수정 방향은 `.agents/docs/skills/fsd/open.md`에 있다.
+
 `plugin/skills/fsd/scripts/hook.py:397-398`은 `stop_hook_active`가 true면 바로 허용한다. 주석에 따르면 루프 방지가 목적이다.
 
 그런데 `hooks.md`에 하네스 자체의 상한이 적혀 있다: "Claude Code applies an 8-consecutive-continuation cap ... The count of consecutive continuations resets each time Claude calls a tool"(연속 8회 계속시키면 다음 차단을 무시하고 턴을 끝낸다. 이 카운트는 Claude가 도구를 호출할 때마다 리셋된다). 상한은 `CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`으로 조정한다.
@@ -139,6 +141,8 @@ Date: 2026-12-01
 결과는 findings에 남긴다.
 
 ### 7. 서브에이전트 프롬프트 캐시는 구독에서도 5분이다
+
+> 2026-12-02 측정 후 닫힘: 1시간 TTL은 본전이거나 손해다. `.agents/docs/closed-threads.md` 참고.
 
 `prompt-caching.md`의 "Which TTL each request gets" 절에 따르면 구독에서 메인 대화는 1시간이고, 서브에이전트는 "they get five minutes even on a subscription"(구독에서도 5분)이다. 바꾸는 방법은 두 가지다. 사용자 설정 `subagentPromptCacheTtl`(또는 `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL`), 그리고 서브에이전트 frontmatter의 `experimental.cacheTtl`(v2.1.248+)이다.
 
