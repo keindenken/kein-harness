@@ -70,17 +70,20 @@ Flags after the argument are ralplan's and execute's own (`--reviewer`, `--plann
 
 Only you can start `/kein:fsd`; the model does not invoke it on its own. If a run ends paused on a question, answer in the same session and it resumes. If a hook misfires, see [Customizing](customizing.md#turning-off-the-fsd-hooks).
 
-## fsd-handoff: fsd in a fresh worktree
+## toss: a run in a fresh worktree
 
 ```
-/kein:fsd-handoff .agents/kein/requirements/260101-export-json.md export-json
+/kein:toss .agents/kein/requirements/260101-export-json.md export-json
+/kein:toss .agents/kein/plans/export-json.md --execute --model sonnet:medium
 ```
 
-`/kein:fsd-handoff <requirements or plan path> [worktree name] [fsd flags]` creates a new Orca worktree, copies the document there, starts a Claude session in it with `/kein:fsd <path>`, reports where it went, and stops. You do not wait for the run, and this session must not touch that worktree while the run lives. The document has to carry the whole brief, because the new session sees only that document.
+`/kein:toss <requirements or plan path> [--fsd | --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]` creates a new Orca worktree, copies the document there, starts a Claude session in it, reports where it went, and stops. You do not wait for the run, and this session must not touch that worktree while the run lives. The document has to carry the whole brief, because the new session sees only that document.
 
-To give the run flags, add them after the worktree name. The launched session sees only the path, so they are written into the document, before it is copied, as an `fsd-flags: <flags>` line above its first `##` heading, and the run's start reads them there. One line can go into documents whose runs start at different stages: a flag that only a stage its run does not run would take is dropped with a notice rather than refused.
+`--fsd` (the default) starts `/kein:fsd <path>` on `opus:medium`. `--execute` starts `/kein:execute <path> --executor lead` on `sonnet:high`, for when the interview and the plan are already done here and the new session only builds. `--model` names the model and, after a colon, the effort (`opus:high`, `sonnet:medium`).
 
-It needs Orca installed and running; it launches the session with `orca agent launch` and does not need Orca's orchestration setting. `ocs doctor` tells you whether Orca is `ready`. If you give only an idea, it first writes it into a requirements file.
+To give the run flags, add them after the worktree name. For `--fsd` the launched session sees only the path, so they are written into the document, before it is copied, as an `fsd-flags: <flags>` line above its first `##` heading, and the run's start reads them there. One line can go into documents whose runs start at different stages: a flag that only a stage its run does not run would take is dropped with a notice rather than refused. For `--execute` they follow the command on the prompt line.
+
+It needs Orca installed and running; it launches the session with `orca agent launch` and does not need Orca's orchestration setting. `ocs doctor` tells you whether Orca is `ready`. If you give `--fsd` only an idea, it first writes it into a requirements file.
 
 ## handoff: pass the conversation to another agent
 
@@ -122,7 +125,7 @@ Three skills help when you maintain the instructions that agents read.
 | Requirements, and the approach is contested or costly to get wrong | `/kein:ralplan`, then `/kein:execute` |
 | A small, bounded change | `/kein:execute "<brief>"` |
 | An idea you want built while you are away | `/kein:fsd` |
-| A document to build in an isolated worktree | `/kein:fsd-handoff` |
+| A document to build in an isolated worktree | `/kein:toss` |
 | Work to continue in a new session or another vendor's agent | `/kein:handoff` |
 | A question that needs outside sources | `/kein:research` |
 | Something broken, failing or slow, and the cause is not visible | `/kein:diagnose "<symptom>"` |

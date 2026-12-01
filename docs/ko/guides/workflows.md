@@ -70,17 +70,20 @@ Execute는 계획 또는 범위가 정해진 작업 브리프를 받습니다. �
 
 `/kein:fsd`는 사용자만 시작할 수 있고, 모델이 스스로 호출하지 않습니다. 런이 질문에서 일시 중지된 채 끝나면 같은 세션에서 답하세요. 그러면 재개됩니다. 훅이 오작동하면 [커스터마이징](customizing.md#fsd-훅-끄기)을 참고하세요.
 
-## fsd-handoff: 새 워크트리에서 fsd
+## toss: 새 워크트리에서 런
 
 ```
-/kein:fsd-handoff .agents/kein/requirements/260101-export-json.md export-json
+/kein:toss .agents/kein/requirements/260101-export-json.md export-json
+/kein:toss .agents/kein/plans/export-json.md --execute --model sonnet:medium
 ```
 
-`/kein:fsd-handoff <requirements or plan path> [worktree name] [fsd flags]`는 새 Orca 워크트리를 만들고, 문서를 그곳에 복사하고, 그 안에서 `/kein:fsd <path>`로 Claude 세션을 시작하고, 어디로 갔는지 보고한 뒤 멈춥니다. 런을 기다릴 필요가 없으며, 런이 살아 있는 동안 이 세션은 그 워크트리를 건드리면 안 됩니다. 새 세션은 그 문서만 보므로, 문서가 브리프 전체를 담고 있어야 합니다.
+`/kein:toss <requirements or plan path> [--fsd | --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]`는 새 Orca 워크트리를 만들고, 문서를 그곳에 복사하고, 그 안에서 Claude 세션을 시작하고, 어디로 갔는지 보고한 뒤 멈춥니다. 런을 기다릴 필요가 없으며, 런이 살아 있는 동안 이 세션은 그 워크트리를 건드리면 안 됩니다. 새 세션은 그 문서만 보므로, 문서가 브리프 전체를 담고 있어야 합니다.
 
-런에 플래그를 주려면 워크트리 이름 뒤에 덧붙입니다. 시작된 세션은 경로만 보므로, 플래그는 문서를 복사하기 전에 문서의 첫 `##` 제목 위에 `fsd-flags: <flags>` 줄로 쓰이고, 런은 시작할 때 거기서 플래그를 읽습니다. 한 줄을 서로 다른 단계에서 시작하는 런의 문서들에 넣을 수 있습니다. 그 런이 실행하지 않는 단계만 받을 플래그는 거부되지 않고 알림과 함께 버려지기 때문입니다.
+`--fsd`(기본)는 `/kein:fsd <path>`를 `opus:medium`으로 시작합니다. `--execute`는 인터뷰와 계획을 이 세션에서 이미 끝냈고 새 세션은 만들기만 할 때 `/kein:execute <path> --executor lead`를 `sonnet:high`로 시작합니다. `--model`은 모델과, 콜론 뒤에 effort를 지정합니다(`opus:high`, `sonnet:medium`).
 
-Orca가 설치되어 실행 중이어야 합니다. 세션은 `orca agent launch`로 시작하며 Orca의 오케스트레이션 설정은 필요하지 않습니다. Orca가 `ready`인지는 `ocs doctor`가 알려 줍니다. 아이디어만 주면 먼저 그것을 요구사항 파일로 씁니다.
+런에 플래그를 주려면 워크트리 이름 뒤에 덧붙입니다. `--fsd`에서는 시작된 세션이 경로만 보므로, 플래그는 문서를 복사하기 전에 문서의 첫 `##` 제목 위에 `fsd-flags: <flags>` 줄로 쓰이고, 런은 시작할 때 거기서 플래그를 읽습니다. 한 줄을 서로 다른 단계에서 시작하는 런의 문서들에 넣을 수 있습니다. 그 런이 실행하지 않는 단계만 받을 플래그는 거부되지 않고 알림과 함께 버려지기 때문입니다. `--execute`에서는 플래그가 프롬프트의 명령 뒤에 붙습니다.
+
+Orca가 설치되어 실행 중이어야 합니다. 세션은 `orca agent launch`로 시작하며 Orca의 오케스트레이션 설정은 필요하지 않습니다. Orca가 `ready`인지는 `ocs doctor`가 알려 줍니다. `--fsd`에 아이디어만 주면 먼저 그것을 요구사항 파일로 씁니다.
 
 ## handoff: 대화를 다른 에이전트에 넘기기
 
@@ -122,7 +125,7 @@ Orca가 설치되어 실행 중이어야 합니다. 세션은 `orca agent launch
 | 요구사항이 있고, 접근 방식에 이견이 있거나 틀리면 비용이 크다 | `/kein:ralplan`, 그다음 `/kein:execute` |
 | 작고 범위가 정해진 변경 | `/kein:execute "<brief>"` |
 | 자리를 비운 동안 만들어 두었으면 하는 아이디어 | `/kein:fsd` |
-| 격리된 워크트리에서 만들 문서 | `/kein:fsd-handoff` |
+| 격리된 워크트리에서 만들 문서 | `/kein:toss` |
 | 새 세션이나 다른 벤더의 에이전트에서 이어갈 작업 | `/kein:handoff` |
 | 외부 출처가 필요한 질문 | `/kein:research` |
 | 무언가 망가지거나 실패하거나 느린데 원인이 보이지 않는다 | `/kein:diagnose "<symptom>"` |

@@ -19,7 +19,6 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 | [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>]` | model or user | run state under `runs/execute/`, plus the code changes themselves |
 | [findings](#findings) | `/kein-findings:findings` | none | model or user | a finding file in the findings root, when recording |
 | [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path> [--reviewer claude\|codex] [--planner codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` | user only | run state under `runs/fsd/`, a retrospective under `retros/`, and everything its stages write |
-| [fsd-handoff](#fsd-handoff) | `/kein:fsd-handoff` | `<requirements or plan path> [worktree name] [fsd flags]` | user only | a new Orca worktree, `requirements/` when given only an idea, and the document's `fsd-flags:` line when given fsd flags |
 | [generate-verify-skill](#generate-verify-skill) | `/kein:generate-verify-skill` | `[maintain] [<app>]` | user only | `.claude/skills/verify-<app>/` in the project, an ignored evidence location, and a `.gitignore` line for it when needed |
 | [handoff](#handoff) | `/kein:handoff` | `What will the next session be used for?` | user only | `handoff/YYMMDD-<slug>.md` |
 | [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | model or user | `AGENTS.md` and `CLAUDE.md`; with `--check`, nothing |
@@ -31,6 +30,7 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 | [research](#research) | `/kein:research` | `<what to find out>` | model or user | `research/<YYMMDD>-<slug>.md` |
 | [review](#review) | `/kein:review` | `[#<n> \| <PR URL> \| issue <n> \| deps [<pkg>\|#<n>] \| ui [<url or route>] \| <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude\|codex\|claude,codex] [--run]` | user only | draft files under `runs/review/`, only when a draft is written; posting commands are printed, not run |
 | [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | model or user | nothing |
+| [toss](#toss) | `/kein:toss` | `<requirements or plan path> [--fsd \| --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]` | user only | a new Orca worktree, `requirements/` when `--fsd` is given only an idea, and the document's `fsd-flags:` line when `--fsd` is given flags |
 
 ## cleanroom
 
@@ -95,14 +95,6 @@ The flags are ralplan's and execute's own. `--reviewer`, `--primed` and `--max-r
 The skill arms its own hooks while it runs. They sit in its `SKILL.md` frontmatter, not in `hooks.json`: a Stop hook, a PreToolUse hook on `Write|Edit|MultiEdit|NotebookEdit`, and PostToolUse hooks on `Skill` and `Bash`. They catch a stage transition that was announced but not taken and keep a turn from ending while the run is live. See [Configuration](configuration.md#hooks) and the off-switch for these hooks.
 
 It writes run state under `runs/fsd/`, a retrospective that `close` moves to `retros/`, and whatever its stages write (requirements, plans, run state of the stages). Closeout also records proposed lines for `AGENTS.md` as lessons in the run state; it never edits `AGENTS.md` itself.
-
-## fsd-handoff
-
-`/kein:fsd-handoff <requirements or plan path> [worktree name] [fsd flags]` (user only)
-
-Starts `/kein:fsd` on a requirements or plan document in a new Orca worktree, then stops without waiting for the run. It needs Orca installed and running, and it checks with `ocs doctor` first. It creates the worktree with `orca worktree create`, copies the document to the same repository-relative path there (the new worktree branches from the repository's base, so an uncommitted document would otherwise be missing), and launches a Claude session with the one-line prompt `/kein:fsd <path>`. Flags for the run are written into the document as its `fsd-flags:` line before it is copied, so the copy carries them, and not into the prompt, because the launched session sees only the path. Given only an idea, it first writes the idea to `requirements/YYMMDD-<slug>.md`.
-
-It reports the worktree path, the agent handle and the prompt outcome. When the user asks to run in this checkout instead, it skips the worktree creation and launches with `--worktree active`; this session must then leave the checkout alone while the run lives, because a worktree holds one open fsd run and one writer.
 
 ## generate-verify-skill
 
@@ -222,3 +214,16 @@ It changes no file the repository tracks. Drafts of a pull-request review or an 
 Explains where the lead's and the worker's standing prompts come from, where a user-wide or project rule for a role belongs, and which prompt is in effect in a session. The three files are joined in order: the plugin's base prompt (`plugin/prompts/<role>.md`), then `~/.agents/kein/prompts/<role>.md`, then `<project>/.agents/kein/prompts/<role>.md`. The last two are optional. `KEIN_LEAD_PROMPT` and `KEIN_WORKER_PROMPT` replace the base prompt or, set to `none`, turn off all of that role's prompts. See [Configuration](configuration.md#prompt-layers).
 
 It writes nothing.
+
+## toss
+
+`/kein:toss <requirements or plan path> [--fsd | --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]` (user only)
+
+Starts a run on a requirements or plan document in a new Orca worktree, then stops without waiting for it. `--fsd` (the default) runs `/kein:fsd <path>` and starts the session as `opus:medium`. `--execute` runs `/kein:execute <path> --executor lead` and starts it as `sonnet:high`; use it after the interview and the plan are done in this session, so the new session only builds. A bare `--execute` is this skill's mode, not fsd's `--execute '<flags>'` stage flag; the flags of the run go in one `--flags` string.
+
+`--model` takes a model alias or a model id and, after a colon, an effort: `opus:high`, `sonnet:medium`, `claude-opus-5-5:high`, `opus`. Without the colon the session keeps its default effort.
+
+It needs Orca installed and running. The whole handoff is one script, `scripts/toss.sh`, which checks Orca first, then creates the worktree with `orca worktree create`, copies the document to the same repository-relative path there (the new worktree branches from the repository's base, so an uncommitted document would otherwise be missing), and launches a Claude session with the chosen model and a one-line prompt. For `--fsd`, the flags for the run are written into the document as its `fsd-flags:` line before it is copied, so the copy carries them, and not into the prompt, because the launched session sees only the path. For `--execute`, they follow the command on the prompt line, and `--executor lead` is added unless they name an executor. Given only an idea, `--fsd` first writes the idea to `requirements/YYMMDD-<slug>.md`.
+
+It reports the mode, the model, the worktree path, the agent handle and the prompt outcome. When the user asks to run in this checkout instead, it skips the worktree creation and launches with `--worktree active`; this session must then leave the checkout alone while the run lives, because a worktree holds one open run and one writer.
+

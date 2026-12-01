@@ -8,7 +8,7 @@ This page takes you from nothing installed to a Claude Code session with the `ke
 
 - Claude Code.
 - `python3` 3.9 or newer on PATH. The hooks and most of `ocs` run under it. A hook that cannot start fails without blocking anything, so the git guard, the spawn guard and the prompt layers go quiet with nothing saying so. `/kein:onboard` checks for it.
-- Orca, optional. `/kein:fsd-handoff` and the statusline HUD need Orca installed. `ocs team` and the pane binding that lets a worker's mail reach the lead also need Orca's orchestration turned on (Settings > Experimental). `ocs doctor` reporting `ready` only means Orca answers `orca status`; it does not check that setting.
+- Orca, optional. `/kein:toss` and the statusline HUD need Orca installed. `ocs team` and the pane binding that lets a worker's mail reach the lead also need Orca's orchestration turned on (Settings > Experimental). `ocs doctor` reporting `ready` only means Orca answers `orca status`; it does not check that setting.
 - Codex CLI, optional, for `ocs ask codex` and `ocs team codex`. Antigravity CLI (`agy`), optional, for `ocs ask antigravity`, which runs on macOS only.
 
 ## Install

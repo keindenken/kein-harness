@@ -8,7 +8,7 @@
 
 - Claude Code.
 - PATH에 `python3` 3.9 이상. 훅과 `ocs`의 대부분이 이것으로 실행됩니다. 시작하지 못하는 훅은 아무것도 막지 않은 채 실패하므로, git 가드, 스폰 가드, 프롬프트 레이어가 아무 알림 없이 조용해집니다. `/kein:onboard`가 확인합니다.
-- Orca(선택). `/kein:fsd-handoff`와 상태 표시줄 HUD에는 Orca가 설치되어 있어야 합니다. `ocs team`과, 워커의 메일이 리드에게 닿게 하는 pane 바인딩에는 Orca의 오케스트레이션도 켜져 있어야 합니다(Settings > Experimental). `ocs doctor`가 `ready`라고 보고하는 것은 Orca가 `orca status`에 응답한다는 뜻일 뿐이며, 그 설정은 확인하지 않습니다.
+- Orca(선택). `/kein:toss`와 상태 표시줄 HUD에는 Orca가 설치되어 있어야 합니다. `ocs team`과, 워커의 메일이 리드에게 닿게 하는 pane 바인딩에는 Orca의 오케스트레이션도 켜져 있어야 합니다(Settings > Experimental). `ocs doctor`가 `ready`라고 보고하는 것은 Orca가 `orca status`에 응답한다는 뜻일 뿐이며, 그 설정은 확인하지 않습니다.
 - Codex CLI(선택). `ocs ask codex`와 `ocs team codex`에 필요합니다. Antigravity CLI(`agy`, 선택)는 `ocs ask antigravity`에 필요하며, macOS에서만 실행됩니다.
 
 ## 설치

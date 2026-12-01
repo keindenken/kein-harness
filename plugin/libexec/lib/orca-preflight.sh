@@ -14,7 +14,7 @@ orca_state() {
 # What a person does about each state, in a sentence that can follow `<caller>: `.
 orca_advice() {
   case "$1" in
-    missing) printf '%s' '`orca` is not on PATH. Install Orca and open it once; the harness needs it for ocs team, ocs home-run and fsd-handoff, and the statusline HUD lives in its files.' ;;
+    missing) printf '%s' '`orca` is not on PATH. Install Orca and open it once; the harness needs it for ocs team, ocs home-run and toss, and the statusline HUD lives in its files.' ;;
     down)    printf '%s' 'the Orca app is not reachable. Start it with `orca open`.' ;;
     ready)   printf '%s' 'Orca is reachable.' ;;
   esac

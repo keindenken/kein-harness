@@ -19,7 +19,6 @@
 | [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `runs/execute/` 아래의 런 상태와 코드 변경 자체 |
 | [findings](#findings) | `/kein-findings:findings` | 없음 | 모델 또는 사용자 | 기록할 때 findings 루트에 finding 파일 하나 |
 | [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path> [--reviewer claude\|codex] [--planner codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` | 사용자 전용 | `runs/fsd/` 아래의 런 상태, `retros/` 아래의 회고, 각 단계가 쓰는 모든 것 |
-| [fsd-handoff](#fsd-handoff) | `/kein:fsd-handoff` | `<requirements or plan path> [worktree name] [fsd flags]` | 사용자 전용 | 새 Orca 워크트리, 아이디어만 받았을 때는 `requirements/`도, fsd 플래그를 받았을 때는 문서의 `fsd-flags:` 줄도 |
 | [generate-verify-skill](#generate-verify-skill) | `/kein:generate-verify-skill` | `[maintain] [<app>]` | 사용자 전용 | 프로젝트의 `.claude/skills/verify-<app>/`, 무시되는 증거 위치, 필요하면 그 위치의 `.gitignore` 한 줄 |
 | [handoff](#handoff) | `/kein:handoff` | `What will the next session be used for?` | 사용자 전용 | `handoff/YYMMDD-<slug>.md` |
 | [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | 모델 또는 사용자 | `AGENTS.md`와 `CLAUDE.md`. `--check`일 때는 없음 |
@@ -31,6 +30,7 @@
 | [research](#research) | `/kein:research` | `<what to find out>` | 모델 또는 사용자 | `research/<YYMMDD>-<slug>.md` |
 | [review](#review) | `/kein:review` | `[#<n> \| <PR URL> \| issue <n> \| deps [<pkg>\|#<n>] \| ui [<url or route>] \| <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude\|codex\|claude,codex] [--run]` | 사용자 전용 | 초안을 쓸 때만 `runs/review/` 아래의 초안 파일. 게시 명령은 출력할 뿐 실행하지 않음 |
 | [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | 모델 또는 사용자 | 없음 |
+| [toss](#toss) | `/kein:toss` | `<requirements or plan path> [--fsd \| --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]` | 사용자 전용 | 새 Orca 워크트리, `--fsd`에 아이디어만 줬을 때는 `requirements/`도, `--fsd`에 플래그를 줬을 때는 문서의 `fsd-flags:` 줄도 |
 
 ## cleanroom
 
@@ -95,14 +95,6 @@
 이 스킬은 실행되는 동안 자신의 훅을 스스로 켭니다. 훅은 `hooks.json`이 아니라 `SKILL.md` frontmatter에 있습니다. Stop 훅, `Write|Edit|MultiEdit|NotebookEdit`에 대한 PreToolUse 훅, `Skill`과 `Bash`에 대한 PostToolUse 훅입니다. 이 훅들은 예고만 하고 실행하지 않은 단계 전환을 잡아내고, 런이 살아 있는 동안 턴이 끝나지 않게 합니다. [설정](configuration.md#훅)과 이 훅들을 끄는 방법을 참고하십시오.
 
 `runs/fsd/` 아래의 런 상태, `close`가 `retros/`로 옮기는 회고, 각 단계가 쓰는 모든 것(요구사항, 계획, 각 단계의 런 상태)을 씁니다. 마무리 단계는 `AGENTS.md`에 넣을 제안 줄도 런 상태에 교훈으로 기록하며, `AGENTS.md` 자체는 절대 편집하지 않습니다.
-
-## fsd-handoff
-
-`/kein:fsd-handoff <requirements or plan path> [worktree name] [fsd flags]` (사용자 전용)
-
-요구사항 또는 계획 문서에 대해 새 Orca 워크트리에서 `/kein:fsd`를 시작하고, 런을 기다리지 않고 멈춥니다. Orca가 설치되어 실행 중이어야 하며, 먼저 `ocs doctor`로 확인합니다. `orca worktree create`로 워크트리를 만들고, 문서를 그곳의 같은 리포지토리 상대 경로로 복사하고(새 워크트리는 리포지토리의 기준에서 갈라지므로, 커밋하지 않은 문서는 그대로는 없을 것입니다), 한 줄 프롬프트 `/kein:fsd <path>`로 Claude 세션을 시작합니다. 런의 플래그는 프롬프트가 아니라, 문서를 복사하기 전에 문서의 `fsd-flags:` 줄에 써서 복사본이 그것을 담게 합니다. 시작된 세션은 경로만 보기 때문입니다. 아이디어만 받았을 때는 먼저 아이디어를 `requirements/YYMMDD-<slug>.md`에 씁니다.
-
-워크트리 경로, 에이전트 핸들, 프롬프트 결과를 보고합니다. 사용자가 이 체크아웃에서 실행해 달라고 하면 워크트리 생성을 건너뛰고 `--worktree active`로 시작합니다. 이 경우 런이 살아 있는 동안 이 세션은 체크아웃을 건드리지 말아야 합니다. 워크트리 하나는 열린 fsd 런 하나와 작성자 하나만 담을 수 있기 때문입니다.
 
 ## generate-verify-skill
 
@@ -222,3 +214,16 @@
 리드와 워커의 상시 프롬프트가 어디서 오는지, 역할에 대한 사용자 전체 규칙이나 프로젝트 규칙을 어디에 두는지, 세션에서 어느 프롬프트가 적용 중인지 설명합니다. 세 파일이 순서대로 이어 붙습니다. 플러그인의 기본 프롬프트(`plugin/prompts/<role>.md`), 그다음 `~/.agents/kein/prompts/<role>.md`, 그다음 `<project>/.agents/kein/prompts/<role>.md`입니다. 뒤의 둘은 선택입니다. `KEIN_LEAD_PROMPT`와 `KEIN_WORKER_PROMPT`는 기본 프롬프트를 교체하며, `none`으로 설정하면 그 역할의 모든 프롬프트를 끕니다. [설정](configuration.md#프롬프트-레이어)을 참고하십시오.
 
 아무것도 쓰지 않습니다.
+
+## toss
+
+`/kein:toss <requirements or plan path> [--fsd | --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]` (사용자 전용)
+
+요구사항 또는 계획 문서에 대한 런을 새 Orca 워크트리에서 시작하고, 런을 기다리지 않고 멈춥니다. `--fsd`(기본)는 `/kein:fsd <path>`를 실행하고 세션을 `opus:medium`으로 시작합니다. `--execute`는 `/kein:execute <path> --executor lead`를 실행하고 `sonnet:high`로 시작합니다. 인터뷰와 계획을 이 세션에서 끝냈고 새 세션은 만들기만 하면 될 때 씁니다. 맨 `--execute`는 이 스킬의 모드이며 fsd의 `--execute '<flags>'` 단계 플래그와 다릅니다. 런의 플래그는 하나의 `--flags` 문자열로 줍니다.
+
+`--model`은 모델 별칭이나 모델 id를 받고, 콜론 뒤에 effort를 받습니다. `opus:high`, `sonnet:medium`, `claude-opus-5-5:high`, `opus`처럼 씁니다. 콜론을 빼면 세션은 기본 effort를 씁니다.
+
+Orca가 설치되어 실행 중이어야 합니다. 전체가 스크립트 하나 `scripts/toss.sh`로 처리됩니다. 이 스크립트는 먼저 Orca를 확인한 뒤 `orca worktree create`로 워크트리를 만들고, 문서를 그곳의 같은 리포지토리 상대 경로로 복사하고(새 워크트리는 리포지토리의 기준에서 갈라지므로, 커밋하지 않은 문서는 그대로는 없을 것입니다), 고른 모델과 한 줄 프롬프트로 Claude 세션을 시작합니다. `--fsd`에서 런의 플래그는 프롬프트가 아니라, 문서를 복사하기 전에 문서의 `fsd-flags:` 줄에 써서 복사본이 그것을 담게 합니다. 시작된 세션은 경로만 보기 때문입니다. `--execute`에서는 플래그가 프롬프트의 명령 뒤에 붙고, 플래그가 executor를 지정하지 않으면 `--executor lead`가 더해집니다. `--fsd`에 아이디어만 주면 먼저 아이디어를 `requirements/YYMMDD-<slug>.md`에 씁니다.
+
+모드, 모델, 워크트리 경로, 에이전트 핸들, 프롬프트 결과를 보고합니다. 사용자가 이 체크아웃에서 실행해 달라고 하면 워크트리 생성을 건너뛰고 `--worktree active`로 시작합니다. 이 경우 런이 살아 있는 동안 이 세션은 체크아웃을 건드리지 말아야 합니다. 워크트리 하나는 열린 런 하나와 작성자 하나만 담을 수 있기 때문입니다.
+

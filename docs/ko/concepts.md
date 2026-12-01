@@ -32,7 +32,7 @@
 
 ## 스킬과 에이전트
 
-**스킬**은 리드가 따르는 흐름입니다. `/kein:<name>`으로 시작하거나, 설명이 맞으면 모델이 골라서 시작합니다. 스킬은 리드 자신의 세션에서 실행됩니다. `/kein:fsd`, `/kein:fsd-handoff`, `/kein:generate-verify-skill`, `/kein:handoff`, `/kein:onboard`, `/kein:ping`, `/kein:review` 같은 일부 스킬은 모델이 스스로 시작하지 않으며, 사용자가 입력해야 합니다.
+**스킬**은 리드가 따르는 흐름입니다. `/kein:<name>`으로 시작하거나, 설명이 맞으면 모델이 골라서 시작합니다. 스킬은 리드 자신의 세션에서 실행됩니다. `/kein:fsd`, `/kein:toss`, `/kein:generate-verify-skill`, `/kein:handoff`, `/kein:onboard`, `/kein:ping`, `/kein:review` 같은 일부 스킬은 모델이 스스로 시작하지 않으며, 사용자가 입력해야 합니다.
 
 **에이전트**(역할)는 고정된 일을 맡는 서브에이전트 정의이며, `kein:<role>`로 부릅니다. `kein:executor`, `kein:critic` 등입니다. 스킬이 에이전트를 디스패치합니다. 예를 들어 `/kein:execute`는 작업을 구현할 executor와 그것을 점검할 별도 리뷰어를 디스패치하고, `/kein:ralplan`은 플래너를 디스패치한 뒤 계획을 리뷰할 아키텍트와 크리틱을 디스패치합니다.
 
