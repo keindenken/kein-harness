@@ -2,6 +2,8 @@
 
 Status: Approved — the owner, 2026-12-02, in the session that measured the defect
 
+report-to: term_c3b40802-6eff-4fdb-bc01-9b3bc5091e45
+
 ## Outcome
 
 `plugin/skills/fsd/scripts/hook.py`'s Stop guard (`mode_stop`, ~line 396) blocks a mid-stage end of turn more than once per turn, while keeping the property that it can never trap a session.
