@@ -8,7 +8,9 @@ The harness prepares each worktree before an arm launches; an arm never creates 
 import argparse
 import json
 import os
+import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -115,7 +117,7 @@ def new_run_dir(name):
 
     Claude Code reads every `CLAUDE.md` from an arm's working directory up to the filesystem root, and that walk does not stop at a git boundary. Run directories used to sit under this repository's `.agents/`, so every arm worktree inherited the repository's own `CLAUDE.md` — the reason this repository went without one.
     The default is a sibling of the repository, `../eval`, which assumes the hub layout (`kein-harness/main`, `kein-harness/eval`). `KEIN_EVAL_ROOT` moves it elsewhere.
-    The location alone guarantees nothing, since a hub collects shared configuration over time, so the ancestors are checked on every run rather than trusted. `~/.claude` is exempt: user memory reaches every arm equally, as `prepare_config_home` records.
+    The location alone guarantees nothing, since a hub collects shared configuration over time, so the ancestors are checked on every run rather than trusted. `pin_memory` now excludes them as well; this refusal stays because that exclusion rests on a glob form Claude Code does not document. `~/.claude` is exempt here because every directory under HOME has it as an ancestor, and `pin_memory` is what keeps it out.
     """
     root = Path(os.environ.get("KEIN_EVAL_ROOT") or KEIN_REPO_ROOT.parent / "eval").resolve()
     user_home = (Path.home() / ".claude").resolve()
@@ -365,7 +367,83 @@ def prune_empty_dirs(root):
             pass
 
 
-def prepare_config_home(path):
+def pin_memory(home, worktrees):
+    """Exclude every instruction file outside `worktrees` from a session under this config home, and log the ones that load.
+
+    `CLAUDE_CONFIG_DIR` does move user memory, but the ancestor walk brings it back: the default run root sits under HOME, so `~/.claude/CLAUDE.md` and `~/.claude/rules` are the `.claude/` of an ancestor and load as project memory. They reached every arm, and any `claude` an arm started itself; with the same config home and a worktree outside HOME they did not. A negated pattern in `claudeMdExcludes` removes them and the ancestors while the worktree's own `CLAUDE.md`, rules and nested files still load. Measured on 2.1.333 from recorded API requests (`.agents/docs/research/261201-cleanroom/`).
+    It is written into the config home rather than passed as `--settings`, so a nested `claude` gets it too.
+    The negation is documented only as "glob syntax", so a release that stopped honouring it would fail silently. The `InstructionsLoaded` hook records what each session loaded, and `instructions_outside` reads it after the run. The hook puts nothing in the context.
+    """
+    worktrees = str(Path(worktrees).resolve())
+    if re.search(r"[*?\[\]{}!()]", worktrees):
+        raise SystemExit(f"kein-dev eval: {worktrees} holds a glob character, so the memory exclusion would not match it; set KEIN_EVAL_ROOT to a plainer path")
+    log = shlex.quote(str(Path(home) / "instructions.jsonl"))
+    (Path(home) / "settings.json").write_text(json.dumps({
+        "claudeMdExcludes": [f"!{worktrees}/**"],
+        "hooks": {"InstructionsLoaded": [{"hooks": [{"type": "command", "command": f"{{ cat; echo; }} >> {log}"}]}]},
+    }, indent=2) + "\n")
+
+
+def instructions_loaded(home):
+    """The instruction files the sessions under this config home loaded, or None when nothing was logged.
+
+    None is not an empty list: a worktree with no `CLAUDE.md` leaves no log, and so does a hook that never ran, and neither proves isolation.
+    """
+    log = Path(home) / "instructions.jsonl"
+    if not log.is_file():
+        return None
+    loaded = []
+    for line in log.read_text(errors="replace").splitlines():
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get("file_path"), str):
+            loaded.append(entry["file_path"])
+    return loaded
+
+
+def instructions_outside(loaded, allowed):
+    """The loaded instruction files that sit outside every allowed directory."""
+    roots = [Path(root).resolve() for root in allowed]
+    return sorted({path for path in loaded or [] if not any(Path(path).resolve().is_relative_to(root) for root in roots)})
+
+
+def reads_outside(home, allowed, root):
+    """Existing paths under `root` that a tool call named and that sit outside the arm's own directories.
+
+    An observation, not a wall: nothing stops an arm from opening the graders that will judge it, and this is what would show that one did. A file tool's path is exact. A shell command is read only for literal `/`, `~` and `../` paths, so a path computed inside a script is missed and an empty list is a lower bound.
+    Lead and subagent transcripts are both read, from the config home before it is retired.
+    """
+    roots, root = [Path(entry).resolve() for entry in allowed], Path(root).resolve()
+    found = set()
+    for transcript in sorted((Path(home) / "projects").rglob("*.jsonl")):
+        for line in transcript.read_text(errors="replace").splitlines():
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            message = entry.get("message") if isinstance(entry, dict) else None
+            content = message.get("content") if isinstance(message, dict) else None
+            for block in content if isinstance(content, list) else []:
+                if not isinstance(block, dict) or block.get("type") != "tool_use" or not isinstance(block.get("input"), dict):
+                    continue
+                params = block["input"]
+                named = [params[key] for key in ("file_path", "path", "notebook_path") if isinstance(params.get(key), str)]
+                if isinstance(params.get("command"), str):
+                    named += [word for word in re.split(r"[\s;|&<>()'\"`=,]+", params["command"])
+                              if word.startswith(("/", "~")) or ".." in word.split("/")]
+                for name in named:
+                    try:
+                        path = (Path(entry.get("cwd") or "/") / Path(name).expanduser()).resolve()
+                        if path.is_relative_to(root) and path.exists() and not any(path.is_relative_to(own) for own in roots):
+                            found.add((str(block.get("name")), str(path)))
+                    except (OSError, RuntimeError, ValueError):
+                        continue
+    return [{"tool": tool, "path": path} for tool, path in sorted(found)]
+
+
+def prepare_config_home(path, worktrees):
     """Build a config home that carries authentication and nothing else.
 
     Inheriting the operator's config home hands every arm their other plugins, and superpowers alone would put a second planning discipline in front of the control arm.
@@ -375,11 +453,10 @@ def prepare_config_home(path):
     `.claude.json` gets the account and onboarding keys only — never `projects`, `mcpServers`, or any plugin key, which is what would smuggle the ambient environment back in.
     `.credentials.json` comes from the macOS Keychain, is written 0600, and is deleted when the run ends.
 
-    The pin covers plugins and MCP servers, not `~/.claude/CLAUDE.md`, which reaches every Claude agent by design and is why lead-only guidance has to arrive some other way.
-    Confirmed for this config home rather than assumed: a run under it still quoted that file back.
-    Attribution survives, since every arm gets the same file, but a planning rule added there reaches the control arm too and would move the comparison without the fixture or the skill moving.
+    The pin does not stop the ancestor walk, so `pin_memory` excludes every instruction file outside `worktrees`. Runs recorded before it, under a run root inside HOME, carried the operator's user memory in every arm: their comparisons hold, since each arm got the same file, but their absolute rates were measured under it.
     """
     path.mkdir(parents=True, exist_ok=True)
+    pin_memory(path, worktrees)
 
     source = Path.home() / ".claude.json"
     if not source.exists():
@@ -717,8 +794,6 @@ def launch_command(prompt, model, probe, plugin_dir, max_turns, denied=(), lead_
     if lead_prompt is not None:
         # Every arm, or none. The lead prompt is the axis rather than a treatment, and giving it to
         # one arm would put two variables between the arms and make the difference unattributable.
-        # `~/.claude/CLAUDE.md` sets the precedent already documented in `prepare_config_home`:
-        # constant across arms, so attribution survives it.
         command += ["--append-system-prompt-file", str(lead_prompt)]
     if agent:
         # Runs the session itself as this agent, so its body is the system prompt and no lead stands between the brief and the role. `claude` refuses an unknown name with a nonzero exit, so a typo fails closed rather than falling back to the default lead.
@@ -1128,6 +1203,13 @@ def check_plumbing(records, probe, contamination):
             "pass": not foreign,
             "detail": f"found={foreign}" if foreign else "none",
         })
+        leaked = record.get("memory_outside") or []
+        checks.append({
+            "check": "no instruction file from outside the worktrees",
+            "arm": arm,
+            "pass": not leaked,
+            "detail": f"leaked={leaked}" if leaked else f"loaded={len(record.get('instructions_loaded') or [])}",
+        })
         if not probe:
             # A slash invocation does not emit a Skill tool_use — the CLI expands it directly — so entry is read from the lanes it dispatches instead.
             # Dispatching a kein: role is specific to this workflow and cannot happen by accident in the control arm.
@@ -1214,7 +1296,7 @@ def run_case_mode(options, model, config_home_root):
         # and a keychain read, and the wall clock becomes the slowest replicate rather than the
         # sum of all of them.
         for job in jobs:
-            homes[job] = prepare_config_home(arena / "h" / arm_ids[job[0]] / str(job[1]))
+            homes[job] = prepare_config_home(arena / "h" / arm_ids[job[0]] / str(job[1]), arena / "w")
     except BaseException:
         abandon_setup(arena, run_dir, homes.values())
         raise
@@ -1259,10 +1341,20 @@ def run_case_mode(options, model, config_home_root):
         # fixture pair, a replicate never shares its home, so its own worktree is the whole
         # permitted set.
         visited_outside = sessions_outside(homes[job], [worktree])
+        loaded = instructions_loaded(homes[job])
+        memory_outside = instructions_outside(loaded, [worktree])
+        own = arms[arm]["plugin"]
+        read = reads_outside(homes[job], [worktree, homes[job], *([findings] if findings else []),
+                                          *(own if isinstance(own, list) else [own] if own else [])], Path.home())
+        for path in memory_outside:
+            print(f"[{arm}] run {index + 1}/{replicates} LEAK: instructions from outside the worktree: {path}", file=sys.stderr)
+        for entry in read:
+            print(f"[{arm}] run {index + 1}/{replicates} read outside its directories: {entry['tool']} {entry['path']}", file=sys.stderr)
         if not options.keep:
             shutil.rmtree(worktree, ignore_errors=True)
         return job, {"run": outcome, "produced": produced, "graders": graded, "void": void, "artifacts": str(artifacts),
-                     "visited_outside": visited_outside}
+                     "visited_outside": visited_outside, "instructions_loaded": loaded,
+                     "memory_outside": memory_outside, "reads_outside": read}
 
     try:
         records = {arm: [None] * replicates for arm, _ in jobs}
@@ -1320,7 +1412,7 @@ def main():
     parser.add_argument("fixture", nargs="?", help="fixture name defined in .agents/kein/eval/fixtures.json")
     parser.add_argument("--case", help="run a graded case from dev/eval/cases/<name>/ (or a path) instead of a fixture: every arm, every replicate, one label per assertion")
     parser.add_argument("--runs", type=int, help="replicates per arm; overrides the case's own `runs`")
-    parser.add_argument("--judge-model", default="verifier@codex", help="judge for `llm` graders, at whatever tier the role declares -- standard, for `verifier`. The fast tier was tried first, since a grader is one narrow pass/fail and there are many of them, and it is not usable here: on `gate-decides-both-paths` it hallucinated a missing PLAN.md that both higher tiers read, and passed a plan they agreed to fail. Standard and deep returned the same verdicts as each other. Takes the same specs --compare-judge does. Defaults to the Codex side because `~/.claude/CLAUDE.md` reaches every Claude agent, is not covered by the pinned config home, and broke a verdict here by being obeyed over the reply format; a harness that never reads it cannot be contaminated by it and cannot be forgotten about. haiku also answered the same artifact three different ways, one of them a hallucinated missing file, where the Codex role returned the same verdict three times.")
+    parser.add_argument("--judge-model", default="verifier@codex", help="judge for `llm` graders, at whatever tier the role declares -- standard, for `verifier`. The fast tier was tried first, since a grader is one narrow pass/fail and there are many of them, and it is not usable here: on `gate-decides-both-paths` it hallucinated a missing PLAN.md that both higher tiers read, and passed a plan they agreed to fail. Standard and deep returned the same verdicts as each other. Takes the same specs --compare-judge does. Defaults to the Codex side because `~/.claude/CLAUDE.md` reaches a Claude judge, which runs under the operator's own config home, and broke a verdict here by being obeyed over the reply format; a harness that never reads it cannot be contaminated by it and cannot be forgotten about. haiku also answered the same artifact three different ways, one of them a hallucinated missing file, where the Codex role returned the same verdict three times.")
     parser.add_argument("--judge", action="store_true", help="with --self-test: also check the llm graders against the case's known-good and known-bad artifacts. Costs one judge call per grader per fixture, and catches a judge that fails its own criterion.")
     parser.add_argument("--self-test", action="store_true", help="with --case: prove the deterministic graders still detect their target, without launching an arm")
     parser.add_argument("--variant", action="append", metavar="NAME=GITREF", help="define an arm as the harness at a commit; repeatable. `--variant before=HEAD~1 --variant after=HEAD` compares two versions of a prompt instead of comparing presence against absence. Replaces the built-in arm pair for this run.")
@@ -1478,7 +1570,7 @@ def main():
     run_id, arena = new_arena(run_dir)
     config_home = arena / "h"
     try:
-        prepare_config_home(config_home)
+        prepare_config_home(config_home, arena / "w")
         arms = resolve_arms(options, run_dir, model, arena=arena)
     except BaseException:
         abandon_setup(arena, run_dir, [config_home])
@@ -1528,6 +1620,10 @@ def main():
                 # Read now, while the config home still holds `projects/` -- it is retired
                 # (see `retire_config_home`) once every arm has finished.
                 "visited_outside": sessions_outside(config_home, permitted_worktrees),
+                # The arms share this config home, so each record holds every session so far.
+                "instructions_loaded": instructions_loaded(config_home),
+                "memory_outside": instructions_outside(instructions_loaded(config_home), permitted_worktrees),
+                "reads_outside": reads_outside(config_home, [*permitted_worktrees, config_home, arena / "plugins"], Path.home()),
             }
             print(f"[{arm}] exit={outcome['exit_code']} {outcome['seconds']}s, {outcome['assistant_turns']} turns, {len(produced)} files", file=sys.stderr)
 

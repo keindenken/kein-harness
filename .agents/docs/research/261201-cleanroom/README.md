@@ -18,7 +18,7 @@ Trap: Claude Code does not load any CLAUDE.md under a session scratchpad. A lab 
 |---|---|---|
 | none | 18 | everything |
 | `git init` in the room only | 13 | CLAUDE.md chain, user config, parent `.mcp.json` |
-| `--setting-sources project` | 13 | parent CLAUDE.md chain, and still the user's CLAUDE.md and rules |
+| `--setting-sources project` | 13 | parent CLAUDE.md chain, and the user's CLAUDE.md and rules when the room is under HOME |
 | `CLAUDE_CODE_DISABLE_CLAUDE_MDS=1` | 10 | skills, agents, commands, MCP, hooks, git status |
 | `claudeMdExcludes: ["!<room>/**"]` alone | 11 | the same, plus the room's CLAUDE.md |
 | `--setting-sources ""` | 2 | git status and commit subjects of the parent repository |
@@ -27,7 +27,7 @@ Trap: Claude Code does not load any CLAUDE.md under a session scratchpad. A lab 
 | exclusion + `git init` + `--setting-sources project` + `--strict-mcp-config` + no git instructions | 1 | the room's CLAUDE.md |
 | `cleanroom.py run` | 0 | with `--room-config`: 1, the room's CLAUDE.md |
 
-`git init` stops the parent's skills, agents, commands, git status and worktrees, but not CLAUDE.md or `.mcp.json`. The negated glob is one line and covers user memory too. The documentation says only "glob syntax", so the lab has to keep proving it.
+`git init` stops the parent's skills, agents, commands, git status and worktrees, but not CLAUDE.md or `.mcp.json`. `~/.claude` is the `.claude/` of an ancestor for any directory under HOME, so the walk loads the user's CLAUDE.md and rules as project memory even where the user source is off; in a room outside HOME `--setting-sources project` drops them. The negated glob is one line and covers user memory too. The documentation says only "glob syntax", so the lab has to keep proving it.
 
 ## Tools
 
@@ -63,4 +63,11 @@ Three Haiku sessions with the real login and HOME, in `.agents/kein/runs/` of th
 - MCP tools passed with `--mcp-config`, `SendMessage` and `RemoteTrigger` are not limited.
 - A hard link already in the room counts as room material.
 - Not tested: Linux, linked worktrees, `claude --bg`, agent teams, resumed sessions.
-- The eval's arms run outside the repository because of the CLAUDE.md walk, and still receive `~/.claude/CLAUDE.md`. The negated exclusion could remove both constraints; that was not tried in the eval.
+
+## Applied to the eval
+
+The eval pins `CLAUDE_CONFIG_DIR`, which does move user memory, but its default run root is under HOME, so every arm, and any `claude` an arm started, still loaded `~/.claude/CLAUDE.md` and `~/.claude/rules` through the ancestor walk. `pin_memory` in `dev/eval/run.py` writes the exclusion into each arm's config home, where a nested `claude` gets it too. `lab/evalctx.py` shows both sides from recorded requests. With the real login at the default run root, the operator's CLAUDE.md was in the request before and absent after; the worktree's own file was in both. Earlier comparisons hold, since each arm got the same file, but their absolute rates were measured under it.
+
+Each replicate also records the instruction files it loaded (`instructions_loaded`), those from outside (`memory_outside`), and the outside paths its tool calls named (`reads_outside`). A worktree with no CLAUDE.md logs nothing, and that is not evidence. `reads_outside` misses a path computed inside a script.
+
+Not changed: an arm can still read outside its worktree, graders included; the sandbox is not used because a cross-vendor lane needs the operator's Codex home. A Claude judge still runs under the operator's config home. The lab never showed a parent AGENTS.md loading, pinned or not, so nothing here proves the exclusion for it. `sessions_outside` does not map `_` in a path, so a run root with an underscore reports its own worktrees as strays; the default root has none.
