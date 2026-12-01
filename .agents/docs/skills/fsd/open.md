@@ -88,3 +88,11 @@ The run went through three association designs before this one held: inference a
 `ocs state fsd start` is the only check of the flags: there is no read-only `ocs state fsd flags` or other command that resolves them without starting a run. Since a flag that only a stage this run does not run would take is dropped with a notice, only an unknown name, a parse error or a bad value refuses at `start`. The line is usually written by the orchestrating agent. A refusal is visible and recoverable: the launched session reports it and stops, the line is fixed, and the run is started again. So the command surface stays as it is until it is shown to be lacking.
 
 **Reopen when** a handoff-launched run stops at `start` on its `fsd-flags:` line. The shape then would be a check mode on `start` that resolves and prints without writing, not a new subcommand.
+
+## Stop 가드의 재무장이 fsd `state.json`만 본다 — 2026-12-02 제기
+
+Stop 가드는 직전 차단 뒤 fsd `state.json`의 바이트가 바뀌었을 때만 같은 사유로 다시 막는다(`scripts/hook.py`의 `_stop_guard_allows`). 그런데 `execute`나 `ralplan` 단계 안의 진행은 그 단계 런의 `state.json`을 바꾸고 fsd 쪽은 건드리지 않는다. 그래서 가장 흔한 경우인 무인 execute 단계 중간 종료는 한 턴에 대략 한 번만 막히고, fsd 명령이 state를 다시 쓸 때까지 다시 무장하지 않는다. 원래 결함을 좁혔을 뿐 닫지는 않았다. 지문에 fsd state가 `flow`로 가리키는 단계 런의 `state.json`을 더하면 닫힌다. 구현한 런이 남긴 잔여 위험이다.
+
+같은 런에 두 세션이 붙어 `prompt_id`가 번갈아 들어오면 기록이 런당 하나라 상한이 걸리지 않는다. 기록을 `prompt_id`별로 두면 막힌다. 사용자 프롬프트 없이 백그라운드 작업이 세션을 깨운 Stop의 `prompt_id`는 재지 않았는데, 어느 쪽이든 허용하거나 3회 예산을 다시 시작할 뿐이다.
+
+**Reopen when** 무인 fsd 런이 execute 단계 중간에 두 번째로 턴을 끝낸 기록이 나오거나, Stop 가드를 다음에 고칠 때. 지문 확장은 첫 문단만으로 할 수 있다.
