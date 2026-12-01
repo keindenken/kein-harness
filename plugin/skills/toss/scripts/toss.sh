@@ -1,7 +1,7 @@
 #!/bin/sh
 #: Toss a requirements or plan document to a fresh Claude session that runs /kein:fsd or /kein:execute on it, in a new Orca worktree or in this checkout.
 #
-# One command does the whole handoff: check Orca, put the flags where the run reads them, create the worktree, copy the document there, launch the session with a one-line prompt, and print the report. It does not wait for the run.
+# One command does the whole handoff: check Orca, put the flags and the reply address where the run reads them, create the worktree as a child of this branch, copy the document there, launch the session with a one-line prompt, and print the report. It does not wait for the run.
 #
 # Two modes. `--fsd` (the default) runs `/kein:fsd <doc>`, flags go into the document's `fsd-flags:` line, and the session starts as opus:medium. `--execute` runs `/kein:execute <doc> --executor lead`, flags go on the prompt line, and the session starts as sonnet:high.
 #
@@ -72,23 +72,22 @@ orca_require toss || exit 1
 case "$flags" in *'
 '*) die 'flags must be one line' 2 ;; esac
 
-# The launched session sees only the prompt, and for fsd only the path in it, so fsd flags go into the document. `start` refuses two `fsd-flags:` lines above the first `## ` heading, so the line replaces what is there.
-if [ "$mode" = fsd ] && [ -n "$flags" ]; then
-  python3 - "$abs" "$flags" <<'PY'
+# The launched session sees only the prompt, so what the run must know goes into the document as one `key: value` line above its first `## ` heading, replacing a line of that key already there. `start` refuses two `fsd-flags:` lines in that header.
+set_header_line() {
+  python3 - "$1" "$2" "$3" <<'PY'
 import re, sys
-path, flags = sys.argv[1], sys.argv[2]
+path, key, value = sys.argv[1:4]
 text = open(path, encoding="utf-8").read()
 heading = re.search(r"^## ", text, re.MULTILINE)
 cut = heading.start() if heading else len(text)
 head, rest = text[:cut], text[cut:]
-head = re.sub(r"^fsd-flags:[^\n]*\n?", "", head, flags=re.MULTILINE)
-if head and not head.endswith("\n"):
-    head += "\n"
-if head and not head.endswith("\n\n"):
-    head += "\n"
-open(path, "w", encoding="utf-8").write(head + "fsd-flags: " + flags + "\n\n" + rest)
+head = re.sub(r"^" + re.escape(key) + r":[^\n]*\n?", "", head, flags=re.MULTILINE)
+head = head.rstrip("\n") + "\n\n" if head.strip() else ""
+open(path, "w", encoding="utf-8").write(head + key + ": " + value + "\n\n" + rest)
 PY
-fi
+}
+
+[ "$mode" = fsd ] && [ -n "$flags" ] && set_header_line "$abs" fsd-flags "$flags"
 
 json_field() { python3 -c 'import json,sys
 d=json.load(sys.stdin)
@@ -105,13 +104,24 @@ if [ "$here" -eq 1 ]; then
   target=active
   wt_path=$repo
 else
-  created=$(cd "$repo" && orca worktree create --name "$name" --no-parent --json) || die 'orca worktree create failed'
+  # Orca records the lineage from --parent-worktree but starts the worktree from the repository's base unless --base-branch says otherwise, so the parent's branch is named as the base too. A detached parent is named by its commit.
+  base=$(git -C "$repo" branch --show-current)
+  [ -n "$base" ] || base=$(git -C "$repo" rev-parse HEAD)
+  created=$(cd "$repo" && orca worktree create --name "$name" --parent-worktree "path:$repo" --base-branch "$base" --json) || die 'orca worktree create failed'
   wt_id=$(printf '%s' "$created" | json_field result.worktree.id) || die 'orca worktree create did not succeed'
   wt_path=$(printf '%s' "$created" | json_field result.worktree.path)
   [ -n "$wt_id" ] && [ -n "$wt_path" ] || die 'orca worktree create returned no id or path'
-  # The new worktree branches from the repository's base, so a document that is uncommitted here, or committed only on this branch, is missing from it.
+  # The new worktree starts from this branch's last commit, so a document that is uncommitted here is missing from it.
   mkdir -p "$wt_path/$(dirname "$rel")" && cp "$abs" "$wt_path/$rel" || die "could not copy the document into $wt_path (the worktree is left there)"
   target=id:$wt_id
+fi
+
+# Where the run reports back: this terminal's handle, which `orca orchestration send --to` reaches while this pane is bound to a Run (the SessionStart hook binds it). The line goes on the copy the session reads, so the original document stays as it was.
+if [ -n "${ORCA_TERMINAL_HANDLE:-}" ]; then
+  set_header_line "$wt_path/$rel" report-to "$ORCA_TERMINAL_HANDLE"
+  report=$ORCA_TERMINAL_HANDLE
+else
+  report='none (this shell is not an Orca terminal)'
 fi
 
 # One short line: a long or multi-line prompt reaches the session as pasted text, the CLI then does not run the command, and neither fsd nor a user-only skill can be invoked by the model.
@@ -137,3 +147,4 @@ printf 'worktree: %s\n' "$wt_path"
 printf 'handle: %s\n' "$handle"
 printf 'prompt: %s\n' "$prompt_outcome"
 printf 'document: %s\n' "$rel"
+printf 'report-to: %s\n' "$report"

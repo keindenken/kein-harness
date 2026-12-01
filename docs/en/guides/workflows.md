@@ -77,11 +77,13 @@ Only you can start `/kein:fsd`; the model does not invoke it on its own. If a ru
 /kein:toss .agents/kein/plans/export-json.md --execute --model sonnet:medium
 ```
 
-`/kein:toss <requirements or plan path> [--fsd | --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]` creates a new Orca worktree, copies the document there, starts a Claude session in it, reports where it went, and stops. You do not wait for the run, and this session must not touch that worktree while the run lives. The document has to carry the whole brief, because the new session sees only that document.
+`/kein:toss <requirements or plan path> [--fsd | --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]` creates a new Orca worktree as a child of this checkout's branch, copies the document there, starts a Claude session in it, reports where it went, and stops. You do not wait for the run, and this session must not touch that worktree while the run lives. The document has to carry the whole brief, because the new session sees only that document.
 
 `--fsd` (the default) starts `/kein:fsd <path>` on `opus:medium`. `--execute` starts `/kein:execute <path> --executor lead` on `sonnet:high`, for when the interview and the plan are already done here and the new session only builds. `--model` names the model and, after a colon, the effort (`opus:high`, `sonnet:medium`).
 
 To give the run flags, add them after the worktree name. For `--fsd` the launched session sees only the path, so they are written into the document, before it is copied, as an `fsd-flags: <flags>` line above its first `##` heading, and the run's start reads them there. One line can go into documents whose runs start at different stages: a flag that only a stage its run does not run would take is dropped with a notice rather than refused. For `--execute` they follow the command on the prompt line.
+
+The run reports back to this session: when it finishes, or pauses on a question, it mails its summary to this terminal with `orca orchestration send`, and the mail reaches this session when it is idle. Inside Orca only; elsewhere the script prints `report-to: none` and nothing comes back.
 
 It needs Orca installed and running; it launches the session with `orca agent launch` and does not need Orca's orchestration setting. `ocs doctor` tells you whether Orca is `ready`. If you give `--fsd` only an idea, it first writes it into a requirements file.
 

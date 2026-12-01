@@ -77,11 +77,13 @@ Execute는 계획 또는 범위가 정해진 작업 브리프를 받습니다. �
 /kein:toss .agents/kein/plans/export-json.md --execute --model sonnet:medium
 ```
 
-`/kein:toss <requirements or plan path> [--fsd | --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]`는 새 Orca 워크트리를 만들고, 문서를 그곳에 복사하고, 그 안에서 Claude 세션을 시작하고, 어디로 갔는지 보고한 뒤 멈춥니다. 런을 기다릴 필요가 없으며, 런이 살아 있는 동안 이 세션은 그 워크트리를 건드리면 안 됩니다. 새 세션은 그 문서만 보므로, 문서가 브리프 전체를 담고 있어야 합니다.
+`/kein:toss <requirements or plan path> [--fsd | --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]`는 이 체크아웃의 브랜치의 하위로 새 Orca 워크트리를 만들고, 문서를 그곳에 복사하고, 그 안에서 Claude 세션을 시작하고, 어디로 갔는지 보고한 뒤 멈춥니다. 런을 기다릴 필요가 없으며, 런이 살아 있는 동안 이 세션은 그 워크트리를 건드리면 안 됩니다. 새 세션은 그 문서만 보므로, 문서가 브리프 전체를 담고 있어야 합니다.
 
 `--fsd`(기본)는 `/kein:fsd <path>`를 `opus:medium`으로 시작합니다. `--execute`는 인터뷰와 계획을 이 세션에서 이미 끝냈고 새 세션은 만들기만 할 때 `/kein:execute <path> --executor lead`를 `sonnet:high`로 시작합니다. `--model`은 모델과, 콜론 뒤에 effort를 지정합니다(`opus:high`, `sonnet:medium`).
 
 런에 플래그를 주려면 워크트리 이름 뒤에 덧붙입니다. `--fsd`에서는 시작된 세션이 경로만 보므로, 플래그는 문서를 복사하기 전에 문서의 첫 `##` 제목 위에 `fsd-flags: <flags>` 줄로 쓰이고, 런은 시작할 때 거기서 플래그를 읽습니다. 한 줄을 서로 다른 단계에서 시작하는 런의 문서들에 넣을 수 있습니다. 그 런이 실행하지 않는 단계만 받을 플래그는 거부되지 않고 알림과 함께 버려지기 때문입니다. `--execute`에서는 플래그가 프롬프트의 명령 뒤에 붙습니다.
+
+런은 이 세션에 결과를 보고합니다. 끝나거나 질문에서 멈추면 `orca orchestration send`로 요약을 이 터미널에 메일로 보내고, 메일은 이 세션이 유휴일 때 닿습니다. Orca 안에서만 되며, 밖에서는 스크립트가 `report-to: none`을 출력하고 돌아오는 것이 없습니다.
 
 Orca가 설치되어 실행 중이어야 합니다. 세션은 `orca agent launch`로 시작하며 Orca의 오케스트레이션 설정은 필요하지 않습니다. Orca가 `ready`인지는 `ocs doctor`가 알려 줍니다. `--fsd`에 아이디어만 주면 먼저 그것을 요구사항 파일로 씁니다.
 
