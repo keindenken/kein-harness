@@ -7,6 +7,9 @@ __pycache__/
 # Transient run state. Deliverables under .agents/kein/ are tracked.
 .agents/kein/runs/
 
+# `ocs team` leaves one report per worker run, named by its stamp (YYMMDD-HHMMSS-<lane>); reports other projects' sessions write are YYMMDD-<slug> and stay tracked.
+.agents/kein/reports/[0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]-*.md
+
 # Harvested corpora are tens of megabytes of other people's files; the scripts and derived JSON are what is kept.
 references/corpora/*/corpus/
 references/corpora/*/corpus-*/
