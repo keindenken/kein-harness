@@ -17,12 +17,6 @@ These were accepted because the lock exists to stop a lead from reaching the wai
 
 **Reopen when** a lead is seen reaching `--waive-audit` outside a typed turn, Claude Code exposes a signal on the `PreToolUse` payload that the turn came from a typed line, or a session is found whose payloads carry no `prompt_id`.
 
-## `check-waiver-lock` is not in CI
-
-`dev/libexec/check-waiver-lock` feeds the lock synthetic hook input, but `.github/workflows/ci.yml` lists its checks one by one and does not list it, while `check-git-guard` and `check-spawn-guard` are listed. A change that breaks the lock would pass CI. Adding it was outside the documentation task that wrote this record.
-
-**Reopen when** `.github/workflows/ci.yml` is next edited, or a change to the lock lands without `check-waiver-lock` having run in CI. The item is done once the check is in the matrix.
-
 ## Worker stopping is limited by what the run records
 
 Plain `/kein:cancel` stops a worker only when this session's own record links it to a cancelled run, because neither `execute` nor `ralplan` state records who was dispatched.
