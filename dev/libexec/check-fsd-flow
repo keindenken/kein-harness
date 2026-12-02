@@ -1807,6 +1807,85 @@ def _section_flow_guard_restart_flags():
         expect_view("the flagged replacement", stage_view(work, fsd_state, "execute"), second, "flow", True)
 
 
+# Section "cancel-cascade": the command sequence `/kein:cancel` prescribes ends every live run of a worktree.
+# A flow with a completed ralplan child and a live execute child, both joined by their pointers, and a live ralplan run that joined nothing: `fsd status` names the execute child, the nonterminal children abort before the fsd run, the unjoined run aborts last, and each reason lands where its workflow records it.
+# The completed receipt is never sent an abort, so its bytes stay as they were, and `check-worktree` finds no occupant afterwards.
+# A second fixture aborts the fsd run first, the order the skill forbids, and `check-worktree` must still name the execute child: that is why the children go first.
+CANCEL_REASON = "cancelled by the owner with /kein:cancel"
+
+
+def cancel_fixture(base, tag):
+    work, fsd_state, requirements = ralplan_flow(base, tag)
+    joined_plan = work / f"plan-{tag}-joined.md"
+    write_plan(joined_plan, "Draft", "first cut", "v0")
+    ralplan_child = start_ralplan_child(work, f"680101-000001-r-{tag}", joined_plan, requirements)
+    complete_ralplan_child(work, ralplan_child, joined_plan)
+    must(f"entering execute for {tag}", fsd(work, "enter", str(fsd_state), "execute"))
+    execute_child = start_execute_child(work, f"680101-000001-e-{tag}", joined_plan)
+    unjoined, _ = new_ralplan_child(work, f"680101-000002-r-{tag}-unjoined", requirements, extra=("--no-flow",))
+    return work, fsd_state, ralplan_child, execute_child, unjoined
+
+
+def occupant(work):
+    result = execute(work, "check-worktree", str(work / ".agents" / "kein" / "runs"), str(work))
+    return result.returncode, result.stdout
+
+
+def _section_cancel_cascade():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        work, fsd_state, ralplan_child, execute_child, unjoined = cancel_fixture(base, "cancel")
+        if read_json(ralplan_child)["lifecycle"] != "completed" or read_json(execute_child)["lifecycle"] not in ("active", "blocked", "interrupted") or read_json(unjoined)["lifecycle"] != "active":
+            failures.append("cancel: the fixture is not a completed ralplan child, a live execute child and a live unjoined ralplan run; the case proves nothing")
+        if "flow" in read_json(unjoined):
+            failures.append("cancel: the unjoined ralplan run carries a flow pointer; the case proves nothing")
+        code, text = occupant(work)
+        if code != 1 or str(execute_child) not in text:
+            failures.append(f"cancel: before the cascade check-worktree did not name the execute child: {code} {text!r}")
+
+        # The discovery path the skill relies on: `fsd status` names the joined children.
+        status = json.loads(must("cancel: fsd status", fsd(work, "status", str(fsd_state))).stdout or "{}")
+        stages = status.get("stages", {})
+        if stages.get("execute", {}).get("run") != str(execute_child):
+            failures.append(f"cancel: fsd status did not name the execute child before the cascade: {stages.get('execute')}")
+        if stages.get("ralplan", {}).get("run") != str(ralplan_child):
+            failures.append(f"cancel: fsd status did not name the completed ralplan child: {stages.get('ralplan')}")
+        receipt_before = ralplan_child.read_bytes()
+
+        # The skill's order: read the lifecycle, abort the nonterminal children, then the fsd run, then the unjoined run.
+        for label, path, runner in (("execute child", execute_child, execute), ("ralplan child", ralplan_child, ralplan)):
+            if read_json(path)["lifecycle"] in ("completed", "aborted"):
+                continue
+            must(f"cancel: aborting the {label}", runner(work, "abort", str(path), "--reason", CANCEL_REASON))
+        must("cancel: aborting the fsd run", fsd(work, "abort", str(fsd_state), "--reason", CANCEL_REASON))
+        if read_json(unjoined)["lifecycle"] not in ("completed", "aborted"):
+            must("cancel: aborting the unjoined ralplan run", ralplan(work, "abort", str(unjoined), "--reason", CANCEL_REASON))
+
+        for label, path in (("the execute child", execute_child), ("the unjoined ralplan run", unjoined)):
+            ended = read_json(path)
+            if ended["lifecycle"] != "aborted" or ended.get("reason") != CANCEL_REASON:
+                failures.append(f"cancel: {label} did not end aborted with the reason recorded: {ended.get('lifecycle')} {ended.get('reason')!r}")
+        ended = read_json(fsd_state)
+        if ended["lifecycle"] != "aborted" or ended.get("next_action") != f"aborted: {CANCEL_REASON}":
+            failures.append(f"cancel: the fsd run did not end aborted with the reason in next_action: {ended['lifecycle']} {ended.get('next_action')!r}")
+        if ralplan_child.read_bytes() != receipt_before:
+            failures.append("cancel: the completed ralplan receipt changed; the cascade never aborts a completed child")
+        code, text = occupant(work)
+        if code != 0:
+            failures.append(f"cancel: check-worktree still names an occupant after the cascade: {code} {text!r}")
+
+    # The order the skill forbids: with the fsd run aborted first, the live execute child still holds the worktree.
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp).resolve()
+        work, fsd_state, ralplan_child, execute_child, unjoined = cancel_fixture(base, "cancel-reversed")
+        must("cancel reversed: aborting the fsd run first", fsd(work, "abort", str(fsd_state), "--reason", CANCEL_REASON))
+        code, text = occupant(work)
+        if code != 1 or str(execute_child) not in text:
+            failures.append(f"cancel reversed: aborting the fsd run first did not leave the execute child occupying the worktree: {code} {text!r}")
+        if read_json(execute_child)["lifecycle"] == "aborted":
+            failures.append("cancel reversed: aborting the fsd run ended its execute child; the order protects nothing")
+
+
 SECTIONS = [
     ("flow-close-seam", (), _section_flow_close_seam),
     ("flow-resume-from-another-session", (), _section_flow_resume_from_another_session),
@@ -1818,6 +1897,7 @@ SECTIONS = [
     ("flow-not-joined", (), _section_flow_not_joined),
     ("flow-completed-stays-joined", (), _section_flow_completed_stays_joined),
     ("flow-state-shape", (), _section_flow_state_shape),
+    ("cancel-cascade", (), _section_cancel_cascade),
 ]
 SECTION_NAMES = [name for name, _, _ in SECTIONS]
 SECTION_DEPS = {name: deps for name, deps, _ in SECTIONS}
