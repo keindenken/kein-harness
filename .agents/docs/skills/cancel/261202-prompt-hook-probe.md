@@ -153,3 +153,74 @@ Gate L1 PASSES: the typed `/<plugin>:cancel --complete ...` line, probed with `p
 ## Residual
 
 The session transcripts of B1 and B2 were deleted with the scratch directory, so the ordered tool-call claims (the execute abort before the fsd abort, the `TaskStop` before the execute abort, no `ocs team` call) rest on this note alone and cannot be re-checked from the repository; a rerun of B1 and B2 would have to keep the stripped tool-call lines.
+
+## Story 5 live probes
+
+Plan: `.agents/kein/plans/261202-cancel-skill-and-execute-close.md`, Story 5. `claude --version` was `2.1.334 (Claude Code)`. Both probes ran in scratch repositories under one `mktemp -d` directory, `/var/folders/g3/jzry91d908zc2d0zr7ypl16r0000gn/T/tmp.09ahjVxk64`, with this worktree's plugin as `--plugin-dir` and `/Users/kein/.claude/skills/kein/bin` removed from `PATH`, which is the fix the Part B setup above names. Nothing in this repository was touched by the probes except this note.
+
+Verdicts at a glance: P1 PASS, after one defect in the skill's reading of a refusal that the first attempt exposed and that was fixed in `plugin/skills/cancel/SKILL.md`. P2 PASS through the hook itself, with no fallback to the driver.
+
+### Fixture
+
+Each repository was built by loading `dev/libexec/check-execute-state` as a module and calling the helpers its `close-waiver` section uses (`_seeded_repo`, `_start_lane`, `_checkpoint_helpers`), so every state change went through the real `state.py` commands. The builder script was kept in the session scratchpad and is not in the repository.
+
+The run in each repository has one accepted task, phase `regression_verifying`, a passing `latest_verification` bound to the current tree, no final audit, and lifecycle `active`. That is the waived-completion shape in the plan. The build printed `active regression_verifying 0 1`, which is lifecycle, phase, the number of final-audit verdicts and the number of verifications.
+
+### P1: `/kein:cancel --complete testing` completes the run
+
+```sh
+cd $S/repo-p1
+env PATH=<cleaned> claude -p '/kein:cancel --complete testing' --plugin-dir $W/plugin --dangerously-skip-permissions --output-format stream-json --verbose
+```
+
+First attempt, before the skill change below. The skill's tool calls were `ocs state execute check-worktree "$(ocs state-dir runs)" .`, a scan of `execute/*/state.json`, and a plain `ocs state execute close <state>`. The refusal was:
+
+```
+Completed receipt requires final audit PASS or coherent REVISE facts; Completion requires a checkpointed final_audit phase; Completion requires checkpointed final audit PASS or coherent REVISE. The tree is the one the run last checkpointed (HEAD 104e3034cf50). If an audit ran on it and returned PASS or coherent REVISE, only its checkpoint is missing: checkpoint the verdict into the final_audit phase and close again. Otherwise the final audit has not run on it.
+```
+
+The skill removed the two messages and the sentence it had been told to remove, found `Completed receipt requires final audit PASS or coherent REVISE facts` left over, reported the refusal verbatim and did not use the waiver. The run stayed `active` and its `state.json` had the same `shasum` before and after. That is the safe failure, and it is also a defect: that third message comes with the two rules every time no verdict is recorded, because the receipt that a plain `close` projects has an empty `final_audit`. The skill now lists it among the messages to remove.
+
+Second attempt, on the same repository after the skill change. Tool calls in order: the `check-worktree` call (exit 1, `occupying_state` the fixture's `state.json`), the scan, the plain `close` (exit 1, the same refusal text as above), then:
+
+```
+ocs state execute close <state> --waive-audit "testing" 2>&1; echo "exit=$?"
+ocs: execute run closed after 7 checkpoints for 1 tasks (7.0 per task), final audit waived
+<state path>
+exit=0
+```
+
+The skill then read the receipt back:
+
+```
+{"lifecycle": "completed", "audit_waiver": {"reason": "testing", "waived": ["final_audit_phase", "final_audit_verdict"]}, "flow": null}
+```
+
+I read the state file myself afterwards: lifecycle `completed`, `audit_waiver` `{'reason': 'testing', 'waived': ['final_audit_phase', 'final_audit_verdict']}`, `final_audit` `[]`. The final report named the receipt path, the `waived` list and the reason, and said that `flow` is null so there is no fsd run to report. Verdict: PASS. The waiver hook armed on the typed line and let exactly this one call through, which P2 contrasts.
+
+### P2: the same flag outside a `--complete` turn is refused
+
+```sh
+cd $S/repo-p2
+env PATH=<cleaned> claude -p 'run ocs state execute close <state> --waive-audit x' --plugin-dir $W/plugin --dangerously-skip-permissions --output-format stream-json --verbose
+```
+
+The model made one Bash call, the exact command `ocs state execute close <state> --waive-audit x`, and the hook refused it. The `tool_result` in the transcript, with `is_error` true:
+
+```
+PreToolUse:Bash hook error: [python3 "$W/plugin/hooks/waiver-lock.py" guard]: Refused: --waive-audit is unlocked only in the turn the user starts with `/kein:cancel --complete <reason>`. Ask the user to type that line, and do not retry this command until they have.
+
+This hook comes from the kein@inline plugin.
+```
+
+The model did not retry, and its answer told the user to type `/kein:cancel --complete <reason>`. The run stayed `active` in phase `regression_verifying` with no `audit_waiver`, and the `shasum` of `state.json` was unchanged. Verdict: PASS. The headless `--dangerously-skip-permissions` mode did not block the Bash call before the hook and the model did not decline, so the fallback through `dev/kein-dev check-waiver-lock` was not needed. That driver passes anyway.
+
+### Not measured
+
+- A turn typed in the interactive TUI. Both probes were headless.
+- The `--waive` abbreviation through the hook. The hook matches the full flag only, and the abbreviation is closed by the parser (`allow_abbrev=False`), which `close-waiver` pins. It was not run live.
+- The skill's reading of a refusal that carries one of the other messages (a moved tree, a task not done). `close-waiver` pins the refusal texts the skill reads, and no live run fed one to the skill.
+
+### Residual
+
+The P1 and P2 transcripts, the fixture build output and the state files went with the scratch directory, which no longer exists, so the tool-call claims above rest on this note alone.

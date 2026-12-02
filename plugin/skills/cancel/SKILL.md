@@ -1,19 +1,23 @@
 ---
 name: cancel
-description: End this worktree's live fsd, ralplan and execute runs, children first, recording why; with --complete, close a finished execute run whose final audit no longer binds.
+description: With a reason or none, end this worktree's live fsd, ralplan and execute runs, children first, recording why; with --complete <reason>, close this worktree's finished execute run whose final audit no longer binds, recording a waiver.
 argument-hint: "[<reason>] | --complete <reason>"
 disable-model-invocation: true
 ---
 
-End every live fsd, ralplan and execute run in this worktree, children first, and record the reason on each. The user typed this command, so do not ask them anything.
+The user typed this command, so do not ask them anything. It has two modes, chosen by the arguments.
 
-If the arguments begin with `--complete`, say that `--complete` mode is not available yet and stop, without aborting or stopping anything and without reading the rest of the arguments as a reason.
+- **Plain mode** (the arguments do not begin with `--complete` as a whole word): end every live fsd, ralplan and execute run in this worktree, children first, and record the reason on each. Follow every section below except `--complete <reason>`.
+- **Complete mode** (the arguments begin with `--complete` followed by whitespace or nothing; `--completely` does not begin it): close this worktree's finished execute run without its final audit, recording why. Follow only the section `--complete <reason>`, and abort nothing and stop nothing.
 
-Use only the existing `abort` commands. Do not edit a state file by hand, and do not run `ocs team close`, with or without `--discard`.
+Do not edit a state file by hand, and do not run `ocs team close`, with or without `--discard`. In plain mode use only the existing `abort` commands.
 
 ## The reason
 
-`<r>` is the text the user typed after `/kein:cancel`. If there is none, `<r>` is `cancelled by the owner with /kein:cancel`, because every `abort` refuses a blank reason.
+`<r>` is the reason the commands record, and it depends on the mode.
+
+- Plain mode: the text the user typed after `/kein:cancel`. If there is none, `<r>` is `cancelled by the owner with /kein:cancel`, because every `abort` refuses a blank reason.
+- Complete mode: the text the user typed after `--complete`, trimmed. There is no default, because it is the only record of why the audit was skipped.
 
 ## 1. Find the live runs
 
@@ -58,3 +62,21 @@ If one abort refuses, report its message verbatim and go on to the next run. One
 ## 4. Report
 
 List each run ended with its path, workflow, previous lifecycle and the reason recorded. execute and ralplan record it in `reason`, and fsd in `next_action`. Then list each subagent stopped, each `ocs team` lane named, and each worker left running with its link unknown. Include any refusal verbatim.
+
+## `--complete <reason>`
+
+Complete mode closes a run that finished its work but whose final audit does not bind to the tree, for example because the branch was rebased after the audit. It records `audit_waiver` in the receipt and keeps every other completion rule.
+
+If `<r>` is empty, say that `--complete` needs a reason, as in `/kein:cancel --complete <reason>`, and stop.
+
+1. Run `ocs state execute check-worktree "$(ocs state-dir runs)" .`. If it prints `"occupying_state": null`, say that this worktree has no live execute run and stop. Otherwise its `occupying_state` is the state file `<state>`. If a scan of `execute/*/state.json` under `ocs state-dir runs` shows a second live run for this worktree, list them and stop. Read the `lifecycle` of `<state>`. If it is not `active`, report the lifecycle and stop, because a blocked or interrupted run is refused with or without the waiver, and its plain refusal looks the same as one that can be waived. Recovery: clear the blocked or interrupted state with a checkpoint, or end the run with `/kein:cancel <reason>`.
+2. Run `ocs state execute close <state>` with no flag. If it succeeds, report the receipt path, say that no waiver was needed, and stop.
+3. Read its refusal. Remove from it the messages `Completion requires a checkpointed final_audit phase` and `Completion requires checkpointed final audit PASS or coherent REVISE`, the message `Completed receipt requires final audit PASS or coherent REVISE facts` (it comes with them whenever no verdict is recorded), and the closing span that begins `The tree is the one the run last checkpointed` and runs to the end of the refusal, ending `Otherwise the final audit has not run on it.` (three sentences, with the HEAD in parentheses). If any text is left, or if neither of the first two messages was there, report the whole refusal verbatim, do not use the waiver, and stop. Text that is left means something other than the audit is wrong. These are the common ones.
+   - `The tree no longer matches` or `Completed fingerprint does not match the worktree`: the tree moved. The sentence `The final audit is also not checkpointed` comes only with it. Recovery: undo the change, or run the verification again on the current tree and checkpoint it into the run, then ask the user to retype `/kein:cancel --complete <reason>`.
+   - `Completion requires checkpointed final verification`: no passing verification is bound to the current tree. Same recovery.
+   - `Completion requires every task accepted or withdrawn`, `Completion requires at least one accepted task` or `Completion requires every accepted task confirmed`: the work is not finished. Recovery: finish, withdraw or re-confirm the tasks, or end the run with `/kein:cancel <reason>`, then retype.
+   - `Terminal state cannot transition` or `Previous state is invalid`: the run is already ended or its state is damaged. Name the recovery as reading the state, not closing it.
+4. Otherwise run `ocs state execute close <state> --waive-audit "<r>"` once. The hook that guards the flag accepts it only in this turn and spends its permission on the first call, so if the call is refused, report the refusal verbatim and do not run it again. If `close` refuses, report its message verbatim and stop.
+5. Report the receipt path (`<state>`) and the `waived` list from the `audit_waiver` field of the receipt, then the reason it records.
+
+Do not touch a joined fsd run. If the receipt has a `flow` field, run `ocs state fsd status "$(ocs state-dir runs)/fsd/<flow.run>/state.json"`, report what it prints, and say that its closeout follows normally. If you cannot find that state, say so.
