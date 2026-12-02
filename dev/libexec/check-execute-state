@@ -9,7 +9,7 @@
 # Written because nothing else exercises this file. The one recorded execute run is a compacted
 # receipt, so no leftover candidate shows what a live loop actually costs.
 #
-# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, lead-dispatch, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, confidence-rungs, instruction-citations, future-time, role-normalization, legacy-commands, flow-pointer, and flow-validation -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
+# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, close-refusal-cause, lead-dispatch, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, confidence-rungs, instruction-citations, future-time, role-normalization, legacy-commands, flow-pointer, and flow-validation -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
 import concurrent.futures
 import hashlib
 import importlib.util
@@ -3084,6 +3084,136 @@ def _close_variants(tmp, refused):
         refused_and_wrote_nothing("closing a run before its final audit", context, ["Completion requires every task accepted or withdrawn", "Completion requires a checkpointed final_audit phase", "Completion requires checkpointed final verification", "Completion requires checkpointed final audit PASS or coherent REVISE"])
 
 
+def _section_close_refusal_cause(tmp):
+    # `close` names why it refused: the tree moved since the audit (`HEAD <old12> -> <new12>`, or `HEAD <x12> unchanged` and the component that moved), or only a checkpoint is missing, or both with the moved-tree sentence first. Each case builds its own throwaway repository and reads the HEADs from git, so the sentence is held to the real values and not to a literal.
+    verification = {"command": "true", "exit_code": 0, "observed_at": STAMP, "round": 1, "worktree_fingerprint": "auto"}
+    moved_marker = "The tree no longer matches"
+    fingerprint_mismatch = "Completed fingerprint does not match the worktree"
+    checkpoint_only = "only its checkpoint is missing"
+    not_checkpointed = "The final audit is also not checkpointed"
+    phase_rule = "Completion requires a checkpointed final_audit phase"
+    verdict_rule = "Completion requires checkpointed final audit PASS or coherent REVISE"
+
+    def lane(name, phase):
+        repo = _seeded_repo(tmp, name)
+        tasks = [{"id": "rc-task", "title": "task", "scope": ["task.txt"], "completion_condition": "task works", "verification_path": ["true"], "rationale": "refusal cause fixture"}]
+        state_path, candidate_path = _start_lane(repo, f"260101-000040-{name}", tasks, f"{name} fixture")
+        if not state_path.exists():
+            return None
+        current, attempt, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
+        must("dispatching rc-task", set_status("rc-task", "implementing"))
+        must("verifying rc-task", set_status("rc-task", "verifying", latest_verification=[verification]))
+        must("reviewing rc-task", set_status("rc-task", "reviewing"))
+        must("accepting rc-task", set_status("rc-task", "accepted", acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [split_verdict("rc-task", "PASS", 1)]}))
+
+        def enter(state):
+            state["phase"] = phase
+            state["latest_verification"] = [dict(verification, round=state["current_round"])]
+            if phase == "final_audit":
+                state["final_audit"] = [split_verdict("whole-change", "PASS", state["current_round"])]
+        if phase == "regression_verifying":
+            must("entering simplifying, the only way into regression_verifying", lambda state: state.update({"phase": "simplifying"}))
+        must(f"entering {phase}", enter)
+        candidate_path.unlink(missing_ok=True)
+        saved = current()
+        if saved["phase"] != phase or saved["lifecycle"] != "active" or [t["status"] for t in saved["tasks"]] != ["accepted"] or bool(saved["final_audit"]) != (phase == "final_audit"):
+            failures.append(f"the {name} fixture did not reach {phase} with one accepted task")
+            return None
+        return repo, state_path
+
+    def refusal(label, context, present, absent):
+        repo, state_path = context
+        before = state_path.read_bytes()
+        files_before = {str(p.relative_to(repo)) for p in (repo / ".agents").rglob("*") if p.is_file()}
+        result = run(repo, "close", str(state_path))
+        if result.returncode != 1:
+            failures.append(f"{label} exited {result.returncode}, not 1: {result.stderr.strip()}")
+        if result.stdout != "":
+            failures.append(f"{label} printed on stdout: {result.stdout!r}")
+        for text in present:
+            if text not in result.stderr:
+                failures.append(f"{label} does not say {text!r}: {result.stderr.strip()}")
+        for text in absent:
+            if text in result.stderr:
+                failures.append(f"{label} says {text!r}, which it must not: {result.stderr.strip()}")
+        if state_path.read_bytes() != before:
+            failures.append(f"{label} changed the state")
+        if {str(p.relative_to(repo)) for p in (repo / ".agents").rglob("*") if p.is_file()} != files_before:
+            failures.append(f"{label} added or removed files under the run directory")
+        return result.stderr
+
+    def head(repo):
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+    # (a) The tree is the one the run last checkpointed and no audit was checkpointed: only the checkpoint can be missing.
+    context = lane("rc-unmoved", "regression_verifying")
+    if context is not None:
+        repo, _ = context
+        refusal("closing before the audit was checkpointed, on an unmoved tree", context, [phase_rule, verdict_rule, checkpoint_only, f"HEAD {head(repo)[:12]}"], ["->", moved_marker, "close before committing", not_checkpointed])
+
+    # (b) A PASS was checkpointed and then a commit moved HEAD: the tree has to be audited again, and nothing about a missing checkpoint is said.
+    context = lane("rc-committed", "final_audit")
+    if context is not None:
+        repo, _ = context
+        old = head(repo)
+        git(repo, "commit", "-q", "--allow-empty", "-m", "committed after the audit")
+        refusal("closing after a commit moved HEAD", context, [fingerprint_mismatch, f"HEAD {old[:12]} -> {head(repo)[:12]}", "the final audit's fingerprint", "run verification and the final audit again", "close before committing", "rebase before the final audit"], [checkpoint_only, not_checkpointed, "unchanged"])
+
+    # (c) The report's shape: the audit never checkpointed and then a commit. Both causes are named and the moved one comes first.
+    context = lane("rc-both", "regression_verifying")
+    if context is not None:
+        repo, _ = context
+        old = head(repo)
+        git(repo, "commit", "-q", "--allow-empty", "-m", "committed before any audit was checkpointed")
+        moved = f"HEAD {old[:12]} -> {head(repo)[:12]}"
+        stderr = refusal("closing after a commit with no audit checkpointed", context, [phase_rule, verdict_rule, moved, "the fingerprint the run last checkpointed", not_checkpointed, "close before committing"], [checkpoint_only, "the final audit's fingerprint"])
+        if not (0 <= stderr.find(moved) < stderr.find(not_checkpointed)):
+            failures.append(f"closing after a commit with no audit checkpointed does not put the moved-tree sentence before the checkpoint one: {stderr.strip()}")
+
+    # (d) A PASS was checkpointed and then an untracked file appeared outside the run ledger: HEAD is the same, and the refusal says what moved.
+    context = lane("rc-untracked", "final_audit")
+    if context is not None:
+        repo, _ = context
+        (repo / "stray.txt").write_text("added after the audit\n")
+        refusal("closing after an untracked file appeared", context, [fingerprint_mismatch, f"HEAD {head(repo)[:12]} unchanged", "untracked content", "close before committing"], ["->", checkpoint_only, not_checkpointed, "staged changes", "unstaged changes"])
+
+    # A tracked file edited and staged after the audit is named by the component too.
+    context = lane("rc-staged", "final_audit")
+    if context is not None:
+        repo, _ = context
+        (repo / "seed.txt").write_text("changed\n")
+        git(repo, "add", "seed.txt")
+        refusal("closing after a staged change", context, [f"HEAD {head(repo)[:12]} unchanged", "its staged changes changed"], ["->", checkpoint_only, "untracked content", "unstaged changes"])
+
+    # A tracked file edited and left unstaged is named by its own component, and not as the staged one the substring would also match.
+    context = lane("rc-unstaged", "final_audit")
+    if context is not None:
+        repo, _ = context
+        (repo / "seed.txt").write_text("changed\n")
+        refusal("closing after an unstaged change", context, [f"HEAD {head(repo)[:12]} unchanged", "its unstaged changes changed"], ["->", "its staged changes", "untracked content", checkpoint_only])
+
+    # A tree that cannot be read leaves the refusal as the validator wrote it: the saved root names a directory that is gone, so the fingerprint read raises and none of the new sentences can be said.
+    context = lane("rc-unreadable", "regression_verifying")
+    if context is not None:
+        repo, state_path = context
+        saved = json.loads(state_path.read_text())
+        saved["worktree"]["root"] = str(Path(tmp) / "rc-unreadable-gone")
+        write(state_path, saved)
+        before = state_path.read_bytes()
+        result = run(Path(tmp), "close", str(state_path))
+        if result.returncode != 1 or result.stdout != "":
+            failures.append(f"closing a run whose worktree root is gone exited {result.returncode} with stdout {result.stdout!r}: {result.stderr.strip()}")
+        if phase_rule not in result.stderr or verdict_rule not in result.stderr:
+            failures.append(f"closing a run whose worktree root is gone does not print the validator's own messages: {result.stderr.strip()}")
+        for text in (moved_marker, checkpoint_only, not_checkpointed, "HEAD ", "->", "close before committing", "rebase before"):
+            if text in result.stderr:
+                failures.append(f"closing a run whose worktree root is gone says {text!r}, which it must not: {result.stderr.strip()}")
+        if not result.stderr.strip().endswith(verdict_rule):
+            failures.append(f"closing a run whose worktree root is gone does not end with the validator's messages unchanged: {result.stderr.strip()}")
+        if state_path.read_bytes() != before:
+            failures.append("closing a run whose worktree root is gone changed the state")
+
+
 def _section_close(tmp):
     # Before `close`, ending a run that finished meant a lead hand-building the completed receipt and calling `checkpoint`, with `completed_at` typed in by whoever wrote it and every other field copied by hand from the state. `close` builds the receipt from the saved state alone, reads the time at the checkpoint, and takes no candidate file. The oracle is the receipt the completion sections build by hand (`_hand_receipt`), put through `checkpoint` over the same saved state: `close`'s receipt must equal it in everything but `completed_at`. The fixture is chosen so that every optional part of the receipt is present: `primed`, `max_rounds`, an amendment, a withdrawn task, a task carrying a finding, a task that fixed one, and a run-level finding.
     receipt_fields = {"schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input", "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings"}
@@ -3093,7 +3223,7 @@ def _section_close(tmp):
         failures.append(f"the completed receipt's field set changed: {sorted(module.COMPLETED_FIELDS)} + {sorted(module.COMPLETED_OPTIONAL)}")
 
     def refused(label, result, reason, hint=False):
-        # `hint` is whether the refusal carries the sentence about closing before committing, which only the fingerprint refusal does.
+        # `hint` is whether the refusal carries the sentence about closing before committing, which every refusal of a run whose tree moved does, whichever rule refused it first, and no refusal of an unmoved tree does.
         if result.returncode == 0:
             failures.append(f"{label} was accepted and must not be")
         elif reason not in result.stderr:
@@ -6128,6 +6258,7 @@ SECTIONS = [
     ("withdraw", (), _section_withdraw),
     ("abort", (), _section_abort),
     ("close", (), _section_close),
+    ("close-refusal-cause", (), _section_close_refusal_cause),
     ("lead-dispatch", (), _section_lead_dispatch),
     ("submit", (), _section_submit),
     ("revision-confirmation", (), _section_revision_confirmation),

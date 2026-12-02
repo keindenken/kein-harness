@@ -149,6 +149,9 @@ ACCEPTED_TASK_FIELDS = frozenset({"id", "title", "completion_condition", "carrie
 ACCEPTED_TASK_OPTIONAL = frozenset({"fixed_findings", "lead_citations"})
 # The refusal a completed receipt gets when the tree no longer matches the fingerprint the final audit saw; `close` matches on this text to add its hint.
 FINGERPRINT_MISMATCH = "Completed fingerprint does not match the worktree"
+# The two completion refusals that mean the final audit is not checkpointed; `close` matches on their text to say whether only a checkpoint is missing.
+FINAL_AUDIT_PHASE_REFUSAL = "Completion requires a checkpointed final_audit phase"
+FINAL_AUDIT_VERDICT_REFUSAL = "Completion requires checkpointed final audit PASS or coherent REVISE"
 # `observed_at` and `reviewed_at` are captured by whichever step ran before the checkpoint that
 # records them, so they should never read later than that checkpoint's own clock. A few seconds
 # of slack absorbs ordinary drift between the process that captured the evidence and the one now
@@ -1681,7 +1684,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         if final_fingerprint != previous.get("worktree", {}).get("observed", {}).get("fingerprint"):
             errors.append("Completion must retain the final audited fingerprint")
         if previous.get("phase") != "final_audit":
-            errors.append("Completion requires a checkpointed final_audit phase")
+            errors.append(FINAL_AUDIT_PHASE_REFUSAL)
         previous_verification = previous.get("latest_verification", [])
         if not any(
             isinstance(item, dict) and item.get("exit_code") == 0
@@ -1696,7 +1699,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             or item.get("worktree_fingerprint") != final_fingerprint
             for item in previous_audit
         ):
-            errors.append("Completion requires checkpointed final audit PASS or coherent REVISE")
+            errors.append(FINAL_AUDIT_VERDICT_REFUSAL)
         # A final-audit verdict binds to completion the same way an acceptance verdict binds to a task, and `_verdict_coherence` already derives that binding from a reviewer list and a finding list: `PASS` needs none of the role's own findings present, `REVISE` needs at least one and none that blocks, `BLOCK` needs one that does. Reusing it here, against the run-level `unresolved_findings` rather than a task's, is what lets the final audit's stopping rule (`review-contract.md`, "Final Audit") end a sequence on a `REVISE` that carries a non-blocking finding instead of relabelling it `PASS` to get past this gate. `BLOCK` still cannot complete: the check above already refuses any verdict word outside `{PASS, REVISE}`, and a blocking finding can never reach this point in `unresolved_findings` to begin with -- `validate_state` already refuses one at the final_audit phase.
         #
         # This duplicates the coherence check `validate_state` already ran on the candidate itself, at the top of this function (`errors = validate_state(candidate, ...)`), once the candidate's own `lifecycle` is `completed` (`_verdict_coherence(final_audit, payload.get("carried_findings"))` under the completed branch there): completion's own projection invariants below force `candidate.final_audit` to equal `previous_audit` and `candidate.carried_findings` to equal `previous.unresolved_findings`, so under those invariants the two calls read identical values and this one never disagrees with the other. The call stays anyway. It is what would still catch an incoherent verdict at the transition itself, before a receipt is ever produced, if the projection invariants below were ever loosened to let a completion candidate diverge from what it completes.
@@ -2759,10 +2762,37 @@ def abort(destination: Path, reason: str) -> None:
     _promote(destination, candidate)
 
 
+def _close_refusal_sentences(state: Dict[str, Any], errors: List[str], current: Optional[Dict[str, str]]) -> List[str]:
+    """The sentences `close` appends to a refusal so the lead can tell a tree that moved from a checkpoint that is missing, each without its closing period.
+    `current` is the tree's fingerprint as read just now, or `None` when it could not be read, and then there is nothing to say about the tree and today's refusal stands.
+    A moved tree (`current` differs from the observed fingerprint) gets the sentence naming the HEADs, or `HEAD <x> unchanged` and the component that moved, what the old fingerprint was (the final audit's, or only the one the run last checkpointed when no audit was recorded), and that the verification and the final audit have to run again on this tree.
+    When the final-audit phase rule or the final-audit verdict rule also failed, a second sentence follows the moved-tree one, and on an unmoved tree that sentence is the only one: it says the tree is the one the run last checkpointed, and that an audit which already passed there needs only its checkpoint."""
+    observed = (state.get("worktree") or {}).get("observed") or {}
+    moved = current is not None and current.get("fingerprint") != observed.get("fingerprint")
+    audit_unchecked = FINAL_AUDIT_PHASE_REFUSAL in errors or FINAL_AUDIT_VERDICT_REFUSAL in errors
+    sentences: List[str] = []
+    if moved:
+        assert current is not None
+        old_head, new_head = str(observed.get("head"))[:12], current["head"][:12]
+        if old_head != new_head:
+            head_clause = f"HEAD {old_head} -> {new_head}"
+        else:
+            components = [label for key, label in (("index_sha256", "staged changes"), ("tracked_diff_sha256", "unstaged changes"), ("untracked_sha256", "untracked content")) if current.get(key) != observed.get(key)]
+            head_clause = f"HEAD {old_head} unchanged, but its {' and '.join(components)} changed"
+        old = "the final audit's fingerprint" if state.get("final_audit") else "the fingerprint the run last checkpointed"
+        sentences.append(f"The tree no longer matches {old}: {head_clause}. Undo the change, or run verification and the final audit again on this tree; close before committing, and rebase before the final audit")
+        if audit_unchecked:
+            sentences.append("The final audit is also not checkpointed in the final_audit phase, so the audit of this tree has to be checkpointed into it before closing")
+    elif audit_unchecked and current is not None:
+        sentences.append(f"The tree is the one the run last checkpointed (HEAD {str(observed.get('head'))[:12]}). If an audit ran on it and returned PASS or coherent REVISE, only its checkpoint is missing: checkpoint the verdict into the final_audit phase and close again. Otherwise the final audit has not run on it")
+    return sentences
+
+
 def close(destination: Path) -> None:
     """`final_audit -> completed`, the terminal end of a run that finished. The receipt is built from the saved state alone, so the lead hand-builds no candidate: every field is projected from the state exactly as `validate_transition` requires, `revision` is filled by the checkpoint, and `completed_at` is read here, when the checkpoint is made.
     The projection is not checked by this builder, but the validator's transition check is run over it before the checkpoint, because the checkpoint validates the candidate's own shape first and a receipt projected from a run that broke a completion rule would be refused for its shape (`Completed receipt requires accepted task summaries`) and never reach the rule's own message. A run that breaks a completion rule (a task not accepted or withdrawn, nothing accepted, a phase other than `final_audit`, an accepted task unconfirmed against the current input, a final audit or verification that does not stand) is therefore refused with that rule's own validator message, joined after any shape messages, and writes nothing. A run that is already terminal is refused here, before any candidate is built, with the validator's wording, `Terminal state cannot transition`, because a terminal receipt carries no `worktree.observed` to project from and an aborted one no `worktree` at all.
-    `worktree.final_fingerprint` is the saved state's own observed fingerprint, so any change the fingerprint reads after the final audit (HEAD, the staged or unstaged diff, untracked files outside the run ledger), a commit included, is refused at the checkpoint as `Completed fingerprint does not match the worktree`. That one refusal gets a sentence naming the cause and the recovery, since closing is the step a lead takes after committing out of habit; every other refusal is passed through as it is."""
+    The tree is read before any refusal, and when the saved state's own rules or the tree's fingerprint refuse the close, the message carries `_close_refusal_sentences`: whether the tree moved (`HEAD <old> -> <new>`, or `HEAD <x> unchanged` and the component that moved) or only a checkpoint is missing, the moved-tree sentence first when both apply.
+    `worktree.final_fingerprint` is the saved state's own observed fingerprint, so any change the fingerprint reads after the final audit (HEAD, the staged or unstaged diff, untracked files outside the run ledger), a commit included, is refused at the checkpoint as `Completed fingerprint does not match the worktree`. That refusal gets the sentence naming the cause and the recovery, since closing is the step a lead takes after committing out of habit; the refusal of any other rule is passed through as it is, with the sentences above only when they apply."""
     state = _load(destination)
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
         raise ValueError("Terminal state cannot transition")
@@ -2806,6 +2836,14 @@ def close(destination: Path) -> None:
     # This makes the same call `_promote` makes under the claim: the same revision, a fresh `now`, and the stamps and roles derived from the predecessor.
     # It runs first so the completion rules' own messages are not hidden by the receipt-shape messages, and it raises before `_promote` so nothing is written.
     transition_errors = validate_transition(state, {**copy.deepcopy(candidate), "revision": state.get("revision", -1) + 1}, datetime.now().astimezone())
+    # The tree is read here, before anything is refused, so a refusal can name whether it moved even when a completion rule failed first; a tree that cannot be read leaves the refusal as it was.
+    try:
+        current = worktree_fingerprint(Path(state_worktree.get("root")))
+    except (OSError, ValueError, TypeError):
+        current = None
+    sentences = _close_refusal_sentences(state, transition_errors, current)
+    if sentences:
+        raise ValueError(". ".join(["; ".join(transition_errors) or FINGERPRINT_MISMATCH, *sentences]) + ".")
     if transition_errors:
         raise ValueError("; ".join(transition_errors))
     try:
