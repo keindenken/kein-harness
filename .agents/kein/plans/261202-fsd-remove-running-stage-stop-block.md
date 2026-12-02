@@ -2,6 +2,8 @@
 
 Status: Draft — executable as written; the approach is the owner's decision, and the two judgement calls the plan makes itself (removing closeout.md's "Bringing the run to rest" section, and splitting the open Stop-guard residual) are argued in place and listed under Open Questions in case the owner wants the other answer.
 
+report-to: term_7facc7ba-fcfa-4d51-9a15-962bad8762ae
+
 ## Outcome, scope, non-goals
 
 Classification: focused removal in one hook mode, with its checks and prose.
