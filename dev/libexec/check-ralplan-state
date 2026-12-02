@@ -356,6 +356,28 @@ must abort "$ABORT" --reason "flow check"
 want_json "receipts (aborted receipt)" "$ABORT" lifecycle '"aborted"'
 want_json "receipts (aborted receipt)" "$ABORT" flow "$POINTER"
 
+# abort-terminal: abort refuses a completed or an aborted receipt up front, naming the terminal state and leaving the file's bytes as they were.
+# The refusal must not be the validator's `Previous state is invalid`, which a terminal receipt can draw first and which depends on the validator's ordering.
+sha_of() { python3 -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"; }
+# The damaged receipts are the aborted and the completed ones, each with the timestamp its lifecycle requires dropped: the validator refuses them as an invalid previous state, so only an up-front check that covers both lifecycles keeps that message from replacing the terminal one.
+# The valid completed receipt cannot tell an up-front check from the validator's own terminal branch, and the damaged one can.
+dropped() { python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+del state[sys.argv[3]]
+json.dump(state, open(sys.argv[2], "w"))' "$@"; }
+mkdir "$WORK/damaged-aborted" "$WORK/damaged-completed"
+dropped "$ABORT" "$WORK/damaged-aborted/state.json" aborted_at
+dropped "$JOIN" "$WORK/damaged-completed/state.json" completed_at
+for receipt in "$JOIN" "$ABORT" "$WORK/damaged-aborted/state.json" "$WORK/damaged-completed/state.json"; do
+  label=$(basename "$(dirname "$receipt")")
+  before=$(sha_of "$receipt")
+  fcapture "$PHYS" abort "$receipt" --reason late
+  [ "$status" -ne 0 ] || fail "flow-pointer: abort-terminal: abort over the $label receipt exited 0"
+  grep -q 'Terminal state cannot transition' "$WORK/err" || fail "flow-pointer: abort-terminal: abort over the $label receipt did not say the state is terminal: $(cat "$WORK/err")"
+  ! grep -q 'Previous state is invalid' "$WORK/err" || fail "flow-pointer: abort-terminal: abort over the $label receipt reached the validator's invalid-previous-state message: $(cat "$WORK/err")"
+  [ "$(sha_of "$receipt")" = "$before" ] || fail "flow-pointer: abort-terminal: abort over the $label receipt changed its bytes"
+done
+
 # none: with no fsd run beside it a run is shaped exactly as before, in every shape, and says nothing.
 NONE=$PHYS/flow-none/ralplan/260101-000003-none/state.json
 header Draft "Drafted." "flow body v0"

@@ -1110,6 +1110,8 @@ def complete(destination: Path) -> None:
 
 def abort(destination: Path, reason: str) -> None:
     state = _load_json(destination)
+    if state.get("lifecycle") in TERMINAL_LIFECYCLES:
+        raise ValueError("Terminal state cannot transition")
     receipt = {
         "schema_version": SCHEMA_VERSION,
         "workflow": "ralplan",
