@@ -1,0 +1,242 @@
+#!/usr/bin/env sh
+#: Feed the waiver lock the typed lines that open it and the Bash calls it must refuse, and fail if either side moved.
+#
+# The lock is two hooks in one file: `arm` on UserPromptSubmit writes a one-shot token when the user types `/kein:cancel --complete ...`, and `guard` on PreToolUse Bash refuses a command that carries the waiver flag unless that token is there. Both halves are driven here from synthetic hook input with KEIN_STATE_ROOT pinned to a scratch directory, because the hooks only load at session start and a live probe cannot run inside the session that edits them.
+# The flag text is spelled through $FLAG below so that a session which already has the guard loaded can still read and run this file.
+set -eu
+
+HOOK="${KEIN_ROOT:?}/hooks/waiver-lock.py"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+unset CLAUDE_PROJECT_DIR
+KEIN_STATE_ROOT="$tmp/root"
+export KEIN_STATE_ROOT
+TOKENS="$KEIN_STATE_ROOT/.agents/kein/runs/cancel"
+FLAG="--waive""-audit"
+failures=0
+
+fail() { printf 'check-waiver-lock: %s\n' "$1" >&2; failures=$((failures + 1)); }
+fresh() { rm -rf "$KEIN_STATE_ROOT"; }
+
+# payload <arm|guard> <session|-> <prompt_id|-> <lead|sub> <text>: a hook payload, where `-` leaves the field out.
+payload() {
+  python3 -c '
+import json, sys
+mode, session, prompt_id, who, text = sys.argv[1:6]
+p = {"hook_event_name": "UserPromptSubmit" if mode == "arm" else "PreToolUse", "cwd": "/tmp"}
+if session != "-":
+    p["session_id"] = session
+if prompt_id != "-":
+    p["prompt_id"] = prompt_id
+if mode == "arm":
+    p["prompt"] = text
+else:
+    p["tool_name"] = "Bash"
+    p["tool_input"] = {"command": text}
+if who == "sub":
+    p["agent_id"] = "a1"
+    p["agent_type"] = "kein:executor"
+print(json.dumps(p))' "$@"
+}
+
+# arm <session> <prompt_id> <text>: the hook must exit 0 and print nothing on stdout, whatever the line.
+arm() {
+  out=$(payload arm "$1" "$2" lead "$3" | python3 "$HOOK" arm 2>/dev/null) || fail "arm exited non-zero for: $3"
+  [ -z "$out" ] || fail "arm printed on stdout for: $3"
+}
+
+# call <session> <prompt_id> <lead|sub> <command>: the guard's exit status, stderr dropped.
+call() { payload guard "$1" "$2" "$3" "$4" | python3 "$HOOK" guard 2>/dev/null; }
+allow()  { label=$1; shift; if ! call "$@"; then fail "$label was refused and should not be"; fi; }
+refuse() { label=$1; shift; if call "$@"; then fail "$label was allowed and must not be"; fi; }
+
+has_token()  { [ -e "$TOKENS/$1.json" ]; }
+need_token() { has_token "$2" || fail "$1: the token for $2 is missing and should be there"; }
+no_token()   { ! has_token "$2" || fail "$1: the token for $2 is there and should not be"; }
+backdate()   { python3 -c '
+import json, sys
+path = sys.argv[1]
+token = json.load(open(path))
+token["created_at"] -= float(sys.argv[2])
+json.dump(token, open(path, "w"))' "$TOKENS/$1.json" "$2"; }
+
+CLOSE="ocs state execute close s.json $FLAG \"r\""
+DIRECT="python3 /x/state.py close s.json $FLAG r"
+EQUALS="python3 /x/state.py close s.json $FLAG=r"
+
+# No token: refused, in each spelling of the command.
+fresh
+refuse "a lead call with no token"                  s1 p1 lead "$CLOSE"
+refuse "a direct state.py call with no token"       s1 p1 lead "$DIRECT"
+refuse "the --flag=value spelling with no token"    s1 p1 lead "$EQUALS"
+
+# The typed line opens one call, once.
+fresh
+arm s1 p1 "/kein:cancel --complete done"
+need_token "after arm" s1
+allow "the lead's call in the armed turn"           s1 p1 lead "$CLOSE"
+no_token "after the allowed call" s1
+refuse "a second identical call"                    s1 p1 lead "$CLOSE"
+
+# Each spelling passes when armed.
+fresh
+arm s1 p1 "/kein:cancel --complete done"
+allow "a direct state.py call when armed"           s1 p1 lead "$DIRECT"
+arm s1 p1 "/kein:cancel --complete done"
+allow "the --flag=value spelling when armed"        s1 p1 lead "$EQUALS"
+
+# Time cap.
+fresh
+arm s1 p1 "/kein:cancel --complete done"
+backdate s1 660
+refuse "a call 11 minutes after arm"                s1 p1 lead "$CLOSE"
+fresh
+arm s1 p1 "/kein:cancel --complete done"
+backdate s1 540
+allow "a call 9 minutes after arm"                  s1 p1 lead "$CLOSE"
+
+# Another session.
+fresh
+arm s1 p1 "/kein:cancel --complete done"
+before=$(cat "$TOKENS/s1.json")
+refuse "a call from another session"                s2 p1 lead "$CLOSE"
+need_token "after the other session's refusal" s1
+[ "$(cat "$TOKENS/s1.json")" = "$before" ] || fail "s1's token changed after the other session's refusal"
+# A token file filed under s2's name but written for s1 must not open s2.
+cp "$TOKENS/s1.json" "$TOKENS/s2.json"
+refuse "a token whose session_id is another session's" s2 p1 lead "$CLOSE"
+
+# A token dated ahead of the clock: past a minute it is refused, within it the clock skew is allowed.
+fresh
+arm s1 p1 "/kein:cancel --complete done"
+backdate s1 -120
+refuse "a token dated 2 minutes ahead"              s1 p1 lead "$CLOSE"
+fresh
+arm s1 p1 "/kein:cancel --complete done"
+backdate s1 -30
+allow "a token dated 30 seconds ahead"              s1 p1 lead "$CLOSE"
+
+# Turn binding.
+fresh
+arm s1 p1 "/kein:cancel --complete done"
+refuse "a call in another turn (p2)"                s1 p2 lead "$CLOSE"
+fresh
+arm s1 p1 "/kein:cancel --complete done"
+allow "a call with no prompt_id (time cap only)"    s1 - lead "$CLOSE"
+fresh
+arm s1 - "/kein:cancel --complete done"
+allow "a call in any turn when the token has no prompt_id" s1 p9 lead "$CLOSE"
+
+# A subagent is refused and the token survives it.
+fresh
+arm s1 p1 "/kein:cancel --complete done"
+before=$(cat "$TOKENS/s1.json")
+refuse "a subagent's call"                          s1 p1 sub "$CLOSE"
+need_token "after the subagent's refusal" s1
+[ "$(cat "$TOKENS/s1.json")" = "$before" ] || fail "the token changed after the subagent's refusal"
+allow "the lead's call after the subagent's"        s1 p1 lead "$CLOSE"
+fresh
+refuse "a subagent's call with no token"            s1 p1 sub "$CLOSE"
+
+# What each refusal tells the model: the lead is told to ask the user, a worker is told to report to the lead.
+fresh
+lead_text=$(payload guard s1 p1 lead "$CLOSE" | python3 "$HOOK" guard 2>&1 >/dev/null || true)
+worker_text=$(payload guard s1 p1 sub "$CLOSE" | python3 "$HOOK" guard 2>&1 >/dev/null || true)
+case $lead_text in *"/kein:cancel --complete <reason>"*"Ask the user to type"*) ;; *) fail "the lead's refusal does not tell it to ask the user for the typed line: $lead_text" ;; esac
+case $worker_text in *"a worker does not close runs"*"Report to the lead"*) ;; *) fail "the worker's refusal does not tell it to report to the lead: $worker_text" ;; esac
+case $worker_text in *"Ask the user"*) fail "the worker's refusal tells it to ask the user: $worker_text" ;; esac
+case $lead_text in *"worker"*) fail "the lead's refusal mentions a worker: $lead_text" ;; esac
+
+# Lines that must arm nothing, and leave no directory behind.
+for line in \
+  "/kein:cancel" \
+  "/kein:cancel tidy up" \
+  "/kein:cancelled --complete x" \
+  "/kein:cancel-foo --complete x" \
+  "/kein:cancel --completed x" \
+  "/kein:cancel --complete-all x" \
+  "/kein:cancel --complete=x" \
+  "/kein:cancel done --complete" \
+  "/kein:cancel abandon, do not --complete it" \
+  "/kein:cancel x
+
+notes: --complete" \
+  "/kein:cancel
+--complete on the next line" \
+  "please /kein:cancel --complete x" \
+  "/cancel --complete x" \
+  "/kein:execute --complete x" \
+  "hello"
+do
+  fresh
+  arm s1 p1 "$line"
+  [ ! -e "$KEIN_STATE_ROOT/.agents" ] || fail "the line '$line' created state"
+  refuse "a call after the line '$line'" s1 p1 lead "$CLOSE"
+done
+
+# Lines that arm.
+for line in \
+  "/kein:cancel --complete x" \
+  "/kein:cancel --complete" \
+  "  /kein:cancel --complete spaced" \
+  "
+  /kein:cancel --complete after newlines" \
+  "/kein:cancel	--complete after a tab" \
+  "/kein:cancel --complete why it ended"
+do
+  fresh
+  arm s1 p1 "$line"
+  has_token s1 || fail "the line '$line' did not arm"
+done
+
+# Commands without the flag are allowed and write nothing.
+fresh
+allow "ls"                                          s1 p1 lead "ls"
+allow "execute close without the flag"              s1 p1 lead "ocs state execute close s.json"
+[ ! -e "$KEIN_STATE_ROOT/.agents" ] || fail "a command without the flag created state"
+
+# Unreadable or hostile input: the guard refuses when the command carries the flag, and arm stays silent and exits 0.
+fresh
+mkdir -p "$TOKENS/s1.json"
+refuse "a token path that cannot be read as a file" s1 p1 lead "$CLOSE"
+fresh
+mkdir -p "$TOKENS"
+printf 'not json' >"$TOKENS/s1.json"
+refuse "a token that is not JSON"                   s1 p1 lead "$CLOSE"
+fresh
+mkdir -p "$TOKENS"
+printf '{"prompt_id": "p1"}' >"$TOKENS/s1.json"
+refuse "a token with no session_id or created_at"  s1 p1 lead "$CLOSE"
+fresh
+arm s1 p1 "/kein:cancel --complete done"
+refuse "a payload with no session_id"               - p1 lead "$CLOSE"
+need_token "after the payload with no session_id" s1
+refuse "a payload whose session_id is not filename-safe" "../s1" p1 lead "$CLOSE"
+if printf 'not json %s' "$FLAG" | python3 "$HOOK" guard 2>/dev/null; then fail "a non-JSON payload carrying the flag was allowed"; fi
+if printf '[1, 2]' | python3 "$HOOK" guard 2>/dev/null; then :; else fail "a non-object payload without the flag was refused"; fi
+fresh
+printf 'not json' | python3 "$HOOK" arm >"$tmp/out" 2>/dev/null || fail "arm exited non-zero on a non-JSON payload"
+[ ! -s "$tmp/out" ] || fail "arm printed on a non-JSON payload"
+arm - p1 "/kein:cancel --complete x"
+arm "../s1" p1 "/kein:cancel --complete x"
+arm "a/b" p1 "/kein:cancel --complete x"
+[ ! -e "$KEIN_STATE_ROOT/.agents" ] || fail "arm wrote state for a missing or unsafe session_id"
+printf '{"session_id": "s1", "prompt": 7}' | python3 "$HOOK" arm >/dev/null 2>&1 || fail "arm exited non-zero on a non-string prompt"
+
+# hooks.json carries both entries.
+python3 - "$KEIN_ROOT/hooks/hooks.json" <<'PY' || failures=$((failures + 1))
+import json, sys
+hooks = json.load(open(sys.argv[1]))["hooks"]
+def commands(event, matcher=None):
+    return [h["command"] for g in hooks[event] if g.get("matcher") == matcher for h in g["hooks"]]
+for event, matcher, mode in (("UserPromptSubmit", None, "arm"), ("PreToolUse", "Bash", "guard")):
+    if not any("waiver-lock.py" in c and c.endswith(" " + mode) for c in commands(event, matcher)):
+        print(f"check-waiver-lock: hooks.json has no {event} entry for waiver-lock.py {mode}", file=sys.stderr)
+        sys.exit(1)
+PY
+
+if [ "$failures" -ne 0 ]; then
+  printf 'check-waiver-lock: %d check(s) failed\n' "$failures" >&2
+  exit 1
+fi
+printf 'check-waiver-lock: the waiver opens once, for the lead, in the turn the user typed it, and nowhere else, in every case driven here\n'

@@ -38,6 +38,14 @@
             "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hud/repair.sh\" >/dev/null 2>&1 || true"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/waiver-lock.py\" arm"
+          }
+        ]
       }
     ],
     "PreToolUse": [
@@ -56,6 +64,15 @@
           {
             "type": "command",
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/spawn-guard.py\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/waiver-lock.py\" guard"
           }
         ]
       }
