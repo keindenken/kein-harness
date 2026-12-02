@@ -61,7 +61,7 @@ HUD 세그먼트는 `model`, `project`, `git`, `ctx`, `5h`, `wk`입니다. 원�
 
 ## fsd 훅 끄기
 
-`/kein:fsd`는 실행되는 동안 훅을 작동시킵니다. 훅은 런이 아직 살아 있는 동안 턴이 끝나지 않게 막고, 알리고서 실행하지 않은 단계 전환을 잡아냅니다. 하나가 오작동하면 빈 파일을 만드세요.
+`/kein:fsd`는 실행되는 동안 훅을 작동시킵니다. 훅은 알리고서 실행하지 않은 단계 전환을 잡아내고, 그 전환이 남아 있는 동안 턴이 끝나지 않게 막습니다. 하나가 오작동하면 빈 파일을 만드세요.
 
 ```sh
 mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd" && touch "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd/hooks-off"

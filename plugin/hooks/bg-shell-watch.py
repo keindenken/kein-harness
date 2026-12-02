@@ -3,7 +3,7 @@
 
 Two modes share one state file per session. `start` runs on PostToolUse for Bash: a call with `tool_input.run_in_background` true carries `tool_response.backgroundTaskId`, and that id is the same one a later Stop payload lists in `background_tasks`, so the real start time is recorded here. A Stop payload has no start time of its own. `stop` runs on Stop: it matches `background_tasks` against the recorded starts and, for a shell running longer than its threshold, prints a `systemMessage` the user sees. A silent exit 0 is every other outcome.
 
-What it leaves alone: a subagent, and a shell whose command runs `ocs team` or `ocs ask`, because the lead is waiting on those on purpose (the same line `fsd`'s stop hook draws). A shell the hook never saw start is timed from the first Stop that lists it. The first notice for a shell comes at KEIN_BG_WATCH_MIN minutes (default 15); each later one at double the previous age, so a dev server left up on purpose is mentioned at 15, 30, 60 minutes and not on every turn. It never blocks and never raises. The state lives under the temp directory, keyed by session id, since a hook runs in any project.
+What it leaves alone: a subagent, and a shell whose command runs `ocs team` or `ocs ask`, because the lead is waiting on those on purpose. A shell the hook never saw start is timed from the first Stop that lists it. The first notice for a shell comes at KEIN_BG_WATCH_MIN minutes (default 15); each later one at double the previous age, so a dev server left up on purpose is mentioned at 15, 30, 60 minutes and not on every turn. It never blocks and never raises. The state lives under the temp directory, keyed by session id, since a hook runs in any project.
 """
 import json
 import os

@@ -3004,7 +3004,7 @@ def main() -> int:
         "Any other name is a document stage, placed before them, whose skill writes one file and ends it on a Status: line; "
         "its skill defaults to kein:<name> and name=skill picks another (a built-in takes no skill)"))
     start_parser.add_argument("--flags", default=None, metavar="<text>", help="the flags for ralplan and execute, as one string; write --flags=<text>, because argparse reads a value that starts with -- and has no space as an option, so --flags '--primed' would fail")
-    start_parser.add_argument("--interactive", default=None, metavar="name,...", help="comma-separated document stages whose skill talks with the user, so a turn may end while it runs (the interview is interactive by name)")
+    start_parser.add_argument("--interactive", default=None, metavar="name,...", help="comma-separated document stages whose skill talks with the user (the interview is interactive by name)")
 
     enter_parser = commands.add_parser("enter", help="mark a stage entered; idempotent, leaves any existing association untouched")
     enter_parser.add_argument("state", type=Path)

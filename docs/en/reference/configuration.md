@@ -139,7 +139,7 @@ The `/kein:fsd` skill declares its own hooks in its `SKILL.md` frontmatter, and 
 
 | Event | Matcher | Mode | What it does |
 | :--- | :--- | :--- | :--- |
-| `Stop` | all | `stop` | Blocks the end of a turn when a stage transition was announced but not taken, or while a non-interactive stage is still running. It lets the turn end when a background subagent or `ocs team` or `ocs ask` lane is running. |
+| `Stop` | all | `stop` | Blocks the end of a turn when a stage transition was announced but not taken. |
 | `PreToolUse` | `Write\|Edit\|MultiEdit\|NotebookEdit` | `pre-write` | Denies a file write while `fsd`'s own gap check reports that a stage transition is still owed, and the denial names the next step. It lets the stage's own finished document be written. |
 | `PostToolUse` | `Skill` | `post-skill` | Records a stage entry when a stage skill is invoked. |
 | `PostToolUse` | `Bash` | `post-bash` | Records the interview stage's association when its ledger is first validated with `ocs validate interview ledger <path>`. |

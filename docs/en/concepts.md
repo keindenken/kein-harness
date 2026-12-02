@@ -83,7 +83,7 @@ The plugin's hooks run in the background and mostly guard against specific failu
 - **Background shell watch.** When a background shell has run longer than `KEIN_BG_WATCH_MIN` minutes (default 15), you are told at the next stop, and again at double its age. It ignores subagents and `ocs team` and `ocs ask` lanes, which the lead is waiting on on purpose.
 - **Orca pane binding.** At the start or resume of a session inside an Orca pane, the pane is bound to its own home run so that mail from workers reaches the lead. It needs Orca's orchestration turned on (Settings > Experimental). Outside Orca this does nothing.
 - **HUD repair.** After each prompt, keeps the statusline in place if you applied the `hud` step of `/kein:onboard`.
-- **fsd hooks.** Only while `/kein:fsd` runs: they stop a turn from ending while the run is still live and catch a stage transition that was announced but not taken. They do nothing while a `hooks-off` file exists; see [Customizing](guides/customizing.md#turning-off-the-fsd-hooks).
+- **fsd hooks.** Only while `/kein:fsd` runs: they catch a stage transition that was announced but not taken and stop a turn from ending while that transition is owed. They do nothing while a `hooks-off` file exists; see [Customizing](guides/customizing.md#turning-off-the-fsd-hooks).
 
 ## Lanes and vendors
 

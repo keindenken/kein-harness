@@ -5,7 +5,6 @@
 import importlib.util
 import json
 import os
-import re
 import shlex
 import subprocess
 import sys
@@ -17,7 +16,6 @@ FSD = ROOT / "skills" / "fsd" / "scripts" / "state.py"
 EXECUTE = ROOT / "skills" / "execute" / "scripts" / "state.py"
 RALPLAN = ROOT / "skills" / "ralplan" / "scripts" / "state.py"
 HOOK = ROOT / "skills" / "fsd" / "scripts" / "hook.py"
-CLOSEOUT_MD = (ROOT / "skills" / "fsd" / "references" / "closeout.md").resolve()
 failures = []
 STAMP = "2026-01-01T00:00:00+09:00"
 
@@ -327,8 +325,8 @@ def postbash_payload(work, command, stdout=""):
             "cwd": str(work), "tool_use_id": "t1"}
 
 
-def assert_stop_blocks(label, work, expected_action_substring, config_dir=None, forbidden_substring=None, required_substrings=(), prompt_id=None, stop_hook_active=False):
-    result = run_hook(work, "stop", stop_payload(work, stop_hook_active=stop_hook_active, prompt_id=prompt_id), config_dir)
+def assert_stop_blocks(label, work, expected_action_substring, config_dir=None, forbidden_substring=None, required_substrings=(), prompt_id=None):
+    result = run_hook(work, "stop", stop_payload(work, prompt_id=prompt_id), config_dir)
     if result.returncode != 0:
         failures.append(f"{label}: stop hook exited {result.returncode} instead of blocking: {result.stderr!r}")
         return
@@ -356,30 +354,6 @@ def assert_stop_allows(label, work, stop_hook_active=False, config_dir=None, pro
     result = run_hook(work, "stop", stop_payload(work, stop_hook_active=stop_hook_active, prompt_id=prompt_id), config_dir)
     if result.returncode != 0 or result.stdout.strip():
         failures.append(f"{label}: stop hook did not allow: exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}")
-
-
-def assert_new_no_gap_reason_property(label, work, quoted_state, running_stage, forbidden_substrings=()):
-    """Property checks for the Stop hook's active-no-gap block reason (`_expected_active_no_gap_reason` covers the full text by exact equality elsewhere; this is for a fixture that asserts only a piece of the reason by substring): the running-stage sentence is present, `ocs ` appears exactly once, as `ocs state fsd gap <state>` -- the only command this reason ever prints, since it carries neither `next_action` nor `gap()`'s own diagnosis -- and none of `forbidden_substrings` (a fixture's own stale `next_action`, or `gap`'s own "no run linked yet" diagnosis) leaked into it."""
-    result = run_hook(work, "stop", stop_payload(work))
-    if result.returncode != 0:
-        failures.append(f"{label}: stop hook exited {result.returncode} instead of blocking: {result.stderr!r}")
-        return
-    try:
-        out = json.loads(result.stdout)
-    except (ValueError, json.JSONDecodeError):
-        failures.append(f"{label}: stop hook did not block: stdout={result.stdout!r} stderr={result.stderr!r}")
-        return
-    if out.get("decision") != "block":
-        failures.append(f"{label}: stop hook did not block: {out}")
-        return
-    reason = out.get("reason", "")
-    if f"{running_stage} is the stage running" not in reason:
-        failures.append(f"{label}: stop block reason did not name {running_stage} as the stage running: {reason!r}")
-    if reason.count("ocs ") != 1 or f"ocs state fsd gap {quoted_state}" not in reason:
-        failures.append(f"{label}: stop block reason must carry 'ocs ' exactly once, as 'ocs state fsd gap {quoted_state}': {reason!r}")
-    for forbidden in forbidden_substrings:
-        if forbidden in reason:
-            failures.append(f"{label}: stop block reason wrongly carried {forbidden!r}: {reason!r}")
 
 
 def assert_pretool_denies(label, work, expected_action_substring, tool_name="Write"):
@@ -451,27 +425,6 @@ def assert_joined_by_pointer(label, work, state_path, stage, child_path, connect
     saved = read_json(state_path)["stages"][stage]
     if saved["run"] is not None or saved["resolved_reference"] is not None:
         failures.append(f"{label}: the saved fsd state carries a pin for {stage} although the child joined by its own pointer: {saved}")
-
-
-def assert_diagnosis_names(label, work, state_path, stage, phrase):
-    # A block reason is asserted never to carry `gap`'s own diagnosis text, and that negative only means something where the diagnosis really carries it, so a case proves the diagnosis first.
-    result = fsd(work, "gap", str(state_path))
-    try:
-        diagnosis = json.loads(result.stdout).get("diagnosis") or {}
-    except (ValueError, json.JSONDecodeError):
-        diagnosis = {}
-    if phrase not in str(diagnosis.get(stage, "")):
-        failures.append(f"{label}: gap's diagnosis for {stage} does not carry {phrase!r}, so asserting that a block reason never carries it proves nothing: {diagnosis!r}")
-
-
-def _expected_active_no_gap_reason(quoted_state, running_stage):
-    """The full exact `"fsd: ..."` reason text `_active_no_gap_reason` prints for `running_stage` genuinely running and `quoted_state` -- `shlex.quote(str(state_path))` -- already resolved, hand-typed here, never derived from or imported through `hook.py`, so a mutation in `hook.py` cannot move both sides of a comparison together. `CLOSEOUT_MD` mirrors `hook.py`'s own resolution of the same reference file from its own location, computed once at import time since it is the same absolute path regardless of which fixture is asking. This is the whole reason, not merely a closing section, compared for exact equality wherever it is used -- catching an added sentence, dropped clause, or reworded exit anywhere in the message by inequality, whatever it says: comparing the whole reason rather than only a piece of it is what makes that guarantee hold regardless of which fields the reason happens to carry."""
-    return (
-        f"fsd: this run ({quoted_state}) is active and {running_stage} is the stage running. "
-        f"If you are waiting on another lane, confirm it is still alive; ending this turn to wait for its notification is then fine. "
-        f"Otherwise keep {running_stage} moving: `ocs state fsd gap {quoted_state}` says why it is stuck. "
-        f"To pause or end the run instead, follow \"Bringing the run to rest\" in {CLOSEOUT_MD}."
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -583,7 +536,7 @@ def _section_interview_aborted():
         assert_stop_blocks("row4 interview aborted", work, f"run ocs state fsd closeout {state_path}")
 
 # ---------------------------------------------------------------------------
-# Case: execute blocked with a parked, unanswered task (gap row 5) blocks Stop naming closeout, with the same `<state>` substitution. Then closeout, pause, answer, resume, and a post-skill `kein:execute` call: the execute run is still blocked, since its lead has not yet written the checkpoint that leaves it, so `gap()` itself reports no gap -- but the run is still `active` and `execute`, not `interview`, is the stage that is running, so the active-no-gap block fires here too: Stop blocks once, naming `execute` as the stage running (not the fixture's own `next_action`, and not `gap`'s own diagnosis), and pre-write still allows Write, since `mode_pre_write` reads only the existing gap check and this row never was one.
+# Case: execute blocked with a parked, unanswered task (gap row 5) blocks Stop naming closeout, with the same `<state>` substitution. Then closeout, pause, answer, resume, and a post-skill `kein:execute` call: the execute run is still blocked, since its lead has not yet written the checkpoint that leaves it, so `gap()` itself reports no gap and the run is `active`. Stop allows, since no gap is the only thing Stop blocks on, and pre-write still allows Write, since `mode_pre_write` reads only the existing gap check and this row never was one.
 
 def _section_execute_blocked_parked():
     with tempfile.TemporaryDirectory() as tmp:
@@ -622,9 +575,7 @@ def _section_execute_blocked_parked():
         if after_post_skill["stages"]["execute"]["status"] != "entered" or after_post_skill["stages"]["execute"]["run"] != str(execute_state):  # pin: this section reads the run through the pin
             failures.append("post-skill kein:execute after resume did not re-enter execute with the kept association")
 
-        assert_new_no_gap_reason_property(
-            "row5 post-resume, execute still blocked, no gap -- the active-no-gap block names the running stage, not next_action or a diagnosis clause",
-            work, shlex.quote(str(state_path)), "execute", (after_post_skill["next_action"],))
+        assert_stop_allows("row5 post-resume, execute still blocked, no gap -- Stop allows", work)
         assert_pretool_allows("row5 pre-write allows the lead's checkpoint candidate", work, "Write")
 
 # ---------------------------------------------------------------------------
@@ -767,7 +718,7 @@ def _section_occupant_block_action_runs_with_space_in_repository_path():
             failures.append("occupant-block-action-space: the worktree still reports an occupant after the printed action ran")
 
 # ---------------------------------------------------------------------------
-# Case: post-skill for `kein:ralplan` records the stage entry, and the next Stop blocks again -- ralplan, not interview, is the stage running, so the active-no-gap block picks the run right back up and names ralplan as the stage running, not the fixture's own `next_action`. Run twice -- the qualified form and the bare form -- since a real Skill-tool call was measured to leave either one verbatim in the hook's `tool_input.skill` (.agents/docs/skills/fsd/260919-hook-probe.md).
+# Case: post-skill for `kein:ralplan` records the stage entry, and the next Stop allows: the run is active with no gap, and an active run with no gap allows Stop whatever stage is entered. Run twice -- the qualified form and the bare form -- since a real Skill-tool call was measured to leave either one verbatim in the hook's `tool_input.skill` (.agents/docs/skills/fsd/260919-hook-probe.md).
 
 def _section_postskill_ralplan_forms():
     for slug, skill_name in (("ps-ralplan-qualified", "kein:ralplan"), ("ps-ralplan-bare", "ralplan")):
@@ -796,16 +747,12 @@ def _section_postskill_ralplan_forms():
             if after["stages"]["ralplan"]["status"] != "entered":
                 failures.append(f"{slug}: post-skill {skill_name!r} did not record the ralplan stage entry")
 
-            # ralplan is the stage running -- interview's own `status` is still `entered` too, from before, but `ralplan` is the *later* entered stage, so it is the one `_running_stage` reads as current -- and ralplan is not `interview`, so the block fires: Stop blocks again, naming ralplan as the stage running rather than the fixture's own `next_action`.
-            assert_diagnosis_names(f"{slug} ralplan is entered with no run", work, state_path, "ralplan", "no run linked yet")
-            assert_new_no_gap_reason_property(
-                f"{slug} next stop after post-skill -- ralplan is running, not interview", work,
-                shlex.quote(str(state_path)), "ralplan", (after["next_action"], "no run linked yet"))
+            assert_stop_allows(f"{slug} next stop after post-skill -- ralplan entered, active with no gap, Stop allows", work)
 
 # ---------------------------------------------------------------------------
-# Case: three genuinely live, running stages -- not merely "entered with no association yet" the way row1's second half is, but a real nonterminal run sitting in the stage's own run root -- all give no gap, and none of the three ever calls `attach`: no association is ever formed here at all, which is the point -- `gap`'s own reading of a genuinely running stage does not depend on anything having attached it. "No gap" while the run is still `active` does not mean Stop stays quiet on its own: `execute` and `ralplan` genuinely running still block Stop once, naming the running stage itself rather than the run's own `next_action` or `gap`'s own `diagnosis` for the unlinked stage (both present here, since none of the three ever attaches, so both must stay absent from the reason); pre-write is unaffected either way, since `mode_pre_write` never grew this check. `interview` stays the one exception -- a turn ending there is still correct, so it keeps allowing outright. Together these are what "blocks in a running non-interview stage, allows in a running interview" means for a stage that already has a live run behind it, as opposed to one that was just entered pending (covered in entry-stage-pending above).
+# Case: three genuinely live stages -- not merely "entered with no association yet" the way row1's second half is, but a real nonterminal run sitting in the stage's own run root -- all give no gap, and none of the three ever calls `attach`: no association is ever formed here at all, which is the point -- `gap`'s own reading of a genuinely live stage does not depend on anything having attached it. No gap on an `active` run means Stop allows, whatever stage is entered: `execute` and `ralplan` with a live run behind them allow just as `interview` does, and pre-write is unaffected either way. Together these are what an active run with no gap allowing Stop means for a stage that already has a live run behind it, as opposed to one that was just entered pending (covered in entry-stage-pending above).
 
-def _section_live_running_stages():
+def _section_live_stage_runs_allow_stop():
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
@@ -818,12 +765,8 @@ def _section_live_running_stages():
         execute_state = execute_start(work, execute_run_root, "live-execute", [execute_task("task-001", ["README.md"])])
         must("dispatching task-001 for live-execute", execute(work, "dispatch", str(execute_state), "task-001"))
 
-        next_action = read_json(state_path)["next_action"]
-        assert_diagnosis_names("live-execute: a brief run carries no pointer", work, state_path, "execute", "no run linked yet")
-        assert_new_no_gap_reason_property(
-            "live-execute: active run, task-001 implementing, no gap -- execute is running and not interview, so the block fires",
-            work, shlex.quote(str(state_path)), "execute", (next_action, "no run linked yet"))
-        assert_pretool_allows("live-execute: pre-write still allows Write while execute is genuinely running (mode_pre_write is unchanged)", work, "Write")
+        assert_stop_allows("live-execute: active run, task-001 implementing, no gap -- Stop allows", work)
+        assert_pretool_allows("live-execute: pre-write still allows Write while execute is live (mode_pre_write is unchanged)", work, "Write")
 
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
@@ -841,12 +784,8 @@ def _section_live_running_stages():
              "--summary", "check", "--lanes", "architect@claude,critic@claude"))
         must("opening ralplan round 1 for live-ralplan", ralplan(work, "open", str(ralplan_dest)))
 
-        next_action = read_json(state_path)["next_action"]
-        assert_diagnosis_names("live-ralplan: the run directory is stamped before this flow", work, state_path, "ralplan", "no run linked yet")
-        assert_new_no_gap_reason_property(
-            "live-ralplan: active run, phase reviewing, no gap -- ralplan is running and not interview, so the block fires",
-            work, shlex.quote(str(state_path)), "ralplan", (next_action, "no run linked yet"))
-        assert_pretool_allows("live-ralplan: pre-write still allows Write while ralplan is genuinely running (mode_pre_write is unchanged)", work, "Write")
+        assert_stop_allows("live-ralplan: active run, phase reviewing, no gap -- Stop allows", work)
+        assert_pretool_allows("live-ralplan: pre-write still allows Write while ralplan is live (mode_pre_write is unchanged)", work, "Write")
 
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
@@ -861,7 +800,7 @@ def _section_live_running_stages():
         write_active_ledger(interview_dir / "ledger.md", "260101-000000-live-interview", work, work, requirements_path)
 
         assert_stop_allows("live-interview: active ledger present, unassociated, no gap evidence", work)
-        assert_pretool_allows("live-interview: pre-write allows Write while interview is genuinely running", work, "Write")
+        assert_pretool_allows("live-interview: pre-write allows Write while interview is live", work, "Write")
 
 # ---------------------------------------------------------------------------
 # Case: post-skill's own off-switch guard. With the marker present, a skill name that would otherwise enter a real stage changes nothing at all -- not just "does not block", but leaves `state.json` byte-for-byte the state it read. Deleting the guard from `mode_post_skill` would still exit 0 and print nothing, so the silence alone cannot catch its absence; only the unchanged state can.
@@ -1094,7 +1033,7 @@ def _section_postskill_interview_forms():
             assert_stop_allows(f"{slug} next stop after post-skill", work)
 
 # ---------------------------------------------------------------------------
-# Case: the closeout path end to end. A completed execute receipt (the other half of the closeout row -- row5 above covers the blocked-with-parked-task half) blocks Stop and denies pre-write Write, both naming the same substituted closeout command; entering closeout then clears that gap row, but closeout is itself a running non-interview stage, so the active-no-gap block picks the run straight back up and Stop still blocks -- naming closeout as the stage running this time, never the gap action that already cleared. Pre-write keeps allowing Write regardless, since `mode_pre_write` never grew this check.
+# Case: the closeout path end to end. A completed execute receipt (the other half of the closeout row -- row5 above covers the blocked-with-parked-task half) blocks Stop and denies pre-write Write, both naming the same substituted closeout command; entering closeout then clears that gap row, and the run is active with no gap, so Stop allows. Pre-write keeps allowing Write regardless, since `mode_pre_write` never grew this check.
 
 def _section_closeout_path_end_to_end():
     with tempfile.TemporaryDirectory() as tmp:
@@ -1119,20 +1058,11 @@ def _section_closeout_path_end_to_end():
         assert_pretool_denies("closeout-path: execute completed, pre-write denies Write naming closeout", work, closeout_action, "Write")
 
         must("entering closeout for closeout-path", fsd(work, "closeout", str(state_path)))
-        # closeout is the stage genuinely running, and the reason never prints an `ocs state fsd closeout` step at all -- only `ocs state fsd gap <state>` -- so the whole reason is asserted against its exact expected text here: comparing the whole string, not a substring, is what catches an added sentence, dropped clause, or reworded exit anywhere in the message.
-        closeout_result = run_hook(work, "stop", stop_payload(work))
-        closeout_reason = json.loads(closeout_result.stdout).get("reason", "") if closeout_result.returncode == 0 else ""
-        expected_closeout_reason = _expected_active_no_gap_reason(shlex.quote(str(state_path)), "closeout")
-        if closeout_reason != expected_closeout_reason:
-            failures.append(
-                "closeout-path: block reason (closeout running) did not match its expected text exactly.\n"
-                f"  got:      {closeout_reason!r}\n"
-                f"  expected: {expected_closeout_reason!r}"
-            )
+        assert_stop_allows("closeout-path: after entering closeout, active with no gap -- Stop allows", work)
         assert_pretool_allows("closeout-path: after entering closeout, pre-write still allows Write", work, "Write")
 
 # ---------------------------------------------------------------------------
-# Case: the ordinary interview -> ralplan -> execute path joins every stage with no pin written for ralplan or execute. The interview ledger is linked by post-bash watching `ocs validate interview ledger`; the ralplan and execute runs join through the `flow` pointer their own `start` wrote, which `status`, `gap` and `close` find in the standard run directory beside the fsd run's own. The real start commands and their real stdout are still fed to post-bash, as a live session's hook would see them, and each leaves the fsd state file's bytes, inode and modification time unchanged. A completed ralplan (a receipt with no `input` field left) stays joined by its pointer once it compacts, the Stop and pre-write hooks read the joined children (`gap(state, state_path)`: the ralplan-completed row and the closeout row each fire from a child no pin names), and a `completed` fsd lifecycle allows Stop regardless of the stage evidence underneath -- the S1 no-gap block only ever applies to an `active` run. Required cases.
+# Case: the ordinary interview -> ralplan -> execute path joins every stage with no pin written for ralplan or execute. The interview ledger is linked by post-bash watching `ocs validate interview ledger`; the ralplan and execute runs join through the `flow` pointer their own `start` wrote, which `status`, `gap` and `close` find in the standard run directory beside the fsd run's own. The real start commands and their real stdout are still fed to post-bash, as a live session's hook would see them, and each leaves the fsd state file's bytes, inode and modification time unchanged. A completed ralplan (a receipt with no `input` field left) stays joined by its pointer once it compacts, the Stop and pre-write hooks read the joined children (`gap(state, state_path)`: the ralplan-completed row and the closeout row each fire from a child no pin names), and a `completed` fsd lifecycle allows Stop regardless of the stage evidence underneath. Required cases.
 
 def _section_postbash_ordinary_path_joins_by_pointer():
     with tempfile.TemporaryDirectory() as tmp:
@@ -1625,119 +1555,11 @@ def _section_paused_lifecycle():
         assert_pretool_allows("paused-case: lifecycle paused allows Write regardless of the evidence underneath", work, "Write")
 
 # ---------------------------------------------------------------------------
-# Case: the no-gap block lets a turn end while the Stop payload's `background_tasks` lists a running subagent or a running `ocs team`/`ocs ask` shell, which the lead is waiting on; any other shell (a dev server), an empty, missing or malformed list is not evidence and still blocks, and the gap block is never lifted. Payload shape measured in the wiki finding 261122-stop-hook-payload-lists-running-background-tasks.
+# Case: an active run with no gap allows Stop whatever stage is entered. An active run with `execute` entered and no association at all (so `gap()` reports no gap, with a `diagnosis`) allows Stop, with `stop_hook_active` unset and set, and the bounded guard never records anything for it: no `stop-guard.json` appears beside `state.json`, since a no-gap Stop never reaches the guard. `halted` and `aborted` -- the two terminal lifecycles `paused-lifecycle` above does not already cover -- allow regardless of which stage is entered, the same as `completed` (proved in postbash-ordinary-path-joins-by-pointer): the three terminal lifecycles are `_find_nonterminal_fsd_run`'s job to keep out of `_resolve` in the first place, while a `paused` run (proved just above) resolves and allows because `gap()` reports no gap for a non-active lifecycle. Three further fixtures below walk the real CLI through closeout, `close` and `halt`: a structural refusal (a task scoped to AGENTS.md) where `close` refuses and `halt` succeeds, ending `halted`; a fixable refusal (a retrospective missing an id) where `halt` itself answers that `close` would succeed, and fixing the retrospective -- not halting -- is what actually pauses the run; and the end with no question at all, where `close` refuses because execute is still live and `halt` ends it.
 
-def _section_stop_background_tasks():
-    def stop_with(work, tasks, missing=False):
-        payload = stop_payload(work)
-        if not missing:
-            payload["background_tasks"] = tasks
-        return run_hook(work, "stop", payload)
-
-    def shell(command):
-        return {"id": "b1", "type": "shell", "status": "running", "description": "d", "command": command}
-
-    def blocked(label, result, substring=""):
-        try:
-            out = json.loads(result.stdout) if result.stdout.strip() else None
-        except ValueError:
-            out = None
-        if result.returncode != 0 or out is None or out.get("decision") != "block" or substring not in out.get("reason", ""):
-            failures.append(f"background-tasks: {label}: expected a block containing {substring!r}: exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}")
-
-    spec = importlib.util.spec_from_file_location("fsd_hook_under_test", HOOK)
-    hook_module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(hook_module)
-
-    def lane_true(label, tasks):
-        # An exception inside the hook reads as an allow, so the allow cases also call the function itself.
-        try:
-            ok = hook_module._lane_still_running({"background_tasks": tasks}) is True
-        except Exception as error:
-            ok = False
-            label = f"{label} (raised {error!r})"
-        if not ok:
-            failures.append(f"background-tasks: {label}: _lane_still_running did not return True")
-
-    def allowed_tasks(label, work, tasks):
-        lane_true(label, tasks)
-        allowed(label, stop_with(work, tasks))
-
-    def allowed(label, result):
-        if result.returncode != 0 or result.stdout.strip():
-            failures.append(f"background-tasks: {label}: expected an allow: exit={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}")
-
-    subagent = {"id": "a1", "type": "subagent", "status": "running", "description": "d", "agent_type": "general-purpose"}
+def _section_active_no_gap_allows():
     with tempfile.TemporaryDirectory() as tmp:
-        work = (Path(tmp) / "repo").resolve()
-        init_repo(work)
-        run_root = work / ".agents" / "kein" / "runs" / "fsd"
-        approved_plan = work / "plan-background-tasks.md"
-        write_plan(approved_plan, "Approved")
-        state_path = fsd_start(work, run_root, "background-tasks", str(approved_plan))
-        must("entering execute for background-tasks", fsd(work, "enter", str(state_path), "execute"))
-
-        blocked("no background_tasks key", stop_with(work, None, missing=True), "execute is the stage running")
-        allowed_tasks("a running subagent", work, [subagent])
-        allowed_tasks("a running ocs team behind cd and &&", work, [shell('cd /x && ocs team codex --agent executor "t"')])
-        allowed_tasks("a running absolute-path ocs ask behind an assignment", work, [shell("FOO=1 /abs/plugin/bin/ocs ask codex 'q'")])
-        allowed_tasks("a malformed entry before a running subagent", work, ["junk", 3, None, subagent])
-        blocked("a dev server only", stop_with(work, [shell("pnpm dev")]), "execute is the stage running")
-        blocked("sleep and tail -f only", stop_with(work, [shell("sleep 40"), shell("tail -f x.log")]), "execute is the stage running")
-        blocked("ocs with another subcommand", stop_with(work, [shell("ocs state fsd gap x")]), "execute is the stage running")
-        blocked("ocs team named only in an argument", stop_with(work, [shell("echo ocs team")]), "execute is the stage running")
-        for label, command in (
-            ("a trailing ampersand", "ocs team codex x &"),
-            ("redirections", "ocs team codex x > out.log 2>&1"),
-            ("a glued redirection", "ocs team codex x>out"),
-            ("a tee segment", "cd /x && ocs team codex y | tee log"),
-            ("a trailing ampersand after a redirection", "ocs team codex x 2>&1 &"),
-            ("an ampersand redirection", "ocs team codex x &>log"),
-            ("a leading assignment before a chain", "FOO=1 && ocs team codex x"),
-        ):
-            allowed_tasks(f"ocs team with {label}", work, [shell(command)])
-        for label, command in (
-            ("bare ocs", "ocs"),
-            ("ocs alone behind cd", "cd /x && ocs"),
-            ("a dev server then ocs team", "pnpm dev; ocs team codex x"),
-            ("ocs team then a dev server", "ocs team codex x && pnpm dev"),
-            ("a dev server backgrounded before ocs team", "pnpm dev & ocs team codex x"),
-            ("ocs team backgrounded before a dev server", "ocs team codex x & pnpm dev"),
-            ("only cd and tee", "cd /x && tee log"),
-            ("an assignment then a dev server", "X=1; pnpm dev"),
-            ("a bare assignment", "FOO=1"),
-            ("an assignment line then a dev server line", "PORT=3000\npnpm dev"),
-            ("a lone ampersand in a cd segment", "cd /x & pnpm dev; ocs team y"),
-            ("a lone ampersand in a tee segment", "tee log & pnpm dev; ocs team y"),
-            ("a pipe-ampersand token", "ocs team x |& pnpm dev"),
-            ("an ampersand-semicolon token", "ocs team x &;pnpm dev"),
-            ("a command substitution", "ocs team x $(pnpm dev)"),
-        ):
-            blocked(label, stop_with(work, [shell(command)]), "execute is the stage running")
-        blocked("a running entry with no type", stop_with(work, [{"status": "running", "command": "ocs team x"}]), "execute is the stage running")
-        blocked("a completed ocs team shell", stop_with(work, [dict(shell("ocs team x"), status="completed")]), "execute is the stage running")
-        blocked("an empty list", stop_with(work, []), "execute is the stage running")
-        blocked("a string value", stop_with(work, "running"), "execute is the stage running")
-        blocked("a dict value", stop_with(work, {"status": "running", "type": "subagent"}), "execute is the stage running")
-        blocked("a list holding a non-dict", stop_with(work, ["subagent"]), "execute is the stage running")
-        blocked("an entry with no status", stop_with(work, [{"type": "subagent"}]), "execute is the stage running")
-        blocked("a finished subagent", stop_with(work, [dict(subagent, status="completed")]), "execute is the stage running")
-        blocked("a shell with a non-string command", stop_with(work, [shell(["ocs", "team"])]), "execute is the stage running")
-        blocked("a shell with no command", stop_with(work, [{"type": "shell", "status": "running"}]), "execute is the stage running")
-
-    with tempfile.TemporaryDirectory() as tmp:
-        work = (Path(tmp) / "repo").resolve()
-        init_repo(work)
-        run_root = work / ".agents" / "kein" / "runs" / "fsd"
-        fsd_start(work, run_root, "background-tasks-gap", "an idea")
-        blocked("a gap state with a running subagent", stop_with(work, [subagent]), "invoke /kein:interview")
-
-
-# Case: the active-no-gap block itself, isolated from the fixtures above that exercise it along the way. An active run with `execute` entered and no association at all (so `gap()` reports no gap, with a `diagnosis`) blocks Stop: the block itself, naming the running stage rather than the run's own stale `next_action` or `gap`'s own diagnosis, the demand to keep it moving with its lane-liveness check, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives (`closeout.md`'s "Bringing the run to rest"); the machine-wide off-switch is deliberately not offered, since it silently disables every hook mode for every fsd run -- then the same turn's next Stop over the unchanged state allows, which is the guarantee that keeps the block from looping (`_stop_guard_allows`, which both blocks go through). The off-switch marker allows outright too, over the same no-gap active state. `halted` and `aborted` -- the two terminal lifecycles `paused-lifecycle` above does not already cover -- allow regardless of which stage is entered, the same as `completed` (proved in postbash-ordinary-path-joins-by-pointer) and `paused` (proved just above): all four are `_find_nonterminal_fsd_run`'s job to keep out of `_resolve` in the first place, `paused` aside, which is why this block's own `lifecycle == "active"` guard never even has cause to fire for them. Three further fixtures below walk the real CLI to rest along that shared tail: a structural refusal (a task scoped to AGENTS.md) where `close` refuses and `halt` succeeds, ending `halted`; a fixable refusal (a retrospective missing an id) where `halt` itself answers that `close` would succeed, and fixing the retrospective -- not halting -- is what actually pauses the run; and the end exit with no question at all, where `close` refuses because execute is still live and `halt` ends it.
-
-def _section_active_no_gap_block():
-    with tempfile.TemporaryDirectory() as tmp:
-        # This fixture's own repository lives at a path containing a space, so the reason's `shlex.quote`d state path -- otherwise unexercised by any fixture feeding `_active_no_gap_reason` -- actually appears in its quoted form below, both where the reason names the run and inside `ocs state fsd gap <state>`.
+        # This fixture's own repository lives at a path containing a space, so the state path the hook resolves is not one a shell-unaware reader of it would get right by accident.
         work = (Path(tmp) / "repo with space").resolve()
         init_repo(work)
         run_root = work / ".agents" / "kein" / "runs" / "fsd"
@@ -1745,55 +1567,16 @@ def _section_active_no_gap_block():
         write_plan(approved_plan, "Approved")
         state_path = fsd_start(work, run_root, "active-no-gap", str(approved_plan))
         must("entering execute for active-no-gap", fsd(work, "enter", str(state_path), "execute"))
-        next_action = read_json(state_path)["next_action"]
-        quoted_state = shlex.quote(str(state_path))
-        assert_diagnosis_names("active-no-gap: execute is entered with no run", work, state_path, "execute", "no run linked yet")
+        status = json.loads(fsd(work, "status", str(state_path)).stdout)
+        if status["gap"] is not False or status["lifecycle"] != "active" or status["stages"]["execute"]["status"] != "entered":
+            failures.append(f"active-no-gap fixture did not reach an active run with execute entered and no gap, so the allows below would be vacuous: {status}")
 
-        result = run_hook(work, "stop", stop_payload(work))
-        if result.returncode != 0:
-            failures.append(f"active-no-gap: stop hook exited {result.returncode} instead of blocking on a genuinely running, unlinked stage: {result.stderr!r}")
-        else:
-            try:
-                out = json.loads(result.stdout)
-            except (ValueError, json.JSONDecodeError):
-                out = None
-            if out is None or out.get("decision") != "block":
-                failures.append(f"active-no-gap: stop hook did not block on a genuinely running, unlinked stage: stdout={result.stdout!r}")
-            else:
-                reason = out.get("reason", "")
-                if not reason.startswith("fsd:"):
-                    failures.append(f"active-no-gap: block reason is missing the 'fsd:' prefix: {reason!r}")
-                if next_action in reason:
-                    failures.append(f"active-no-gap: block reason wrongly carried the fixture's own stale next_action ({next_action!r} in {reason!r})")
-                if "no run linked yet" in reason:
-                    failures.append(f"active-no-gap: block reason wrongly carried gap()'s own diagnosis, which this reason never carries: {reason!r}")
-                if "<state>" in reason:
-                    failures.append(f"active-no-gap: block reason left the literal <state> placeholder unresolved: {reason!r}")
-                # The running stage's own name, not a hardcoded literal -- a mutation that swaps `running_stage` for a bogus literal must fail this.
-                if "execute is the stage running" not in reason:
-                    failures.append(f"active-no-gap: block reason did not name execute as the stage running: {reason!r}")
-                if reason.count("ocs ") != 1 or f"ocs state fsd gap {quoted_state}" not in reason:
-                    failures.append(f"active-no-gap: block reason must carry 'ocs ' exactly once, as 'ocs state fsd gap {quoted_state}': {reason!r}")
-                # Comparing the whole reason, by inequality against `_expected_active_no_gap_reason`, rather than only a closing section or a whitelist of allowed phrasings, is what catches an added sentence, dropped clause, or reworded exit anywhere in the message.
-                expected_reason = _expected_active_no_gap_reason(quoted_state, "execute")
-                if reason != expected_reason:
-                    failures.append(
-                        "active-no-gap: block reason did not match its expected text exactly.\n"
-                        f"  got:      {reason!r}\n"
-                        f"  expected: {expected_reason!r}"
-                    )
+        assert_stop_allows("active-no-gap: execute entered, nothing linked, no gap", work)
+        assert_stop_allows("active-no-gap: the same with stop_hook_active set", work, stop_hook_active=True)
+        if (state_path.parent / "stop-guard.json").exists():
+            failures.append("active-no-gap: a no-gap Stop wrote the guard's counter")
 
-        # The same turn over the same unchanged state allows, which is what keeps the block from looping -- proved here for the active-no-gap block specifically, not only for the gap block (stop-guard-rearm above). `stop_hook_active: true` on a payload of a new turn does not allow by itself.
-        assert_stop_blocks("active-no-gap: a first Stop of a new turn blocks with stop_hook_active set", work, "execute is the stage running", prompt_id="active-no-gap-turn", stop_hook_active=True)
-        assert_stop_allows("active-no-gap: the same turn over an unchanged state allows", work, stop_hook_active=True, prompt_id="active-no-gap-turn")
-
-        # The off-switch marker allows outright too, over the identical no-gap active state -- proved here for the new block specifically, not only for the pre-existing gap block (stop-off-switch above).
-        config_dir = Path(tmp) / "config"
-        (config_dir / "kein" / "fsd").mkdir(parents=True)
-        (config_dir / "kein" / "fsd" / "hooks-off").touch()
-        assert_stop_allows("active-no-gap: off-switch marker allows despite the same no-gap active state", work, config_dir=config_dir)
-
-    # `execute` -- not `interview` -- is entered before halting and before aborting below: `_find_nonterminal_fsd_run` excludes `halted`/`aborted` lifecycles from `_resolve` before `mode_stop` ever reads which stage is running, so neither fixture actually needs the `running_stage in (None, "interview")` exception to allow -- entering the one stage that exception does NOT cover is what keeps a reader from mistaking "it allows" for "because interview is running" when the real reason is the terminal lifecycle.
+    # `_find_nonterminal_fsd_run` excludes `halted`/`aborted` lifecycles from `_resolve` before `mode_stop` reads anything else, so the allow below comes from the terminal lifecycle, whatever stage was entered before halting or aborting.
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
@@ -1806,7 +1589,7 @@ def _section_active_no_gap_block():
         halted_state = read_json(state_path)
         if halted_state["lifecycle"] != "halted" or halted_state["stages"]["execute"]["status"] != "entered":
             failures.append(f"active-no-gap-halted fixture did not actually halt with execute entered, so the stop assertion below would be vacuous: {halted_state}")
-        assert_stop_allows("active-no-gap-halted: halted lifecycle allows regardless of stage evidence, execute (not interview) entered", work)
+        assert_stop_allows("active-no-gap-halted: halted lifecycle allows regardless of stage evidence, execute entered", work)
 
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
@@ -1820,97 +1603,9 @@ def _section_active_no_gap_block():
         aborted_state = read_json(state_path)
         if aborted_state["lifecycle"] != "aborted" or aborted_state["stages"]["execute"]["status"] != "entered":
             failures.append(f"active-no-gap-aborted fixture did not actually abort with execute entered, so the stop assertion below would be vacuous: {aborted_state}")
-        assert_stop_allows("active-no-gap-aborted: aborted lifecycle allows regardless of stage evidence, execute (not interview) entered", work)
+        assert_stop_allows("active-no-gap-aborted: aborted lifecycle allows regardless of stage evidence, execute entered", work)
 
-    # Case (round 6, finding 5): the pause exit's own printed recovery followed to the letter -- record a whole-run question, closeout, then close with the retrospective in this run's own directory citing the question's id -- actually reaches a Stop that allows, with execute still genuinely running and linked the whole time beforehand (the shape the block itself fires on).
-    with tempfile.TemporaryDirectory() as tmp:
-        work = (Path(tmp) / "repo").resolve()
-        init_repo(work)
-        run_root = work / ".agents" / "kein" / "runs" / "fsd"
-        approved_plan = work / "plan-pause-exit.md"
-        write_plan(approved_plan, "Approved")
-        state_path = fsd_start(work, run_root, "pause-exit", str(approved_plan))
-        must("entering execute for pause-exit", fsd(work, "enter", str(state_path), "execute"))
-
-        execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
-        execute_state = execute_start(work, execute_run_root, "pause-exit", [execute_task("task-001", ["README.md"])], plan_path=approved_plan)
-        must("attaching the execute run for pause-exit", fsd(work, "attach", str(state_path), "execute", str(execute_state)))  # pin: this section reads the run through the pin
-        must("dispatching task-001 for pause-exit", execute(work, "dispatch", str(execute_state), "task-001"))
-
-        assert_stop_blocks("pause-exit: active run, execute running and linked, no gap -- the block fires before its own pause exit is followed", work,
-                            "execute is the stage running")
-
-        q = must("recording the whole-run question for pause-exit",
-                 fsd(work, "question", str(state_path), "--stage", "execute", "--question", "does this change the release date?",
-                     "--options", "yes,no", "--recommended", "no",
-                     "--why-irreversible", "a missed release date cannot be undone", "--parks", "whole run"))
-        question_id = q.stdout.strip()
-        must("entering closeout for pause-exit", fsd(work, "closeout", str(state_path)))
-        retro = state_path.parent / "retro.md"
-        retro.write_text(f"{question_id} pending.\n")
-        must("pausing pause-exit by following the block's own pause exit -- retrospective inside this run's own directory, citing the question id",
-             fsd(work, "close", str(state_path), "--retro", str(retro)))
-        paused_state = read_json(state_path)
-        if paused_state["lifecycle"] != "paused":
-            failures.append(f"pause-exit fixture did not actually pause by following the printed exit, so the stop assertion below would be vacuous: lifecycle is {paused_state['lifecycle']!r}")
-
-        assert_stop_allows("pause-exit: following the block's own pause exit to the letter reaches a Stop that allows", work)
-
-    # Case: the running stage (execute) is already linked, but another entered stage (interview) is not. The reason carries `gap`'s own diagnosis for neither stage, so what is worth proving here is only that `_running_stage` still reports `execute`, not `interview`, as running, and that the reason never carries a diagnosis for either stage regardless. The fsd run enters at `execute` directly (an approved plan input), which leaves interview `skipped`, not `entered` -- `enter` itself refuses a skipped stage, so interview's own `entered` status here is hand-authored, the same way the all-`skipped` shape below is, to reach a shape `enter`'s own ordering has no way to produce live: an entered-but-unlinked interview sitting beside an entered-and-linked execute, the stage `_running_stage` reports as running since it is the last one entered.
-    with tempfile.TemporaryDirectory() as tmp:
-        work = (Path(tmp) / "repo").resolve()
-        init_repo(work)
-        run_root = work / ".agents" / "kein" / "runs" / "fsd"
-        approved_plan = work / "plan-active-no-gap-running-linked.md"
-        write_plan(approved_plan, "Approved")
-        state_path = fsd_start(work, run_root, "active-no-gap-running-linked", str(approved_plan))
-        state = read_json(state_path)
-        if state["entry"] != "execute" or state["stages"]["interview"]["status"] != "skipped":
-            failures.append(f"active-no-gap-running-linked fixture's own starting shape was not what this case assumes: entry={state['entry']!r}, interview={state['stages']['interview']}")
-        state["stages"]["interview"]["status"] = "entered"
-        write(state_path, state)
-        must("entering execute for active-no-gap-running-linked", fsd(work, "enter", str(state_path), "execute"))
-
-        execute_run_root = work / ".agents" / "kein" / "runs" / "execute"
-        execute_state = execute_start(work, execute_run_root, "active-no-gap-running-linked",
-                                       [execute_task("task-001", ["README.md"])], plan_path=approved_plan)
-        must("attaching the running stage's own live execute run", fsd(work, "attach", str(state_path), "execute", str(execute_state)))  # pin: this section reads the run through the pin
-
-        status_after = json.loads(fsd(work, "status", str(state_path)).stdout)
-        if status_after["stages"]["interview"]["association"] != "none":
-            failures.append(f"active-no-gap-running-linked fixture did not leave interview entered-but-unlinked, so this case would be vacuous: {status_after['stages']['interview']}")
-        if status_after["stages"]["execute"]["association"] != "kept":  # pin: this section reads the run through the pin
-            failures.append(f"active-no-gap-running-linked fixture did not leave execute entered-and-linked, so this case would be vacuous: {status_after['stages']['execute']}")
-        if status_after["gap"] is not False or "no run linked yet" not in (status_after.get("diagnosis") or {}).get("interview", ""):
-            failures.append(f"active-no-gap-running-linked fixture's own gap() did not report no-gap with interview named in its diagnosis, so this case does not actually exercise the two-reading difference: {status_after}")
-
-        assert_stop_blocks("active-no-gap-running-linked: execute is running and already linked, interview is entered but unlinked", work,
-                            "execute is the stage running",
-                            forbidden_substring="no run linked yet")
-
-    # Case: `running_stage` genuinely `None` -- every stage `skipped`, `lifecycle` still `active`, `gap()` reporting no gap. No builder writes this: `start`'s own entry-index rule only skips a stage strictly earlier than `entry`, and nothing marks `entry` itself `skipped`. Hand-authored, the same way the unparseable- and gap()-raises cases above are, to reach `mode_stop` with a shape no live run can produce (issue: `None != "interview"` would otherwise admit this past the interview exception and call `_active_no_gap_reason` with a `None` `running_stage`, which reads back as "None is the stage running").
-    with tempfile.TemporaryDirectory() as tmp:
-        work = (Path(tmp) / "repo").resolve()
-        init_repo(work)
-        run_root = work / ".agents" / "kein" / "runs" / "fsd"
-        approved_plan = work / "plan-active-no-gap-none-running.md"
-        write_plan(approved_plan, "Approved")
-        state_path = fsd_start(work, run_root, "active-no-gap-none-running", str(approved_plan))
-        state = read_json(state_path)
-        if state["entry"] != "execute" or state["stages"]["execute"]["status"] != "pending":
-            failures.append(f"active-no-gap-none-running fixture's own starting shape was not what this case assumes: entry={state['entry']!r}, execute={state['stages']['execute']}")
-        state["stages"]["execute"]["status"] = "skipped"
-        write(state_path, state)
-
-        status_after = json.loads(fsd(work, "status", str(state_path)).stdout)
-        if status_after["gap"] is not False or status_after["lifecycle"] != "active":
-            failures.append(f"active-no-gap-none-running fixture did not actually reach lifecycle active with no gap, so this case would be vacuous: {status_after}")
-        if any(status_after["stages"][stage]["status"] == "entered" for stage in ("interview", "ralplan", "execute", "closeout")):
-            failures.append(f"active-no-gap-none-running fixture left a stage entered, so running_stage would not actually be None: {status_after['stages']}")
-
-        assert_stop_allows("active-no-gap-none-running: every stage skipped, active, no gap -- a None running_stage must never reach the reason", work)
-
-    # Case (round 7, finding 1): the pause exit's own structural dead end, walked with the real CLI. A task scoped to AGENTS.md is a guard violation, and `_structural_close_blocker` returns that blocker before `close` ever reaches the retrospective, so `close` refuses over the guard and `halt` -- checking the identical blocker -- is the only command that actually works; the run ends `halted`.
+    # Case (round 7, finding 1): `close`'s structural dead end, walked with the real CLI. A task scoped to AGENTS.md is a guard violation, and `_structural_close_blocker` returns that blocker before `close` ever reaches the retrospective, so `close` refuses over the guard and `halt` -- checking the identical blocker -- is the only command that actually works; the run ends `halted`.
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
@@ -1941,7 +1636,7 @@ def _section_active_no_gap_block():
 
         assert_stop_allows("halt-guard: run ends halted after close refuses structurally and halt succeeds", work)
 
-    # Case (round 7, finding 1): the pause exit's tail followed to the letter, but the retrospective is missing an id. `close` refuses over the retrospective itself, not structurally, so `_structural_close_blocker` returns `None` and `halt` answers "close would succeed" -- the signal that fixing the retrospective, not halting, is what actually gets this run to rest.
+    # Case (round 7, finding 1): closeout then `close` over a retrospective that is missing an id. `close` refuses over the retrospective itself, not structurally, so `_structural_close_blocker` returns `None` and `halt` answers "close would succeed" -- the signal that fixing the retrospective, not halting, is what actually gets this run to rest.
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
@@ -1975,7 +1670,7 @@ def _section_active_no_gap_block():
 
         assert_stop_allows("halt-fixable: run pauses once the retrospective is fixed rather than halted", work)
 
-    # Case (round 7, finding 1): the end exit with no question recorded at all. `close` refuses because execute is still live and nothing is unanswered to pause it on -- structural (`_structural_close_blocker` returns the identical message), so `halt` succeeds outright.
+    # Case (round 7, finding 1): ending a run with no question recorded at all. `close` refuses because execute is still live and nothing is unanswered to pause it on -- structural (`_structural_close_blocker` returns the identical message), so `halt` succeeds outright.
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
@@ -1999,31 +1694,10 @@ def _section_active_no_gap_block():
         if ended_state["lifecycle"] != "halted":
             failures.append(f"halt-end fixture did not actually end halted: {ended_state['lifecycle']!r}")
 
-        assert_stop_allows("halt-end: run ends halted via the end exit with no question recorded", work)
+        assert_stop_allows("halt-end: run ends halted with no question recorded", work)
 
 # ---------------------------------------------------------------------------
-# Case: `closeout.md` carries the rest procedure `_active_no_gap_reason`'s own printed text only points at, rather than spelling out inline. Checks the section exists under its own exact heading, and that its body carries every piece of that procedure: the pause exit's full `question` command, the "already unanswered" skip condition, the closeout/close/halt tail, the retrospective's own path and id-citing requirement, the halt-vs-close refusal signal, and the residue warning about a stage run staying active underneath an ended fsd run.
-
-def _section_rest_procedure_in_closeout():
-    text = CLOSEOUT_MD.read_text()
-    heading = "## Bringing the run to rest"
-    if heading not in text.splitlines():
-        failures.append(f"rest-procedure-in-closeout: closeout.md is missing the exact heading {heading!r}: {CLOSEOUT_MD}")
-        return
-    rest = text.split(heading, 1)[1]
-    section = re.split(r"^## ", rest, maxsplit=1, flags=re.M)[0]
-    required = (
-        "ocs state fsd question", "--stage", "--why-irreversible", "--parks 'whole run'",
-        "already unanswered", "ocs state fsd closeout", "ocs state fsd close <state> --retro",
-        "under this run's own directory", "every assumption, question, and lesson id",
-        "ocs state fsd halt", "close would succeed", "stays active",
-    )
-    for phrase in required:
-        if phrase not in section:
-            failures.append(f"rest-procedure-in-closeout: {heading!r} is missing {phrase!r}")
-
-# ---------------------------------------------------------------------------
-# Case: the hooks on a chained state work exactly as they do on any other state. Slice 1's ralplan and execute runs join purely through the `flow` pointer their own `start` commands write, with no `attach` and no pin, post-bash being fed each real start command and leaving the fsd file's bytes, inode and modification time unchanged; slice 1 is then driven to a completed execute receipt and continued -- before any hook call on slice 2, a probe right there asserts slice 1 reads back `completed` and that a fresh `ocs state fsd start` for the same worktree already refuses on slice 2's own state path alone, never slice 1's. Slice 2's own ralplan-pending row is then checked: Stop blocks and pre-write denies naming the ordinary ralplan invocation and the requirements path, both remaining criteria (AC2 and the one whose own text carries a literal `<state>`) appear as their own exact list-entry line in each reason, `<state>` included verbatim -- `_gap_action` substitutes `<state>` only before the chain suffix separator -- and AC1, which slice 1 already covered, is named in neither reason. The continue reason driving this itself names no criterion id, so that last check cannot pass by accident. From there, post-skill enters slice 2's own ralplan and execute stages and slice 2's own runs join by the pointers their own starts write, the identical way slice 1's did, and the section ends on the no-gap block firing with its fixed reason text on slice 2's own state path once execute is genuinely running. Slice 1's own file is captured right after `continue` closes it and compared unchanged twice more: once post-skill has entered slice 2's ralplan, and again at the very end.
+# Case: the hooks on a chained state work exactly as they do on any other state. Slice 1's ralplan and execute runs join purely through the `flow` pointer their own `start` commands write, with no `attach` and no pin, post-bash being fed each real start command and leaving the fsd file's bytes, inode and modification time unchanged; slice 1 is then driven to a completed execute receipt and continued -- before any hook call on slice 2, a probe right there asserts slice 1 reads back `completed` and that a fresh `ocs state fsd start` for the same worktree already refuses on slice 2's own state path alone, never slice 1's. Slice 2's own ralplan-pending row is then checked: Stop blocks and pre-write denies naming the ordinary ralplan invocation and the requirements path, both remaining criteria (AC2 and the one whose own text carries a literal `<state>`) appear as their own exact list-entry line in each reason, `<state>` included verbatim -- `_gap_action` substitutes `<state>` only before the chain suffix separator -- and AC1, which slice 1 already covered, is named in neither reason. The continue reason driving this itself names no criterion id, so that last check cannot pass by accident. From there, post-skill enters slice 2's own ralplan and execute stages and slice 2's own runs join by the pointers their own starts write, the identical way slice 1's did, and the section ends on Stop allowing on slice 2's own state path once its execute run is linked, since an active run with no gap allows Stop. Slice 1's own file is captured right after `continue` closes it and compared unchanged twice more: once post-skill has entered slice 2's ralplan, and again at the very end.
 
 def _section_chain_hooks():
     with tempfile.TemporaryDirectory() as tmp:
@@ -2183,24 +1857,8 @@ def _section_chain_hooks():
                                        state2_path, stdout=execute2_result.stdout)
         assert_joined_by_pointer("chain-hooks slice 2: execute", work, state2_path, "execute", execute2_dest)  # join: slice 2's execute run, by its own pointer
 
-        # With slice 2's own execute run genuinely running and linked, stop blocks with the fixed no-gap text, named against slice 2's own state path.
-        quoted_state2 = shlex.quote(str(state2_path))
-        expected_reason_slice2 = _expected_active_no_gap_reason(quoted_state2, "execute")
-        stop_result_slice2_execute = run_hook(work, "stop", stop_payload(work))
-        if stop_result_slice2_execute.returncode != 0:
-            failures.append(f"chain-hooks: slice 2's stop hook exited {stop_result_slice2_execute.returncode} instead of blocking: {stop_result_slice2_execute.stderr!r}")
-        else:
-            try:
-                reason_slice2_execute = json.loads(stop_result_slice2_execute.stdout).get("reason", "")
-            except (ValueError, json.JSONDecodeError):
-                failures.append(f"chain-hooks: slice 2's stop hook did not block: stdout={stop_result_slice2_execute.stdout!r} stderr={stop_result_slice2_execute.stderr!r}")
-                reason_slice2_execute = None
-            if reason_slice2_execute is not None and reason_slice2_execute != expected_reason_slice2:
-                failures.append(
-                    "chain-hooks: slice 2's block reason (execute running) did not match its expected text exactly.\n"
-                    f"  got:      {reason_slice2_execute!r}\n"
-                    f"  expected: {expected_reason_slice2!r}"
-                )
+        # With slice 2's own execute run linked, the run is active with no gap, so stop allows.
+        assert_stop_allows("chain-hooks: slice 2 execute running, no gap -- Stop allows", work)
 
         # Slice 1's own file is unchanged from just after `continue` closed it to the end of this section.
         if state_path.read_bytes() != slice1_bytes_after_continue:
@@ -2355,43 +2013,7 @@ def _section_worktree_session_unrelated_repository_does_not_win():
         finally:
             LAUNCH_DIR = None
 
-# Case: the stage Stop reports as running is the last entered stage of the state's own stage order, not of a fixed list of names. A state whose pipeline holds a name no built-in has, entered, blocks Stop naming it; a pipeline without interview blocks on its entered ralplan; and a default state with no pipeline key still blocks on execute and allows an entered interview.
-
-def _section_pipeline_running_stage():
-    with tempfile.TemporaryDirectory() as tmp:
-        work = (Path(tmp) / "repo").resolve()
-        init_repo(work)
-        run_root = work / ".agents" / "kein" / "runs" / "fsd"
-        state_path = fsd_start(work, run_root, "pipeline-running", "an idea")
-        quoted = shlex.quote(str(state_path))
-        started = read_json(state_path)
-
-        def rewrite(pipeline, entered, entry):
-            state = json.loads(json.dumps(started))
-            names = pipeline + ["closeout"]
-            state["pipeline"] = pipeline
-            state["entry"] = entry
-            state["stages"] = {name: {"status": "entered" if name in entered else "pending", "run": None, "resolved_reference": None} for name in names}
-            write(state_path, state)
-
-        rewrite(["ralplan", "execute"], ["ralplan"], "ralplan")
-        assert_new_no_gap_reason_property("a pipeline without interview, ralplan entered", work, quoted, "ralplan")
-
-        # `probe` stands for a stage name outside the built-ins; the state is hand-built, and `gap` still answers no gap for it.
-        rewrite(["probe", "ralplan", "execute"], ["probe"], "probe")
-        assert_new_no_gap_reason_property("a pipeline led by a stage no built-in names, that stage entered", work, quoted, "probe")
-
-        # The default state, with no pipeline key: execute entered blocks, interview entered is the one stage a turn may end on.
-        state = json.loads(json.dumps(started))
-        state["stages"]["interview"]["status"] = "entered"
-        write(state_path, state)
-        assert_stop_allows("a default state with interview entered", work)
-        state["stages"]["ralplan"]["status"] = "entered"
-        state["stages"]["execute"]["status"] = "entered"
-        write(state_path, state)
-        assert_new_no_gap_reason_property("a default state with execute entered", work, quoted, "execute")
-
-# Case: a pipeline without a stage the default holds reaches rest through the same Stop hook. `interview,ralplan` and `ralplan,execute` are hand-built states: Stop blocks on the entry row and on the next-stage row, and once the pipeline's last work stage is done (ralplan, or execute) it blocks naming closeout; after closeout is entered the no-gap block names closeout as the stage running; and once the run is terminal Stop allows. For `interview,ralplan` the last stage is ralplan, which no execute-derived row follows, so the closeout row is the only thing that keeps Stop from holding the turn on a run with nothing left to name.
+# Case: a pipeline without a stage the default holds reaches rest through the same Stop hook. `interview,ralplan` and `ralplan,execute` are hand-built states: Stop blocks on the entry row and on the next-stage row, and once the pipeline's last work stage is done (ralplan, or execute) it blocks naming closeout; after closeout is entered the run is active with no gap, so Stop allows, and it still allows once the run is terminal. For `interview,ralplan` the last stage is ralplan, which no execute-derived row follows, so the closeout row is the only thing that keeps Stop from holding the turn on a run with nothing left to name.
 
 def _pipeline_stop_run(work, slug, pipeline, entry, input_value):
     # The state `start` writes for an idea, rewritten into a valid state for `pipeline` entered at `entry` over `input_value`.
@@ -2410,15 +2032,12 @@ def _pipeline_stop_run(work, slug, pipeline, entry, input_value):
 
 
 def _pipeline_stop_to_rest(label, work, state_path):
-    # From the last work stage done: the closeout row blocks Stop and denies Write, entering closeout leaves the no-gap block naming it, and a terminal run allows Stop.
+    # From the last work stage done: the closeout row blocks Stop and denies Write, entering closeout clears the row so Stop allows, and a terminal run allows Stop.
     closeout_action = f"run ocs state fsd closeout {state_path}"
     assert_stop_blocks(f"{label}: the last stage done, stop blocks naming closeout", work, closeout_action)
     assert_pretool_denies(f"{label}: the last stage done, pre-write denies Write naming closeout", work, closeout_action, "Write")
     must(f"entering closeout for {label}", fsd(work, "closeout", str(state_path)))
-    reason_result = run_hook(work, "stop", stop_payload(work))
-    reason = json.loads(reason_result.stdout).get("reason", "") if reason_result.returncode == 0 and reason_result.stdout.strip() else ""
-    if reason != _expected_active_no_gap_reason(shlex.quote(str(state_path)), "closeout"):
-        failures.append(f"{label}: after closeout was entered, stop did not block with the no-gap reason naming closeout: {reason!r}")
+    assert_stop_allows(f"{label}: closeout entered, active with no gap -- Stop allows", work)
     state = read_json(state_path)
     state["lifecycle"] = "completed"
     write(state_path, state)
@@ -2436,7 +2055,7 @@ def _section_pipeline_stop():
         state_path = _pipeline_stop_run(work, "pipeline-stop-ir", ["interview", "ralplan"], "interview", {"kind": "idea", "reference": None, "summary": "check"})
         assert_stop_blocks("interview,ralplan: the entry row", work, "invoke /kein:interview check")
         must("entering interview", fsd(work, "enter", str(state_path), "interview"))
-        assert_stop_allows("interview,ralplan: interview running", work)
+        assert_stop_allows("interview,ralplan: interview entered", work)
         interview_dir = work / ".agents" / "kein" / "runs" / "interview" / "260101-000000-pipeline-stop-ir"
         interview_dir.mkdir(parents=True)
         ledger = interview_dir / "ledger.md"
@@ -2449,7 +2068,7 @@ def _section_pipeline_stop():
         ralplan_result = must("starting the ralplan run", ralplan(work, "start", "--run-root", str(ralplan_run_root), "--slug", "pipeline-stop-ir", "--input", str(requirements_path),
                                                                   "--plan", str(plan_path), "--summary", "check", "--lanes", "architect@claude,critic@claude"))
         ralplan_dest = Path(ralplan_result.stdout.strip())
-        assert_new_no_gap_reason_property("interview,ralplan: ralplan running", work, shlex.quote(str(state_path)), "ralplan")
+        assert_stop_allows("interview,ralplan: ralplan entered, no gap -- Stop allows", work)
         must("opening ralplan round 1", ralplan(work, "open", str(ralplan_dest)))
         write_plan(plan_path, "Approved", "good", "v0")
         must("approving ralplan round 1", ralplan(work, "approve", str(ralplan_dest)))
@@ -2469,7 +2088,7 @@ def _section_pipeline_stop():
         ralplan_result = must("starting the ralplan run", ralplan(work, "start", "--run-root", str(work / ".agents" / "kein" / "runs" / "ralplan"), "--slug", "pipeline-stop-re",
                                                                   "--input", str(requirements_path), "--plan", str(plan_path), "--summary", "check", "--lanes", "architect@claude,critic@claude"))
         ralplan_dest = Path(ralplan_result.stdout.strip())
-        assert_new_no_gap_reason_property("ralplan,execute: ralplan running", work, shlex.quote(str(state_path)), "ralplan")
+        assert_stop_allows("ralplan,execute: ralplan entered, no gap -- Stop allows", work)
         must("opening ralplan round 1", ralplan(work, "open", str(ralplan_dest)))
         write_plan(plan_path, "Approved", "good", "v0")
         must("approving ralplan round 1", ralplan(work, "approve", str(ralplan_dest)))
@@ -2483,7 +2102,7 @@ def _section_pipeline_stop():
         must("completing execute", execute_complete(work, execute_state, ["task-001"]))
         _pipeline_stop_to_rest("ralplan,execute", work, state_path)
 
-    # interview: the interview is the whole pipeline. A turn may end while it runs, even with the document already Approved over a ledger that is still active, and the closeout row waits for the completed ledger.
+    # interview: the interview is the whole pipeline. Stop allows while it is entered, even with the document already Approved over a ledger that is still active, and the closeout row waits for the completed ledger.
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
@@ -2491,7 +2110,7 @@ def _section_pipeline_stop():
         state_path = _pipeline_stop_run(work, "pipeline-stop-i", ["interview"], "interview", {"kind": "idea", "reference": None, "summary": "check"})
         assert_stop_blocks("interview: the entry row", work, "invoke /kein:interview check")
         must("entering interview", fsd(work, "enter", str(state_path), "interview"))
-        assert_stop_allows("interview: interview running", work)
+        assert_stop_allows("interview: interview entered", work)
         interview_dir = work / ".agents" / "kein" / "runs" / "interview" / "260101-000000-pipeline-stop-i"
         interview_dir.mkdir(parents=True)
         ledger = interview_dir / "ledger.md"
@@ -2502,7 +2121,7 @@ def _section_pipeline_stop():
         write_completed_ledger(ledger, requirements_path)
         _pipeline_stop_to_rest("interview", work, state_path)
 
-    # execute: the entry row names the plan, a live execute run is the stage running, and a completed one names closeout.
+    # execute: the entry row names the plan, a live execute run allows Stop, and a completed one names closeout.
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
@@ -2512,7 +2131,7 @@ def _section_pipeline_stop():
         assert_stop_blocks("execute: the entry row", work, f"invoke /kein:execute {shlex.quote(str(plan_path))}")
         must("entering execute", fsd(work, "enter", str(state_path), "execute"))
         execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", "pipeline-stop-e", [execute_task("task-001", ["README.md"])], plan_path=plan_path)
-        assert_new_no_gap_reason_property("execute: execute running", work, shlex.quote(str(state_path)), "execute")
+        assert_stop_allows("execute: execute entered, no gap -- Stop allows", work)
         drive_task_to_acceptance(work, execute_state, "task-001")
         must("entering final_audit", execute_to_final_audit(work, execute_state))
         must("completing execute", execute_complete(work, execute_state, ["task-001"]))
@@ -2617,7 +2236,7 @@ def _section_document_postskill():
                 expected["probe"] = "entered"
                 if stage_statuses(state_path) != expected:
                     failures.append(f"{pipeline}: post-skill {skill!r} left the stages at {stage_statuses(state_path)}, not {expected}")
-                assert_new_no_gap_reason_property(f"{pipeline}: after post-skill {skill!r} probe is the stage running", work, shlex.quote(str(state_path)), "probe")
+                assert_stop_allows(f"{pipeline}: after post-skill {skill!r} probe is entered, no gap -- Stop allows", work)
 
     # The stage's own name is not its skill: only the skill's names enter it.
     for skill, entered in (("acme:scout", True), ("scout", True), ("probe", False), ("kein:probe", False), ("acme:probe", False), ("other:scout", False)):
@@ -2689,7 +2308,7 @@ def _section_document_postskill():
             if _file_fingerprint(state_path) != before:
                 failures.append(f"post-skill over {description} rewrote the state")
 
-# Case: Stop over a document stage. A turn may end while an interactive document stage is the one running and is blocked while a non-interactive one is; the interview keeps its exemption by name in a pipeline that holds it, with no `interactive` field on its entry; and once the document reads Approved the next-stage row blocks Stop whether or not the document was interactive. Of two document stages only the running one decides.
+# Case: Stop over a document stage. An entered document stage allows Stop whether or not it was started `--interactive`, while it is open; once the document reads Approved the next-stage row blocks Stop, and Aborted blocks on the closeout row, whether or not the document was interactive. A state whose entries are malformed degrades to a silent allow.
 
 def _section_document_stop():
     for pipeline in DOCUMENT_PIPELINES:
@@ -2701,15 +2320,9 @@ def _section_document_stop():
                 state_path = document_run(work, "dst-doc", pipeline, "probe" if interactive else None)
                 output = document_output(state_path)
                 must(f"entering probe for {label}", fsd(work, "enter", str(state_path), "probe"))
-                if interactive:
-                    assert_stop_allows(f"{label}: probe running", work)
-                else:
-                    assert_new_no_gap_reason_property(f"{label}: probe running", work, shlex.quote(str(state_path)), "probe")
+                assert_stop_allows(f"{label}: probe entered, no gap -- Stop allows", work)
                 write_document(output, "Draft")
-                if interactive:
-                    assert_stop_allows(f"{label}: probe open", work)
-                else:
-                    assert_new_no_gap_reason_property(f"{label}: probe open", work, shlex.quote(str(state_path)), "probe")
+                assert_stop_allows(f"{label}: probe open, no gap -- Stop allows", work)
                 write_document(output, "Approved")
                 following = DOCUMENT_NEXT[pipeline]
                 needle = "run ocs state fsd closeout" if following == "closeout" else f"invoke /kein:{following}"
@@ -2717,39 +2330,7 @@ def _section_document_stop():
                 write_document(output, "Aborted")
                 assert_stop_blocks(f"{label}: probe Aborted blocks on the closeout row", work, "run ocs state fsd closeout")
 
-    # The interview is exempt by name: its entry has no `interactive` field, and the document before it was not interactive.
-    with tempfile.TemporaryDirectory() as tmp:
-        work = (Path(tmp) / "repo").resolve()
-        init_repo(work)
-        state_path = document_run(work, "dst-interview", "probe,interview,ralplan,execute")
-        if "interactive" in read_json(state_path)["stages"]["interview"]:
-            failures.append("the fixture's interview entry carries an interactive field")
-        must("entering probe", fsd(work, "enter", str(state_path), "probe"))
-        write_document(document_output(state_path), "Approved")
-        assert_postskill_silent("post-skill kein:interview", work, "kein:interview")
-        assert_stop_allows("probe,interview,ralplan,execute: interview running after a non-interactive probe", work)
-
-    # Of two document stages only the running one decides.
-    for interactive, running_first in (("probe", True), ("scout", False)):
-        with tempfile.TemporaryDirectory() as tmp:
-            work = (Path(tmp) / "repo").resolve()
-            init_repo(work)
-            state_path = document_run(work, "dst-two", "probe,scout,execute", interactive)
-            quoted = shlex.quote(str(state_path))
-            must("entering probe", fsd(work, "enter", str(state_path), "probe"))
-            if running_first:
-                assert_stop_allows(f"--interactive {interactive}: probe running", work)
-            else:
-                assert_new_no_gap_reason_property(f"--interactive {interactive}: probe running", work, quoted, "probe")
-            write_document(document_output(state_path), "Approved")
-            assert_stop_blocks(f"--interactive {interactive}: probe Approved", work, "invoke /kein:scout")
-            must("entering scout", fsd(work, "enter", str(state_path), "scout"))
-            if running_first:
-                assert_new_no_gap_reason_property(f"--interactive {interactive}: scout running", work, quoted, "scout")
-            else:
-                assert_stop_allows(f"--interactive {interactive}: scout running", work)
-
-    # A state whose running entry or stages are malformed degrades to a silent allow.
+    # A state whose entered entry or stages are malformed degrades to a silent allow.
     malformed = {
         "an entered entry that is a string": lambda state: state["stages"].update({"probe": "oops"}),
         "stages that is a list": lambda state: state.update({"stages": []}),
@@ -2952,7 +2533,7 @@ SECTIONS = [
     ("occupant-block-action-runs-as-printed", (), _section_occupant_block_action_runs_as_printed),
     ("occupant-block-action-runs-with-space-in-repository-path", (), _section_occupant_block_action_runs_with_space_in_repository_path),
     ("postskill-ralplan-forms", (), _section_postskill_ralplan_forms),
-    ("live-running-stages", (), _section_live_running_stages),
+    ("live-running-stages", (), _section_live_stage_runs_allow_stop),
     ("postskill-off-switch", (), _section_postskill_off_switch),
     ("postskill-skipped-stage", (), _section_postskill_skipped_stage),
     ("stop-guard-rearm", (), _section_stop_guard_rearm),
@@ -2976,14 +2557,11 @@ SECTIONS = [
     ("postbash-heredoc-then-validate-attaches", (), _section_postbash_heredoc_then_validate_attaches),
     ("postbash-heredoc-indented-false-terminator-not-attached", (), _section_postbash_heredoc_indented_false_terminator_not_attached),
     ("paused-lifecycle", (), _section_paused_lifecycle),
-    ("active-no-gap-block", (), _section_active_no_gap_block),
-    ("stop-background-tasks", (), _section_stop_background_tasks),
-    ("pipeline-running-stage", (), _section_pipeline_running_stage),
+    ("active-no-gap-allows", (), _section_active_no_gap_allows),
     ("pipeline-stop", (), _section_pipeline_stop),
     ("document-postskill", (), _section_document_postskill),
     ("document-stop", (), _section_document_stop),
     ("document-prewrite", (), _section_document_prewrite),
-    ("rest-procedure-in-closeout", (), _section_rest_procedure_in_closeout),
     ("chain-hooks", (), _section_chain_hooks),
     ("worktree-session-hooks-see-the-run", (), _section_worktree_session_hooks_see_the_run),
     ("worktree-session-cwd-beats-project-dir", (), _section_worktree_session_cwd_beats_project_dir),
@@ -3051,7 +2629,7 @@ def main():
     if mode == "only":
         print(f"{SCRIPT_NAME}: ran {', '.join(run_order)}")
     else:
-        print("check-fsd-hooks: stop blocks on every gap row -- both flavors of the closeout row, execute completed and execute blocked with a parked task -- with the resolved state path substituted into the reason; once a run is active with no gap, stop blocks again on whichever stage is genuinely running -- ralplan, execute, or closeout -- naming that running stage, the demand to keep it moving and check a waited-on lane is still alive, its own `ocs state fsd gap <state>` pointer, and where the rest procedure lives in closeout.md's own \"Bringing the run to rest\", never the run's own stale next_action or gap's own diagnosis, except while interview is the one running, which still allows outright, the same as a freshly entered stage still pending, a paused lifecycle, and a completed, halted, or aborted one, regardless of the evidence underneath; the no-gap block lets a turn end while background_tasks lists a running subagent or an ocs team/ocs ask shell made only of those calls with cd and tee segments, and still blocks on any other shell, a mixed chain, a finished or malformed entry, and every gap row; the Stop guard allows a repeat of its own block over an unchanged run state within one prompt_id, blocks again once the state moves, allows every Stop of a turn after three blocks, restarts from zero on a new prompt_id, allows on a missing prompt_id or a corrupt counter file, and does not read stop_hook_active; the off-switch allows through either block, and neither block ever loops; unparseable or non-object stdin allows outright rather than falling through to an under-specified payload; pre-write denies only the write tools on the existing gap and names the same gap action the paired Stop assertion does, is never touched by the active-no-gap block, and its own off-switch allows a Write despite a real gap; post-skill records both the qualified and bare skill-name forms for both the entry stage and a downstream one, never blocks including through a skipped stage, and its own off-switch leaves state.json untouched; the pause -> answer -> resume -> post-skill(execute) sequence, with the run still blocked, also blocks Stop, naming execute as the stage running; and a chained state's own ralplan-pending row blocks Stop and denies pre-write, both naming the ordinary ralplan invocation and the requirements path, with every remaining acceptance criterion appearing as its own exact list line, an already-covered one appearing in neither, and `<state>` substituted only in the part of the action before the chain suffix separator; and a session moved into a linked worktree, whose hook process still names the launch checkout, has every hook read the run under the payload cwd first and fall back to CLAUDE_PROJECT_DIR when the cwd holds none; and a document stage is entered by post-skill under its skill's full or short name only, Stop lets a turn end while an interactive document stage or the interview runs and blocks while a non-interactive one does, and pre-write allows only the output of the document that completed the firing row, by resolved path, and says that document is Approved or Aborted and that writes stop until the next stage is entered")
+        print("check-fsd-hooks: stop blocks on every gap row -- both flavors of the closeout row, execute completed and execute blocked with a parked task -- with the resolved state path substituted into the reason; an active run with no gap allows stop whatever stage is entered, interactive or not -- ralplan, execute, closeout, a document stage or interview -- and writes nothing to the guard's counter, the same as a freshly entered stage still pending, a paused lifecycle, and a completed, halted, or aborted one, regardless of the evidence underneath; the Stop guard allows a repeat of its own block over an unchanged run state within one prompt_id, blocks again once the state moves, allows every Stop of a turn after three blocks, restarts from zero on a new prompt_id, allows on a missing prompt_id or a corrupt counter file, and does not read stop_hook_active; the off-switch allows through the gap block, and it never loops; unparseable or non-object stdin allows outright rather than falling through to an under-specified payload; pre-write denies only the write tools on the existing gap and names the same gap action the paired Stop assertion does, and its own off-switch allows a Write despite a real gap; post-skill records both the qualified and bare skill-name forms for both the entry stage and a downstream one, never blocks including through a skipped stage, and its own off-switch leaves state.json untouched; the pause -> answer -> resume -> post-skill(execute) sequence, with the run still blocked, allows stop; and a chained state's own ralplan-pending row blocks Stop and denies pre-write, both naming the ordinary ralplan invocation and the requirements path, with every remaining acceptance criterion appearing as its own exact list line, an already-covered one appearing in neither, and `<state>` substituted only in the part of the action before the chain suffix separator; and a session moved into a linked worktree, whose hook process still names the launch checkout, has every hook read the run under the payload cwd first and fall back to CLAUDE_PROJECT_DIR when the cwd holds none; and a document stage is entered by post-skill under its skill's full or short name only, Stop allows while one is entered and blocks on the next-stage and closeout rows once its document reads Approved or Aborted, and pre-write allows only the output of the document that completed the firing row, by resolved path, and says that document is Approved or Aborted and that writes stop until the next stage is entered")
 
 
 if __name__ == "__main__":
