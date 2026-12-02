@@ -78,6 +78,7 @@ Eval run directories are created in the hub's `../eval/`, which is outside the r
 | `check-ralplan-state` | Drive a full RALPLAN run through the state machine and fail if any invariant stopped holding. |
 | `check-spawn-guard` | Feed the spawn guard the worker calls it must refuse and the ones it must not, and fail if either side moved. |
 | `check-stage-flags` | Fail when fsd's `STAGE_FLAGS` table and the `argument-hint` lines of interview, ralplan, execute and fsd disagree on which stage takes which flag or what value it takes. |
+| `check-waiver-lock` | Feed the waiver lock the typed lines that open it and the Bash calls it must refuse, and fail if either side moved. |
 | `eval` | Run an A/B evaluation of skill variants against a pinned fixture, or a graded case with `--case`. |
 | `render-agents` | Render the canonical role library into a vendor's agent definitions. |
 

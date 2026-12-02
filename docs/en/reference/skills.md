@@ -2,7 +2,7 @@
 
 **English** | [한국어](../../ko/reference/skills.md)
 
-The harness ships nineteen skills: eighteen in the `kein` plugin (`plugin/skills/`) and one in the `kein-findings` plugin (`plugin-findings/skills/`). This page lists each one with how to invoke it, what it does, and what it writes. For the commands the skills call, see the [CLI reference](cli.md). For the roles they dispatch, see the [agents reference](agents.md).
+The harness ships twenty skills: nineteen in the `kein` plugin (`plugin/skills/`) and one in the `kein-findings` plugin (`plugin-findings/skills/`). This page lists each one with how to invoke it, what it does, and what it writes. For the commands the skills call, see the [CLI reference](cli.md). For the roles they dispatch, see the [agents reference](agents.md).
 
 A skill is invoked as `/<plugin>:<name>`, so the `kein` skills are `/kein:<name>` and the findings skill is `/kein-findings:findings`. Two kinds of skill exist. A model-invocable skill can be loaded by Claude on its own when its `description` matches the work. A user-only skill sets `disable-model-invocation: true` in its frontmatter, so it runs only when you type its slash command.
 
@@ -12,6 +12,7 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 
 | Skill | Invocation | Argument hint | Invoked by | Writes |
 | :--- | :--- | :--- | :--- | :--- |
+| [cancel](#cancel) | `/kein:cancel` | `[<reason>] \| --complete <reason>` | user only | nothing of its own; the runs it ends or closes are written by their own `abort` and `close` commands, and the waiver lock's one-shot token goes under `runs/cancel/` |
 | [cleanroom](#cleanroom) | `/kein:cleanroom` | `<what to run> [claude \| codex]` | model or user | a folder per session, and launcher state under `~/.cache/cleanroom/` |
 | [deliberate](#deliberate) | `/kein:deliberate` | `<rule to add \| file or skill to audit>` | model or user | nothing |
 | [diagnose](#diagnose) | `/kein:diagnose` | `<symptom>` | model or user | a scratch folder under `runs/diagnose/` and, when the reproduction is a test, that test in the repository's test tree; both stay when it ends, and once the chosen path finishes the folder is deleted and the test deleted or promoted to the regression test |
@@ -31,6 +32,22 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 | [review](#review) | `/kein:review` | `[#<n> \| <PR URL> \| issue <n> \| deps [<pkg>\|#<n>] \| ui [<url or route>] \| <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude\|codex\|claude,codex] [--run]` | user only | draft files under `runs/review/`, only when a draft is written; posting commands are printed, not run |
 | [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | model or user | nothing |
 | [toss](#toss) | `/kein:toss` | `<requirements or plan path> [--fsd \| --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]` | user only | a new Orca worktree, `requirements/` when `--fsd` is given only an idea, and the document's `fsd-flags:` line when `--fsd` is given flags |
+
+## cancel
+
+`/kein:cancel [<reason>] | --complete <reason>` (user only)
+
+Ends runs that you decided to stop, or closes a run that is finished but that `close` will not complete. The arguments choose the mode: `--complete` as the first word of the arguments, followed by whitespace or nothing, selects complete mode. Arguments that begin with `--complete` in any capitalisation but are not complete mode, such as `--complete=why` or `--completely`, are refused with the correct form and end nothing, because ending runs is terminal. Anything else is a plain reason.
+
+**Plain mode** ends every live `fsd`, `ralplan` and `execute` run of this worktree, children first, and records the reason on each. The reason is the text you typed, and `cancelled by the owner with /kein:cancel` when you typed none, because every `abort` refuses a blank reason. The skill reads the runs under `runs/`, treats a run as live while its lifecycle is nonterminal for its workflow, and says `nothing to cancel` when none is. Before it aborts anything it stops this session's own background subagents whose dispatch prompt names a run being cancelled, and only names any `ocs team` lane that this session launched for such a run, with its run directory, saying that the lane's worktree and report are kept. It never runs `ocs team close`. A subagent or lane that the session cannot link to a run, because the dispatch came before a compaction, from another session, or from a prompt that names no run, is left running and listed as `running, not stopped, link unknown`.
+
+It then ends the runs with the existing `abort` commands. For each live `fsd` run it aborts the joined `execute` child, then the joined `ralplan` child, then the `fsd` run itself, skipping any child that is already terminal. A completed child is never touched, so its receipt keeps its bytes. It then aborts every remaining live `execute` or `ralplan` run in this worktree that no `fsd` run joined, and ends by checking that `ocs state execute check-worktree` reports no occupant. An abort that refuses is reported verbatim and the next run is still ended. Interview ledgers are not ended, because they hold no worktree lock. The report lists each run ended with its previous lifecycle and the reason recorded (in `reason` for `execute` and `ralplan`, in `next_action` for `fsd`), each subagent stopped, each lane named, and each worker left running.
+
+**Complete mode** closes this worktree's finished `execute` run whose final audit no longer binds to the tree, for example because the branch was rebased after the audit, and it aborts and stops nothing. The reason is required and has no default, because it is the only record of why the audit was skipped. The skill first finds the run with `ocs state execute check-worktree`. A worktree with no live `execute` run, or with more than one, is reported and the skill stops; so is a run whose lifecycle is not `active`, because a blocked or interrupted run is refused with or without the waiver. It then runs a plain `ocs state execute close`, and when that succeeds it says no waiver was needed. Otherwise it reads the refusal, and only when the two final-audit rules are the whole refusal does it run `ocs state execute close <state> --waive-audit '<reason>'`, once. The skill passes the reason single-quoted so that backticks or `$` in it are recorded as typed. Anything else in the refusal (a tree that moved, a missing final verification, a task not accepted) is reported verbatim with the way out, and no waiver is used. The receipt becomes `completed` and carries `audit_waiver`, with the reason and a `waived` list naming the final-audit rules that would have refused. Every other completion rule still applies, including a passing final verification bound to the current tree. A joined `fsd` run is not touched; the skill reports its status and says its closeout follows normally.
+
+The waiver is locked by the `waiver-lock` hook, which allows `--waive-audit` in a Bash command only in a turn that you opened by typing `/kein:cancel --complete <reason>`, and spends that permission on the first call. The lock applies to the lead too. It is a speed bump and not a boundary: it matches the text of the command. See [Configuration](configuration.md#hooks) for what it does and does not stop.
+
+It writes nothing of its own. The runs it ends and closes are written by their own `abort` and `close` commands.
 
 ## cleanroom
 

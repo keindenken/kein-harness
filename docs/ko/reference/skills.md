@@ -2,7 +2,7 @@
 
 [English](../../en/reference/skills.md) | **한국어**
 
-하네스는 스킬 열아홉 개를 제공합니다. `kein` 플러그인에 열여덟 개(`plugin/skills/`), `kein-findings` 플러그인에 한 개(`plugin-findings/skills/`)가 있습니다. 이 페이지는 각 스킬을 어떻게 호출하는지, 무엇을 하는지, 무엇을 쓰는지 정리합니다. 스킬이 호출하는 명령은 [CLI 레퍼런스](cli.md)를, 스킬이 디스패치하는 역할은 [에이전트 레퍼런스](agents.md)를 참고하십시오.
+하네스는 스킬 스무 개를 제공합니다. `kein` 플러그인에 열아홉 개(`plugin/skills/`), `kein-findings` 플러그인에 한 개(`plugin-findings/skills/`)가 있습니다. 이 페이지는 각 스킬을 어떻게 호출하는지, 무엇을 하는지, 무엇을 쓰는지 정리합니다. 스킬이 호출하는 명령은 [CLI 레퍼런스](cli.md)를, 스킬이 디스패치하는 역할은 [에이전트 레퍼런스](agents.md)를 참고하십시오.
 
 스킬은 `/<plugin>:<name>` 형태로 호출합니다. 그래서 `kein` 스킬은 `/kein:<name>`이고 findings 스킬은 `/kein-findings:findings`입니다. 스킬에는 두 종류가 있습니다. 모델 호출 가능 스킬은 `description`이 작업과 맞으면 Claude가 스스로 불러올 수 있습니다. 사용자 전용 스킬은 frontmatter에 `disable-model-invocation: true`를 설정하므로, 사용자가 슬래시 명령을 직접 입력할 때만 실행됩니다.
 
@@ -12,6 +12,7 @@
 
 | 스킬 | 호출 | 인자 힌트 | 호출 주체 | 쓰는 것 |
 | :--- | :--- | :--- | :--- | :--- |
+| [cancel](#cancel) | `/kein:cancel` | `[<reason>] \| --complete <reason>` | 사용자 전용 | 자체로 쓰는 것은 없음. 끝내거나 닫는 런은 각자의 `abort`와 `close` 명령이 쓰고, waiver 잠금의 일회용 토큰은 `runs/cancel/` 아래에 놓임 |
 | [cleanroom](#cleanroom) | `/kein:cleanroom` | `<what to run> [claude \| codex]` | 모델 또는 사용자 | 세션마다 폴더 하나, 그리고 `~/.cache/cleanroom/` 아래의 실행기 상태 |
 | [deliberate](#deliberate) | `/kein:deliberate` | `<rule to add \| file or skill to audit>` | 모델 또는 사용자 | 없음 |
 | [diagnose](#diagnose) | `/kein:diagnose` | `<symptom>` | 모델 또는 사용자 | `runs/diagnose/` 아래의 임시 폴더, 그리고 재현이 테스트라면 저장소 테스트 트리의 그 테스트. 스킬이 끝날 때 둘 다 남고, 고른 쪽이 끝나면 폴더는 지우고 테스트는 지우거나 회귀 테스트로 올림 |
@@ -31,6 +32,22 @@
 | [review](#review) | `/kein:review` | `[#<n> \| <PR URL> \| issue <n> \| deps [<pkg>\|#<n>] \| ui [<url or route>] \| <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude\|codex\|claude,codex] [--run]` | 사용자 전용 | 초안을 쓸 때만 `runs/review/` 아래의 초안 파일. 게시 명령은 출력할 뿐 실행하지 않음 |
 | [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | 모델 또는 사용자 | 없음 |
 | [toss](#toss) | `/kein:toss` | `<requirements or plan path> [--fsd \| --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]` | 사용자 전용 | 새 Orca 워크트리, `--fsd`에 아이디어만 줬을 때는 `requirements/`도, `--fsd`에 플래그를 줬을 때는 문서의 `fsd-flags:` 줄도 |
+
+## cancel
+
+`/kein:cancel [<reason>] | --complete <reason>` (사용자 전용)
+
+멈추기로 한 런을 끝내거나, 일은 끝났지만 `close`가 완료시켜 주지 않는 런을 닫습니다. 인자가 모드를 정합니다. 인자의 첫 단어가 `--complete`이고 그 뒤에 공백 문자가 오거나 아무것도 없으면 complete 모드입니다. `--complete`로 시작하지만(대소문자 무관) complete 모드가 아닌 인자, 예를 들어 `--complete=why`나 `--completely`는 올바른 형식을 알리고 아무것도 끝내지 않은 채 거부됩니다. 런을 끝내는 것은 되돌릴 수 없기 때문입니다. 그 밖에는 모두 일반 이유입니다.
+
+**일반 모드**는 이 워크트리의 살아 있는 `fsd`, `ralplan`, `execute` 런을 자식부터 모두 끝내고, 각각에 이유를 기록합니다. 이유는 입력한 텍스트이며, 입력하지 않으면 `cancelled by the owner with /kein:cancel`입니다. 모든 `abort`가 빈 이유를 거부하기 때문입니다. 스킬은 `runs/` 아래의 런을 읽고, 런의 lifecycle이 그 워크플로의 비종료 상태이면 살아 있다고 보며, 살아 있는 런이 없으면 `nothing to cancel`이라고 말합니다. 무엇이든 abort하기 전에, 디스패치 프롬프트가 취소할 런을 지목한 이 세션의 백그라운드 서브에이전트를 멈추고, 취소할 런을 위해 이 세션이 띄운 `ocs team` 레인은 런 디렉터리와 함께 이름만 알리며 그 레인의 워크트리와 보고서는 남는다고 말합니다. `ocs team close`는 절대 실행하지 않습니다. 컴팩션 이전의 디스패치, 다른 세션의 디스패치, 런을 지목하지 않는 프롬프트처럼 세션이 런과 연결할 수 없는 서브에이전트나 레인은 멈추지 않고 `running, not stopped, link unknown`으로 나열합니다.
+
+그다음 기존 `abort` 명령으로 런을 끝냅니다. 살아 있는 `fsd` 런마다 합류한 `execute` 자식, 합류한 `ralplan` 자식, `fsd` 런 자신의 순서로 abort하며, 이미 종료된 자식은 건너뜁니다. 완료된 자식은 건드리지 않으므로 영수증의 바이트가 그대로 남습니다. 이어서 어느 `fsd` 런도 합류하지 않은, 이 워크트리의 나머지 살아 있는 `execute`와 `ralplan` 런을 abort하고, 마지막에 `ocs state execute check-worktree`가 점유자 없음을 보고하는지 확인합니다. abort가 거부되면 그 메시지를 그대로 보고하고 다음 런을 계속 끝냅니다. 인터뷰 원장은 워크트리 잠금을 갖지 않으므로 끝내지 않습니다. 보고에는 끝낸 런마다 이전 lifecycle과 기록한 이유(`execute`와 `ralplan`은 `reason`에, `fsd`는 `next_action`에), 멈춘 서브에이전트, 이름을 알린 레인, 그대로 실행 중인 워커가 나옵니다.
+
+**complete 모드**는 이 워크트리에서 일은 끝났지만 최종 감사가 더는 트리에 묶여 있지 않은 `execute` 런, 예를 들어 감사 뒤에 브랜치를 rebase한 런을 닫으며, 아무것도 abort하거나 멈추지 않습니다. 이유는 필수이고 기본값이 없습니다. 감사를 건너뛴 이유의 유일한 기록이기 때문입니다. 스킬은 먼저 `ocs state execute check-worktree`로 런을 찾습니다. 살아 있는 `execute` 런이 없거나 둘 이상인 워크트리, 그리고 lifecycle이 `active`가 아닌 런은 보고하고 멈춥니다. blocked나 interrupted 런은 waiver가 있든 없든 거부되기 때문입니다. 그다음 플래그 없이 `ocs state execute close`를 실행하고, 성공하면 waiver가 필요 없었다고 말합니다. 거부되면 거부 메시지를 읽고, 최종 감사의 두 규칙만이 거부 사유의 전부일 때만 `ocs state execute close <state> --waive-audit '<reason>'`을 한 번 실행합니다. 이유에 백틱이나 `$`가 있어도 입력한 그대로 기록되도록 스킬은 이유를 작은따옴표로 감쌉니다. 거부 사유에 그 밖의 것(트리가 움직임, 최종 검증 없음, 수락되지 않은 작업)이 있으면 그 메시지를 그대로 보고하고 빠져나갈 길을 알리며 waiver는 쓰지 않습니다. 영수증은 `completed`가 되고, 이유와 거부했을 최종 감사 규칙을 담은 `waived` 목록을 가진 `audit_waiver`를 싣습니다. 현재 트리에 묶인 통과한 최종 검증을 포함해 다른 완료 규칙은 모두 그대로 적용됩니다. 합류한 `fsd` 런은 건드리지 않고, 스킬은 그 상태를 보고하며 마무리는 정상적으로 이어진다고 말합니다.
+
+waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete <reason>`을 직접 입력해 연 턴에서만 Bash 명령의 `--waive-audit`을 허용하고, 그 허용을 첫 호출에서 소진합니다. 잠금은 리드에게도 적용됩니다. 이것은 경계가 아니라 속도 방지턱이며, 명령의 텍스트를 맞춰 봅니다. 무엇을 막고 무엇을 막지 못하는지는 [설정](configuration.md#훅)을 참고하십시오.
+
+스스로 쓰는 것은 없습니다. 끝내거나 닫는 런은 각자의 `abort`와 `close` 명령이 씁니다.
 
 ## cleanroom
 

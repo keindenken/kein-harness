@@ -32,7 +32,7 @@ The environment variables `KEIN_LEAD_PROMPT` and `KEIN_WORKER_PROMPT` replace a 
 
 ## Skills and agents
 
-A **skill** is a flow the lead follows, started as `/kein:<name>` or picked up by the model when its description matches. A skill runs in the lead's own session. Some skills, such as `/kein:fsd`, `/kein:toss`, `/kein:generate-verify-skill`, `/kein:handoff`, `/kein:onboard`, `/kein:ping` and `/kein:review`, are never started by the model on its own; you type them.
+A **skill** is a flow the lead follows, started as `/kein:<name>` or picked up by the model when its description matches. A skill runs in the lead's own session. Some skills, such as `/kein:cancel`, `/kein:fsd`, `/kein:toss`, `/kein:generate-verify-skill`, `/kein:handoff`, `/kein:onboard`, `/kein:ping` and `/kein:review`, are never started by the model on its own; you type them.
 
 An **agent** (a role) is a subagent definition with a fixed job, reached as `kein:<role>`: `kein:executor`, `kein:critic` and so on. Skills dispatch agents. For example, `/kein:execute` dispatches an executor to implement a task and separate reviewers to check it, and `/kein:ralplan` dispatches a planner, then an architect and a critic to review the plan.
 
@@ -83,6 +83,7 @@ The plugin's hooks run in the background and mostly guard against specific failu
 - **Background shell watch.** When a background shell has run longer than `KEIN_BG_WATCH_MIN` minutes (default 15), you are told at the next stop, and again at double its age. It ignores subagents and `ocs team` and `ocs ask` lanes, which the lead is waiting on on purpose.
 - **Orca pane binding.** At the start or resume of a session inside an Orca pane, the pane is bound to its own home run so that mail from workers reaches the lead. It needs Orca's orchestration turned on (Settings > Experimental). Outside Orca this does nothing.
 - **HUD repair.** After each prompt, keeps the statusline in place if you applied the `hud` step of `/kein:onboard`.
+- **Waiver lock.** The flag that lets `close` complete an execute run without its final audit is refused in any Bash command unless you opened the turn by typing `/kein:cancel --complete <reason>`, and one typed line unlocks one call. It applies to the lead too, and it is a speed bump, not a boundary; see [Configuration](reference/configuration.md#hooks).
 - **fsd hooks.** Only while `/kein:fsd` runs: they catch a stage transition that was announced but not taken and stop a turn from ending while that transition is owed. They do nothing while a `hooks-off` file exists; see [Customizing](guides/customizing.md#turning-off-the-fsd-hooks).
 
 ## Lanes and vendors

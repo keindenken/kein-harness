@@ -134,3 +134,4 @@ Orca가 설치되어 실행 중이어야 합니다. 세션은 `orca agent launch
 | 리뷰할 기존 변경, PR, 이슈, 의존성 bump, 렌더된 화면, 코드의 한 영역 | `/kein:review` |
 | 이 머신의 기존 컨텍스트를 보면 안 되는 세션 | `/kein:cleanroom` |
 | 앱을 사용자처럼 띄우고 모는 방법을, 에이전트가 쓸 프로젝트 스킬로 | `/kein:generate-verify-skill` |
+| 멈추려는 런, 또는 끝났는데 `close`가 완료시켜 주지 않는 런 | `/kein:cancel` |

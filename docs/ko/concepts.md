@@ -32,7 +32,7 @@
 
 ## 스킬과 에이전트
 
-**스킬**은 리드가 따르는 흐름입니다. `/kein:<name>`으로 시작하거나, 설명이 맞으면 모델이 골라서 시작합니다. 스킬은 리드 자신의 세션에서 실행됩니다. `/kein:fsd`, `/kein:toss`, `/kein:generate-verify-skill`, `/kein:handoff`, `/kein:onboard`, `/kein:ping`, `/kein:review` 같은 일부 스킬은 모델이 스스로 시작하지 않으며, 사용자가 입력해야 합니다.
+**스킬**은 리드가 따르는 흐름입니다. `/kein:<name>`으로 시작하거나, 설명이 맞으면 모델이 골라서 시작합니다. 스킬은 리드 자신의 세션에서 실행됩니다. `/kein:cancel`, `/kein:fsd`, `/kein:toss`, `/kein:generate-verify-skill`, `/kein:handoff`, `/kein:onboard`, `/kein:ping`, `/kein:review` 같은 일부 스킬은 모델이 스스로 시작하지 않으며, 사용자가 입력해야 합니다.
 
 **에이전트**(역할)는 고정된 일을 맡는 서브에이전트 정의이며, `kein:<role>`로 부릅니다. `kein:executor`, `kein:critic` 등입니다. 스킬이 에이전트를 디스패치합니다. 예를 들어 `/kein:execute`는 작업을 구현할 executor와 그것을 점검할 별도 리뷰어를 디스패치하고, `/kein:ralplan`은 플래너를 디스패치한 뒤 계획을 리뷰할 아키텍트와 크리틱을 디스패치합니다.
 
@@ -83,6 +83,7 @@ Claude 쪽에서는 티어가 기본 추론 노력도 정합니다. `deep`은 `m
 - **백그라운드 셸 감시.** 백그라운드 셸이 `KEIN_BG_WATCH_MIN`분(기본값 15)보다 오래 실행되면 다음 Stop 때 알려 주고, 그 두 배가 되었을 때 다시 알려 줍니다. 리드가 일부러 기다리는 서브에이전트와 `ocs team`, `ocs ask` 레인은 무시합니다.
 - **Orca pane 바인딩.** Orca pane 안에서 세션이 시작되거나 재개될 때, 워커의 메일이 리드에게 닿도록 pane을 자기 홈 런에 바인딩합니다. Orca의 오케스트레이션이 켜져 있어야 합니다(Settings > Experimental). Orca 밖에서는 아무것도 하지 않습니다.
 - **HUD 복구.** 프롬프트마다, `/kein:onboard`의 `hud` 단계를 적용했다면 상태 표시줄을 제자리에 유지합니다.
+- **waiver 잠금.** `close`가 execute 런을 최종 감사 없이 완료시키게 하는 플래그는, `/kein:cancel --complete <reason>`을 직접 입력해 턴을 열지 않는 한 모든 Bash 명령에서 거부되며, 입력한 줄 하나가 호출 한 번을 엽니다. 리드에게도 적용되고, 경계가 아니라 속도 방지턱입니다. [설정](reference/configuration.md#훅)을 참고하십시오.
 - **fsd 훅.** `/kein:fsd`가 실행되는 동안에만 작동합니다. 알리고서 실행하지 않은 단계 전환을 잡아내고, 그 전환이 남아 있는 동안 턴이 끝나지 않게 막습니다. `hooks-off` 파일이 있으면 아무것도 하지 않습니다. [커스터마이징](guides/customizing.md#fsd-훅-끄기)을 참고하세요.
 
 ## 레인과 벤더
