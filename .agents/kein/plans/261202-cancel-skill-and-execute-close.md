@@ -8,6 +8,8 @@ Status: Draft — executable as written once `.agents/kein/plans/261202-fsd-remo
 
 Stories 1, 2, 2b and 3 do not wait on anything else. Stories 4 and 5 wait on Gate L1 in Story 4. If L1 hits its stop boundary, Stories 1 to 3 ship and `--waive-audit` does not ship at all, because a waiver with no lock is the prompt-only rule this plan exists to avoid.
 
+report-to: term_7facc7ba-fcfa-4d51-9a15-962bad8762ae
+
 ## Outcome, scope, non-goals
 
 Classification: a feature (a new owner-only skill, a new hook, and a new `close` flag) plus a focused fix (the wording of the `close` refusal and the rebase ordering). The source is `.agents/kein/reports/261130-execute-audit-voided-by-rebase.md`. The owner and a deliberation verdict decided the direction (decisions 1 to 6 in the brief). This plan settles the details from the code.
