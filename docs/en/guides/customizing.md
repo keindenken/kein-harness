@@ -61,7 +61,7 @@ Your choice is stored in `~/.claude/kein/hud.json` (under `CLAUDE_CONFIG_DIR` if
 
 ## Turning off the fsd hooks
 
-`/kein:fsd` arms hooks while it runs. They keep a turn from ending while the run is still live and catch a stage transition that was announced but not taken. If one misfires, create an empty file:
+`/kein:fsd` arms hooks while it runs. They catch a stage transition that was announced but not taken and keep a turn from ending while that transition is owed. If one misfires, create an empty file:
 
 ```sh
 mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd" && touch "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd/hooks-off"

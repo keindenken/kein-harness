@@ -139,7 +139,7 @@ Claude Code는 플러그인의 MCP 서버를 사용자와 프로젝트의 것과
 
 | 이벤트 | 매처 | 모드 | 하는 일 |
 | :--- | :--- | :--- | :--- |
-| `Stop` | all | `stop` | 단계 전환이 예고되었지만 실행되지 않았을 때, 또는 비대화형 단계가 아직 실행 중일 때 턴의 종료를 막습니다. 백그라운드 서브에이전트나 `ocs team` 또는 `ocs ask` 레인이 실행 중일 때는 턴이 끝나게 둡니다. |
+| `Stop` | all | `stop` | 단계 전환이 예고되었지만 실행되지 않았을 때 턴의 종료를 막습니다. |
 | `PreToolUse` | `Write\|Edit\|MultiEdit\|NotebookEdit` | `pre-write` | `fsd` 자신의 빈틈 검사가 단계 전환이 아직 남아 있다고 보고하는 동안 파일 쓰기를 거부하며, 거부 메시지가 다음 단계를 알려 줍니다. 단계가 자신의 완성된 문서를 쓰는 것은 허용합니다. |
 | `PostToolUse` | `Skill` | `post-skill` | 단계 스킬이 호출될 때 단계 진입을 기록합니다. |
 | `PostToolUse` | `Bash` | `post-bash` | 인터뷰 단계의 원장이 `ocs validate interview ledger <path>`로 처음 검증될 때 인터뷰 단계의 연결을 기록합니다. |
