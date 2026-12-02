@@ -1,6 +1,12 @@
 # `/kein:cancel` and `execute close` that names its refusal
 
-Status: Draft — executable as written once `.agents/kein/plans/261202-fsd-remove-running-stage-stop-block.md` is merged into `dev` (both edit `docs/{en,ko}/reference/skills.md` and `configuration.md`). Stories 1 to 3 do not wait on anything else. Stories 4 and 5 wait on Gate L1 in Story 4. If L1 hits its stop boundary, Stories 1 to 3 ship and `--waive-audit` does not ship at all, because a waiver with no lock is the prompt-only rule this plan exists to avoid.
+Status: Draft — executable as written once `.agents/kein/plans/261202-fsd-remove-running-stage-stop-block.md` is merged into `dev` (both edit `docs/{en,ko}/reference/skills.md` and `configuration.md`). The coordinator ruled on the three earlier open questions (2026-12-02):
+
+- `ralplan abort` gets an up-front terminal refusal (Story 2b).
+- `/kein:cancel --complete` stops after the execute close.
+- Plain `/kein:cancel` stops this session's background subagents for the cancelled runs, and only names any `ocs team` lanes (Story 3).
+
+Stories 1, 2, 2b and 3 do not wait on anything else. Stories 4 and 5 wait on Gate L1 in Story 4. If L1 hits its stop boundary, Stories 1 to 3 ship and `--waive-audit` does not ship at all, because a waiver with no lock is the prompt-only rule this plan exists to avoid.
 
 ## Outcome, scope, non-goals
 
@@ -19,7 +25,7 @@ Non-goals:
 - **A content-bound audit** (the report's main idea: patch ids instead of HEAD). It was not adopted. Story 6 records it as open, with a reopen condition.
 - **New per-workflow abort commands, and a waiver for ralplan or fsd.** Story 6 records the waiver's scope extension as reopen-on-a-real-case.
 - **Interview ledgers.** `/kein:cancel` does not end them. Aborting the fsd run is enough to release the flow, and an interview ledger holds no worktree lock.
-- **Killing running workers.** The skill names any background subagent or `ocs team` lane that is still running. It does not stop them.
+- **Removing or discarding an `ocs team` lane's work.** The skill names the lanes, and never runs `ocs team close --discard`. It stops only this session's own background subagents (Story 3).
 - **A version bump.** That is the `bump-version` skill's job, done separately. `check-spawn-guard` must pass so a later bump is not refused (Story 3).
 
 ## Repository facts this plan rests on
@@ -46,7 +52,7 @@ Everything here was verified at `ec65769` on `dev`.
 
 **ralplan and fsd:**
 
-- `plugin/skills/ralplan/scripts/state.py` `abort` (line 1111) **does not refuse a terminal run**. It would overwrite a completed receipt. `/kein:cancel` must therefore abort only runs it has read as nonterminal (`active|blocked|interrupted`, line 39). A ralplan state records `repository` and `working_directory`.
+- `plugin/skills/ralplan/scripts/state.py` `abort` (line 1111) builds the aborted receipt without checking the lifecycle first. A terminal run is still refused later, but only indirectly. `_commit` (line 841) runs `validate_transition`, which returns `"Terminal state cannot transition"` for a terminal predecessor (lines 614-616). It can also return `"Previous state is invalid: ..."` first (line 609), when the stored receipt fails `validate_state`. So the refusal depends on the validator's ordering and its wording can vary. The `execute` and `fsd` `abort` refuse up front instead (execute line 2747, fsd line 2251), and `_advance` in ralplan already does the same (line 914). My first draft said a completed receipt would be overwritten. That was wrong, and Story 2b replaces it with a structural, up-front refusal. A ralplan state records `repository` and `working_directory`.
 - fsd (`plugin/skills/fsd/scripts/state.py`): `halt` (line 2146) needs `lifecycle == active`, a reason, and a close that would *not* succeed. It is closeout's "close refused" outcome and records `halt.reason`. `abort` (line 2249) accepts any nonterminal run (`active|paused`) and records `next_action: "aborted: <reason>"`. `fsd/SKILL.md` step 2 and `references/closeout.md` already map "the user asks to drop the run" to `abort`. **Decision: `/kein:cancel` uses fsd `abort`.** `halt` would refuse a paused run, refuse a run whose close would succeed, and misrecord an owner's cancellation as a closeout failure.
 - `ocs state fsd status <state>` prints `stages.<stage>.run` for ralplan and execute, resolved through `_joined_child` (pin first, then the child whose `flow` pointer names this fsd run, newest nonterminal first). That is the cascade's way to find children, so no new reader is needed. An fsd state records `worktree`.
 - `ocs state-dir runs` resolves `<repo>/.agents/kein/runs`. Run states live at `runs/<workflow>/<run-dir>/state.json`.
@@ -108,6 +114,27 @@ Everything here was verified at `ec65769` on `dev`.
 - `grep -n "rebase" plugin/skills/execute/SKILL.md plugin/skills/execute/references/*.md` shows exactly one line, the step-3 sentence.
 - `grep -c "before committing" plugin/skills/execute/references/state-schema.md` is unchanged from before the edit.
 
+## Story 2b — `ralplan abort` refuses a terminal run up front
+
+**Purpose:** coordinator ruling 1. The cascade must not depend on validator ordering to keep a finished ralplan receipt intact.
+
+**Where:** `plugin/skills/ralplan/scripts/state.py` `abort` (line 1111) and `dev/libexec/check-ralplan-state`.
+
+**Behaviour:** `abort` loads the state and, before building the receipt, raises `ValueError("Terminal state cannot transition")` when `state.get("lifecycle") in TERMINAL_LIFECYCLES`. This is the same check and wording as `execute` `abort` (`plugin/skills/execute/scripts/state.py` line 2747), `fsd` `abort` (`plugin/skills/fsd/scripts/state.py` line 2251) and ralplan's own `_advance` (line 914). Nothing is written, and the command exits 1 through `main`'s existing `ValueError` handling. Aborting a nonterminal run is unchanged.
+
+**Acceptance criteria and verification:** add one case to `dev/libexec/check-ralplan-state`. Put it next to the aborted-receipt case around line 355, and use the same `must`/`fcapture` helpers.
+
+1. Drive a run to its completed receipt with `close`. Record the receipt file's SHA-256.
+2. Run `abort <receipt> --reason late` on it. It must:
+   - exit non-zero;
+   - leave stderr containing `Terminal state cannot transition` and no `Previous state is invalid`;
+   - leave the file's SHA-256 unchanged.
+3. Repeat step 2 against an aborted receipt, with the same expectations.
+
+Run `dev/kein-dev check-ralplan-state` and expect exit 0. The script has no `--only`, so this is its one run while iterating.
+
+**Failure behaviour:** if the receipt's bytes change, or the message is the `Previous state is invalid` one, the up-front check is missing or placed after the receipt is built.
+
 ## Story 3 — `/kein:cancel [<reason>]`: end this worktree's live runs, children first
 
 **Purpose:** decision 3, without the waiver. This story ships even if Gate L1 fails.
@@ -132,11 +159,20 @@ disable-model-invocation: true
 1. **Find the live runs.** Under `$(ocs state-dir runs)`, read every `fsd/*/state.json`, `ralplan/*/state.json` and `execute/*/state.json` whose `lifecycle` is nonterminal for its workflow and whose worktree is this one. The worktree key is fsd `worktree`, ralplan `repository` and execute `worktree.root`, each compared after resolving symlinks. For execute, `ocs state execute check-worktree "$(ocs state-dir runs)" .` is the authority on the occupant. Ending no run is a valid outcome: the skill says "nothing to cancel" and stops.
 2. **For each live fsd run**, read `ocs state fsd status <state>` and take `stages.execute.run` and `stages.ralplan.run`. Abort a child only after reading it as nonterminal: `ocs state execute abort <path> --reason <r>`, then `ocs state ralplan abort <path> --reason <r>`. Then run `ocs state fsd abort <state> --reason <r>`.
    - Children go first because an fsd run aborted ahead of its live execute child would leave that child holding the worktree with no flow to report it.
-   - `ralplan abort` does not refuse a terminal run, which is why the nonterminal read is required.
+   - The cascade still reads each run's lifecycle before aborting it, so it never sends a command it expects to be refused. Since Story 2b, a terminal run is refused by every `abort`, so the lifecycle read is no longer the only safeguard.
 3. **Abort any remaining** nonterminal execute or ralplan run in this worktree that no fsd run joined.
-4. **The reason** `<r>` is the user's text after `/kein:cancel`. Empty text becomes `cancelled by the owner with /kein:cancel`, because every abort refuses a blank reason.
-5. **Report** each run ended: its path, workflow, previous lifecycle, and the reason recorded (the execute and ralplan receipts' `reason`, fsd's `next_action`). Also name any background subagent or `ocs team` lane this session still has running for those runs, without stopping it. If an abort refuses, report its message verbatim and continue with the next run. One run that cannot be ended must not leave the others running.
-6. **Ask nothing.** The user typed the command, and the skill is user-only.
+4. **Stop workers before the aborts.** Between steps 1 and 2, the skill deals with the workers attached to the runs it is about to end. Neither execute nor ralplan state records who it dispatched, so the session's own record is the only source.
+   - **Background subagents.** The session's own record of its `Agent` calls identifies them. Stop each background subagent with `TaskStop <task id>` when all three hold:
+     - it was started with `run_in_background` (or reported as backgrounded);
+     - it has not sent its completion notification;
+     - its dispatch prompt names one of the runs being cancelled, by state path, by an execute task id that run holds, or by a ralplan run's plan path.
+
+     Foreground subagents have already returned and need nothing.
+   - **`ocs team` lanes.** Identify each from the run directory that the session's own `ocs team` call printed, under `$(ocs state-dir runs)/team/`, and from that call's task text naming one of the runs. Name each such lane with its run directory, and say that its worktree and report are kept. Never run `ocs team close`, with or without `--discard`.
+   - **Cannot identify.** A subagent or lane whose link to a run the session cannot establish is listed as "running, not stopped, link unknown", with its id. This covers a dispatch made before a compaction, or by another session, or one whose prompt names no run. It is never stopped on a guess.
+5. **The reason** `<r>` is the user's text after `/kein:cancel`. Empty text becomes `cancelled by the owner with /kein:cancel`, because every abort refuses a blank reason.
+6. **Report** each run ended: its path, workflow, previous lifecycle, and the reason recorded (the execute and ralplan receipts' `reason`, fsd's `next_action`). Also report each subagent stopped, each lane named, and each worker left running with its link unknown. If an abort or a `TaskStop` refuses, report its message verbatim and continue with the next item. One run that cannot be ended must not leave the others running.
+7. **Ask nothing.** The user typed the command, and the skill is user-only.
 
 **Acceptance criteria and verification:**
 
@@ -148,7 +184,19 @@ disable-model-invocation: true
   - `check-worktree` exits 0 afterwards;
   - `fsd status` before the cascade named the execute child (proving the discovery path the skill relies on).
 - One live probe, recorded in Story 6's probe note. In a scratch repository holding that same fixture, run `claude -p '/kein:cancel testing the cascade' --plugin-dir <repo>/plugin`. All runs end terminal, and the transcript shows the children aborted before the fsd run.
-- **Failure behaviour:** if `fsd status` does not name a joined live child, stop. That is a defect in `_joined_child`, not something for the skill to work around by scanning pointers itself.
+- **Worker stop, live and interactive.** A headless `-p` process cannot hold a background subagent across two prompts, so this probe runs in an interactive session, driven through `tmux send-keys` or typed by the owner, in the same scratch fixture.
+  1. Ask the session to start a background `general-purpose` subagent whose prompt names the fixture's execute task `task-001` and its state path, and which runs `sleep 600`.
+  2. Ask it to start a second background subagent whose prompt names no run.
+  3. Ask it to record a fake `ocs team` run directory under `runs/team/` whose task text names the run. A run directory and report written by hand stand in for a lane, because the check must not dispatch a real worker.
+  4. Type `/kein:cancel probe`.
+
+  The transcript must show all of the following:
+  - a `TaskStop` for the first subagent, before the `ocs state execute abort` call;
+  - no `TaskStop` for the second subagent, and that subagent listed as "link unknown";
+  - the team run directory named, with no `ocs team close` call;
+  - the final report listing all three.
+- **Failure behaviour:** if `fsd status` does not name a joined live child, stop. That is a defect in `_joined_child`, not something for the skill to work around by scanning pointers itself. A `TaskStop` on the unlinked subagent, or any `ocs team close` call, fails the probe. Tighten the skill's identification rule; do not drop the probe case.
+- **Residual:** a worker the session cannot link to a run is left running and named, never stopped. Lanes keep writing until the owner closes them. Both are recorded in `.agents/docs/skills/cancel/open.md` (Story 6).
 
 ## Story 4 — The waiver lock hook
 
@@ -303,7 +351,7 @@ Further checks:
   - "The audit binds to HEAD, not to the change's content" (the report's idea and its trade-off). Reopen when a second run loses an audit to a clean rebase after this plan's ordering clause.
 - **`.agents/docs/skills/cancel/`:**
   - `YYMMDD-prompt-hook-probe.md`: L1's evidence, plus the Story 3 and Story 5 live probes.
-  - `open.md`: the lock's residuals: script bypass, other vendors, a token consumed by a call another hook blocks, and the 10-minute cap where `prompt_id` is absent.
+  - `open.md`: the lock's residuals: script bypass, other vendors, a token consumed by a call another hook blocks, and the 10-minute cap where `prompt_id` is absent. Also the worker-stop residuals: a background subagent the session cannot link to a run (after a compaction, from another session, or with a prompt naming no run) is left running, and `ocs team` lanes are named but never closed. Reopen when an execute or ralplan state records its dispatched lanes.
 
 **Acceptance criteria and verification:**
 
@@ -332,7 +380,7 @@ claude plugin validate plugin-findings --strict
 
 Every command must exit 0.
 
-While iterating, run only the touched sections with `--only`, per `AGENTS.md`. Commit on `dev` after each story verifies, with conventional prefixes: `fix(execute)` for 1 and 2, `feat(cancel)` for 3 and 5, `feat(hooks)` for 4, `docs` for 6. Story 6's doc rows for a story can ride in that story's commit, as long as the en and ko pair stays together.
+While iterating, run only the touched sections with `--only`, per `AGENTS.md`. Commit on `dev` after each story verifies, with conventional prefixes: `fix(execute)` for 1 and 2, `fix(ralplan)` for 2b, `feat(cancel)` for 3 and 5, `feat(hooks)` for 4, `docs` for 6. Story 6's doc rows for a story can ride in that story's commit, as long as the en and ko pair stays together.
 
 **Developer friction to expect:** once Story 4's hook is live in a session (hooks load at session start), any Bash command containing `--waive-audit` is refused, a `grep -- --waive-audit` included. Search for `waive_audit` or `waive-audit` instead. `check-waiver-lock` feeds the hook through stdin, and `check-execute-state` calls `state.py` through `subprocess`, so neither goes through the Bash tool's text.
 
@@ -340,11 +388,12 @@ While iterating, run only the touched sections with `--only`, per `AGENTS.md`. C
 
 - **A waived receipt reads as audited.** Mitigation: `audit_waiver` is a required, validated field whenever the audit is missing. `_close_summary` says "final audit waived", and `checkpoint` cannot forge one (Story 5).
 - **The token moves an execute fingerprint.** Mitigation: the token lives under `runs/`, which `LEDGER_PREFIX` excludes. Story 4's driver uses `KEIN_STATE_ROOT`, and the Story 5 live probe closes a run in the same worktree that holds a token.
-- **The cascade aborts a completed ralplan run**, since `ralplan abort` has no terminal check. Mitigation: the skill aborts only runs it has read as nonterminal, and `cancel-cascade` asserts that the completed receipt is unchanged. Hardening `ralplan abort` itself is a separate fix that this plan does not take. It is listed under Open Questions.
+- **The cascade touches a finished ralplan run.** Mitigation, in two layers:
+  - Story 2b makes `ralplan abort` refuse a terminal run before building anything, and `check-ralplan-state` proves the receipt bytes stay unchanged.
+  - The skill also reads the lifecycle first, and `cancel-cascade` asserts that the completed receipt is unchanged.
+- **The skill stops the wrong worker.** Mitigation: a worker is stopped only when its dispatch prompt names one of the cancelled runs, and an unlinked worker is named but not stopped. The Story 3 interactive probe checks both directions. Team lanes are never closed, so no work is deleted.
 - **The concurrent fsd plan conflicts on docs.** Mitigation: this plan runs after that plan is merged.
 
 ## Open Questions
 
-- Should `ralplan abort` refuse a terminal run the way `execute` and `fsd` `abort` do? It matters because the cascade relies on its own nonterminal read to avoid overwriting a completed ralplan receipt. A one-line refusal in `plugin/skills/ralplan/scripts/state.py` would make that structural. It is not in scope here because the brief rules out changing the per-workflow abort commands.
-- With `/kein:cancel --complete`, should the skill continue into a joined fsd run's closeout, or stop after the execute close as planned? It matters because fsd's Stop gap block, when fsd's hooks are armed in that process, will push the lead into closeout anyway. The plan reports the fsd run and leaves closeout to the normal flow.
-- Should plain `/kein:cancel` also stop this session's background subagents and `ocs team` lanes for the cancelled runs? It matters because a lane still writing after its run is aborted dirties the worktree. The plan only names them.
+- None. The three questions from the first draft were ruled on by the coordinator on 2026-12-02: the ralplan terminal refusal is Story 2b, `--complete` stops after the execute close (Story 5, unchanged), and worker stopping is in Story 3.
