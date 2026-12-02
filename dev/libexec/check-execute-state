@@ -9,7 +9,7 @@
 # Written because nothing else exercises this file. The one recorded execute run is a compacted
 # receipt, so no leftover candidate shows what a live loop actually costs.
 #
-# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, close-refusal-cause, lead-dispatch, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, confidence-rungs, instruction-citations, future-time, role-normalization, legacy-commands, flow-pointer, and flow-validation -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
+# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, close-refusal-cause, close-waiver, lead-dispatch, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, confidence-rungs, instruction-citations, future-time, role-normalization, legacy-commands, flow-pointer, and flow-validation -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
 import concurrent.futures
 import hashlib
 import importlib.util
@@ -3214,10 +3214,244 @@ def _section_close_refusal_cause(tmp):
             failures.append("closing a run whose worktree root is gone changed the state")
 
 
+def _section_close_waiver(tmp):
+    # `close --waive-audit <reason>` completes a run whose final-audit checkpoint or binding is missing and keeps every other completion rule. Each case builds its own throwaway repository with the real commands, and a refusal is held to its message, its exit status, no stdout, and a state file and run directory that are byte-for-byte what they were.
+    verification = {"command": "true", "exit_code": 0, "observed_at": STAMP, "round": 1, "worktree_fingerprint": "auto"}
+    phase_rule = "Completion requires a checkpointed final_audit phase"
+    verdict_rule = "Completion requires checkpointed final audit PASS or coherent REVISE"
+    verification_rule = "Completion requires checkpointed final verification"
+    both_rules = ["final_audit_phase", "final_audit_verdict"]
+    module = state_module()
+    if tuple(name for name, _ in getattr(module, "AUDIT_WAIVER_RULES", ())) != tuple(both_rules):
+        failures.append("state.py's AUDIT_WAIVER_RULES does not name final_audit_phase and final_audit_verdict, in that order")
+
+    def lane(name, phase, *, tasks="accepted", verified=True, audited=False):
+        """Run a lane to `phase` with the tasks in the given shape: `accepted` (one accepted task), `withdrawn` (the only task withdrawn), or `accepted+pending` (one accepted, one still pending)."""
+        repo = _seeded_repo(tmp, name)
+        specs = [{"id": "cw-task", "title": "task", "scope": ["task.txt"], "completion_condition": "task works", "verification_path": ["true"], "rationale": "waiver fixture"}]
+        if tasks == "accepted+pending":
+            specs.append({"id": "cw-other", "title": "other", "scope": ["other.txt"], "completion_condition": "other works", "verification_path": ["true"], "rationale": "waiver fixture"})
+        state_path, candidate_path = _start_lane(repo, f"260101-000050-{name}", specs, f"{name} fixture")
+        if not state_path.exists():
+            return None
+        current, attempt, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
+        if tasks == "withdrawn":
+            result = run(repo, "withdraw", str(state_path), "cw-task", "--reason", "no longer needed")
+            if result.returncode != 0:
+                failures.append(f"withdrawing cw-task in the {name} fixture was refused: {result.stderr.strip()}")
+                return None
+            must("leaving initializing", lambda state: state.update({"phase": "task"}))
+        else:
+            must("dispatching cw-task", set_status("cw-task", "implementing"))
+            must("verifying cw-task", set_status("cw-task", "verifying", latest_verification=[verification]))
+            must("reviewing cw-task", set_status("cw-task", "reviewing"))
+            must("accepting cw-task", set_status("cw-task", "accepted", acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [split_verdict("cw-task", "PASS", 1)]}))
+
+        def enter(state):
+            state["phase"] = phase
+            state["latest_verification"] = [dict(verification, round=state["current_round"])] if verified else []
+            if audited:
+                state["final_audit"] = [split_verdict("whole-change", "PASS", state["current_round"])]
+        if phase == "regression_verifying":
+            must("entering simplifying, the only way into regression_verifying", lambda state: state.update({"phase": "simplifying"}))
+        must(f"entering {phase}", enter)
+        candidate_path.unlink(missing_ok=True)
+        saved = current()
+        if saved["phase"] != phase or saved["lifecycle"] != "active" or bool(saved["final_audit"]) != audited or bool(saved["latest_verification"]) != verified:
+            failures.append(f"the {name} fixture did not reach {phase} as asked")
+            return None
+        return repo, state_path
+
+    def head(repo):
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+    def files_under(repo):
+        return {str(p.relative_to(repo)) for p in (repo / ".agents").rglob("*") if p.is_file()}
+
+    def refusal(label, context, args, present, absent=(), status=1):
+        repo, state_path = context
+        before, files_before = state_path.read_bytes(), files_under(repo)
+        result = run(repo, "close", str(state_path), *args)
+        if result.returncode != status:
+            failures.append(f"{label} exited {result.returncode}, not {status}: {result.stderr.strip()}")
+        if result.stdout != "":
+            failures.append(f"{label} printed on stdout: {result.stdout!r}")
+        for text in present:
+            if text not in result.stderr:
+                failures.append(f"{label} does not say {text!r}: {result.stderr.strip()}")
+        for text in absent:
+            if text in result.stderr:
+                failures.append(f"{label} says {text!r}, which it must not: {result.stderr.strip()}")
+        if state_path.read_bytes() != before:
+            failures.append(f"{label} changed the state")
+        if files_under(repo) != files_before:
+            failures.append(f"{label} added or removed files under the run directory")
+        return result.stderr
+
+    def waived_close(label, context, reason, waived, trimmed=None):
+        repo, state_path = context
+        result = run(repo, "close", str(state_path), "--waive-audit", reason)
+        if result.returncode != 0:
+            failures.append(f"{label} was refused: {result.stderr.strip()}")
+            return None
+        if result.stdout != f"{state_path}\n":
+            failures.append(f"{label} did not print exactly the state path on stdout: {result.stdout!r}")
+        lines = result.stderr.splitlines()
+        if len(lines) != 1 or re.fullmatch(r"ocs: execute run closed after \d+ checkpoints for \d+ tasks \(\d+\.\d per task\), final audit waived", lines[0]) is None:
+            failures.append(f"{label} did not print one closing line ending ', final audit waived': {result.stderr!r}")
+        receipt = json.loads(state_path.read_text())
+        if receipt.get("lifecycle") != "completed" or receipt.get("audit_waiver") != {"reason": reason.strip() if trimmed is None else trimmed, "waived": waived}:
+            failures.append(f"{label} wrote lifecycle {receipt.get('lifecycle')!r} and audit_waiver {receipt.get('audit_waiver')!r}, not completed and {waived}")
+        if receipt.get("final_audit") != []:
+            failures.append(f"{label} wrote final_audit {receipt.get('final_audit')!r}, not the state's own empty list")
+        if set(receipt) - {"audit_waiver"} != set(module.COMPLETED_FIELDS):
+            failures.append(f"{label} wrote the fields {sorted(receipt)}")
+        checked = run(repo, "validate", str(state_path))
+        if checked.returncode != 0:
+            failures.append(f"validate refused the receipt {label} wrote: {checked.stderr.strip()}")
+        return receipt
+
+    # (a) The report's case: no audit was ever checkpointed. The waiver names both rules and the receipt keeps the state's empty audit.
+    context = lane("cw-waived", "regression_verifying")
+    if context is not None:
+        repo, state_path = context
+        saved_bytes = state_path.read_bytes()
+        receipt = waived_close("closing a regression_verifying run with the waiver", context, "rebased onto moved main", both_rules)
+        if receipt is not None:
+            # The transition rule on its own, over the state as it stood before the close: only a waiver that names exactly the rules the state fails is skipped for, and one that names more, fewer or other rules is refused with the rules it left standing. The candidate is built the way `checkpoint` would have been handed it, which `checkpoint` itself refuses to take.
+            before_state = json.loads(saved_bytes)
+            def transition_errors(waived, state=before_state):
+                candidate = json.loads(json.dumps(receipt))
+                candidate["revision"] = state["revision"] + 1
+                candidate["audit_waiver"]["waived"] = waived
+                return module.validate_transition(state, candidate, datetime.now().astimezone())
+            if transition_errors(both_rules):
+                failures.append(f"validate_transition refused the waiver that names exactly the rules the state fails: {transition_errors(both_rules)}")
+            for label, waived in (("only the phase rule", ["final_audit_phase"]), ("only the verdict rule", ["final_audit_verdict"])):
+                errors = transition_errors(waived)
+                if not any("must list exactly the final-audit rules" in error for error in errors):
+                    failures.append(f"validate_transition did not refuse a waiver naming {label} when both fail: {errors}")
+                if waived == ["final_audit_phase"] and not any(verdict_rule in error for error in errors):
+                    failures.append(f"validate_transition skipped the verdict rule although the waiver did not name it: {errors}")
+                if waived == ["final_audit_verdict"] and not any(phase_rule in error for error in errors):
+                    failures.append(f"validate_transition skipped the phase rule although the waiver did not name it: {errors}")
+            # Hand-written `checkpoint` of that completed candidate, over the run as it stood before the close.
+            candidate_path = state_path.parent / "forged.json"
+            state_path.write_bytes(saved_bytes)
+            write(candidate_path, dict(receipt, revision="auto"))
+            before = state_path.read_bytes()
+            result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+            if result.returncode != 1 or "a waiver is written only by close --waive-audit" not in result.stderr or result.stdout != "":
+                failures.append(f"checkpoint of a completed candidate carrying audit_waiver exited {result.returncode} with stdout {result.stdout!r} and stderr {result.stderr.strip()!r}")
+            if state_path.read_bytes() != before:
+                failures.append("checkpoint of a completed candidate carrying audit_waiver changed the state")
+            candidate_path.unlink(missing_ok=True)
+
+            # Receipt validation: the waived receipt passes, and every deformed one fails.
+            def receipt_check(label, mutate, want_status, reason=None):
+                payload = json.loads(json.dumps(receipt))
+                mutate(payload)
+                path = Path(tmp) / "cw-receipt.json"
+                write(path, payload)
+                result = run(repo, "validate", str(path))
+                if result.returncode != want_status:
+                    failures.append(f"validate of a receipt {label} exited {result.returncode}, not {want_status}: {result.stderr.strip()}")
+                elif reason is not None and reason not in result.stderr:
+                    failures.append(f"validate of a receipt {label} was refused for the wrong reason: {result.stderr.strip()}")
+            receipt_check("as written", lambda payload: None, 0)
+            receipt_check("with an empty final_audit and no audit_waiver", lambda payload: payload.pop("audit_waiver"), 1, "Completed receipt requires final audit PASS or coherent REVISE facts")
+            receipt_check("whose waived names something else", lambda payload: payload["audit_waiver"].update(waived=["something_else"]), 1, "Completed audit_waiver waived must be")
+            receipt_check("whose waived is empty", lambda payload: payload["audit_waiver"].update(waived=[]), 1, "Completed audit_waiver requires a non-empty waived list")
+            receipt_check("whose waived repeats a rule", lambda payload: payload["audit_waiver"].update(waived=["final_audit_phase", "final_audit_phase"]), 1, "Completed audit_waiver waived must be")
+            receipt_check("whose waived is out of order", lambda payload: payload["audit_waiver"].update(waived=list(reversed(both_rules))), 1, "Completed audit_waiver waived must be")
+            receipt_check("whose waived is not a list", lambda payload: payload["audit_waiver"].update(waived="final_audit_phase"), 1, "Completed audit_waiver requires a non-empty waived list")
+            receipt_check("whose reason is blank", lambda payload: payload["audit_waiver"].update(reason="  "), 1, "Completed audit_waiver requires a non-empty reason")
+            receipt_check("whose audit_waiver has another field", lambda payload: payload["audit_waiver"].update(extra=1), 1, "Completed audit_waiver must use the exact field set")
+            receipt_check("whose audit_waiver is not an object", lambda payload: payload.update(audit_waiver="waived"), 1, "Completed audit_waiver must use the exact field set")
+
+    # (b) The other shapes that complete: the audit phase reached with no verdict checkpointed names only the verdict rule, and the task and simplifying phases name both. A reason with spaces around it is stored trimmed.
+    context = lane("cw-empty-audit", "final_audit")
+    if context is not None:
+        waived_close("closing a final_audit run with no verdict", context, "  the audit lane died  ", ["final_audit_verdict"], trimmed="the audit lane died")
+    context = lane("cw-task-phase", "task")
+    if context is not None:
+        waived_close("closing a run still in the task phase", context, "owner ruled the audit moot", both_rules)
+    context = lane("cw-simplifying", "simplifying")
+    if context is not None:
+        waived_close("closing a simplifying run", context, "owner ruled the audit moot", both_rules)
+
+    # (c) Every other completion rule still applies under the waiver.
+    context = lane("cw-no-verification", "regression_verifying", verified=False)
+    if context is not None:
+        refusal("closing with no verification standing, under the waiver", context, ["--waive-audit", "testing"], [verification_rule], [phase_rule, verdict_rule])
+    context = lane("cw-nothing-accepted", "regression_verifying", tasks="withdrawn")
+    if context is not None:
+        refusal("closing with every task withdrawn, under the waiver", context, ["--waive-audit", "testing"], ["Completion requires at least one accepted task"], [phase_rule, verdict_rule])
+    context = lane("cw-task-pending", "regression_verifying", tasks="accepted+pending")
+    if context is not None:
+        refusal("closing with a task still pending, under the waiver", context, ["--waive-audit", "testing"], ["Completion requires every task accepted or withdrawn"], [phase_rule, verdict_rule])
+    context = lane("cw-moved", "regression_verifying")
+    if context is not None:
+        repo, _ = context
+        old = head(repo)
+        git(repo, "commit", "-q", "--allow-empty", "-m", "committed after the verification")
+        refusal("closing after a commit moved HEAD, under the waiver", context, ["--waive-audit", "testing"], ["Completed fingerprint does not match the worktree", f"HEAD {old[:12]} -> {head(repo)[:12]}", "close before committing"], [phase_rule, verdict_rule, "only its checkpoint is missing", "The final audit is also not checkpointed"])
+    # The waiver does not extend to where the run stands: a blocked or interrupted run is refused with it as it is without it.
+    for lifecycle in ("blocked", "interrupted"):
+        context = lane(f"cw-{lifecycle}", "regression_verifying")
+        if context is not None:
+            repo, state_path = context
+            _, _, must, _ = _checkpoint_helpers(repo, state_path, state_path.parent / "candidate.json")
+            must(f"marking the run {lifecycle}", lambda state, lifecycle=lifecycle: state.update({"lifecycle": lifecycle, "phase": lifecycle}))
+            (state_path.parent / "candidate.json").unlink(missing_ok=True)
+            refusal(f"closing a {lifecycle} run without the waiver", context, [], [phase_rule])
+            refusal(f"closing a {lifecycle} run with the waiver", context, ["--waive-audit", "testing"], ["Completion with an audit waiver requires an active run", f"this run is {lifecycle} in {lifecycle}"])
+
+    # (d) Nothing to waive: the audit stands at the current tree. The flag is refused, and the same run closes without it with no audit_waiver.
+    context = lane("cw-nothing-to-waive", "final_audit", audited=True)
+    if context is not None:
+        repo, state_path = context
+        refusal("waiving an audit that stands", context, ["--waive-audit", "testing"], ["nothing to waive; close without --waive-audit"])
+        result = run(repo, "close", str(state_path))
+        receipt = json.loads(state_path.read_text())
+        if result.returncode != 0 or receipt.get("lifecycle") != "completed" or "audit_waiver" in receipt or not receipt.get("final_audit"):
+            failures.append(f"closing the same run without the flag exited {result.returncode}, wrote {sorted(receipt)} and printed {result.stderr.strip()!r}")
+        elif result.stderr.splitlines()[0].endswith("waived"):
+            failures.append(f"closing without the flag printed a waived line: {result.stderr.strip()!r}")
+        # A receipt that carries both an audit and a waiver still validates by shape, and the audit it carries is still held to the same rules.
+        path = Path(tmp) / "cw-audited-waiver.json"
+        write(path, dict(receipt, audit_waiver={"reason": "testing", "waived": ["final_audit_phase"]}))
+        result = run(repo, "validate", str(path))
+        if result.returncode != 0:
+            failures.append(f"validate refused an audited receipt that also carries a waiver: {result.stderr.strip()}")
+
+    # The other order: with the audit standing and the tree moved, the flag is not the news. The refusal is the moved tree's, with the HEADs, and says nothing about a waiver, because "nothing to waive" is said only of a close that would otherwise have succeeded.
+    context = lane("cw-standing-moved", "final_audit", audited=True)
+    if context is not None:
+        repo, _ = context
+        old = head(repo)
+        git(repo, "commit", "-q", "--allow-empty", "-m", "committed after the audit")
+        refusal("waiving a standing audit after a commit moved HEAD", context, ["--waive-audit", "testing"], ["Completed fingerprint does not match the worktree", f"HEAD {old[:12]} -> {head(repo)[:12]}", "close before committing"], ["nothing to waive"])
+
+    # (e) A reason that is empty or only whitespace is refused, with nothing written, and a flag abbreviated to a prefix is refused by the parser rather than resolved to the waiver.
+    context = lane("cw-reasons", "regression_verifying")
+    if context is not None:
+        for label, reason in (("an empty", ""), ("a space-only", "   "), ("a tab-and-newline", "\t\n")):
+            refusal(f"waiving with {label} reason", context, ["--waive-audit", reason], ["--waive-audit requires a non-empty reason"])
+        refusal("waiving with no reason at all", context, ["--waive-audit"], ["expected one argument"], status=2)
+        for prefix in ("--waive", "--waive-a", "--waive-audi"):
+            refusal(f"closing with the abbreviated flag {prefix}", context, [prefix, "testing"], ["unrecognized arguments"], ["closed after"], status=2)
+        refusal("closing with an abbreviated flag and a value attached", context, ["--waive=testing"], ["unrecognized arguments"], ["closed after"], status=2)
+        result = run(context[0], "close", str(context[1]), "--waive-audit=attached value")
+        receipt = json.loads(context[1].read_text())
+        if result.returncode != 0 or receipt.get("audit_waiver", {}).get("reason") != "attached value":
+            failures.append(f"the full flag with its value attached was not accepted: {result.stderr.strip()}")
+
+
 def _section_close(tmp):
     # Before `close`, ending a run that finished meant a lead hand-building the completed receipt and calling `checkpoint`, with `completed_at` typed in by whoever wrote it and every other field copied by hand from the state. `close` builds the receipt from the saved state alone, reads the time at the checkpoint, and takes no candidate file. The oracle is the receipt the completion sections build by hand (`_hand_receipt`), put through `checkpoint` over the same saved state: `close`'s receipt must equal it in everything but `completed_at`. The fixture is chosen so that every optional part of the receipt is present: `primed`, `max_rounds`, an amendment, a withdrawn task, a task carrying a finding, a task that fixed one, and a run-level finding.
     receipt_fields = {"schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input", "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings"}
-    receipt_optional = {"primed", "max_rounds", "executor", "withdrawn_tasks", "flow"}
+    receipt_optional = {"primed", "max_rounds", "executor", "withdrawn_tasks", "flow", "audit_waiver"}
     module = state_module()
     if set(module.COMPLETED_FIELDS) != receipt_fields or set(module.COMPLETED_OPTIONAL) != receipt_optional:
         failures.append(f"the completed receipt's field set changed: {sorted(module.COMPLETED_FIELDS)} + {sorted(module.COMPLETED_OPTIONAL)}")
@@ -3378,7 +3612,8 @@ def _section_close(tmp):
         return
     oracle = current()
     state_path.write_bytes(saved)
-    if set(oracle) != receipt_fields | receipt_optional or oracle["completed_at"] != STAMP:
+    # `audit_waiver` is the one optional part a run that was audited never carries, so the `close-waiver` section proves it and this fixture does not.
+    if set(oracle) != receipt_fields | (receipt_optional - {"audit_waiver"}) or oracle["completed_at"] != STAMP:
         failures.append(f"the hand-built receipt does not carry every part the fixture exists to prove: {sorted(oracle)}")
         return
 
@@ -5135,7 +5370,8 @@ EXECUTE_HELP = {
               "[-h] --reason REASON destination",
               ["why the run stops, recorded in the aborted receipt"]),
     "close": ("final_audit -> completed; builds the completed receipt from the saved state and stamps completed_at itself; run it before committing, since a commit after the final audit moves HEAD",
-              "[-h] destination", []),
+              "[-h] [--waive-audit REASON] destination",
+              ["complete without the final-audit checkpoint or binding, keeping every other completion rule, and record audit_waiver"]),
     "checkpoint": (None, "[-h] destination candidate", []),
 }
 
@@ -6259,6 +6495,7 @@ SECTIONS = [
     ("abort", (), _section_abort),
     ("close", (), _section_close),
     ("close-refusal-cause", (), _section_close_refusal_cause),
+    ("close-waiver", (), _section_close_waiver),
     ("lead-dispatch", (), _section_lead_dispatch),
     ("submit", (), _section_submit),
     ("revision-confirmation", (), _section_revision_confirmation),

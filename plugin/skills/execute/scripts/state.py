@@ -72,7 +72,8 @@ NONTERMINAL_FIELDS = frozenset({
 # `executor` is the run-level permission `start --executor lead` records, fixed for the run like `primed` and carried into the receipt; its one value is `lead`, and `dispatch --lead` refuses on a run without it.
 # `flow` is the pointer to the fsd run this run joined, written once at `start` and carried unchanged into every receipt.
 NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "flow"})
-COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "withdrawn_tasks", "flow"})
+# `audit_waiver` is written only by `close --waive-audit <reason>`: `{"reason": <non-empty text>, "waived": [<the final-audit rules that would have refused>]}`, and it is what lets a receipt carry an empty `final_audit`.
+COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "withdrawn_tasks", "flow", "audit_waiver"})
 COMPLETED_FIELDS = frozenset({
     "schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input",
     "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings",
@@ -152,6 +153,11 @@ FINGERPRINT_MISMATCH = "Completed fingerprint does not match the worktree"
 # The two completion refusals that mean the final audit is not checkpointed; `close` matches on their text to say whether only a checkpoint is missing.
 FINAL_AUDIT_PHASE_REFUSAL = "Completion requires a checkpointed final_audit phase"
 FINAL_AUDIT_VERDICT_REFUSAL = "Completion requires checkpointed final audit PASS or coherent REVISE"
+# The names `audit_waiver.waived` may hold, in this order, each standing for the refusal beside it.
+AUDIT_WAIVER_RULES = (("final_audit_phase", FINAL_AUDIT_PHASE_REFUSAL), ("final_audit_verdict", FINAL_AUDIT_VERDICT_REFUSAL))
+AUDIT_WAIVER_FIELDS = frozenset({"reason", "waived"})
+# The waiver relaxes the final-audit rules and nothing about where the run stands: a blocked or interrupted run, or one that has not begun its tasks, is refused with or without it.
+AUDIT_WAIVER_PHASES = frozenset({"task", "simplifying", "regression_verifying", "final_audit"})
 # `observed_at` and `reviewed_at` are captured by whichever step ran before the checkpoint that
 # records them, so they should never read later than that checkpoint's own clock. A few seconds
 # of slack absorbs ordinary drift between the process that captured the evidence and the one now
@@ -1359,9 +1365,16 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
         # The same reason-for-carrying rule a task's acceptance owes, and completion owes the run-level list it freezes here: a receipt is what the next reader inherits, so an above-minor finding sitting in it with no stated reason is the exact silence `carried_because` exists to end, whether the receipt came from a live completion or was hand-authored directly.
         if _uncaptioned_carry(payload.get("carried_findings")):
             errors.append("Completed receipt carrying an important or critical finding must record carried_because")
+        waiver = payload.get("audit_waiver")
+        if "audit_waiver" in payload:
+            errors.extend(_audit_waiver_errors(waiver))
         final_audit = payload.get("final_audit")
-        if not isinstance(final_audit, list) or not final_audit:
+        if not isinstance(final_audit, list):
             errors.append("Completed receipt requires final audit PASS or coherent REVISE facts")
+        elif not final_audit:
+            # An empty final audit is the one shape only a waiver explains; a receipt without it must carry the audit.
+            if "audit_waiver" not in payload:
+                errors.append("Completed receipt requires final audit PASS or coherent REVISE facts")
         else:
             for verdict in final_audit:
                 round_number = verdict.get("round", -1) if isinstance(verdict, dict) else -1
@@ -1386,6 +1399,38 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
     else:
         errors.append("State lifecycle is invalid")
     return errors
+
+
+def _audit_waiver_errors(waiver: Any) -> List[str]:
+    """The shape of a receipt's `audit_waiver`: exactly `reason` and `waived`, a non-blank reason, and a non-empty, duplicate-free `waived` naming only `AUDIT_WAIVER_RULES` in their own order."""
+    if not isinstance(waiver, dict) or set(waiver) != AUDIT_WAIVER_FIELDS:
+        return ["Completed audit_waiver must use the exact field set reason and waived"]
+    errors: List[str] = []
+    if not isinstance(waiver.get("reason"), str) or not waiver["reason"].strip():
+        errors.append("Completed audit_waiver requires a non-empty reason")
+    names = [name for name, _ in AUDIT_WAIVER_RULES]
+    waived = waiver.get("waived")
+    if not isinstance(waived, list) or not waived or any(not isinstance(item, str) for item in waived):
+        errors.append("Completed audit_waiver requires a non-empty waived list of rule names")
+    elif waived != [name for name in names if name in waived] or len(waived) != len(set(waived)):
+        errors.append(f"Completed audit_waiver waived must be a duplicate-free subset of {', '.join(names)}, in that order")
+    return errors
+
+
+def _failing_audit_rules(previous: Dict[str, Any], final_fingerprint: Any) -> List[str]:
+    """The names, in `AUDIT_WAIVER_RULES` order, of the final-audit rules the saved state fails against `final_fingerprint`: the same two conditions `validate_transition` refuses on, kept in one place so the refusal and the waiver cannot disagree."""
+    failing: List[str] = []
+    if previous.get("phase") != "final_audit":
+        failing.append("final_audit_phase")
+    previous_audit = previous.get("final_audit", [])
+    if not previous_audit or any(
+        not isinstance(item, dict) or item.get("verdict") not in {"PASS", "REVISE"}
+        or item.get("fresh") is not True or item.get("independent") is not True
+        or item.get("worktree_fingerprint") != final_fingerprint
+        for item in previous_audit
+    ):
+        failing.append("final_audit_verdict")
+    return failing
 
 
 def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str, Any],
@@ -1683,7 +1728,16 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             errors.append("Completed worktree root must match the checkpointed canonical worktree")
         if final_fingerprint != previous.get("worktree", {}).get("observed", {}).get("fingerprint"):
             errors.append("Completion must retain the final audited fingerprint")
-        if previous.get("phase") != "final_audit":
+        failing_rules = _failing_audit_rules(previous, final_fingerprint)
+        waiver = candidate.get("audit_waiver")
+        # A waiver skips exactly the rules it names, and only when it names exactly the ones that fail: a receipt cannot claim a waiver it did not need, nor leave one unclaimed.
+        waived_rules = frozenset(failing_rules) if isinstance(waiver, dict) and waiver.get("waived") == failing_rules and failing_rules else frozenset()
+        if "audit_waiver" in candidate:
+            if not waived_rules:
+                errors.append(f"Completed audit_waiver must list exactly the final-audit rules the saved state fails ({', '.join(failing_rules) or 'none: nothing to waive'})")
+            if previous.get("lifecycle") != "active" or previous.get("phase") not in AUDIT_WAIVER_PHASES:
+                errors.append(f"Completion with an audit waiver requires an active run in the {', '.join(sorted(AUDIT_WAIVER_PHASES))} phase; this run is {previous.get('lifecycle')} in {previous.get('phase')}")
+        if "final_audit_phase" in failing_rules and "final_audit_phase" not in waived_rules:
             errors.append(FINAL_AUDIT_PHASE_REFUSAL)
         previous_verification = previous.get("latest_verification", [])
         if not any(
@@ -1693,12 +1747,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         ):
             errors.append("Completion requires checkpointed final verification")
         previous_audit = previous.get("final_audit", [])
-        if not previous_audit or any(
-            not isinstance(item, dict) or item.get("verdict") not in {"PASS", "REVISE"}
-            or item.get("fresh") is not True or item.get("independent") is not True
-            or item.get("worktree_fingerprint") != final_fingerprint
-            for item in previous_audit
-        ):
+        if "final_audit_verdict" in failing_rules and "final_audit_verdict" not in waived_rules:
             errors.append(FINAL_AUDIT_VERDICT_REFUSAL)
         # A final-audit verdict binds to completion the same way an acceptance verdict binds to a task, and `_verdict_coherence` already derives that binding from a reviewer list and a finding list: `PASS` needs none of the role's own findings present, `REVISE` needs at least one and none that blocks, `BLOCK` needs one that does. Reusing it here, against the run-level `unresolved_findings` rather than a task's, is what lets the final audit's stopping rule (`review-contract.md`, "Final Audit") end a sequence on a `REVISE` that carries a non-blocking finding instead of relabelling it `PASS` to get past this gate. `BLOCK` still cannot complete: the check above already refuses any verdict word outside `{PASS, REVISE}`, and a blocking finding can never reach this point in `unresolved_findings` to begin with -- `validate_state` already refuses one at the final_audit phase.
         #
@@ -1948,7 +1997,11 @@ def _autofill(candidate: Dict[str, Any], destination: Path, root: Optional[Path]
 
 
 def checkpoint(destination: Path, candidate_path: Path) -> None:
-    _promote(destination, _load(candidate_path))
+    candidate = _load(candidate_path)
+    # The waiver is `close --waive-audit`'s alone: a hook gates that flag's text, so a receipt that carried the waiver through here would need no flag text at all.
+    if "audit_waiver" in candidate:
+        raise ValueError("a waiver is written only by close --waive-audit")
+    _promote(destination, candidate)
 
 
 def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
@@ -2788,14 +2841,19 @@ def _close_refusal_sentences(state: Dict[str, Any], errors: List[str], current: 
     return sentences
 
 
-def close(destination: Path) -> None:
+def close(destination: Path, waive_audit: Optional[str] = None) -> None:
     """`final_audit -> completed`, the terminal end of a run that finished. The receipt is built from the saved state alone, so the lead hand-builds no candidate: every field is projected from the state exactly as `validate_transition` requires, `revision` is filled by the checkpoint, and `completed_at` is read here, when the checkpoint is made.
     The projection is not checked by this builder, but the validator's transition check is run over it before the checkpoint, because the checkpoint validates the candidate's own shape first and a receipt projected from a run that broke a completion rule would be refused for its shape (`Completed receipt requires accepted task summaries`) and never reach the rule's own message. A run that breaks a completion rule (a task not accepted or withdrawn, nothing accepted, a phase other than `final_audit`, an accepted task unconfirmed against the current input, a final audit or verification that does not stand) is therefore refused with that rule's own validator message, joined after any shape messages, and writes nothing. A run that is already terminal is refused here, before any candidate is built, with the validator's wording, `Terminal state cannot transition`, because a terminal receipt carries no `worktree.observed` to project from and an aborted one no `worktree` at all.
+    `waive_audit` is the reason for `--waive-audit`: when the final-audit phase rule or the final-audit verdict rule would refuse the saved state, the receipt carries `audit_waiver` naming exactly the rules that failed, and `validate_transition` skips those and no others.
+    A blank reason is refused up front, and so is a waiver when neither rule fails, because a receipt must never claim a waiver it did not need; that refusal comes last, after every other rule and the tree read, so a moved tree is reported as a moved tree.
+    Every other completion rule still applies, the final verification bound to the final fingerprint included, and so does the fingerprint check at the checkpoint; a blocked or interrupted run is refused as it is without the waiver.
     The tree is read before any refusal, and when the saved state's own rules or the tree's fingerprint refuse the close, the message carries `_close_refusal_sentences`: whether the tree moved (`HEAD <old> -> <new>`, or `HEAD <x> unchanged` and the component that moved) or only a checkpoint is missing, the moved-tree sentence first when both apply.
     `worktree.final_fingerprint` is the saved state's own observed fingerprint, so any change the fingerprint reads after the final audit (HEAD, the staged or unstaged diff, untracked files outside the run ledger), a commit included, is refused at the checkpoint as `Completed fingerprint does not match the worktree`. That refusal gets the sentence naming the cause and the recovery, since closing is the step a lead takes after committing out of habit; the refusal of any other rule is passed through as it is, with the sentences above only when they apply."""
     state = _load(destination)
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
         raise ValueError("Terminal state cannot transition")
+    if waive_audit is not None and not waive_audit.strip():
+        raise ValueError("--waive-audit requires a non-empty reason")
     state_input = state.get("input") or {}
     state_worktree = state.get("worktree") or {}
     tasks = [task for task in state.get("tasks") or [] if isinstance(task, dict)]
@@ -2833,6 +2891,14 @@ def close(destination: Path) -> None:
     ]
     if withdrawn:
         candidate["withdrawn_tasks"] = withdrawn
+    # A waiver is attached only when a final-audit rule fails; with none failing the candidate is the plain one, so every other refusal and the tree read speak first and "nothing to waive" is said only of a close that would otherwise have succeeded.
+    nothing_to_waive = False
+    if waive_audit is not None:
+        failing = _failing_audit_rules(state, candidate["worktree"]["final_fingerprint"])
+        if failing:
+            candidate["audit_waiver"] = {"reason": waive_audit.strip(), "waived": failing}
+        else:
+            nothing_to_waive = True
     # This makes the same call `_promote` makes under the claim: the same revision, a fresh `now`, and the stamps and roles derived from the predecessor.
     # It runs first so the completion rules' own messages are not hidden by the receipt-shape messages, and it raises before `_promote` so nothing is written.
     transition_errors = validate_transition(state, {**copy.deepcopy(candidate), "revision": state.get("revision", -1) + 1}, datetime.now().astimezone())
@@ -2846,6 +2912,8 @@ def close(destination: Path) -> None:
         raise ValueError(". ".join(["; ".join(transition_errors) or FINGERPRINT_MISMATCH, *sentences]) + ".")
     if transition_errors:
         raise ValueError("; ".join(transition_errors))
+    if nothing_to_waive:
+        raise ValueError("nothing to waive; close without --waive-audit")
     try:
         _promote(destination, candidate)
     except ValueError as error:
@@ -2862,7 +2930,8 @@ def _close_summary(receipt: Dict[str, Any]) -> str:
     checkpoints = receipt["revision"]
     tasks = len(receipt["accepted_tasks"])
     tenths = (20 * checkpoints + tasks) // (2 * tasks)
-    return f"ocs: execute run closed after {checkpoints} checkpoints for {tasks} tasks ({tenths // 10}.{tenths % 10} per task)"
+    line = f"ocs: execute run closed after {checkpoints} checkpoints for {tasks} tasks ({tenths // 10}.{tenths % 10} per task)"
+    return f"{line}, final audit waived" if "audit_waiver" in receipt else line
 
 
 def main() -> int:
@@ -2953,8 +3022,10 @@ def main() -> int:
     abort_parser.add_argument("destination", type=Path)
     abort_parser.add_argument("--reason", required=True, help="why the run stops, recorded in the aborted receipt")
 
-    close_parser = commands.add_parser("close", help="final_audit -> completed; builds the completed receipt from the saved state and stamps completed_at itself; run it before committing, since a commit after the final audit moves HEAD")
+    # `allow_abbrev=False`, so `--waive` is refused rather than resolved to `--waive-audit`: the waiver hook matches the flag's full text only.
+    close_parser = commands.add_parser("close", allow_abbrev=False, help="final_audit -> completed; builds the completed receipt from the saved state and stamps completed_at itself; run it before committing, since a commit after the final audit moves HEAD")
     close_parser.add_argument("destination", type=Path)
+    close_parser.add_argument("--waive-audit", dest="waive_audit", default=None, metavar="REASON", help="complete without the final-audit checkpoint or binding, keeping every other completion rule, and record audit_waiver")
 
     checkpoint_parser = commands.add_parser("checkpoint")
     checkpoint_parser.add_argument("destination", type=Path)
@@ -3014,7 +3085,7 @@ def main() -> int:
             print(args.destination)
             return 0
         if args.command == "close":
-            close(args.destination)
+            close(args.destination, args.waive_audit)
             print(args.destination)
             print(_close_summary(_load(args.destination)), file=sys.stderr)
             return 0
