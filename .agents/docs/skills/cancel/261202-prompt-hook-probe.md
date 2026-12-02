@@ -146,7 +146,7 @@ The pattern the evidence supports is `^/kein:cancel\b`. The bare `/cancel` form 
 - Whether the `sleep` process ended after `TaskStop`; this was not checked in the probe.
 - A real `ocs team` lane, a foreground subagent, a subagent dispatched before a compaction, and a worker of another session.
 - Side effects on the machine: accepting the folder-trust dialog wrote entries for the two scratch directories into `~/.claude.json`, and the runs wrote session transcripts under `~/.claude/projects/` and scratchpads under `/private/tmp/claude-501/`. Those for the scratch paths were removed at the end.
-- The result was not recorded with `/kein-findings:findings`; the plan asks for that and it was outside this task.
+- The result is recorded as `261202-userpromptsubmit-carries-typed-slash-line-and-turn-prompt-id.md` in the findings root (`findings where`), as the plan asks.
 
 Gate L1 PASSES: the typed `/<plugin>:cancel --complete ...` line, probed with `probeplug`, reaches `UserPromptSubmit` verbatim in both headless and interactive runs, so `/kein:cancel` is expected to (inferred, not logged on the real plugin); arm pattern `^/kein:cancel\b`; `prompt_id` is on `PreToolUse` and equals the `UserPromptSubmit` one within a turn.
 
