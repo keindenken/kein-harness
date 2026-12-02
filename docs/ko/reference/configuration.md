@@ -84,7 +84,7 @@ Claude Code는 플러그인의 MCP 서버를 사용자와 프로젝트의 것과
 
 | 경로 | 쓰는 주체 | 보존 여부 |
 | :--- | :--- | :--- |
-| `runs/` | 상태 머신과 레인: `runs/interview/`, `runs/ralplan/`, `runs/execute/`, `runs/fsd/`, `runs/ask/`(`--trace`일 때), `runs/team/` | 임시. 프로젝트의 `.gitignore`에 추가할 만합니다. |
+| `runs/` | 상태 머신과 레인: `runs/interview/`, `runs/ralplan/`, `runs/execute/`, `runs/fsd/`, `runs/cancel/`(waiver 잠금의 일회용 토큰), `runs/ask/`(`--trace`일 때), `runs/team/` | 임시. 프로젝트의 `.gitignore`에 추가할 만합니다. |
 | `requirements/` | `/kein:interview` | 기록. 파일은 `YYMMDD-<slug>.md`입니다. |
 | `plans/` | `/kein:plan`, `/kein:ralplan` | 기록. |
 | `research/` | `/kein:research` | 기록. |
@@ -126,12 +126,16 @@ Claude Code는 플러그인의 MCP 서버를 사용자와 프로젝트의 것과
 | `SessionStart` | `startup\|resume` | `libexec/ocs-home-run --hook` | Orca 창에서 창을 홈 런에 묶습니다. Orca 밖에서는 조용합니다. |
 | `SubagentStart` | all | `hooks/prompt-layers.py worker` | 대화형 세션의 서브에이전트에 워커 프롬프트(코어와 레이어)를 건넵니다. |
 | `UserPromptSubmit` | all | `hud/repair.sh` | 온보딩이 마커를 켜 두었으면 Orca의 상태 표시줄 스크립트에 HUD 래퍼를 되돌려 넣습니다. stdout이 모델의 컨텍스트로 들어가므로 모든 경로에서 조용합니다. |
+| `UserPromptSubmit` | all | `hooks/waiver-lock.py arm` | 입력한 줄이 `/kein:cancel`, 공백이나 탭 하나 이상, 그리고 하나의 단어로서의 `--complete`로 시작하면, 상태 디렉터리의 `runs/cancel/` 아래에 이 세션용 일회용 토큰을 씁니다. 맨 `/cancel` 형태는 아무것도 켜지 않습니다. 두 플러그인이 `cancel`을 정의하면 훅이 맨 줄이 누구의 스킬을 불렀는지 구분할 수 없기 때문입니다. 다른 프롬프트는 아무것도 건드리지 않습니다. stdout이 모델의 컨텍스트로 들어가므로 모든 경로에서 조용합니다. |
 | `PreToolUse` | `Bash` | `hooks/git-guard.py` | git 상태를 바꾸는 서브에이전트의 Bash 호출을 거부합니다. 워커의 git 호출은 그 안의 모든 `git` 호출이 읽기 전용일 때만 통과합니다. 리드는 영향을 받지 않습니다. |
 | `PreToolUse` | `Agent\|Task\|Skill\|Workflow\|Bash` | `hooks/spawn-guard.py` | 서브에이전트가 자신의 워커를 시작하는 것을 거부합니다. 조회 역할(`Explore`, `kein:explore`, `kein:document-specialist`, `claude-code-guide`) 외의 `Agent` 또는 `Task` 호출, 비디스패치로 분류되지 않은 모든 kein 스킬(분류되지 않은 새 스킬은 거부됩니다), `Workflow`, 그리고 기본 이름이 `ocs-team` 또는 `ocs-ask`인 토큰이나 `ocs` 다음에 `team` 또는 `ask`가 오는 토큰이 있는 모든 Bash 명령이 해당합니다. 따라서 `cat plugin/libexec/ocs-ask` 같은 명령도 거부되며, 그 파일은 Read 도구로 읽으십시오. 리드는 영향을 받지 않습니다. |
+| `PreToolUse` | `Bash` | `hooks/waiver-lock.py guard` | `--waive-audit`을 담은 Bash 명령을, 이 세션이 `arm`이 쓴 토큰을 갖고 있고 그 토큰이 10분 이내이며 두 페이로드가 모두 `prompt_id`를 담았을 때는 같은 턴에서 켠 것이 아니면 거부합니다. 통과한 호출은 토큰을 지우므로, 입력한 줄 하나로 호출 한 번이 열립니다. 서브에이전트의 명령이 플래그를 담고 있으면 언제나 거부하며 토큰은 그대로 둡니다. 플래그가 없는 명령은 곧바로 통과합니다. |
 | `PostToolUse` | `Bash` | `hooks/bg-shell-watch.py start` | 백그라운드 셸의 시작 시각을 기록합니다. |
 | `Stop` | all | `hooks/bg-shell-watch.py stop` | `KEIN_BG_WATCH_MIN`분(기본 15)보다 오래 실행된 백그라운드 셸을 사용자에게 알리고, 그 두 배의 나이에 다시 알리는 식으로 이어갑니다. 서브에이전트와 `ocs team` 또는 `ocs ask`를 실행하는 셸은 건드리지 않는데, 리드가 일부러 그것들을 기다리고 있기 때문입니다. 차단하지는 않습니다. |
 
-두 가드는 서브에이전트의 도구 이벤트가 싣고 오는 `agent_id` 필드로 워커의 호출과 리드의 호출을 구분합니다. 다른 벤더의 워커에는 어느 쪽도 적용되지 않는데, 거기서는 Claude 훅이 실행되지 않기 때문입니다. Codex 워커는 대신 git에 대해 자신의 샌드박스에 의존하며, `spawn-guard.py`는 다른 CLI를 통해 에이전트를 시작하는 워커를 다루지 않습니다.
+git 가드와 스폰 가드는 서브에이전트의 도구 이벤트가 싣고 오는 `agent_id` 필드로 워커의 호출과 리드의 호출을 구분합니다. 다른 벤더의 워커에는 어느 쪽도 적용되지 않는데, 거기서는 Claude 훅이 실행되지 않기 때문입니다. Codex 워커는 대신 git에 대해 자신의 샌드박스에 의존하며, `spawn-guard.py`는 다른 CLI를 통해 에이전트를 시작하는 워커를 다루지 않습니다.
+
+waiver 잠금은 리드에게도 적용되며, 경계가 아니라 속도 방지턱입니다. 명령의 텍스트를 맞춰 보므로, 셸이 실행 시점에 조립하는 플래그, 플래그를 만들어 내는 스크립트 파일, `state.py`를 직접 부르는 Python 호출은 통과합니다. 모델이 시작한 중첩 `claude -p` 세션에서 입력된 `/kein:cancel --complete` 줄은 그 세션 자신의 토큰을 켜고, 다른 벤더의 워커와 사용자 자신의 터미널에는 훅이 없습니다(사용자 자신의 터미널 사용은 의도한 것입니다). 플래그 텍스트를 담은 Bash 명령은 `grep`이라도 토큰을 소진하고, 다른 `PreToolUse` 훅이 뒤이어 막은 호출도 소진합니다. 페이로드에 `prompt_id`가 없으면 10분이라는 나이가 유일한 한계입니다. 잠금이 로드된 세션에서 플래그를 검색해야 하면 대시 없이 `waive-audit`을 검색하십시오. 플래그와는 맞고 `--waive-audit`이라는 문자열은 담지 않습니다.
 
 ### fsd 훅
 

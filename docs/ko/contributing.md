@@ -78,6 +78,7 @@ eval 런 디렉터리는 허브의 `../eval/`에 만들어지며 리포지토리
 | `check-ralplan-state` | 전체 RALPLAN 런을 상태 머신으로 구동하고, 불변식이 더 이상 성립하지 않으면 실패합니다. |
 | `check-spawn-guard` | 스폰 가드에 거부해야 하는 워커 호출과 그렇지 않은 호출을 주고, 어느 쪽이든 움직이면 실패합니다. |
 | `check-stage-flags` | fsd의 `STAGE_FLAGS` 표와 interview, ralplan, execute, fsd의 `argument-hint` 줄이 어느 단계가 어떤 플래그를 받는지, 그 플래그가 어떤 값을 받는지에 대해 서로 어긋나면 실패합니다. |
+| `check-waiver-lock` | waiver 잠금에 그것을 여는 입력 줄과 거부해야 하는 Bash 호출을 주고, 어느 쪽이든 움직이면 실패합니다. |
 | `eval` | 고정된 픽스처에 대해 스킬 변형의 A/B 평가를 실행하거나, `--case`로 채점되는 케이스를 실행합니다. |
 | `render-agents` | 정식 역할 라이브러리를 벤더의 에이전트 정의로 렌더합니다. |
 

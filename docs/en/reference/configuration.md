@@ -84,7 +84,7 @@ Claude Code matches a plugin's MCP server against the user's and the project's b
 
 | Path | Written by | Kept? |
 | :--- | :--- | :--- |
-| `runs/` | state machines and lanes: `runs/interview/`, `runs/ralplan/`, `runs/execute/`, `runs/fsd/`, `runs/ask/` (with `--trace`), `runs/team/` | Transient. Worth adding to a project's `.gitignore`. |
+| `runs/` | state machines and lanes: `runs/interview/`, `runs/ralplan/`, `runs/execute/`, `runs/fsd/`, `runs/cancel/` (the waiver lock's one-shot token), `runs/ask/` (with `--trace`), `runs/team/` | Transient. Worth adding to a project's `.gitignore`. |
 | `requirements/` | `/kein:interview` | Record. Files are `YYMMDD-<slug>.md`. |
 | `plans/` | `/kein:plan`, `/kein:ralplan` | Record. |
 | `research/` | `/kein:research` | Record. |
@@ -126,12 +126,16 @@ Project documentation that agents keep reading is a separate tree, `.agents/docs
 | `SessionStart` | `startup\|resume` | `libexec/ocs-home-run --hook` | In an Orca pane, binds the pane to its home Run. Silent outside Orca. |
 | `SubagentStart` | all | `hooks/prompt-layers.py worker` | Hands the worker prompt (core plus layers) to a subagent of an interactive session. |
 | `UserPromptSubmit` | all | `hud/repair.sh` | When onboarding armed the marker, puts the HUD wrapper back into Orca's statusline script. Silent on every path, because its stdout would enter the model's context. |
+| `UserPromptSubmit` | all | `hooks/waiver-lock.py arm` | When the typed line starts with `/kein:cancel`, spaces or tabs, then `--complete` as a whole word, writes a one-shot token for this session under `runs/cancel/` in the state directory. The bare `/cancel` form arms nothing, because a hook cannot tell whose skill a bare line loaded when two plugins define `cancel`. Any other prompt touches nothing. Silent on every path, because its stdout would enter the model's context. |
 | `PreToolUse` | `Bash` | `hooks/git-guard.py` | Refuses a subagent's Bash call that changes git state. A worker's git call passes only when every `git` invocation in it is read-only. The lead is not affected. |
 | `PreToolUse` | `Agent\|Task\|Skill\|Workflow\|Bash` | `hooks/spawn-guard.py` | Refuses a subagent starting a worker of its own: an `Agent` or `Task` call for anything but a lookup role (`Explore`, `kein:explore`, `kein:document-specialist`, `claude-code-guide`), any kein skill not classified as non-dispatching (so a new unclassified skill is refused), `Workflow`, and any Bash command with a token whose basename is `ocs-team` or `ocs-ask`, or `ocs` followed by `team` or `ask`. A command such as `cat plugin/libexec/ocs-ask` is therefore refused; read the file with the Read tool. The lead is not affected. |
+| `PreToolUse` | `Bash` | `hooks/waiver-lock.py guard` | Refuses a Bash command that contains `--waive-audit` unless this session holds a token from `arm` that is at most 10 minutes old and, when both payloads carry a `prompt_id`, was armed in the same turn. A passing call deletes the token, so one typed line is worth one call. A command from a subagent that carries the flag is always refused, and leaves the token alone. A command without the flag passes at once. |
 | `PostToolUse` | `Bash` | `hooks/bg-shell-watch.py start` | Records the start time of a background shell. |
 | `Stop` | all | `hooks/bg-shell-watch.py stop` | Tells the user about a background shell that has run longer than `KEIN_BG_WATCH_MIN` minutes (default 15), again at double its age, and so on. It leaves a subagent and shells running `ocs team` or `ocs ask` alone, because the lead is waiting on those on purpose. It never blocks. |
 
-Both guards tell a worker's call from the lead's by the `agent_id` field that a subagent's tool events carry. Neither covers a worker on another vendor, since no Claude hook runs there. Codex workers rely on their sandbox for git instead, and `spawn-guard.py` does not cover a worker that starts an agent through another CLI.
+The git and spawn guards tell a worker's call from the lead's by the `agent_id` field that a subagent's tool events carry. Neither covers a worker on another vendor, since no Claude hook runs there. Codex workers rely on their sandbox for git instead, and `spawn-guard.py` does not cover a worker that starts an agent through another CLI.
+
+The waiver lock applies to the lead as well, and it is a speed bump, not a boundary. It matches the text of the command, so a flag that the shell assembles at run time, a script file that builds it, and a Python call into `state.py` pass it. A typed `/kein:cancel --complete` line in a nested `claude -p` session that the model starts arms that session's own token, and another vendor's worker and your own terminal have no hook (your own terminal use is intended). The token is spent by any Bash command that carries the flag text, a `grep` included, and by a call that another `PreToolUse` hook then blocks. Where a payload carries no `prompt_id`, the 10-minute age is the only bound. When you need to search for the flag in a session where the lock is loaded, search for `waive-audit`, without the leading dashes, which matches the flag and does not contain `--waive-audit`.
 
 ### fsd hooks
 

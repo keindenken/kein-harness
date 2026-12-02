@@ -204,3 +204,25 @@ In the eval case `dev/eval/cases/code-fix-tally-execute` (a two-line bug fix, pr
 So the lead-direct path that `--executor lead` makes explicit already happens without the flag on small work. When it does, nothing records it, and the review lanes do not run. The run records are in the case's `case.yaml` and in `.agents/docs/skills/execute/closed.md` § "Whether the executor's test-weakening prose does any work".
 
 **Reopen when** `--executor lead`'s scope or default is next revisited, or a real run shows a lead bypassing the loop on work that needed review.
+
+## The final-audit waiver covers `execute` only — raised 2026-12-02
+
+`ocs state execute close <state> --waive-audit <reason>` completes a run whose final-audit checkpoint or binding is missing, and `/kein:cancel --complete <reason>` is how the owner reaches it (`plugin/skills/execute/references/state-schema.md`, `plugin/skills/cancel/SKILL.md`). No `close` on `ralplan` or `fsd` takes the flag, and an `fsd` run whose `execute` child is closed with the waiver continues its own closeout normally. The report that prompted the waiver, `.agents/kein/reports/261130-execute-audit-voided-by-rebase.md`, concerns an `execute` run, so the waiver was built where that case was.
+
+Extending it means a second flagged command for the waiver lock to match and a second receipt field, and the lock's residuals would apply to it as they do to the first (`.agents/docs/skills/cancel/open.md`).
+
+**Reopen when** a real `ralplan` or `fsd` run is stuck at a refusal that only the owner's recorded decision can pass, the way the `execute` run in that report was.
+
+## The audit binds to HEAD, not to the change's content — raised 2026-12-02
+
+A run's fingerprint covers HEAD, the staged and unstaged diff and the untracked content (`state-schema.md`), and the final audit is bound to it. So a commit, an amend or a rebase onto a moved base voids a PASS even when the reviewed change is byte-for-byte the same. The report named above proposed binding the whole-change verdict to the content of the change instead: the diff from the merge-base to the working tree, for example the patch ids of the commits plus the staged, unstaged and untracked content. Commits, message amends, content-neutral squashes and conflict-free rebases would then keep the audit valid, and a rebase that needed conflict resolution would still void it because the patch changes. The verification binding would stay strict, since a moved base means the tests have not run against the new combination.
+
+It was not adopted. The trade-off the report itself named: a clean rebase can still change behavior, because the base may have moved code the change calls, and a content-bound audit would not notice that; only the re-run verification would. Its middle path, keeping the audit valid and having `close` print which base files changed since the audit and that the reviewer did not read them, was not built either.
+
+What was adopted instead is smaller, and each piece addresses one cost the report listed:
+
+- `execute`'s step 3 tells the lead to rebase before the final audit, because a rebase after it moves HEAD and voids it.
+- A refused `close` names whether the tree moved (`HEAD <old> -> <new>`) or only a checkpoint is missing, so the lead knows whether a re-audit or a checkpoint is the way out.
+- `--waive-audit` gives a finished run an exit that is recorded in the receipt, when the owner decides a re-audit of an unchanged change is not worth its cost.
+
+**Reopen when** a second run loses an audit to a clean rebase after the rebase-before-audit clause was in the `execute` skill, which would show the ordering clause is not enough and that waiving each time is the wrong price.

@@ -134,3 +134,4 @@ Three skills help when you maintain the instructions that agents read.
 | An existing change, pull request, issue, dependency bump, rendered screen or part of the codebase to review | `/kein:review` |
 | A session that must not see this machine's existing context | `/kein:cleanroom` |
 | The app launched and driven the way a user does, as a project skill agents can use | `/kein:generate-verify-skill` |
+| A run you want to stop, or a finished run `close` will not complete | `/kein:cancel` |
