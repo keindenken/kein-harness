@@ -37,3 +37,7 @@ The 69 continued-work cases were then read by hand.
 ## Reading
 
 The gap block is a true positive. The running-stage block has not caught the failure it was written for in this data set. Its residual hits are legitimate waits that `background_tasks` cannot name: peer mail, locks, and long gate shells.
+
+## Decision
+
+The owner decided on this evidence to remove the running-stage block and its `background_tasks` lane exemption, keeping the gap block and the bounded guard. The removal landed in b960ef5; the plan is `.agents/kein/plans/261202-fsd-remove-running-stage-stop-block.md`. The measurement above is not edited.

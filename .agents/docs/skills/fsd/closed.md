@@ -78,3 +78,13 @@ Closed 2026-12-02 on branch `keindenken/fsd-stop-guard-rearm`: `mode_stop` no lo
 `scripts/hook.py:397-398`은 `stop_hook_active`가 true면 다른 검사 없이 종료를 허용한다. 루프 방지가 목적인데, `hooks.md`가 이제 하네스 자체의 상한을 명시한다. 연속 8회 계속시키면 다음 차단을 무시하고 턴을 끝내며, 이 카운트는 도구를 호출할 때마다 리셋된다(`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`). `stop_hook_active`가 한 번 차단된 뒤 그 턴 내내 true로 남는다면, 사용자에게 묻지 않는 fsd 런(사실상 긴 한 턴)에서 단계 중간 종료는 두 번째부터 통과한다. 2026-12-02 프로브(2.1.333)에서 한 번 차단한 뒤에는 도구 호출을 끼워도 그 턴의 모든 Stop에서 true로 남았다(findings `261202-stop-hook-active-stays-true-after-tool-calls`). 그러니 지금 훅은 턴당 한 번만 막는다. 조기 허용을 그냥 빼면, 막을 이유가 풀리지 않는 차단이 도구 호출마다 하네스 상한 카운트를 리셋해서 끝없이 돌 수 있다. 대안은 훅이 직전 차단의 사유와 fsd state 지문을 런 디렉터리에 남기고, 같은 사유가 state가 그대로인 채 다시 나오면 허용하는 것이다. 그러면 state가 움직일 때마다 게이트가 다시 무장한다.
 
 **Reopen when** 이 수정을 집는다. `check-fsd-hooks`의 `stop-hook-active-bypass`와 active-no-gap 케이스가 지금의 조기 허용을 고정하고 있으니 같이 바뀐다.
+
+## Stop 가드의 재무장이 fsd `state.json`만 본다 — 2026-12-02 제기
+
+Closed 2026-12-02 by b960ef5: the Stop hook's running-stage block is removed, so no block depends on progress inside a stage run. The gap block's reason changes whenever its row changes, and the rows clear through fsd commands or child receipts that change the reason, so re-arming on the fsd `state.json` alone is enough for it. The mid-execute idle stop that the first paragraph below called narrowed, not closed, is accepted on the evidence in `261202-stop-block-false-positives.md` (1025 fsd Stop blocks over 17 sessions, 956 changed nothing, the running-stage block caught no dead lane) rather than guarded. The second paragraph carries over as its own open item, "Stop 가드의 `prompt_id` 상한이 두 세션과 백그라운드 깨움에서 풀린다" in `open.md`.
+
+Stop 가드는 직전 차단 뒤 fsd `state.json`의 바이트가 바뀌었을 때만 같은 사유로 다시 막는다(`scripts/hook.py`의 `_stop_guard_allows`). 그런데 `execute`나 `ralplan` 단계 안의 진행은 그 단계 런의 `state.json`을 바꾸고 fsd 쪽은 건드리지 않는다. 그래서 가장 흔한 경우인 무인 execute 단계 중간 종료는 한 턴에 대략 한 번만 막히고, fsd 명령이 state를 다시 쓸 때까지 다시 무장하지 않는다. 원래 결함을 좁혔을 뿐 닫지는 않았다. 지문에 fsd state가 `flow`로 가리키는 단계 런의 `state.json`을 더하면 닫힌다. 구현한 런이 남긴 잔여 위험이다.
+
+같은 런에 두 세션이 붙어 `prompt_id`가 번갈아 들어오면 기록이 런당 하나라 상한이 걸리지 않는다. 기록을 `prompt_id`별로 두면 막힌다. 사용자 프롬프트 없이 백그라운드 작업이 세션을 깨운 Stop의 `prompt_id`는 재지 않았는데, 어느 쪽이든 허용하거나 3회 예산을 다시 시작할 뿐이다.
+
+**Reopen when** 무인 fsd 런이 execute 단계 중간에 두 번째로 턴을 끝낸 기록이 나오거나, Stop 가드를 다음에 고칠 때. 지문 확장은 첫 문단만으로 할 수 있다.
