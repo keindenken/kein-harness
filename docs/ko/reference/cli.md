@@ -47,7 +47,7 @@ ocs ask <provider> [--agent <role>] [--trace] [--confine [--allow PATH]...] [--m
 | `--confine` | macOS의 Codex 전용. 레인이 읽을 수 있는 곳을 현재 디렉터리, 그 리포지토리, 그 리포지토리의 git 디렉터리로 제한합니다. 쓸 수 있는 곳은 임시 디렉터리뿐이고 명령은 네트워크를 쓰지 못합니다. 이때 Codex는 `--sandbox read-only` 대신 permission profile로 실행됩니다. `--sandbox read-only`는 쓰기만 제한하고 모든 파일을 읽을 수 있게 두기 때문입니다. `KEIN_CODEX_VANILLA` 값과 관계없이 홈의 `config.toml`, 규칙, 훅은 무시되며, 홈의 `AGENTS.md`는 그래도 닿습니다. |
 | `--allow PATH` | `--confine`과 함께, 읽을 수 있는 경로를 하나 더합니다. 여러 번 줄 수 있습니다. 없는 경로나 홈 디렉터리를 포함하는 경로는 거부됩니다. |
 | `--model M` | 역할의 티어가 정하는 모델을 대체합니다. |
-| `--effort E` | 추론 노력을 대체합니다. Codex 기본값은 `medium`입니다. Antigravity는 모델 이름이 노력을 정하며 `--effort`는 주어졌을 때만 전달됩니다. |
+| `--effort E` | 추론 노력을 대체합니다. Codex 기본값은 티어의 노력으로, `deep`과 `fast`는 `medium`, `standard`는 `high`이고 `--effort` 없이 `--model`만 주면 `medium`입니다. Antigravity는 모델 이름이 노력을 정하며 `--effort`는 주어졌을 때만 전달됩니다. |
 | `--task-file <path>` | 작업을 파일에서 읽고, 경로가 `-`이면 stdin에서 읽습니다. 작업과 `--task-file`을 함께 주지 마십시오. |
 
 티어와 모델의 대응표는 [에이전트](agents.md#모델-티어)에 있습니다.
@@ -100,7 +100,7 @@ ocs team close <run-dir> [--discard]
 | `--worktree new\|current\|<path>` | 워커가 쓰는 곳. 기본값 `current`(또는 `.`)는 현재 디렉터리입니다. `new`는 `orca worktree create`로 이 레인을 위한 Orca 관리 워크트리를 만들며, 이때 프로젝트의 setup 훅이 실행됩니다. 절대 경로는 기존 git 워크트리를 재사용합니다. 상대 경로는 거부됩니다. |
 | `--branch B` | `--worktree new`일 때 레인의 브랜치 이름. 기본값은 Orca의 것입니다. 이름은 유효해야 하고 이미 있으면 안 됩니다. |
 | `--check` | 모든 사전 조건을 실행하고, 보낼 내용을 출력하고, 워커, Orca 런, 워크트리가 만들어지기 전에 멈춥니다. `ocs state-dir`로 경로를 해석하면 디렉터리가 만들어지므로, 상태 디렉터리의 `runs/team/`과 `reports/`는 그래도 만들어집니다. `--resume` 및 `--worktree new`와 함께 쓰면 거부됩니다. |
-| `--model M`, `--effort E` | 티어가 줄 모델과 노력을 대체합니다. 기본 노력은 `high`이며, 모델이 티어에서 나온(`--model` 없음) standard 티어 역할은 `medium`입니다. |
+| `--model M`, `--effort E` | 티어가 줄 모델과 노력을 대체합니다. 기본 노력은 `ocs ask`처럼 티어의 노력으로, `deep`과 `fast`는 `medium`, `standard`는 `high`이고 `--effort` 없이 `--model`만 주면 `medium`입니다. |
 | `--timeout S` | 워커를 기다리는 초 단위 시간. 기본값은 3600입니다. |
 | `--resume <run-dir>` | 이전 호출의 워커를 그 세션과 워크트리에서 새 작업으로 이어갑니다. 역할, 모델, 노력의 기본값은 그 호출의 것이며 역할은 바꿀 수 없습니다. `--worktree`와 `--branch`는 거부됩니다. 런 디렉터리에는 세션이 기록되어 있어야 하는데, 호출은 완료하거나 실패할 때 세션을 기록하고 타임아웃될 때는 기록하지 않습니다. 워크트리가 아직 있어야 합니다. |
 | `--task-file <path>` | `ocs ask`와 같습니다. |

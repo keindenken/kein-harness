@@ -9,12 +9,6 @@ The tiers were set against what DeepSWE showed of the previous generation: `sonn
 
 **Reopen when** a lane on `fast` or `standard` is next judged wrong for its cost or depth.
 
-## The tier table in the skill can drift from the code
-
-`plugin/skills/dispatch/SKILL.md` copies the tier-to-model table that `plugin/agents/*.md` (`model:`) and `plugin/libexec/ocs-ask` / `ocs-team` (`TIER_*`) hold. Nothing checks that they agree. A `kein-dev` check in the style of `check-agents` would diff them.
-
-**Reopen when** a tier's model or effort changes, or the table is found out of date.
-
 ## Models with no DeepSWE row
 
 `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6-luna`, Haiku, the Claude 5.5 generation and `fable` 5.1 have no DeepSWE row, so the catalog has no effort curve for them. Arena has rows for luna, `opus`, `sonnet` and `fable` and, for sol and astra, rows for their predecessors (gpt-6.1-sol, gpt-6-astra); terra and Haiku are on none of the sources, as `plugin/skills/dispatch/references/models.md` says. The Sonnet 5.5 launch page charts both 5.5 models at every effort (`261201-claude-5-5-effort-curves.md`), but only on the vendor's harness and with no margin.

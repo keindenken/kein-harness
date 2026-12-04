@@ -13,7 +13,7 @@
 
 ## 역할 바꾸기
 
-역할은 파일 하나, `agents/<role>.md`이며 frontmatter 필드 `description`, `tier`, `sandbox_mode`, 선택 필드 `effort`와 그 뒤의 프롬프트 본문으로 이루어집니다. frontmatter를 포함해 그 파일을 편집하십시오. `plugin/agents/`와 `plugin/agents.json`은 렌더 출력이므로 손으로 편집하지 마십시오.
+역할은 파일 하나, `agents/<role>.md`이며 frontmatter 필드 `description`, `tier`, `sandbox_mode`와 그 뒤의 프롬프트 본문으로 이루어집니다. frontmatter를 포함해 그 파일을 편집하십시오. `plugin/agents/`와 `plugin/agents.json`은 렌더 출력이므로 손으로 편집하지 마십시오.
 
 편집한 뒤에는 다음을 실행합니다.
 
@@ -24,7 +24,7 @@ dev/kein-dev check-agents
 
 `render-agents`는 렌더된 서브에이전트와 매니페스트를 다시 생성합니다. `check-agents`는 임시 디렉터리에 다시 렌더해 커밋된 사본과 diff를 떠서, 드리프트가 있으면 실패합니다. 기록된 해시가 없는 이유는 [아키텍처](architecture.md#역할-라이브러리와-렌더)를 참고하십시오.
 
-프롬프트 산문에 모델 이름을 쓰지 마십시오. 모델은 frontmatter의 역할 `tier`에서 옵니다. 역할의 frontmatter 키는 `description`, `tier`, `sandbox_mode`, `effort`로 제한되며 각각 많아야 한 번 쓰고, `effort`만 생략할 수 있습니다.
+프롬프트 산문에 모델 이름을 쓰지 마십시오. 모델은 frontmatter의 역할 `tier`에서 옵니다. 역할의 frontmatter 키는 `description`, `tier`, `sandbox_mode`로 제한되며 각각 정확히 한 번 씁니다. 티어의 모델과 노력, 역할 자신의 노력은 역할 파일이 아니라 `plugin/libexec/lib/tiers.sh`에 있으며, 역할 파일에 `effort:` 줄이 있으면 `render-agents`가 거부합니다.
 
 ## 상태와 기록
 
@@ -74,6 +74,7 @@ eval 런 디렉터리는 허브의 `../eval/`에 만들어지며 리포지토리
 | `check-fsd-hooks` | fsd의 단계 전환 훅에 픽스처 상태에 대한 합성 Stop, PreToolUse, PostToolUse JSON을 주고, 나열된 케이스가 더 이상 성립하지 않으면 실패합니다. |
 | `check-fsd-state` | fsd 상태 머신을 실제 픽스처 상태로 구동하고, 불변식이 더 이상 성립하지 않으면 실패합니다. |
 | `check-git-guard` | git 가드에 거부해야 하는 워커 호출과 그렇지 않은 호출을 주고, 어느 쪽이든 움직이면 실패합니다. |
+| `check-ocs-launch` | 티어마다 `ocs ask`와 `ocs team --check`가 무엇을 실행할지를 스텁 `codex`, `orca`, `agy` 아래에서 확인합니다. 모델은 호출하지 않습니다. |
 | `check-prompt-layers` | 각 진입점과 오버라이드에서 리드와 워커에 대한 프롬프트 레이어 훅을 실행하고, 프롬프트가 받아선 안 되는 세션에 닿거나 받아야 하는 세션에 닿지 못하면 실패합니다. |
 | `check-ralplan-state` | 전체 RALPLAN 런을 상태 머신으로 구동하고, 불변식이 더 이상 성립하지 않으면 실패합니다. |
 | `check-spawn-guard` | 스폰 가드에 거부해야 하는 워커 호출과 그렇지 않은 호출을 주고, 어느 쪽이든 움직이면 실패합니다. |

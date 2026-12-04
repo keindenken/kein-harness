@@ -13,3 +13,11 @@ Closed 2026-12-04 by the owner's decision, which needs no measurement. The xhigh
 Needed: explore-shaped cases of graded difficulty under `dev/eval/cases/`, run at luna's efforts, recording accuracy, wall-clock time, tokens and steps. First check how hard the real `explore` calls are, since "easy for luna" is an assumption: a large repository with ambiguous names makes search hard too.
 
 **Reopen when** the cases exist, or when `gpt-6-luna` is added to DeepSWE.
+
+## The tier table in the skill can drift from the code — closed 2026-12-04
+
+Closed 2026-12-04 by the owner's decision: the mapping has one source, `plugin/libexec/lib/tiers.sh`, and the path-scoped rule `.claude/rules/tier-source.md` names the prose that restates it, with no check that compares them.
+
+`plugin/skills/dispatch/SKILL.md` copies the tier-to-model table that `plugin/agents/*.md` (`model:`) and `plugin/libexec/ocs-ask` / `ocs-team` (`TIER_*`) hold. Nothing checks that they agree. A `kein-dev` check in the style of `check-agents` would diff them.
+
+**Reopen when** a tier's model or effort changes, or the table is found out of date.
