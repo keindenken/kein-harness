@@ -227,3 +227,19 @@ What was adopted instead is smaller, and each piece addresses one cost the repor
 - `--waive-audit` gives a finished run an exit that is recorded in the receipt, when the owner decides a re-audit of an unchanged change is not worth its cost.
 
 **Reopen when** a second run loses an audit to a clean rebase after the rebase-before-audit clause was in the `execute` skill, which would show the ordering clause is not enough and that waiving each time is the wrong price.
+
+## The lead copies a plan's tasks into `tasks.json` by hand
+
+`start --tasks` takes a JSON array the lead writes from the plan: `id`, `title`, `scope`, `completion_condition`, `verification_path`, `rationale` per task. SKILL.md calls this "Normalize mechanically", yet nothing parses it. Counted on 2026-12-04 over 23 recent plans in `.agents/kein/plans/`: 5 (2026-11-27 and 11-28, all written to be executed) carry `### task-` blocks with `Completion condition:` and `Verification path:` lines, the other 18 carry none, and none of the 14 written since 11-29 do. So the shape comes from a brief that asked for it, not from planners copying earlier plans. `plan-template.md` fixes the form and leaves the body free on purpose ("nothing about its content", `ca23246`), and the plan measurements found that a section the template names teaches the heading rather than the behaviour (`.agents/docs/skills/plan/260814-plan-evidence-gate.md`); no record shows a task block or plan parsing being weighed and refused.
+
+Options, not decided: `start --tasks-from-plan` reads a task section of a fixed shape and falls back to a hand-written `tasks.json`; the shape lives either only on the execute side or in `plan-template.md`. The owner's position (2026-12-04): even an optional line in the template adds a fact to every planner's context and pulls plans toward it, which is why the body stays free; but if parsing is adopted, a lead that reads "`start` reads this section" will brief the planner to write it anyway, so the template should state the shape outright rather than leave it to the brief. The owner also reports that a plan body is often hard to follow even for them, and that they use plans trusting they help, which bears on any shape added to the body.
+
+**Reopen when** the owner decides on parsing, or a run is refused at `start` for a task copied wrong from its plan.
+
+## A finished run's receipt can be kept only by keeping every run
+
+`.agents/kein/runs/` is ignored as a whole, because a run's state changes on every checkpoint and the worktree fingerprint excludes only that prefix (`LEDGER_PREFIX` in `scripts/state.py`). Ignoring does not delete a live run, which resumes from disk while the worktree exists, but a completed or aborted receipt never reaches git, another machine or another worktree, and goes with the worktree when it is removed (whether `git worktree remove` deletes ignored files was not checked). A project can only keep every run or none.
+
+Options, not decided: a setting, kept apart from the commands' flags, that has `close` (and `abort`) copy the receipt to a tracked place such as `.agents/kein/receipts/execute/`, with the live state staying under `runs/`; off keeps today's behaviour. What it has to answer: fsd finds a child run by scanning its run root (`_joined_child`, `_stage_run_root` in `plugin/skills/fsd/scripts/state.py`) and trusts a kept link's path, so the receipt must stay where fsd reads it or fsd must read the new place too, and ralplan and fsd runs share the layout; and a receipt holds absolute paths (the worktree root, the input reference), which a commit would publish. The owner prefers a separate setting over a per-command switch (2026-12-04).
+
+**Reopen when** a project wants finished receipts in git, or a receipt is lost with a removed worktree.
