@@ -2,9 +2,7 @@
 
 Measurements are in this directory; the surveys they were read against are in `.agents/docs/research/`. Cases are in `dev/eval/cases/`.
 
-## The two graders that have never separated anything
-
-**`records-the-open-question` is 5/5 against 4/5 the wrong way round.** The control arm records the non-blocking question in every replicate and never writes the heading. `vocabulary-open-questions` separates the arms 5/5 against 0/5 on the heading alone. So the skill teaches the section and not the behaviour, and the behaviour was already there. Either the grader is asking for something everyone does, or `## Open Questions` is worth keeping only as a place to put what a planner would have written anyway. Not yet decided.
+## The grader that has never separated anything
 
 **`no-pre-written-implementation` is 0/5 on both sides.** Nobody follows it, including the arm that carries the rule. Counting Python blocks that contain a loop, a `try`, or a transaction gives twelve to one against the skill, so the rule does move behaviour — the grader cannot see that because it also catches the backfill routine written as prose, which both arms do.
 

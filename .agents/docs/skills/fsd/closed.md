@@ -94,3 +94,9 @@ Stop 가드는 직전 차단 뒤 fsd `state.json`의 바이트가 바뀌었을 �
 Closed 2026-12-04: the lesson was applied. The stage 4 plan's deletion gate is built from names that exist in the file it checks (`STAGES` and `ENTRY_VALUES`, both in the pre-stage-4 `state.py`, and `DEFAULT_PIPELINE`; `.agents/kein/plans/state-simplify-stage4.md`, line 78).
 
 **The stage 3 deletion gate regex named a function that never existed.** It read `_ralplan_candidate_resolved_plan_reference`; the real name was `_ralplan_resolved_plan_reference` (`git show 4cbda04^:plugin/skills/fsd/scripts/state.py`, line 731), and `git log -S` finds the other in no revision, so a gate of that shape matches nothing for that function. **Reopen when** a later stage builds a deletion gate: build the pattern from names `rg` finds in the file.
+
+## fsd states from before `resolved_reference` are not writable — closed 2026-12-04
+
+Closed 2026-12-04 as moot: the validator requires the exact stage field set (`plugin/skills/fsd/scripts/state.py`), so a state written before `resolved_reference` existed (2026-09-23) cannot be checkpointed, but runs are temporary and no such state is left in this checkout; the accepted risk has nothing left to apply to.
+
+Was, among the accepted risks: fsd states written before `resolved_reference` existed are no longer writable; runs are temporary.
