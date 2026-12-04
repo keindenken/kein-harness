@@ -2,6 +2,8 @@
 
 Status: Draft — executable as written. The owner set the direction (default run root from `ocs state-dir`, default state from the worktree's single nonterminal run, explicit paths unchanged, cwd not the first answer). The plan settles the two choices the code forces: how a leading state path is told apart from a task id, and how `state.py` reaches the resolver. The Open Questions are non-blocking.
 
+report-to: term_4f01d201-c2da-4323-b5b0-95ae7d00c5d2
+
 ## Outcome
 
 Every per-run `ocs state execute` command (`validate`, `reconcile`, `checkpoint`, `amend`, `dispatch`, `park`, `unpark`, `withdraw`, `submit`, `review`, `reconfirm`, `abort`, `close`) can be run without its `<state.json>`, and `check-worktree` and `start` can be run without the run root and worktree. The values left out are resolved the way `ocs state-dir` resolves the project. A command that names its paths behaves exactly as it does today. The reason is the token cost per call over a run (about 1,500 such invocations in the 2026-11-28..12-04 transcripts, each repeating a 20-30 token path), not correctness.
