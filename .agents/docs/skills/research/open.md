@@ -15,3 +15,7 @@ This is also why the skill body is still Korean. Unfinished shipped skills stay 
 - What replaces the audit-gated stop rule when divergence is the default.
 
 **Reopen when** the owner asks to work on the research skill.
+
+## The `research` skill has not been checked against its own falsifying questions
+
+`.agents/kein/research/` now holds seven artifacts, from `260919-llm-wiki-design.md` (2026-09-19) to `261129-review-kinds.md`, but whether any run answered the memo's falsifying questions — separating a blind spot from a reachability failure, whether the round section is enough to resume from, and whether all three lanes fired — has not been checked.

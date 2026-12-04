@@ -1,12 +1,8 @@
 # Open threads
 
-Work that is parked rather than finished, with enough context to pick it up cold. Skill-specific items live beside the skill: `.agents/docs/skills/plan/open.md`, `.agents/docs/skills/ralplan/open.md`, `.agents/docs/skills/execute/open.md`, and `.agents/docs/skills/fsd/open.md` are the ones that exist. Closed items move to `.agents/docs/closed-threads.md`, or to a `closed.md` beside the skill's own `open.md`.
+Work that is parked rather than finished, with enough context to pick it up cold. Skill-specific items live beside the skill: `.agents/docs/skills/plan/open.md`, `.agents/docs/skills/ralplan/open.md`, `.agents/docs/skills/execute/open.md`, `.agents/docs/skills/fsd/open.md`, `.agents/docs/skills/cancel/open.md`, `.agents/docs/skills/dispatch/open.md` and `.agents/docs/skills/research/open.md` are the ones that exist. Closed items move to `.agents/docs/closed-threads.md`, or to a `closed.md` beside the skill's own `open.md`.
 
 The phase-46 comparison — the two kickoff traces, the two finished plans, the seven-round run ledger, and the five threads they produced about the plan artifact — has moved to `.agents/docs/skills/ralplan/260826-phase-46-comparison.md`, in Korean, because it is one investigation rather than five parked items and the working discussion around it is Korean. Entry cost, the artifact carrying its own review history, the lead authoring its own requirements, and the Evidence Gate validator are all there.
-
-## The `research` skill has not been checked against its own falsifying questions
-
-It has now been run once, `.agents/kein/research/260919-llm-wiki-design.md` (2026-09-19), but whether that run answered the memo's falsifying questions — separating a blind spot from a reachability failure, whether the round section is enough to resume from, and whether all three lanes fired — has not been checked.
 
 ## The ported skills have never been read against `standing-prompt.md`
 
@@ -34,15 +30,15 @@ Measured on 2026-11-27: the rankings disagree. Three `kein:tracer` runs on one q
 
 Drafted and measured on 2026-11-27, and not merged. The draft of `agents/tracer.md` placed each hypothesis on an action rung (a clue or say-so; pointed at the line or record; walked the mechanism against the record; ran a probe; reproduced it under control), ranked by rung, reported same-rung hypotheses as tied with the probe that would lift one, and stated extra assumptions and missing predictions against a hypothesis instead of ranking on them. `sharpen` returned UNRUN for want of a tracer eval case; `deliberate` returned add, as a rewrite of the weighting and down-rank lines. The remeasurement, three replicates on the same question with the criterion fixed in advance, failed it. No pair was ordered both ways, but the tie appeared in one report of three, one report ordered two same-rung hypotheses by stated confidence, and one tied hypotheses it had labelled on different rungs. A control on the previous prompt under the same rebuilt brief disagreed less than the first measurement, so three runs cannot credit the rule with the missing reversals. The owner ruled on 2026-11-27 that a rule which failed its pre-fixed criterion does not land, so `agents/tracer.md` is unchanged and this thread stays open. Item 7 of the research artifact keeps the table, the method and the drafted wording verbatim. Stated percentages carry an order the draft did not govern, and whether confidence should be stated per rung rather than per hypothesis needs its own verdicts. What would reopen it: a `tracer` eval case with a deterministic grader that reads rung labels and stated confidences, run at more than three replicates.
 
-## The lead prompt can now be an arm's, and no run has used it yet
+## The lead prompt can now be an arm's, and one run has used it
 
-`kein-dev eval --lead-prompt <path>` appends a standing lead prompt to every arm, which is what a launcher does in real use and what no measured run has ever done. It defaults to `none`, so nothing about the twelve runs on disk changed; the manifest records which side a run was on.
+`kein-dev eval --lead-prompt <path>` appends a standing lead prompt to every arm, which is what a launcher does in real use. It defaults to `none`, so nothing about a run without it changed; the manifest records which side a run was on. One run has used it: `dev/eval/cases/code-blocked-rates/case.yaml` (line 16) runs both arms with `--lead-prompt plugin/prompts/lead.md`, and its result was recorded on 261128 (0b5c223).
 
 Two measurements it makes possible, neither taken:
 
 `where-justification-lives.md` closes on "No `ocs eval` comparison of `kickoff.md` vs `lead.md` exists" — the rewrite that cut 56% of the words was never measured against the prompt it replaced. Both files exist. This is the flag that would run it.
 
-And the plainer one: whether any of the plan-quality results move when the lead is not bare. Every number in the programme was produced under a lead with no standing prompt at all, which is not the configuration anyone actually works in.
+And the plainer one: whether any of the plan-quality results move when the lead is not bare. Apart from `code-blocked-rates`, which is a code-fix case, every number in the programme was produced under a lead with no standing prompt at all, which is not the configuration anyone actually works in.
 
 Two things to expect when turning it on, both recorded in `resolve_lead_prompt`. `plugin/prompts/lead.md` is now only the core; the owner's Korean-language rule moved to the user layer `~/.agents/kein/prompts/lead.md`, so a run meant to reproduce the owner's lead needs a file that concatenates the two — and that language rule then lands on a headless `claude -p`. Against the built-in `with-skill`/`without-skill` pair it also hands the control arm instructions naming `ocs ask` and `ocs team`, which are on PATH only through the plugin that arm does not have. Neither applies to a `--variant` pair, which is the cleaner place to take the first reading. A third: the lead prompt now leaves `SendMessage` loading to the worker prompt, which reaches only an interactive session's subagents, so an arm's workers never get it.
 
@@ -60,7 +56,7 @@ The findings drain of 2026-09-19 (`~/Documents/wiki` commit `639dd30`, plan `.ag
 
 ## An Orca-launched interactive Claude worker would get the lead prompt
 
-An interactive Claude worker that Orca orchestration launches in its own pane would run under `CLAUDE_CODE_ENTRYPOINT=cli`, same as any other interactive session, and would get the lead prompt from `plugin/hooks/prompt-layers.py`, and not the worker prompt, which only SubagentStart delivers. No flow launches one today, since `ocs team` starts Codex, and what tells such a worker apart is unmeasured. `~/.local/bin/claude-kein` sits outside the repository and is the owner's to delete.
+An interactive Claude worker that Orca orchestration launches in its own pane would run under `CLAUDE_CODE_ENTRYPOINT=cli`, same as any other interactive session, and would get the lead prompt from `plugin/hooks/prompt-layers.py`, and not the worker prompt, which only SubagentStart delivers. `ocs team` starts Codex, so it launches no such worker. `toss` does launch an interactive Claude session this way (`orca agent launch --agent claude` in `plugin/skills/toss/scripts/toss.sh`), but that session is a lead running `/kein:fsd` or `/kein:execute`, so the lead prompt is the right one for it. What tells an Orca-launched Claude worker apart is unmeasured.
 
 ## `writer` and `designer`: experiments and wiring
 
@@ -130,7 +126,7 @@ What is established: the misreport (0d600e2 now stops on `failed`/`outcome_unkno
 
 **Reopen when** a lane fails again with the new message; the terminal it leaves open and `worker-start.json` are the evidence.
 
-Related: the same session's fsd hooks also missed its worktree run (`.agents/docs/skills/fsd/open.md`, "The hooks do not see a run started in a worktree"), which points at the same launch-checkout versus worktree split.
+Related: the same session's fsd hooks also missed its worktree run (`.agents/docs/skills/fsd/closed.md`, "The hooks did not see a run started in a worktree"), which points at the same launch-checkout versus worktree split.
 
 ## `ocs ask` traces and the SessionStart home-run are not covered by the `ocs team` lane fixes — raised 2026-09-29
 
@@ -148,17 +144,6 @@ In the descvi `text-canvas` worktree, `--resume` of run `261001-002014-executor`
 Not reproduced: resuming a fresh small session from the harness pane worked, including a resumed task that ran past 90 s, and `turn_start=unsupported` also appears there, so it does not tell the two apart. The likeliest cause is the resumed TUI still loading a long history when the brief was typed, so the input was lost, but nothing measured supports it over another. `ocs team`'s existing composer-draft nudge presses Enter only when Orca reports a draft in the composer.
 
 `ocs team` now warns once after 90 s when a resumed worker's session file has not been written since launch, and saves the worker's screen to `stalled-screen.txt` in the run directory. **Reopen when** that warning appears: the terminal it leaves open holds the screen, and `orca terminal read --terminal <handle> --screen` says what the resumed TUI was showing.
-
-## `execute withdraw` cannot retire a task that once held committed work, and an old ledger carries no such record — raised 2026-10-03
-
-`withdraw` (b5905f0) ends a `pending` or `parked` task that will never run. Two limits were left open after its last independent review, neither met by the run it was built for (descvi `text-canvas-3`, whose two withdrawn tasks both parked from pending with no work).
-
-- **A task whose own work reached the tree is never withdrawn, even if the work is later reverted.** A park that took the second route (`parked.route`: the scope reads clean against HEAD because the task's own write was committed) is kept on the task by `unpark` as `diverged_paths`, which only grows and is never cleared. Nothing records what the scope held before the work, so a revert cannot be shown to restore it. Such a task is finished or the run is aborted. If an owner needs an exit, keep the original dispatch seal beside the field and clear the field once the paths match the seal again; that is a design change to the seal, not a flag.
-- **A ledger written before the field existed cannot be vouched for.** A task parked by the second route under the code between 7666b8f and cb51d71 and unparked before 357e591 is `pending` with neither a park record nor the field, and `withdraw` accepts it. Before withdrawing in a run that predates this, read each target's park record, and its earlier history if it is `pending` but was parked once.
-
-Writes outside a task's declared scope were never tracked, before or after.
-
-**Reopen when** a lead has to retire a task whose work was reverted, or a run is found to have withdrawn one that held work.
 
 ## `ocs team antigravity` is measured part way — raised 2026-11-18
 
@@ -198,7 +183,7 @@ Two candidate pieces, neither built:
 The owner wants Windows to work eventually. Nothing has been run there; what follows is from reading `plugin/`, and `onboard` prints "not supported yet" on a Git Bash, MSYS or Cygwin shell for that reason.
 
 - Every script is POSIX `sh` (`dash -n` passes on all of them), so they need Git Bash or WSL; a bare `cmd` or PowerShell has no `sh`, and the hook commands in `plugin/hooks/hooks.json` start with `sh` or `python3`. The interpreter is named `python` or `py` on a stock Windows install, not `python3`.
-- `fcntl` is used for locking in `ocs team` and in both `state.py`; it does not exist on Windows.
+- `fcntl` is used for locking in `ocs team` and in execute's `state.py`; it does not exist on Windows.
 - `ocs ask antigravity` needs `sandbox-exec`, which is macOS only; `ocs team` leans on codex's own sandbox, whose behaviour off macOS was not checked.
 - Orca's own statusline and hook scripts have `.cmd` branches, so the HUD wrapper (`plugin/hud/wrapper-block.sh`, a `sh` block prepended to Orca's `sh` script) would need its own Windows path.
 
@@ -211,7 +196,7 @@ Two reviewers read the new `docs/en/` against the code and found these outside t
 - `onboard.sh` links the rules file into `$KEIN_ROOT/prompts/standing-prompt.md`, which in marketplace mode is a versioned cache directory. After `claude plugin update` the link keeps serving the old rule, then dangles when Claude Code deletes the orphaned version; `apply` reports it as `blocked … points elsewhere` and no onboard verb repairs it. The HUD's `plugin-root` is rewritten on every prompt by `repair.sh`; the rules link has no equivalent. `rules_apply` could re-point a link whose target is an older kein `prompts/standing-prompt.md`.
 - `ocs team --worktree new` creates the Orca worktree (`ocs-team` ~351-361) before the trust-record check (~387-419), so an untrusted project leaves a worktree behind on refusal. Moving the check first would make "refuses before creating anything" true.
 - `/kein:ping` answers `kein: pong (skills-dir, loaded in place)` in every install mode, which is false for a marketplace install.
-- Stale text: `plugin/skills/onboard/references/removal.md` names the rules link `rules/kein` (now `rules/kein-standing-prompt.md`); `onboard/SKILL.md` and `onboard.sh` say "four of the five hooks" (now four Python scripts of six); `onboard.sh`'s header says "three places" (the skill says four) and its guard list omits bg-shell-watch; `ocs-ask`/`ocs-team` comments say nine read-only and five write-capable roles (now 9 and 7); `.claude/skills/bump-version/SKILL.md` puts marketplace.json under `plugin/`; `plugin/skills/research/references/lanes.md` says the harness declares no MCP servers (`plugin/.mcp.json` declares two); `dev/libexec/check-findings`'s `#:` line says the kein-findings tree is held to two files.
+- Stale text: `plugin/skills/onboard/references/removal.md` names the rules link `rules/kein` (now `rules/kein-standing-prompt.md`); `onboard/SKILL.md` and `onboard.sh` say "four of the five hooks" (now five Python hook scripts of the seven in `hooks.json`); `onboard.sh`'s header says "three places" (the skill says four) and its guard list omits bg-shell-watch; `ocs-team`'s comment at line 195 says five write-capable roles (`plugin/agents.json` now has seven; `ocs-ask`'s nine read-only still holds); `dev/libexec/check-findings`'s `#:` line says the kein-findings tree is held to two files.
 - The `spawn-guard` refuses any Bash command naming `ocs-ask`/`ocs-team` by basename, so a worker's `cat plugin/libexec/ocs-ask` is refused; both docs writers and one reviewer hit it while reading the scripts.
 
 ## Splitting kein into a core plugin and a `kein-dev` plugin, and a writing skill — raised 2026-11-28

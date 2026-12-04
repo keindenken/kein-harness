@@ -88,3 +88,9 @@ Stop 가드는 직전 차단 뒤 fsd `state.json`의 바이트가 바뀌었을 �
 같은 런에 두 세션이 붙어 `prompt_id`가 번갈아 들어오면 기록이 런당 하나라 상한이 걸리지 않는다. 기록을 `prompt_id`별로 두면 막힌다. 사용자 프롬프트 없이 백그라운드 작업이 세션을 깨운 Stop의 `prompt_id`는 재지 않았는데, 어느 쪽이든 허용하거나 3회 예산을 다시 시작할 뿐이다.
 
 **Reopen when** 무인 fsd 런이 execute 단계 중간에 두 번째로 턴을 끝낸 기록이 나오거나, Stop 가드를 다음에 고칠 때. 지문 확장은 첫 문단만으로 할 수 있다.
+
+## The stage 3 deletion gate regex named a function that never existed — closed 2026-12-04
+
+Closed 2026-12-04: the lesson was applied. The stage 4 plan's deletion gate is built from names that exist in the file it checks (`STAGES` and `ENTRY_VALUES`, both in the pre-stage-4 `state.py`, and `DEFAULT_PIPELINE`; `.agents/kein/plans/state-simplify-stage4.md`, line 78).
+
+**The stage 3 deletion gate regex named a function that never existed.** It read `_ralplan_candidate_resolved_plan_reference`; the real name was `_ralplan_resolved_plan_reference` (`git show 4cbda04^:plugin/skills/fsd/scripts/state.py`, line 731), and `git log -S` finds the other in no revision, so a gate of that shape matches nothing for that function. **Reopen when** a later stage builds a deletion gate: build the pattern from names `rg` finds in the file.

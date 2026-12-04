@@ -256,3 +256,9 @@ The direction is a home Run per lead: bound once at session start, so the lead i
 ## best-practices 대조 항목 7: 서브에이전트 캐시 TTL — 2026-12-02 닫힘
 
 서브에이전트 요청은 구독에서도 5분 TTL이다. 지난 14일 transcript(`~/.claude/projects/*/*/subagents/*.jsonl`)에서 요청 사이 간격과 캐시 쓰기를 역할별로 셌다. API 단가(5분 쓰기 1.25배, 1시간 쓰기 2배, 읽기 0.1배)로 1시간 TTL의 손익을 계산하면, executor와 planner, designer는 5~60분 공백에서 다시 쓴 토큰(executor 169M, planner 65M)을 아끼는 대신 나머지 쓰기에 0.75배를 더 내서 거의 본전이거나 조금 손해이고, code-reviewer·critic·architect·verifier는 재개가 거의 5분 안이라 15~29% 손해다. 공백에는 재개뿐 아니라 5분 넘는 도구 실행도 들어 있다. 그래서 바꾸지 않는다. 구독의 사용량 가중치는 공개되지 않아 API 단가로 대신했다. 재개 간격이 길어지는 쓰임새가 생기면 같은 스크립트로 다시 잰다.
+
+## Two stale-text clauses of the 2026-11-28 docs review's source defects — closed 2026-12-04
+
+Closed 2026-12-04: both are fixed. `.claude/skills/bump-version/SKILL.md` (line 13) now names the root `.claude-plugin/marketplace.json`, and `plugin/skills/research/references/lanes.md` has no line about MCP servers. They were two clauses of the "Stale text" bullet under "Source defects the 2026-11-28 docs review surfaced" in `.agents/docs/open-threads.md`, which stays open for the rest of that item.
+
+The clauses as they stood: `.claude/skills/bump-version/SKILL.md` puts marketplace.json under `plugin/`; `plugin/skills/research/references/lanes.md` says the harness declares no MCP servers (`plugin/.mcp.json` declares two).
