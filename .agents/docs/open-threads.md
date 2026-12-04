@@ -195,7 +195,6 @@ Two reviewers read the new `docs/en/` against the code and found these outside t
 
 - `/kein:ping` answers `kein: pong (skills-dir, loaded in place)` in every install mode, which is false for a marketplace install.
 - Stale text: `plugin/skills/onboard/references/removal.md` names the rules link `rules/kein` (now `rules/kein-standing-prompt.md`); `onboard/SKILL.md` and `onboard.sh` say "four of the five hooks" (now five Python hook scripts of the seven in `hooks.json`); `onboard.sh`'s header says "three places" (the skill says four) and its guard list omits bg-shell-watch; `ocs-team`'s comment at line 195 says five write-capable roles (`plugin/agents.json` now has seven; `ocs-ask`'s nine read-only still holds); `dev/libexec/check-findings`'s `#:` line says the kein-findings tree is held to two files.
-- The `spawn-guard` refuses any Bash command naming `ocs-ask`/`ocs-team` by basename, so a worker's `cat plugin/libexec/ocs-ask` is refused; both docs writers and one reviewer hit it while reading the scripts.
 
 ## Splitting kein into a core plugin and a `kein-dev` plugin, and a writing skill — raised 2026-11-28
 
@@ -239,6 +238,23 @@ The owner's constraint on scoring, which matters more than the arms: the same pr
 What to read for: in this project's lead transcripts after 2026-11-28, objections that cite no evidence or counter-case, or the owner calling one pointless, count against it. A premise that was taken unchecked into a file and later found false also counts against it. A check that changed what was written counts for it.
 
 **Reopen when** the owner calls an objection pointless, a falsified premise is found in a file written after this date, or the owner asks to move it to the user layer or cut it.
+
+## The spawn guard's flagging still misses dispatch forms that a shell runs — raised 2026-12-05
+
+The adversarial gate of the allow-list change (task-005 of `tier-source-and-small-fixes`) found these commands that run `ocs ask`, `ocs team` or `ocs cleanroom` and that `_ocs_dispatches` never flags, so they never reach the allow-list and exit 0 for a worker. All of them predate that change; none is a way past the allow-list. The first four are forms an honest worker could write, the rest are adversarial.
+
+- A heredoc fed to a shell: `bash <<'EOF'` with `ocs ask codex x` in the body. `_without_heredoc_bodies` drops the body that the shell runs.
+- `echo ask codex | xargs ocs`: the subcommand comes from stdin, and the flag needs the next word to be a literal `team`, `ask` or `cleanroom`.
+- Names compared case-sensitively on a case-insensitive volume: `OCS ask codex x`, `plugin/libexec/OCS-ASK codex`.
+- Spelling of the subcommand or the script: `ocs $'ask' codex`, `ocs {ask,} codex`, `c=ask; ocs $c codex`, `plugin/libexec/ocs-as? codex`, `plugin/libexec/ocs-[a]sk codex`, and a backslash-newline inside the name.
+- An unquoted backtick substitution, `` `ocs ask codex hi` `` and ``x=`ocs ask codex hi` ``: the lexer does not split on a backtick, so the word is `` `ocs ``. Treating a backtick as a word break closes it.
+- A double-quoted substitution the span scan pairs wrongly, because it matches `"` over the raw text and ignores single quotes and escapes: `echo '"' "$(ocs ask codex x)"` and `echo "\"$(ocs ask codex x)"`.
+- A mid-word `#` followed by an apostrophe later in the command: `echo a#;ocs team x # it's`. The comment-free reading hits the unterminated quote and falls back to `split()`, which finds nothing. Splitting the fallback on `;&|()<>` or one quote-aware pass that drops a comment only where a word starts would close it.
+- A heredoc start the regex misreads, so the following line is dropped: `# <<EOF`, an escaped quote before `<<EOF`, `cat <<E"O"F`.
+- `sh -c -- 'ocs ask codex'` (the `--` is read as the command string) and three nested `sh -c` levels, where the recursion stops at depth 2 and passes.
+- Interpreters and encoded text: `python3 -c 'import os; os.system(...)'`, `printf '\157cs ask codex' | sh`. No text scan closes this class.
+
+Fixes the lane suggested: compare with `casefold()`, flag `ocs` as the last word after `xargs` and any bare `ocs` whose next word is not literal, keep a heredoc body when its command is a shell or `source`, parse a heredoc terminator with quote removal, strip backslash-newline before tokenizing, skip `--` after `-c`, refuse once the recursion depth is exceeded, and match glob or brace tokens against the three names with `fnmatch`. The guard is a speed bump for a worker that is not trying to evade it and not a containment boundary, which the docstring should say plainly once any of this lands.
 
 ## best-practices 개정판 대조에서 나온 후속 작업 — 2026-12-01 제기
 

@@ -119,6 +119,58 @@ refuse "a worker: reader then a dispatch after an &&" sub Bash command 'cat f &&
 refuse "a worker invoking kein:Execute"         sub Skill skill 'kein:Execute'
 refuse "a worker invoking execute with a space" sub Skill skill 'kein:execute '
 
+# A flagged command that only reads is allowed, and every shape that is not a plain read stays refused.
+refuse "a worker: reader into sh by sed"         sub Bash command 'sed -n 1p plugin/libexec/ocs-ask | sh'
+refuse "a worker: reader backgrounded with a dispatch" sub Bash command 'cat plugin/libexec/ocs-ask & plugin/libexec/ocs-ask codex'
+refuse "a worker: reader then a dispatch on a new line" sub Bash command 'grep x plugin/libexec/ocs-ask
+plugin/libexec/ocs-ask codex'
+refuse "a worker: rg --pre and --pre-glob"       sub Bash command "rg --pre-glob '*' --pre plugin/libexec/ocs-ask x"
+refuse "a worker: rg --hostname-bin"             sub Bash command 'rg --hostname-bin plugin/libexec/ocs-ask --hyperlink-format=default x plugin/libexec/ocs-team'
+refuse "a worker: sed with an e script"          sub Bash command "sed -n '1p;e date' plugin/libexec/ocs-ask"
+refuse "a worker: sed with a w script"           sub Bash command "sed -n 'w x.sh' plugin/libexec/ocs-ask"
+refuse "a worker: sed -i"                        sub Bash command 'sed -i 1p plugin/libexec/ocs-ask'
+refuse "a worker: sed without -n"                sub Bash command 'sed 1p plugin/libexec/ocs-ask'
+refuse "a worker: a reader redirected to a script" sub Bash command 'cat plugin/libexec/ocs-ask > x.sh'
+refuse "a worker: an env prefix on a reader"     sub Bash command 'FOO=1 cat plugin/libexec/ocs-ask'
+refuse "a worker: command in front of a reader"  sub Bash command 'command cat plugin/libexec/ocs-ask'
+refuse "a worker: a reader named by a substitution" sub Bash command 'cat "$(echo plugin/libexec/ocs-ask)"'
+refuse "a worker: a reader by absolute path"     sub Bash command '/bin/cat plugin/libexec/ocs-ask'
+refuse "a worker: a comment hiding a dispatch from the lexer" sub Bash command 'cat plugin/libexec/ocs-ask x#;plugin/libexec/ocs-ask codex'
+refuse "a worker: a carriage return between words" sub Bash command "$(printf 'cat plugin/libexec/ocs-ask\rsh')"
+refuse "a worker: a quote spanning a newline"    sub Bash command "grep 'x
+' plugin/libexec/ocs-ask; plugin/libexec/ocs-ask codex"
+refuse "a worker: a trailing pipe then a shell"  sub Bash command 'cat plugin/libexec/ocs-ask |
+sh'
+refuse "a worker: a dispatch after a mid-word #" sub Bash command 'echo a#;ocs team codex'
+refuse "a worker: a dispatch between comments holding apostrophes" sub Bash command "# don't forget
+ocs ask codex x
+# isn't it"
+refuse "a worker: a dispatch line after an apostrophe in a trailing comment" sub Bash command "ls # check that's
+plugin/libexec/ocs-ask codex
+# isn't"
+refuse "a worker: a dispatch in a quoted substitution" sub Bash command 'echo "$(ocs ask codex x)"'
+refuse "a worker: a dispatch in a quoted backtick" sub Bash command 'echo "`plugin/libexec/ocs-ask codex`"'
+refuse "a worker: a zsh extended glob before the script" sub Bash command 'rg x ^n plugin/libexec/ocs-ask'
+refuse "a worker: a glob that a planted file name could turn into an option" sub Bash command 'rg x * plugin/libexec/ocs-ask'
+refuse "a worker: a sed glob before the script"  sub Bash command 'sed -n 1p * plugin/libexec/ocs-ask'
+refuse "a worker: a quoted ; splitting sed from its option" sub Bash command "sed -n 1p ';' cat -e 'e date' plugin/libexec/ocs-ask"
+refuse "a worker: an escaped ; splitting sed from its option" sub Bash command 'sed -n 1p \; cat -e x plugin/libexec/ocs-ask'
+refuse "a worker: a quoted | splitting grep from an option" sub Bash command "sed -n 1p '|' grep -e x plugin/libexec/ocs-ask"
+refuse "a worker: a quoted && splitting sed from an option" sub Bash command 'sed -n 1p "&&" cat -f s.sed plugin/libexec/ocs-ask'
+refuse "a worker: a separator inside a quoted pattern" sub Bash command "grep 'a|b' plugin/libexec/ocs-ask"
+refuse "a worker: rg --pre= alone"               sub Bash command 'rg --pre=sh x plugin/libexec/ocs-ask'
+refuse "a worker: file -C writing a file"        sub Bash command 'file -C plugin/libexec/ocs-ask'
+refuse "a worker: an unknown long option"        sub Bash command 'grep --exec=sh x plugin/libexec/ocs-ask'
+refuse "a worker: xargs after a reader"          sub Bash command 'ls plugin/libexec/ocs-ask | xargs cat'
+refuse "a worker: a reader after tee"            sub Bash command 'cat plugin/libexec/ocs-ask | tee y'
+allow "a worker grepping two ocs scripts"        sub Bash command 'grep -n x plugin/libexec/ocs-ask plugin/libexec/ocs-team'
+allow "a worker cat-ing ocs-team"                sub Bash command 'cat plugin/libexec/ocs-team'
+allow "a worker reading a range with sed"        sub Bash command 'sed -n 1,80p plugin/libexec/ocs-ask'
+allow "a worker reading a head through grep"     sub Bash command 'head -40 plugin/libexec/ocs-ask | grep TIER'
+allow "a worker searching with rg"               sub Bash command 'rg -n effort plugin/libexec/ocs-team'
+allow "a worker listing and counting"            sub Bash command 'ls -la plugin/libexec/ocs-ask; wc -l plugin/libexec/ocs-team'
+allow "a worker reading with a safe long option" sub Bash command 'grep --line-number --max-count=5 TIER plugin/libexec/ocs-ask'
+
 allow "a worker spawning Explore"               sub Agent subagent_type Explore
 allow "a worker spawning lowercase explore"     sub Agent subagent_type explore
 allow "a worker spawning kein:explore"          sub Agent subagent_type kein:explore
@@ -140,6 +192,10 @@ text
 EOF
 ocs team codex x"
 allow "a worker grepping a quoted ocs team"     sub Bash command 'grep -rn "ocs team" docs/'
+allow "a worker grepping a single-quoted backtick name" sub Bash command "grep -rn '\`ocs team\`' docs/"
+allow "a worker writing a quoted backtick name into a quoted heredoc" sub Bash command "cat > notes.md <<'EOF2'
+He said \"run \`ocs ask\` later\".
+EOF2"
 allow "a worker running plain Bash"             sub Bash command 'ls -la'
 
 allow "the lead spawning an executor"           lead Agent subagent_type kein:executor
