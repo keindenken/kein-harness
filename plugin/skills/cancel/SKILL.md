@@ -29,7 +29,7 @@ Run `ocs state-dir runs` and read every `fsd/*/state.json`, `ralplan/*/state.jso
 - fsd is nonterminal when `lifecycle` is `active` or `paused`. ralplan and execute are nonterminal when it is `active`, `blocked` or `interrupted`. These sets come from `NONTERMINAL_LIFECYCLES` in each workflow's `plugin/skills/<workflow>/scripts/state.py`.
 - fsd `worktree` and execute `worktree.root` are already canonical worktree roots. Compare each with this worktree's root, resolving symlinks on both sides.
 - ralplan `repository` is the directory the run was started from, which may be a subdirectory. Take its worktree root with `git -C <repository> rev-parse --show-toplevel`, resolve symlinks, and compare that with this worktree's root.
-- For execute, `ocs state execute check-worktree "$(ocs state-dir runs)" .` names the occupant. If it prints a state path, that run is live even if your scan missed it.
+- For execute, `ocs state execute check-worktree` names the occupant. If it prints a state path, that run is live even if your scan missed it.
 
 If no run is live, say `nothing to cancel` and stop.
 
@@ -58,7 +58,7 @@ Read each run's lifecycle immediately before you abort it, and skip a run that i
 
 Then abort every remaining live execute or ralplan run in this worktree that no fsd run joined, with the same two commands.
 
-Finish with `ocs state execute check-worktree "$(ocs state-dir runs)" .`, which must print `"occupying_state": null`.
+Finish with `ocs state execute check-worktree`, which must print `"occupying_state": null`.
 
 If one abort refuses, report its message verbatim and go on to the next run. One run that cannot be ended must not leave the others running.
 
@@ -72,7 +72,7 @@ Complete mode closes a run that finished its work but whose final audit does not
 
 If `<r>` is empty, say that `--complete` needs a reason, as in `/kein:cancel --complete <reason>`, and stop.
 
-1. Run `ocs state execute check-worktree "$(ocs state-dir runs)" .`. If it prints `"occupying_state": null`, say that this worktree has no live execute run and stop. Otherwise its `occupying_state` is the state file `<state>`. If a scan of `execute/*/state.json` under `ocs state-dir runs` shows a second live run for this worktree, list them and stop. Read the `lifecycle` of `<state>`. If it is not `active`, report the lifecycle and stop, because a blocked or interrupted run is refused with or without the waiver, and its plain refusal looks the same as one that can be waived. Recovery: clear the blocked or interrupted state with a checkpoint, or end the run with `/kein:cancel <reason>`.
+1. Run `ocs state execute check-worktree`. If it prints `"occupying_state": null`, say that this worktree has no live execute run and stop. Otherwise its `occupying_state` is the state file `<state>`. If a scan of `execute/*/state.json` under `ocs state-dir runs` shows a second live run for this worktree, list them and stop. Read the `lifecycle` of `<state>`. If it is not `active`, report the lifecycle and stop, because a blocked or interrupted run is refused with or without the waiver, and its plain refusal looks the same as one that can be waived. Recovery: clear the blocked or interrupted state with a checkpoint, or end the run with `/kein:cancel <reason>`.
 2. Run `ocs state execute close <state>` with no flag. If it succeeds, report the receipt path, say that no waiver was needed, and stop.
 3. Read its refusal. Remove from it the messages `Completion requires a checkpointed final_audit phase` and `Completion requires checkpointed final audit PASS or coherent REVISE`, the message `Completed receipt requires final audit PASS or coherent REVISE facts` (it comes with them whenever no verdict is recorded), and the closing span that begins `The tree is the one the run last checkpointed` and runs to the end of the refusal, ending `Otherwise the final audit has not run on it.` (three sentences, with the HEAD in parentheses). If any text is left, or if neither of the first two messages was there, report the whole refusal verbatim, do not use the waiver, and stop. Text that is left means something other than the audit is wrong. These are the common ones.
    - `The tree no longer matches` or `Completed fingerprint does not match the worktree`: the tree moved. The sentence `The final audit is also not checkpointed` comes only with it. Recovery: undo the change, or run the verification again on the current tree and checkpoint it into the run, then ask the user to retype `/kein:cancel --complete <reason>`.

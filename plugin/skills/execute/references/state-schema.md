@@ -11,24 +11,30 @@ Shapes a lead writes by hand, each with exactly these fields. A verification is 
 Use:
 
 ```text
-ocs state execute validate <state.json>
-ocs state execute reconcile <state.json>
-ocs state execute check-worktree <run-root> <worktree>
-ocs state execute start --run-root <runs/execute> --slug <slug> --kind plan --input <path> --worktree <path> --tasks <tasks.json> [--primed] [--max-rounds <n>] [--executor lead] [--flow <fsd state.json> | --no-flow]
-ocs state execute checkpoint <state.json> <candidate.json>
-ocs state execute amend <state.json> --reason <text> [--summary <text>]
-ocs state execute dispatch <state.json> <task-id>...
-ocs state execute dispatch <state.json> <task-id> --lead --cite <path[:line]> [--cite <path[:line]>]...
-ocs state execute park <state.json> <task-id>... --question <text> [--ref <id>]
-ocs state execute unpark <state.json> <task-id>...
-ocs state execute withdraw <state.json> <task-id>... --reason <text>
-ocs state execute submit <state.json> <task-id> --verification <json file> [--next <text>]
-ocs state execute review <state.json> <task-id> --lanes <json file> [--verification <json file>] [--next <text>]
-ocs state execute abort <state.json> --reason <text>
-ocs state execute close <state.json> [--waive-audit <reason>]
+ocs state execute validate [<state.json>]
+ocs state execute reconcile [<state.json>]
+ocs state execute check-worktree [<run-root> [<worktree>]]
+ocs state execute start [--run-root <runs/execute>] --slug <slug> --kind plan --input <path> [--worktree <path>] --tasks <tasks.json> [--primed] [--max-rounds <n>] [--executor lead] [--flow <fsd state.json> | --no-flow]
+ocs state execute checkpoint [<state.json>] <candidate.json>
+ocs state execute amend [<state.json>] --reason <text> [--summary <text>]
+ocs state execute dispatch [<state.json>] <task-id>...
+ocs state execute dispatch [<state.json>] <task-id> --lead --cite <path[:line]> [--cite <path[:line]>]...
+ocs state execute park [<state.json>] <task-id>... --question <text> [--ref <id>]
+ocs state execute unpark [<state.json>] <task-id>...
+ocs state execute withdraw [<state.json>] <task-id>... --reason <text>
+ocs state execute submit [<state.json>] <task-id> --verification <json file> [--next <text>]
+ocs state execute review [<state.json>] <task-id> --lanes <json file> [--verification <json file>] [--next <text>]
+ocs state execute reconfirm [<state.json>] --lanes <json file> [--next <text>]
+ocs state execute abort [<state.json>] --reason <text>
+ocs state execute close [<state.json>] [--waive-audit <reason>]
 ```
 
-`start` writes a run's first checkpoint from its parts and prints the state path, which every later per-run command takes. A brief takes `--kind brief --summary <text>` in place of `--input`, `--declared-status <text>` records the plan's own status, and a `state.json` path may replace `--run-root` with `--slug`. Its `--tasks` file is a JSON array whose entries carry exactly `id`, `title`, `scope`, `completion_condition`, `verification_path` and `rationale`; the other five fields of a normalized task are a run's opening position and are filled in. A `scope` entry is a literal path, or a directory and everything under it (`src/app.py`, `src/components/`, `.` for the whole tree): `start`, a `checkpoint` that appends a task and `dispatch` refuse an entry with glob characters (`*`, `?`) or one that reads as prose, because the scope fingerprint reads entries literally and would never move, and `dispatch` warns on stderr about a literal entry that matches no tracked or untracked path yet. `start --executor lead` writes the run key `executor`, fixed for the run and carried into the receipt like `primed`; `dispatch --lead` refuses without it, and writes `lead_citations` on the task, which the receipt carries.
+The state path, and `check-worktree`'s run root and worktree, may be left out.
+A left-out value resolves the way `ocs state-dir` resolves the project: `KEIN_STATE_ROOT`, then `CLAUDE_PROJECT_DIR`, then the git top level of the working directory, so it is the project's worktree and run root and not the working directory; `check-worktree`'s left-out run root is `ocs state-dir runs`, the parent of the run root above, because it scans `execute/` under it.
+A left-out state path is the one live run that holds that worktree; with none it is refused, naming the worktree and the run root, and with two it is refused, naming both.
+Pass the path anyway for a run stored for another worktree, for a terminal receipt, and when the first task id ends in `.json`, because for a command that takes task ids a first operand ending in `.json` is read as the state path.
+
+`start` writes a run's first checkpoint from its parts and prints the state path, which every later per-run command takes or may leave out. A brief takes `--kind brief --summary <text>` in place of `--input`, `--declared-status <text>` records the plan's own status, and a `state.json` path may replace `--run-root` with `--slug`. Its `--tasks` file is a JSON array whose entries carry exactly `id`, `title`, `scope`, `completion_condition`, `verification_path` and `rationale`; the other five fields of a normalized task are a run's opening position and are filled in. A `scope` entry is a literal path, or a directory and everything under it (`src/app.py`, `src/components/`, `.` for the whole tree): `start`, a `checkpoint` that appends a task and `dispatch` refuse an entry with glob characters (`*`, `?`) or one that reads as prose, because the scope fingerprint reads entries literally and would never move, and `dispatch` warns on stderr about a literal entry that matches no tracked or untracked path yet. `start --executor lead` writes the run key `executor`, fixed for the run and carried into the receipt like `primed`; `dispatch --lead` refuses without it, and writes `lead_citations` on the task, which the receipt carries.
 
 A state may hold `flow`, `{run, stage, input}`, written by `start` over a plan when a nonterminal fsd run for the worktree sits in the `fsd` directory beside the run root: its run id, `"execute"`, and `--input` as an absolute path. `--flow <fsd state.json>` names the run instead, also for a brief (`input` null), and `--no-flow` joins none.
 
