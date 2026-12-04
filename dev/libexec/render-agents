@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 #: Render the canonical role library into a vendor's agent definitions.
 #
-# `agents/<role>.md` at the repository root is the source of truth, one file per role: a vendor-neutral frontmatter of `description`, `tier` and `sandbox_mode`, an optional `effort`, then the role text. `tier` and `sandbox_mode` are facts about a role rather than about a vendor, and each vendor's render translates them.
+# `agents/<role>.md` at the repository root is the source of truth, one file per role: a vendor-neutral frontmatter of `description`, `tier` and `sandbox_mode`, then the role text. Per-role effort is not a frontmatter field here: it lives in `CLAUDE_ROLE_EFFORT` in `plugin/libexec/lib/tiers.sh`, beside the tier mapping. `tier` and `sandbox_mode` are facts about a role rather than about a vendor, and each vendor's render translates them.
 #
 # `plugin/agents/` is what Claude Code auto-discovers as subagents: the same body under Claude's frontmatter. A second vendor gets its own target the same way, which is why the destination is an argument rather than a constant.
 #
@@ -16,21 +16,32 @@ set -eu
 source_dir=${KEIN_ROLE_LIBRARY:-$KEIN_REPO_ROOT/agents}
 source_manifest=${KEIN_ROLE_MANIFEST:-}
 destination=${1:-$KEIN_ROOT/agents}
+# The tier mapping comes from this checkout's source, never from `KEIN_ROOT`: an eval arm's `KEIN_ROOT` can be a plugin copy from before the source existed, and the renderer, like its tier table, is the current tree's for every arm.
+tier_source=$KEIN_REPO_ROOT/plugin/libexec/lib/tiers.sh
+# A pinned library (an eval arm's commit) may still carry `effort:` in a role's frontmatter; this checkout's own library may not.
+pinned=0
+[ -z "$source_manifest" ] && [ -z "${KEIN_ROLE_LIBRARY:-}" ] || pinned=1
 
+[ -f "$tier_source" ] || { printf 'kein-dev render-agents: no tier source at %s\n' "$tier_source" >&2; exit 1; }
 [ -d "$source_dir" ] || { printf 'kein-dev render-agents: no role library at %s\n' "$source_dir" >&2; exit 1; }
 [ -z "$source_manifest" ] || [ -f "$source_manifest" ] || { printf 'kein-dev render-agents: no manifest at %s\n' "$source_manifest" >&2; exit 1; }
 
 mkdir -p "$destination"
 
-python3 - "$source_dir" "$source_manifest" "$destination" <<'PY'
+python3 - "$source_dir" "$source_manifest" "$destination" "$tier_source" "$(dirname "$0")/lib" "$pinned" <<'PY'
 import json, pathlib, sys
 
 source = pathlib.Path(sys.argv[1])
 legacy_manifest = sys.argv[2]
 destination = pathlib.Path(sys.argv[3])
+tier_source = sys.argv[4]
+sys.path.insert(0, sys.argv[5])
+pinned = sys.argv[6] == "1"
+
+import tiers
 
 FIELDS = ("description", "tier", "sandbox_mode")
-# `effort` overrides the tier's default level for one role. Claude's render is its only reader: the Codex side sets effort per command in `ocs`, so it is not written to `agents.json`.
+# `effort` in a role's frontmatter is read only from a pinned library, which an older commit may still carry; this repository's roles take their per-role effort from `CLAUDE_ROLE_EFFORT` in the tier source. Claude's render is its only reader, so it is not written to `agents.json`.
 OPTIONAL = ("effort",)
 SANDBOX_MODES = ("read-only", "workspace-write")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -77,13 +88,36 @@ else:
 # Shell-level read-only therefore remains prompt-enforced, not tool-enforced.
 NO_MUTATION = "Write, Edit, NotebookEdit"
 
-# Claude's half of the tier mapping.
-# The Codex half is gpt-6.2-sol / gpt-6.1-terra / gpt-6-luna, and carries a wrinkle this side does not: their default reasoning effort is low / low / medium, so `deep` and `standard` would arrive below `fast` unless the Codex side sets effort explicitly.
-TIER_MODEL = {"deep": "opus", "standard": "sonnet", "fast": "haiku"}
+# Claude's half of the tier mapping, with the reasons for each value, is in the tier source.
+try:
+    source_values = tiers.load(tier_source)
+except (OSError, ValueError) as error:
+    sys.exit(f"kein-dev render-agents: {error}")
+try:
+    TIER_MODEL = {tier: source_values[f"CLAUDE_{tier.upper()}_MODEL"] for tier in ("deep", "standard", "fast")}
+    TIER_EFFORT = {tier: source_values[f"CLAUDE_{tier.upper()}_EFFORT"] for tier in ("deep", "standard", "fast")}
+    role_effort_text = source_values["CLAUDE_ROLE_EFFORT"]
+except KeyError as missing:
+    sys.exit(f"kein-dev render-agents: {tier_source} does not define {missing.args[0]}")
 
-# Every rendered role carries an `effort`, because without one a subagent on a model other than the lead's runs at that model's own level and never at the lead's (Haiku 5.5 ran at its default medium under a high lead, measured on 2.1.333); on the lead's model it would take the lead's level, so a role's depth would depend on who launched it.
-# deep is medium because Opus 5.5 peaks there on FrontierCode and gains little past it elsewhere; standard is high because medium to high is Sonnet 5.5's largest step on FrontierCode and CursorBench and a large one everywhere, and past high only Terminal-Bench keeps climbing. Roles that review or hunt for gaps set `effort: high` in their own frontmatter. fast has no measurement and keeps the medium it already ran at. The curves are in `.agents/docs/skills/dispatch/261201-claude-5-5-effort-curves.md`.
-TIER_EFFORT = {"deep": "medium", "standard": "high", "fast": "medium"}
+for tier, effort in TIER_EFFORT.items():
+    if effort not in EFFORTS:
+        sys.exit(f"kein-dev render-agents: {tier_source}: CLAUDE_{tier.upper()}_EFFORT '{effort}' is none of {', '.join(EFFORTS)}")
+ROLE_EFFORT = {}
+for entry in role_effort_text.split():
+    role, sep, effort = entry.partition("=")
+    if not sep or not role or effort not in EFFORTS:
+        sys.exit(f"kein-dev render-agents: {tier_source}: CLAUDE_ROLE_EFFORT entry {entry!r} is not role=effort with an effort of {', '.join(EFFORTS)}")
+    if role in ROLE_EFFORT:
+        sys.exit(f"kein-dev render-agents: {tier_source}: CLAUDE_ROLE_EFFORT names '{role}' twice")
+    ROLE_EFFORT[role] = effort
+if not pinned:
+    for role in ROLE_EFFORT:
+        if role not in manifest:
+            sys.exit(f"kein-dev render-agents: {tier_source}: CLAUDE_ROLE_EFFORT names '{role}', which the role library does not have")
+    for role, fields in manifest.items():
+        if "effort" in fields:
+            sys.exit(f"kein-dev render-agents: {role}: frontmatter carries `effort`; per-role effort lives in CLAUDE_ROLE_EFFORT in {tier_source}")
 
 # KEIN_TIER_MODEL collapses every tier onto one model.
 # A differential evaluation needs it: `--model` sets only the lead, a subagent's frontmatter wins, and `deep` roles are Opus — so a Sonnet lead was dispatching Opus lanes while the control arm improvised cheaper ones.
@@ -130,7 +164,7 @@ for role in sorted(manifest):
         f"description: {manifest[role]['description']}",
         f"model: {TIER_MODEL[tier]}",
     ]
-    effort = forced_effort or manifest[role].get("effort") or TIER_EFFORT[tier]
+    effort = forced_effort or manifest[role].get("effort") or ROLE_EFFORT.get(role) or TIER_EFFORT[tier]
     if effort != "session":
         lines.append(f"effort: {effort}")
     if manifest[role]["sandbox_mode"] == "read-only":

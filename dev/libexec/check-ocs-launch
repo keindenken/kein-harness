@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+#: Check what `ocs ask` and `ocs team --check` would launch for each tier, under stub `codex`, `orca` and `agy`. No model is called.
+#
+# The expected models and efforts are read by sourcing the tier source (`plugin/libexec/lib/tiers.sh`), so this tests that both scripts take their values from it and never compares prose with code.
+# After check-cleanroom's pattern: a stub `codex` records its arguments, and nothing here needs the real CLIs, a network or a running Orca.
+set -u
+: "${KEIN_ROOT:?}"
+T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "${T:?}"' EXIT
+mkdir -p "$T/bin" "$T/home/.codex" "$T/repo"
+git init -q "$T/repo"
+printf '[projects."%s"]\ntrust_level = "trusted"\n' "$T/repo" > "$T/home/.codex/config.toml"
+
+# `codex exec` records its argv and answers; `codex debug prompt-input` echoes its arguments, which is what `ocs team` greps for its injection probe.
+cat > "$T/bin/codex" <<'EOF'
+#!/bin/sh
+if [ "$1" = debug ]; then printf '%s\n' "$@"; exit 0; fi
+for a in "$@"; do printf '%s\n' "$a"; done > "$ARGV_OUT"
+while [ $# -gt 0 ]; do [ "$1" = -o ] && echo answer > "$2"; shift; done
+EOF
+cat > "$T/bin/agy" <<'EOF'
+#!/bin/sh
+for a in "$@"; do printf '%s\n' "$a"; done > "$ARGV_OUT"
+echo answer
+EOF
+# `orca status --json` answers; every other call is logged and fails, so a run that reaches one shows in the log.
+cat > "$T/bin/orca" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$*" >> "$ORCA_LOG"
+[ "$1" = status ] && exit 0
+exit 1
+EOF
+chmod +x "$T/bin/codex" "$T/bin/agy" "$T/bin/orca"
+export HOME=$T/home PATH="$T/bin:/usr/bin:/bin:$(dirname "$(command -v python3)")" ARGV_OUT=$T/argv ORCA_LOG=$T/orca.log KEIN_CODEX_HOME=$T/home/.codex
+unset CODEX_HOME CLAUDE_PROJECT_DIR KEIN_STATE_ROOT KEIN_CODEX_VANILLA
+fails=0; fail() { echo "check-ocs-launch: $1" >&2; fails=$((fails+1)); }
+ask=$KEIN_ROOT/libexec/ocs-ask; team=$KEIN_ROOT/libexec/ocs-team
+# shellcheck disable=SC1091
+. "$KEIN_ROOT/libexec/lib/tiers.sh"
+
+# The role fixtures name a tier each, so a role moving tier fails here by name and not as a puzzling mismatch below.
+role_tier() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["tier"])' "$KEIN_ROOT/agents.json" "$1"; }
+for pair in critic:deep verifier:standard explore:fast planner:deep executor:standard; do
+  [ "$(role_tier "${pair%%:*}")" = "${pair##*:}" ] || fail "the fixture role ${pair%%:*} is no longer tier ${pair##*:}; update this check's roles"
+done
+
+# The tiers' values by name, so a case loops over tiers instead of repeating itself.
+tier_model() { eval "printf '%s' \"\$CODEX_$(printf '%s' "$1" | tr a-z A-Z)_MODEL\""; }
+tier_effort() { eval "printf '%s' \"\$CODEX_$(printf '%s' "$1" | tr a-z A-Z)_EFFORT\""; }
+agy_model() { eval "printf '%s' \"\$AGY_$(printf '%s' "$1" | tr a-z A-Z)_MODEL\""; }
+
+# What one `ocs ask` launched, as one line of space-separated arguments with a space on each side.
+ask_argv() { rm -f "$ARGV_OUT"; (cd "${ASK_CWD:-$T/repo}" && "$ask" "$@" hi >/dev/null 2>&1) || { echo "REFUSED"; return; }; [ -e "$ARGV_OUT" ] || { echo "NOLAUNCH"; return; }; printf ' %s \n' "$(tr '\n' ' ' < "$ARGV_OUT")"; }
+# The launch line `ocs team --check` printed.
+team_launch() { (cd "$T/repo" && "$team" "$@" --check hi 2>&1) | sed -n '/^--- launch ---$/{n;p;}'; }
+# A launch can end in a whole role prompt, so a failure shows only its start.
+expect() { case "$1" in *"$2"*) ;; *) fail "$3: expected$2in: $(printf '%.420s' "$1")" ;; esac; }
+refute() { case "$1" in *"$2"*) fail "$3: found$2in: $(printf '%.420s' "$1")" ;; esac; }
+
+# (a) `ocs ask codex` per tier, and with no role the general tier.
+for pair in critic:deep verifier:standard explore:fast; do
+  role=${pair%%:*}; tier=${pair##*:}
+  expect "$(ask_argv codex --agent "$role")" " -m $(tier_model "$tier") -c model_reasoning_effort=$(tier_effort "$tier") " "ask codex $role ($tier)"
+done
+expect "$(ask_argv codex)" " -m $(tier_model "$GENERAL_TIER") -c model_reasoning_effort=$(tier_effort "$GENERAL_TIER") " "ask codex with no role ($GENERAL_TIER)"
+# (b) An explicit effort wins over the tier's.
+expect "$(ask_argv codex --agent critic --effort xhigh)" " -m $CODEX_DEEP_MODEL -c model_reasoning_effort=xhigh " "ask codex --effort xhigh"
+# (c) An explicit model with no effort runs at the one explicit-model effort, whatever the role's tier; with an effort it keeps that.
+for role in critic verifier explore; do
+  expect "$(ask_argv codex --agent "$role" --model other-model)" " -m other-model -c model_reasoning_effort=$CODEX_EXPLICIT_MODEL_EFFORT " "ask codex $role --model"
+done
+expect "$(ask_argv codex --agent verifier --model other-model --effort low)" " -m other-model -c model_reasoning_effort=low " "ask codex --model --effort"
+for pair in planner:deep executor:standard; do
+  role=${pair%%:*}
+  expect "$(team_launch codex --agent "$role" --model other-model)" " -m other-model -c model_reasoning_effort=$CODEX_EXPLICIT_MODEL_EFFORT " "team codex $role --model"
+done
+expect "$(team_launch codex --model other-model)" " -m other-model -c model_reasoning_effort=$CODEX_EXPLICIT_MODEL_EFFORT " "team codex --model with no role"
+# (e) `ocs team codex --check` per tier, and with no role the general tier.
+for pair in planner:deep executor:standard; do
+  role=${pair%%:*}; tier=${pair##*:}
+  expect "$(team_launch codex --agent "$role")" " -m $(tier_model "$tier") -c model_reasoning_effort=$(tier_effort "$tier") " "team codex $role ($tier)"
+done
+expect "$(team_launch codex)" " -m $(tier_model "$GENERAL_TIER") -c model_reasoning_effort=$(tier_effort "$GENERAL_TIER") " "team codex with no role ($GENERAL_TIER)"
+# (f) An explicit effort wins in `ocs team` too.
+expect "$(team_launch codex --agent executor --effort low)" " -m $CODEX_STANDARD_MODEL -c model_reasoning_effort=low " "team codex --effort low"
+
+# (d) `ocs ask antigravity` per tier: the model carries the thinking level, so no `--effort` unless the caller passes one.
+# `agy` runs under macOS's sandbox-exec, which cannot nest inside another sandbox, so off macOS or where this check itself runs sandboxed the half is skipped, and said so.
+if [ "$(uname)" = Darwin ] && sandbox-exec -p '(version 1)(allow default)' /usr/bin/true >/dev/null 2>&1; then
+  # Not under a path agy's own sandbox leaves writable, which `ocs ask antigravity` refuses to run in.
+  for pair in critic:deep verifier:standard explore:fast; do
+    role=${pair%%:*}; tier=${pair##*:}
+    got=$(ASK_CWD=/ ask_argv antigravity --agent "$role")
+    expect "$got" " --model $(agy_model "$tier") " "ask antigravity $role ($tier)"
+    refute "$got" " --effort " "ask antigravity $role"
+  done
+  expect "$(ASK_CWD=/ ask_argv antigravity --agent critic --effort low)" " --effort low " "ask antigravity --effort low"
+else
+  echo "check-ocs-launch: sandbox-exec is absent or cannot nest here, so the antigravity cases were skipped"
+fi
+
+[ "$fails" -eq 0 ] || { echo "check-ocs-launch: $fails check(s) failed" >&2; exit 1; }
+echo "check-ocs-launch: the launch arguments follow the tier source"
