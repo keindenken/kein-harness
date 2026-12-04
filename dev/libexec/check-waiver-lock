@@ -63,12 +63,22 @@ json.dump(token, open(path, "w"))' "$TOKENS/$1.json" "$2"; }
 CLOSE="ocs state execute close s.json $FLAG \"r\""
 DIRECT="python3 /x/state.py close s.json $FLAG r"
 EQUALS="python3 /x/state.py close s.json $FLAG=r"
+# `close` with the state path left out: the lock keys on the flag text, so a state path is not what opens or shuts it.
+PATHLESS="ocs state execute close $FLAG \"r\""
 
 # No token: refused, in each spelling of the command.
 fresh
 refuse "a lead call with no token"                  s1 p1 lead "$CLOSE"
 refuse "a direct state.py call with no token"       s1 p1 lead "$DIRECT"
 refuse "the --flag=value spelling with no token"    s1 p1 lead "$EQUALS"
+refuse "a pathless close with no token"             s1 p1 lead "$PATHLESS"
+
+# The pathless spelling opens once, like the others, and then shuts.
+fresh
+arm s1 p1 "/kein:cancel --complete done"
+allow "a pathless close in the armed turn"          s1 p1 lead "$PATHLESS"
+no_token "after the allowed pathless close" s1
+refuse "a second pathless close"                    s1 p1 lead "$PATHLESS"
 
 # The typed line opens one call, once.
 fresh

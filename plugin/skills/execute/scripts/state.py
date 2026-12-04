@@ -1810,6 +1810,119 @@ def find_occupying_run(run_root: Path, worktree: Path, exclude: Optional[Path] =
     return None
 
 
+# What a command that leaves out its state path, its run root or its worktree gets instead.
+# The answer is `ocs state-dir`'s, from the resolver script beside this plugin rather than from PATH or KEIN_ROOT: a check shim runs this file with neither, and a script-relative path cannot mix two harness trees.
+# The order is that script's: KEIN_STATE_ROOT, then CLAUDE_PROJECT_DIR, then cwd's git top level, so cwd is not the first answer.
+STATE_DIR_SCRIPT = Path(__file__).resolve().parents[3] / "libexec" / "ocs-state-dir"
+DEFAULT_RUN_SUFFIX = (".agents", "kein", "runs", "execute")
+
+
+def default_run_root() -> Path:
+    """The execute run root, `ocs state-dir runs/execute`, which is created when it is missing, exactly as that command does."""
+    result = subprocess.run(["sh", str(STATE_DIR_SCRIPT), "runs/execute"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+    answer = result.stdout.strip()
+    if result.returncode != 0 or not answer:
+        raise ValueError(f"could not resolve the run root from {STATE_DIR_SCRIPT}: {result.stderr.strip() or 'no answer'}")
+    # The project is resolved and the tail is kept as the resolver gave it, so the scan names a run by the same path as the claim file does, a relative project such as `.` is absolute, and a state directory that is itself a symlink still shows the tail that marks a project.
+    answer_path = Path(os.path.abspath(answer))
+    project = default_project(answer_path)
+    return answer_path if project is None else project.resolve().joinpath(*DEFAULT_RUN_SUFFIX)
+
+
+def default_project(run_root: Path) -> Optional[Path]:
+    """The project the run root belongs to, which is the run root without its trailing `.agents/kein/runs/execute`; none when the resolver fell back to the config home, whose path has no such tail."""
+    parts = run_root.parts
+    if len(parts) > len(DEFAULT_RUN_SUFFIX) and parts[-len(DEFAULT_RUN_SUFFIX):] == DEFAULT_RUN_SUFFIX:
+        return Path(*parts[:-len(DEFAULT_RUN_SUFFIX)])
+    return None
+
+
+def default_worktree(run_root: Path, remedy: str) -> Path:
+    """The canonical worktree of the default project, and a refusal naming `remedy` when there is no project or it is not a git worktree."""
+    project = default_project(run_root)
+    if project is None:
+        raise ValueError(f"no worktree was resolved: there is no project here, so the run root {run_root} is in the config home; {remedy}")
+    try:
+        return canonical_worktree(project)[0]
+    except (OSError, ValueError) as error:
+        raise ValueError(f"no worktree was resolved: {project} is not a git worktree ({error}); {remedy}") from None
+
+
+def _run_payload(state_path: Path) -> Optional[Dict[str, Any]]:
+    try:
+        return _load(state_path)
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+        return None
+
+
+def _recorded_worktree(payload: Dict[str, Any]) -> Optional[Path]:
+    # A live state records the root under `worktree`; an aborted receipt keeps it as `worktree_root` and has no `worktree` key.
+    worktree = payload.get("worktree")
+    recorded = worktree.get("root") if isinstance(worktree, dict) else None
+    if not isinstance(recorded, str):
+        recorded = payload.get("worktree_root")
+    return Path(recorded).resolve() if isinstance(recorded, str) else None
+
+
+def find_live_runs(run_root: Path, canonical: Path) -> List[Path]:
+    """Every nonterminal run for `canonical`, from the two places `find_occupying_run` reads: the claim file's record, which can point outside the run root, and a scan of `run_root/*/state.json`.
+    `find_occupying_run` stops at the first match and keeps its behaviour; this is the same question asked for all of them, with a path that two sources name once.
+    The claim comes first, as it does there, so that a run both sources name is printed by the resolved path `check-worktree` prints for it, also when the state directory is a symlink."""
+    found: List[Path] = []
+    seen = set()
+
+    def take(path: Path, payload: Optional[Dict[str, Any]]) -> None:
+        if payload is None or not isinstance(payload.get("lifecycle"), str) or payload["lifecycle"] not in NONTERMINAL_LIFECYCLES or _recorded_worktree(payload) != canonical:
+            return
+        resolved = path.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            found.append(path)
+
+    try:
+        recorded = Path(_global_claim_path(canonical).read_text().strip())
+    except (OSError, UnicodeError):
+        recorded = None
+    if recorded is not None and str(recorded):
+        take(recorded, _run_payload(recorded))
+    for state_path in sorted(run_root.glob("*/state.json")):
+        take(state_path, _run_payload(state_path))
+    return found
+
+
+def resolve_default_state() -> Path:
+    """The one live run of the default worktree, or a refusal that says why there is not exactly one and what to pass instead."""
+    run_root = default_run_root()
+    canonical = default_worktree(run_root, "pass the state path")
+    live = find_live_runs(run_root, canonical)
+    if len(live) == 1:
+        return live[0]
+    if len(live) > 1:
+        paths = ", ".join(str(path) for path in live)
+        raise ValueError(f"{len(live)} live runs hold {canonical}: {paths}; pass one state path explicitly, or end the extra one with /kein:cancel")
+    message = f"no live run holds {canonical} under {run_root}; pass the state path"
+    terminal: List[Tuple[Path, str]] = []
+    elsewhere: List[Tuple[Path, Path]] = []
+    for state_path in sorted(run_root.glob("*/state.json")):
+        payload = _run_payload(state_path)
+        recorded = _recorded_worktree(payload) if payload is not None else None
+        if payload is None or recorded is None:
+            continue
+        lifecycle = payload.get("lifecycle")
+        if not isinstance(lifecycle, str):
+            continue
+        if recorded == canonical and lifecycle in TERMINAL_LIFECYCLES:
+            terminal.append((state_path, lifecycle))
+        elif recorded != canonical and lifecycle in NONTERMINAL_LIFECYCLES:
+            elsewhere.append((state_path, recorded))
+    if terminal:
+        path, lifecycle = terminal[-1]
+        message += f"; the newest run for this worktree, {path}, is {lifecycle}"
+    for path, recorded in elsewhere:
+        message += f"; the live run {path} holds {recorded}, not this worktree"
+    raise ValueError(message)
+
+
 @contextmanager
 def _worktree_claim(run_root: Path, worktree: Path):
     del run_root
@@ -2184,11 +2297,12 @@ def _resolve_start_destination(args: Any) -> Path:
         raise ValueError("Pass a state.json path or --run-root with --slug, not both")
     if not minted:
         if args.destination is None:
-            raise ValueError("start needs a state.json path, or --run-root with --slug")
+            raise ValueError("start needs a state.json path, or --slug (with --run-root, or alone for the default run root)")
         return args.destination
-    if args.run_root is None or args.slug is None:
+    if args.slug is None:
         raise ValueError("--run-root and --slug are used together")
-    return mint_run_dir(args.run_root, args.slug) / "state.json"
+    run_root = args.run_root if args.run_root is not None else default_run_root()
+    return mint_run_dir(run_root, args.slug) / "state.json"
 
 
 TASK_AUTHORED_FIELDS = frozenset({
@@ -2934,27 +3048,69 @@ def _close_summary(receipt: Dict[str, Any]) -> str:
     return f"{line}, final audit waived" if "audit_waiver" in receipt else line
 
 
+STATE_OPERAND_HELP = "the run's state.json; left out, the one live run of the default worktree (the `ocs state-dir` project, not cwd)"
+TASK_ID_HELP = "the task id(s) to act on; a first operand ending in .json is taken as the state path, so a task id that ends so needs the state named before it"
+# What each command takes after its state: the least and the most task ids, `None` for no most.
+TASK_ARITY = {"dispatch": (1, None), "park": (1, None), "unpark": (1, None), "withdraw": (1, None), "submit": (1, 1), "review": (1, 1)}
+PER_RUN_COMMANDS = frozenset({"validate", "reconcile", "amend", "dispatch", "park", "unpark", "withdraw", "submit", "review", "reconfirm", "abort", "close", "checkpoint"})
+# The state path is the first operand of every per-run command and may be left out; argparse then fails on a missing operand, and the command is parsed again with this placeholder in front, which is the old grammar with its first operand given.
+# Everything the old grammar refused, in whatever order the operands and options came, is refused here in the same words, because the first parse is the old parse.
+STATE_LEFT_OUT = "<state-left-out>"
+
+
+class _Usage(Exception):
+    """A usage error, held so that the command can be parsed once more before it is reported."""
+
+    def __init__(self, parser: argparse.ArgumentParser, message: str) -> None:
+        super().__init__(message)
+        self.parser = parser
+        self.message = message
+        # The error of the parse with the placeholder in front, when there was one and it failed as well.
+        self.retry: Optional["_Usage"] = None
+
+
+class _OperandParser(argparse.ArgumentParser):
+    def error(self, message: str) -> Any:
+        raise _Usage(self, message)
+
+
+def _usage_exit(usage: _Usage) -> None:
+    """What `ArgumentParser.error` would have printed, minus the state path from a list of missing operands, since the state is the operand a command may leave out.
+    A list that is empty once the state is taken out was a state-only complaint, and the parse with the placeholder in front says what else was wrong."""
+    message = usage.message
+    prefix = "the following arguments are required: "
+    if message.startswith(prefix):
+        names = [name for name in message[len(prefix):].split(", ") if name != "state.json"]
+        if names:
+            message = prefix + ", ".join(names)
+        elif usage.retry is not None:
+            usage = usage.retry
+            message = usage.message
+    argparse.ArgumentParser.error(usage.parser, message)
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    commands = parser.add_subparsers(dest="command", required=True)
-    validate_parser = commands.add_parser("validate")
-    validate_parser.add_argument("state", type=Path)
-    reconcile_parser = commands.add_parser("reconcile")
-    reconcile_parser.add_argument("state", type=Path)
-    worktree_parser = commands.add_parser("check-worktree")
-    worktree_parser.add_argument("run_root", type=Path)
-    worktree_parser.add_argument("worktree", type=Path)
+    parser = _OperandParser()
+    commands = parser.add_subparsers(dest="command", required=True, parser_class=_OperandParser)
+    # The usage lines are written out, so that `--help` shows the state as optional while the grammar underneath is the old one, with the state required.
+    validate_parser = commands.add_parser("validate", usage="%(prog)s [-h] [state.json]")
+    validate_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
+    reconcile_parser = commands.add_parser("reconcile", usage="%(prog)s [-h] [state.json]")
+    reconcile_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
+    worktree_parser = commands.add_parser("check-worktree", usage="%(prog)s [-h] [run_root [worktree]]")
+    worktree_parser.add_argument("run_root", type=Path, nargs="?", default=None, help="the directory holding the execute/ run directories, `ocs state-dir runs` when left out")
+    worktree_parser.add_argument("worktree", type=Path, nargs="?", default=None, help="any path inside the worktree to ask about, the project `ocs state-dir` resolves when left out")
     start_parser = commands.add_parser("start", help="first checkpoint of a run; builds the state from its parts")
     start_parser.add_argument("destination", type=Path, nargs="?",
-                              help="state.json path; omit and pass --run-root with --slug to have one named for you")
+                              help="state.json path; omit and pass --slug (with --run-root, or alone) to have one named for you")
     start_parser.add_argument("--run-root", type=Path, default=None,
-                              help="mint <run-root>/<YYMMDD-HHMMSS>-<slug>/state.json instead of naming it")
-    start_parser.add_argument("--slug", default=None, help="run slug, used with --run-root")
+                              help="mint <run-root>/<YYMMDD-HHMMSS>-<slug>/state.json instead of naming it; used with --slug")
+    start_parser.add_argument("--slug", default=None, help="run slug, which mints the state path under --run-root, or under `ocs state-dir runs/execute` without it")
     start_parser.add_argument("--kind", choices=("plan", "brief"), required=True)
     start_parser.add_argument("--input", type=Path, default=None, dest="reference", help="plan path")
     start_parser.add_argument("--summary", default=None, help="brief text")
     start_parser.add_argument("--declared-status", default=None, help="the plan's own status, when it has one")
-    start_parser.add_argument("--worktree", type=Path, required=True, help="any path inside the canonical worktree")
+    start_parser.add_argument("--worktree", type=Path, default=None, help="any path inside the canonical worktree, the project `ocs state-dir` resolves when left out")
     start_parser.add_argument("--tasks", type=Path, required=True, dest="tasks_path",
                               help="JSON array of tasks, each with id, title, scope, completion_condition, verification_path, rationale")
     start_parser.add_argument("--primed", action="store_true",
@@ -2969,75 +3125,128 @@ def main() -> int:
     flow_group.add_argument("--no-flow", action="store_true", dest="no_flow", help="do not join an fsd run")
     start_parser.add_argument("--next", dest="next_action", default=None)
 
-    amend_parser = commands.add_parser("amend", help="the input changed under the run: re-hash it and record why, in place")
-    amend_parser.add_argument("destination", type=Path)
+    amend_parser = commands.add_parser("amend", usage="%(prog)s [-h] --reason REASON [--summary SUMMARY] [--next NEXT_ACTION] [state.json]", help="the input changed under the run: re-hash it and record why, in place")
+    amend_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     amend_parser.add_argument("--reason", required=True, help="what changed and who ruled it")
     amend_parser.add_argument("--summary", default=None, help="the new text, for a brief input; a plan input is re-read from its path")
     amend_parser.add_argument("--next", dest="next_action", default=None)
 
-    dispatch_parser = commands.add_parser("dispatch", help="pending -> implementing, sealing dispatch_scope_fingerprint before any executor is dispatched; run this before telling an executor to start, never after")
-    dispatch_parser.add_argument("destination", type=Path)
-    dispatch_parser.add_argument("task_ids", nargs="+", metavar="task-id")
+    dispatch_parser = commands.add_parser("dispatch", usage="%(prog)s [-h] [--lead] [--cite PATH[:LINE]] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending -> implementing, sealing dispatch_scope_fingerprint before any executor is dispatched; run this before telling an executor to start, never after")
+    dispatch_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
+    dispatch_parser.add_argument("task_ids", nargs="+", metavar="task-id", help=TASK_ID_HELP)
     dispatch_parser.add_argument("--lead", action="store_true", help="the lead implements this one task itself; needs a run started with --executor lead and at least one --cite")
     dispatch_parser.add_argument("--cite", action="append", default=None, metavar="PATH[:LINE]", help="a repository-relative path of a file in the task's scope the lead read, repeatable; only with --lead")
     dispatch_parser.add_argument("--next", dest="next_action", default=None)
 
-    park_parser = commands.add_parser("park", help="pending|implementing|correcting -> parked; refuses a write-active task whose scope is not yet restored to its dispatch content and not clean against HEAD either")
-    park_parser.add_argument("destination", type=Path)
-    park_parser.add_argument("task_ids", nargs="+", metavar="task-id")
+    park_parser = commands.add_parser("park", usage="%(prog)s [-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending|implementing|correcting -> parked; refuses a write-active task whose scope is not yet restored to its dispatch content and not clean against HEAD either")
+    park_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
+    park_parser.add_argument("task_ids", nargs="+", metavar="task-id", help=TASK_ID_HELP)
     park_parser.add_argument("--question", required=True, help="the decision, as asked")
     park_parser.add_argument("--ref", default=None, help="the caller's id for the decision, e.g. Q1")
     park_parser.add_argument("--next", dest="next_action", default=None)
 
-    unpark_parser = commands.add_parser("unpark", help="parked -> pending; drops the parked record so the task is dispatched again in the ordinary way")
-    unpark_parser.add_argument("destination", type=Path)
-    unpark_parser.add_argument("task_ids", nargs="+", metavar="task-id")
+    unpark_parser = commands.add_parser("unpark", usage="%(prog)s [-h] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="parked -> pending; drops the parked record so the task is dispatched again in the ordinary way")
+    unpark_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
+    unpark_parser.add_argument("task_ids", nargs="+", metavar="task-id", help=TASK_ID_HELP)
     unpark_parser.add_argument("--next", dest="next_action", default=None)
 
-    withdraw_parser = commands.add_parser("withdraw", help="pending|parked -> withdrawn; ends a task that will never run, which then occupies no scope and counts as done")
-    withdraw_parser.add_argument("destination", type=Path)
-    withdraw_parser.add_argument("task_ids", nargs="+", metavar="task-id")
+    withdraw_parser = commands.add_parser("withdraw", usage="%(prog)s [-h] --reason REASON [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending|parked -> withdrawn; ends a task that will never run, which then occupies no scope and counts as done")
+    withdraw_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
+    withdraw_parser.add_argument("task_ids", nargs="+", metavar="task-id", help=TASK_ID_HELP)
     withdraw_parser.add_argument("--reason", required=True, help="why the task will not run, recorded in the completed receipt")
     withdraw_parser.add_argument("--next", dest="next_action", default=None)
 
-    submit_parser = commands.add_parser("submit", help="implementing|correcting|verifying -> verifying -> reviewing for one task, recording the verification that opens the review; a failing verification stays in verifying, opens no review, and exits non-zero")
-    submit_parser.add_argument("destination", type=Path)
-    submit_parser.add_argument("task_id", metavar="task-id")
+    submit_parser = commands.add_parser("submit", usage="%(prog)s [-h] --verification VERIFICATION [--next NEXT_ACTION] [state.json] task-id", help="implementing|correcting|verifying -> verifying -> reviewing for one task, recording the verification that opens the review; a failing verification stays in verifying, opens no review, and exits non-zero")
+    submit_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
+    submit_parser.add_argument("task_id", metavar="task-id", help=TASK_ID_HELP)
     submit_parser.add_argument("--verification", type=Path, required=True, help="JSON array of {command, exit_code}, one entry per command that was run")
     submit_parser.add_argument("--next", dest="next_action", default=None)
 
-    review_parser = commands.add_parser("review", help="reviewing -> accepted | correcting for one task, recording the round's verdicts and findings from a lanes file; a BLOCK past --max-rounds blocks the run and exits non-zero")
-    review_parser.add_argument("destination", type=Path)
-    review_parser.add_argument("task_id", metavar="task-id")
+    review_parser = commands.add_parser("review", usage="%(prog)s [-h] --lanes LANES [--verification VERIFICATION] [--next NEXT_ACTION] [state.json] task-id", help="reviewing -> accepted | correcting for one task, recording the round's verdicts and findings from a lanes file; a BLOCK past --max-rounds blocks the run and exits non-zero")
+    review_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
+    review_parser.add_argument("task_id", metavar="task-id", help=TASK_ID_HELP)
     review_parser.add_argument("--lanes", type=Path, required=True, help="JSON array of lanes, each {role, verdict, fresh, independent, findings}, one lane per role")
     review_parser.add_argument("--verification", type=Path, default=None, help="JSON array of {command, exit_code} run on the corrected tree, replacing the task's verification on an acceptance")
     review_parser.add_argument("--next", dest="next_action", default=None)
 
-    reconfirm_parser = commands.add_parser("reconfirm", help="accepted -> accepted | correcting for the tasks an amendment left waiting, recording each re-confirmation lane's verdict from a lanes file; a stale input_sha256 is refused")
-    reconfirm_parser.add_argument("destination", type=Path)
+    reconfirm_parser = commands.add_parser("reconfirm", usage="%(prog)s [-h] --lanes LANES [--next NEXT_ACTION] [state.json]", help="accepted -> accepted | correcting for the tasks an amendment left waiting, recording each re-confirmation lane's verdict from a lanes file; a stale input_sha256 is refused")
+    reconfirm_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     reconfirm_parser.add_argument("--lanes", type=Path, required=True, help="JSON array with one entry per task, each {task_id, role, verdict, fresh, independent, input_sha256, findings}, input_sha256 being the hash of the amended input the lane judged")
     reconfirm_parser.add_argument("--next", dest="next_action", default=None)
 
-    abort_parser = commands.add_parser("abort", help="any nonterminal run -> aborted; builds the aborted receipt from the saved state and stamps aborted_at itself")
-    abort_parser.add_argument("destination", type=Path)
+    abort_parser = commands.add_parser("abort", usage="%(prog)s [-h] --reason REASON [state.json]", help="any nonterminal run -> aborted; builds the aborted receipt from the saved state and stamps aborted_at itself")
+    abort_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     abort_parser.add_argument("--reason", required=True, help="why the run stops, recorded in the aborted receipt")
 
     # `allow_abbrev=False`, so `--waive` is refused rather than resolved to `--waive-audit`: the waiver hook matches the flag's full text only.
-    close_parser = commands.add_parser("close", allow_abbrev=False, help="final_audit -> completed; builds the completed receipt from the saved state and stamps completed_at itself; run it before committing, since a commit after the final audit moves HEAD")
-    close_parser.add_argument("destination", type=Path)
+    close_parser = commands.add_parser("close", allow_abbrev=False, usage="%(prog)s [-h] [--waive-audit REASON] [state.json]", help="final_audit -> completed; builds the completed receipt from the saved state and stamps completed_at itself; run it before committing, since a commit after the final audit moves HEAD")
+    close_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     close_parser.add_argument("--waive-audit", dest="waive_audit", default=None, metavar="REASON", help="complete without the final-audit checkpoint or binding, keeping every other completion rule, and record audit_waiver")
 
-    checkpoint_parser = commands.add_parser("checkpoint")
-    checkpoint_parser.add_argument("destination", type=Path)
-    checkpoint_parser.add_argument("candidate", type=Path)
-    args = parser.parse_args()
+    checkpoint_parser = commands.add_parser("checkpoint", usage="%(prog)s [-h] [state.json] candidate.json")
+    checkpoint_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
+    checkpoint_parser.add_argument("candidate", type=Path, metavar="candidate.json", help="the hand-authored candidate state")
+    argv = sys.argv[1:]
+    default_state = False
+    try:
+        retried = False
+        try:
+            args = parser.parse_args(argv)
+        except _Usage as first:
+            args = None
+            if argv and argv[0] in PER_RUN_COMMANDS:
+                try:
+                    args = parser.parse_args([argv[0], STATE_LEFT_OUT, *argv[1:]])
+                    retried = True
+                except _Usage as second:
+                    first.retry = second
+            if args is None:
+                raise first
+        if args.command in PER_RUN_COMMANDS:
+            left_out = retried
+            # The operand is kept as it was typed until the rule below has read it, since a task id is not a path and `Path` would rewrite `./t1` as `t1`.
+            state_operand: Optional[Path] = None if left_out else Path(args.destination)
+            task_ids: List[str] = []
+            if args.command in TASK_ARITY:
+                # A first operand ending in `.json` is the state; otherwise every operand is a task id.
+                # That is a rule about the spelling and not about a file on disk, so a mistyped path is refused for the file it names and never read as a task.
+                ids = list(args.task_ids) if args.command in ("dispatch", "park", "unpark", "withdraw") else [args.task_id]
+                operands = ([] if left_out else [str(args.destination)]) + ids
+                state_operand = Path(operands[0]) if operands[0].endswith(".json") else None
+                task_ids = operands[1:] if state_operand is not None else operands
+                least, most = TASK_ARITY[args.command]
+                if len(task_ids) < least:
+                    hint = f" ({operands[0]} ends in .json, so it was taken as the state path)" if state_operand is not None else ""
+                    raise _Usage(commands.choices[args.command], "the following arguments are required: task-id" + hint)
+                if most is not None and len(task_ids) > most:
+                    raise _Usage(commands.choices[args.command], "unrecognized arguments: " + " ".join(task_ids[most:]))
+            if state_operand is None:
+                try:
+                    state_operand = resolve_default_state()
+                except (OSError, UnicodeError, ValueError) as error:
+                    print(error, file=sys.stderr)
+                    return 1
+                default_state = True
+            args.destination = state_operand
+            args.state = state_operand
+            args.task_ids = task_ids
+            args.task_id = task_ids[0] if task_ids else None
+    except _Usage as usage:
+        _usage_exit(usage)
+        return 2
+
+    def refuse(message: Any) -> int:
+        # A refusal after the state was found by default says which run it is, so a lead that left the path out can tell.
+        print(f"{args.destination}: {message}" if default_state else message, file=sys.stderr)
+        return 1
+
     try:
         if args.command == "validate":
             payload = _load(args.state)
             errors = validate_state(payload, args.state, _legacy_findings(payload), existing_stamps=_existing_stamps(payload), existing_roles=_existing_roles(payload))
             if errors:
                 for error in errors:
-                    print(error, file=sys.stderr)
+                    refuse(error)
                 return 1
             return 0
         if args.command == "reconcile":
@@ -3045,7 +3254,13 @@ def main() -> int:
             print(json.dumps(result, indent=2, sort_keys=True))
             return 0 if result["valid"] and result["input_matches"] and result["worktree_matches"] else 1
         if args.command == "check-worktree":
-            occupant = find_occupying_run(args.run_root, args.worktree)
+            run_root = args.run_root
+            worktree = args.worktree
+            if run_root is None or worktree is None:
+                default_root = default_run_root()
+                run_root = run_root if run_root is not None else default_root.parent
+                worktree = worktree if worktree is not None else default_worktree(default_root, "pass the worktree")
+            occupant = find_occupying_run(run_root, worktree)
             print(json.dumps({"occupying_state": str(occupant) if occupant else None}, indent=2))
             return 1 if occupant else 0
         if args.command == "amend":
@@ -3091,6 +3306,8 @@ def main() -> int:
             return 0
         if args.command == "start":
             destination = _resolve_start_destination(args)
+            if args.worktree is None:
+                args.worktree = default_worktree(default_run_root(), "pass --worktree")
             input_path = os.path.abspath(args.reference) if args.reference is not None else None
             pointer, notice = _flow.resolve_flow(destination, "execute", _flow.canonical_root(args.worktree), args.flow, args.no_flow, args.kind == "plan", input_path)
             start(destination, args.kind, args.reference, args.summary, args.declared_status,
@@ -3103,8 +3320,7 @@ def main() -> int:
         print(args.destination)
         return 0
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
-        print(error, file=sys.stderr)
-        return 1
+        return refuse(error)
 
 
 if __name__ == "__main__":

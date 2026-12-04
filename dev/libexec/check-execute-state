@@ -9,7 +9,7 @@
 # Written because nothing else exercises this file. The one recorded execute run is a compacted
 # receipt, so no leftover candidate shows what a live loop actually costs.
 #
-# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, close-refusal-cause, close-waiver, lead-dispatch, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, confidence-rungs, instruction-citations, future-time, role-normalization, legacy-commands, flow-pointer, and flow-validation -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
+# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, close-refusal-cause, close-waiver, lead-dispatch, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, confidence-rungs, instruction-citations, future-time, role-normalization, legacy-commands, flow-pointer, flow-validation, and default-run-path -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
 import concurrent.futures
 import hashlib
 import importlib.util
@@ -5325,54 +5325,54 @@ def _section_flow_validation(tmp):
 # What `state.py --help` says of each remaining command, in the order the lead reads them: the text of its row in the command list (`None` for a command with no `help`, which has no row), the tail of its own usage line, and the help text of each of its arguments.
 # It is compared as words, never as a layout: `_help` collapses every run of whitespace to one space, so argparse's wrapping, columns and heading wording, which differ between Python versions, are not what is held.
 EXECUTE_HELP = {
-    "validate": (None, "[-h] state", []),
-    "reconcile": (None, "[-h] state", []),
-    "check-worktree": (None, "[-h] run_root worktree", []),
+    "validate": (None, "[-h] [state.json]", []),
+    "reconcile": (None, "[-h] [state.json]", []),
+    "check-worktree": (None, "[-h] [run_root [worktree]]", []),
     "start": ("first checkpoint of a run; builds the state from its parts",
-              "[-h] [--run-root RUN_ROOT] [--slug SLUG] --kind {plan,brief} [--input REFERENCE] [--summary SUMMARY] [--declared-status DECLARED_STATUS] --worktree WORKTREE --tasks TASKS_PATH [--primed] [--executor {lead}] [--max-rounds MAX_ROUNDS] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]",
-              ["state.json path; omit and pass --run-root with --slug to have one named for you",
-               "mint <run-root>/<YYMMDD-HHMMSS>-<slug>/state.json instead of naming it",
-               "run slug, used with --run-root",
+              "[-h] [--run-root RUN_ROOT] [--slug SLUG] --kind {plan,brief} [--input REFERENCE] [--summary SUMMARY] [--declared-status DECLARED_STATUS] [--worktree WORKTREE] --tasks TASKS_PATH [--primed] [--executor {lead}] [--max-rounds MAX_ROUNDS] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]",
+              ["state.json path; omit and pass --slug (with --run-root, or alone) to have one named for you",
+               "mint <run-root>/<YYMMDD-HHMMSS>-<slug>/state.json instead of naming it; used with --slug",
+               "run slug, which mints the state path under --run-root, or under `ocs state-dir runs/execute` without it",
                "plan path",
                "brief text",
                "the plan's own status, when it has one",
-               "any path inside the canonical worktree",
+               "any path inside the canonical worktree, the project `ocs state-dir` resolves when left out",
                "JSON array of tasks, each with id, title, scope, completion_condition, verification_path, rationale",
                "after a BLOCK correction, the reviewer that raised it may check the fix and approve",
                "at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them",
                "join this fsd run (its state.json) instead of detecting one",
                "do not join an fsd run"]),
     "amend": ("the input changed under the run: re-hash it and record why, in place",
-              "[-h] --reason REASON [--summary SUMMARY] [--next NEXT_ACTION] destination",
+              "[-h] --reason REASON [--summary SUMMARY] [--next NEXT_ACTION] [state.json]",
               ["what changed and who ruled it",
                "the new text, for a brief input; a plan input is re-read from its path"]),
     "dispatch": ("pending -> implementing, sealing dispatch_scope_fingerprint before any executor is dispatched; run this before telling an executor to start, never after",
-                 "[-h] [--lead] [--cite PATH[:LINE]] [--next NEXT_ACTION] destination task-id [task-id ...]", []),
+                 "[-h] [--lead] [--cite PATH[:LINE]] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", []),
     "park": ("pending|implementing|correcting -> parked; refuses a write-active task whose scope is not yet restored to its dispatch content and not clean against HEAD either",
-             "[-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] destination task-id [task-id ...]",
+             "[-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] [state.json] task-id [task-id ...]",
              ["the decision, as asked", "the caller's id for the decision, e.g. Q1"]),
     "unpark": ("parked -> pending; drops the parked record so the task is dispatched again in the ordinary way",
-               "[-h] [--next NEXT_ACTION] destination task-id [task-id ...]", []),
+               "[-h] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", []),
     "withdraw": ("pending|parked -> withdrawn; ends a task that will never run, which then occupies no scope and counts as done",
-                 "[-h] --reason REASON [--next NEXT_ACTION] destination task-id [task-id ...]",
+                 "[-h] --reason REASON [--next NEXT_ACTION] [state.json] task-id [task-id ...]",
                  ["why the task will not run, recorded in the completed receipt"]),
     "submit": ("implementing|correcting|verifying -> verifying -> reviewing for one task, recording the verification that opens the review; a failing verification stays in verifying, opens no review, and exits non-zero",
-               "[-h] --verification VERIFICATION [--next NEXT_ACTION] destination task-id",
+               "[-h] --verification VERIFICATION [--next NEXT_ACTION] [state.json] task-id",
                ["JSON array of {command, exit_code}, one entry per command that was run"]),
     "review": ("reviewing -> accepted | correcting for one task, recording the round's verdicts and findings from a lanes file; a BLOCK past --max-rounds blocks the run and exits non-zero",
-               "[-h] --lanes LANES [--verification VERIFICATION] [--next NEXT_ACTION] destination task-id",
+               "[-h] --lanes LANES [--verification VERIFICATION] [--next NEXT_ACTION] [state.json] task-id",
                ["JSON array of lanes, each {role, verdict, fresh, independent, findings}, one lane per role",
                 "JSON array of {command, exit_code} run on the corrected tree, replacing the task's verification on an acceptance"]),
     "reconfirm": ("accepted -> accepted | correcting for the tasks an amendment left waiting, recording each re-confirmation lane's verdict from a lanes file; a stale input_sha256 is refused",
-                  "[-h] --lanes LANES [--next NEXT_ACTION] destination",
+                  "[-h] --lanes LANES [--next NEXT_ACTION] [state.json]",
                   ["JSON array with one entry per task, each {task_id, role, verdict, fresh, independent, input_sha256, findings}, input_sha256 being the hash of the amended input the lane judged"]),
     "abort": ("any nonterminal run -> aborted; builds the aborted receipt from the saved state and stamps aborted_at itself",
-              "[-h] --reason REASON destination",
+              "[-h] --reason REASON [state.json]",
               ["why the run stops, recorded in the aborted receipt"]),
     "close": ("final_audit -> completed; builds the completed receipt from the saved state and stamps completed_at itself; run it before committing, since a commit after the final audit moves HEAD",
-              "[-h] [--waive-audit REASON] destination",
+              "[-h] [--waive-audit REASON] [state.json]",
               ["complete without the final-audit checkpoint or binding, keeping every other completion rule, and record audit_waiver"]),
-    "checkpoint": (None, "[-h] destination candidate", []),
+    "checkpoint": (None, "[-h] [state.json] candidate.json", []),
 }
 
 
@@ -6473,6 +6473,610 @@ def _section_review_routes(tmp):
             failures.append(f"the receipt's carried_findings are not the ones review kept: {[t['carried_findings'] for t in receipt['accepted_tasks']]}")
 
 
+def _dr_run(cwd, *args, state_root=None, project_dir=None, config_dir=None):
+    """`state.py` with CLAUDE_PROJECT_DIR and KEIN_STATE_ROOT removed unless the case sets them, because this check may itself run inside a Claude session that has CLAUDE_PROJECT_DIR set, and a pathless command resolves the project from exactly these.
+    KEIN_ROOT is removed as well, because the check shims of the fsd runs call `state.py` without it and the resolver is found beside the script."""
+    env = {key: value for key, value in os.environ.items() if key not in ("CLAUDE_PROJECT_DIR", "KEIN_STATE_ROOT", "CLAUDE_CONFIG_DIR", "KEIN_ROOT")}
+    if state_root is not None:
+        env["KEIN_STATE_ROOT"] = str(state_root)
+    if project_dir is not None:
+        env["CLAUDE_PROJECT_DIR"] = str(project_dir)
+    if config_dir is not None:
+        env["CLAUDE_CONFIG_DIR"] = str(config_dir)
+    return subprocess.run([sys.executable, str(STATE), *args], cwd=cwd, env=env, capture_output=True, text=True)
+
+
+def _dr_tasks(*ids):
+    return [{"id": task_id, "title": task_id, "scope": [f"{task_id.replace('.', '-')}.txt"], "completion_condition": f"{task_id} is done", "verification_path": ["check it"], "rationale": "default-run-path fixture"} for task_id in ids]
+
+
+def _dr_repo(tmp, name, task_ids):
+    """A seeded repository whose tasks each have a committed file of their own to be the scope, and the `tasks.json` for them beside the repository rather than in it, so that no file here moves a fingerprint."""
+    repo = _seeded_repo(tmp, name)
+    for task_id in task_ids:
+        (repo / f"{task_id.replace('.', '-')}.txt").write_text(f"{task_id}\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "scopes")
+    files = Path(tmp) / f"{name}-files"
+    files.mkdir()
+    write(files / "tasks.json", _dr_tasks(*task_ids))
+    return repo, files
+
+
+def _dr_run_root(repo):
+    return repo / ".agents" / "kein" / "runs" / "execute"
+
+
+def _dr_state(path):
+    return json.loads(Path(path).read_text())
+
+
+def _dr_status(path, task_id):
+    return next(task["status"] for task in _dr_state(path)["tasks"] if task["id"] == task_id)
+
+
+def _dr_tree(root):
+    """Every file under `root` with its bytes, so a refusal can be shown to have written nothing."""
+    return {str(path): path.read_bytes() for path in sorted(Path(root).rglob("*")) if path.is_file()}
+
+
+def _dr_start(repo, files, slug, **where):
+    """`start` with the state path, the run root and the worktree all left out, from inside `repo`, so the repository is found the way a pathless command finds it."""
+    result = _dr_run(repo, "start", "--slug", slug, "--kind", "brief", "--summary", "x", "--tasks", str(files / "tasks.json"), **where)
+    if result.returncode != 0:
+        failures.append(f"default-run-path: the pathless start of {slug} was refused: {result.stderr.strip()}")
+        return None
+    return Path(result.stdout.strip())
+
+
+def _section_default_run_path(tmp):
+    # A command that leaves out its state path, its run root or its worktree gets them from `ocs state-dir`'s order: KEIN_STATE_ROOT, then CLAUDE_PROJECT_DIR, then cwd's git top level.
+    # Every case builds its own repositories, and every subprocess runs with an environment this section sets, so nothing here depends on the session that runs the check.
+    here = "default-run-path"
+
+    # Cases 1 to 3: the whole life of one run, started and driven without a path.
+    repo, files = _dr_repo(tmp, "dr-a", ["t1", "t2", "t3"])
+    sub = repo / "sub" / "deeper"
+    sub.mkdir(parents=True)
+    state = _dr_start(sub, files, "s", state_root=repo)
+    if state is None:
+        return
+    run_root = _dr_run_root(repo)
+    if not re.fullmatch(re.escape(str(run_root)) + r"/\d{6}-\d{6}-s/state\.json", str(state)):
+        failures.append(f"{here}: the pathless start printed {state}, expected a state.json minted under {run_root}")
+    if _dr_state(state)["worktree"]["root"] != str(repo):
+        failures.append(f"{here}: the pathless start recorded the worktree {_dr_state(state)['worktree']['root']}, expected {repo}")
+
+    # Case 2: bare check-worktree finds the run, and the explicit form with the same answers prints the same.
+    bare = _dr_run(sub, "check-worktree", state_root=repo)
+    named = _dr_run(sub, "check-worktree", str(repo / ".agents" / "kein" / "runs"), str(repo), state_root=repo)
+    for label, result in (("bare check-worktree", bare), ("check-worktree with its run root and worktree named", named)):
+        if result.returncode != 1 or json.loads(result.stdout or "{}").get("occupying_state") != str(state):
+            failures.append(f"{here}: {label} exited {result.returncode} printing {result.stdout!r}, expected exit 1 naming {state}")
+    if bare.stdout != named.stdout:
+        failures.append(f"{here}: bare check-worktree printed {bare.stdout!r} but the explicit form printed {named.stdout!r}")
+
+    def pathless(*args, **where):
+        return _dr_run(sub, *args, state_root=repo, **where)
+
+    def expect(label, result, status=0, stdout=None):
+        want = f"{state}\n" if stdout is None else stdout
+        if result.returncode != status or result.stdout != want:
+            failures.append(f"{here}: {label} exited {result.returncode} with stdout {result.stdout!r} and stderr {result.stderr.strip()!r}, expected exit {status} and stdout {want!r}")
+
+    # Case 3: each pathless command acts as its explicit form does.
+    result = pathless("validate")
+    expect("a pathless validate", result, stdout="")
+    explicit = _dr_run(sub, "reconcile", str(state))
+    result = pathless("reconcile")
+    if (result.returncode, result.stdout, result.stderr) != (explicit.returncode, explicit.stdout, explicit.stderr):
+        failures.append(f"{here}: a pathless reconcile gave {(result.returncode, result.stdout, result.stderr)}, the explicit form {(explicit.returncode, explicit.stdout, explicit.stderr)}")
+    expect("a pathless dispatch", pathless("dispatch", "t1"))
+    if _dr_status(state, "t1") != "implementing":
+        failures.append(f"{here}: a pathless dispatch left t1 {_dr_status(state, 't1')}")
+    expect("a pathless park", pathless("park", "t2", "--question", "which"))
+    if _dr_status(state, "t2") != "parked":
+        failures.append(f"{here}: a pathless park left t2 {_dr_status(state, 't2')}")
+    expect("a pathless unpark", pathless("unpark", "t2"))
+    if _dr_status(state, "t2") != "pending":
+        failures.append(f"{here}: a pathless unpark left t2 {_dr_status(state, 't2')}")
+    expect("a pathless withdraw", pathless("withdraw", "t3", "--reason", "not wanted"))
+    if _dr_status(state, "t3") != "withdrawn":
+        failures.append(f"{here}: a pathless withdraw left t3 {_dr_status(state, 't3')}")
+    verification = files / "verification.json"
+    write(verification, [{"command": "check it", "exit_code": 0}])
+    expect("a pathless submit", pathless("submit", "t1", "--verification", str(verification)))
+    if _dr_status(state, "t1") != "reviewing":
+        failures.append(f"{here}: a pathless submit left t1 {_dr_status(state, 't1')}")
+    lanes = files / "lanes.json"
+    write(lanes, [{"role": "code-reviewer", "verdict": "PASS", "fresh": True, "independent": True, "findings": []}])
+    expect("a pathless review", pathless("review", "t1", "--lanes", str(lanes)))
+    if _dr_status(state, "t1") != "accepted":
+        failures.append(f"{here}: a pathless review left t1 {_dr_status(state, 't1')}")
+
+    # `close` before the final audit and `reconfirm` with nothing to confirm refuse, and a refusal after a default lookup begins with the run it found and then says what the explicit form says.
+    reconfirm_lanes = files / "reconfirm.json"
+    write(reconfirm_lanes, [])
+    before = state.read_bytes()
+    for label, args in (("close", ["close"]), ("reconfirm", ["reconfirm", "--lanes", str(reconfirm_lanes)])):
+        explicit = _dr_run(sub, args[0], str(state), *args[1:])
+        result = pathless(*args)
+        if explicit.returncode == 0:
+            failures.append(f"{here}: the explicit {label} was accepted, so the case proves nothing")
+        if (result.returncode, result.stdout) != (explicit.returncode, explicit.stdout) or result.stderr != f"{state}: {explicit.stderr}":
+            failures.append(f"{here}: a pathless {label} gave {(result.returncode, result.stdout, result.stderr)}, expected the explicit refusal {(explicit.returncode, explicit.stdout, explicit.stderr)} after the path {state}")
+        if state.read_bytes() != before:
+            failures.append(f"{here}: a refused pathless {label} changed the state")
+
+    candidate = files / "candidate.json"
+    moved = _dr_state(state)
+    moved["revision"] = "auto"
+    moved["worktree"]["observed"] = "auto"
+    moved["next_action"] = "moved by a pathless checkpoint"
+    write(candidate, moved)
+    revision = _dr_state(state)["revision"]
+    expect("a pathless checkpoint", pathless("checkpoint", str(candidate)))
+    if _dr_state(state)["next_action"] != "moved by a pathless checkpoint" or _dr_state(state)["revision"] != revision + 1:
+        failures.append(f"{here}: a pathless checkpoint did not move the state: next_action {_dr_state(state)['next_action']!r}, revision {_dr_state(state)['revision']}")
+    revision = _dr_state(state)["revision"]
+    expect("a pathless amend", pathless("amend", "--reason", "the brief moved", "--summary", "y"))
+    if _dr_state(state)["revision"] != revision + 1 or not _dr_state(state)["input"].get("amendments"):
+        failures.append(f"{here}: a pathless amend did not record an amendment")
+    expect("a pathless abort", pathless("abort", "--reason", "done with the fixture"))
+    if _dr_state(state)["lifecycle"] != "aborted":
+        failures.append(f"{here}: a pathless abort left the lifecycle {_dr_state(state)['lifecycle']}")
+
+    # Case 8: a terminal run is never a default, and an explicit path still reaches it; with an older terminal run beside it, the refusal names the newer.
+    older = run_root / "200101-000000-older" / "state.json"
+    older.parent.mkdir()
+    older.write_bytes(state.read_bytes())
+    foreign = run_root / "999999-000000-foreign" / "state.json"
+    foreign.parent.mkdir()
+    foreign_receipt = json.loads(state.read_text())
+    foreign_receipt["worktree_root"] = str(Path(tmp) / "somewhere-else")
+    foreign.write_text(json.dumps(foreign_receipt))
+    for command in ("validate", "reconcile"):
+        result = pathless(command)
+        if result.returncode == 0 or result.stdout != "" or "aborted" not in result.stderr or str(state) not in result.stderr or str(older) in result.stderr or str(foreign) in result.stderr:
+            failures.append(f"{here}: a pathless {command} over only aborted runs exited {result.returncode} with stdout {result.stdout!r} and stderr {result.stderr.strip()!r}, expected a refusal naming {state} and `aborted`, and neither {older} nor the receipt of another worktree {foreign}")
+    result = _dr_run(sub, "validate", str(state))
+    if result.returncode != 0:
+        failures.append(f"{here}: the explicit validate of the aborted receipt exited {result.returncode}: {result.stderr.strip()}")
+    # A state named without the `.json` suffix is still a state for a command that takes no task id, where a single operand is always the state.
+    bare_named = files / "receipt-without-suffix"
+    bare_named.write_bytes(state.read_bytes())
+    result = _dr_run(sub, "validate", str(bare_named), state_root=repo)
+    if result.returncode != 0 or result.stderr != "":
+        failures.append(f"{here}: validate over a receipt named without the suffix exited {result.returncode} with stderr {result.stderr.strip()!r}, expected exit 0")
+    result = _dr_run(sub, "reconcile", str(bare_named), state_root=repo)
+    if result.returncode != 0 or "terminal receipt" not in result.stdout:
+        failures.append(f"{here}: reconcile over a receipt named without the suffix exited {result.returncode} printing {result.stdout!r}, expected the terminal receipt's answer")
+    # `<state-left-out>` is only the placeholder of a retried parse, so an explicit operand spelled the same way is a path like any other.
+    result = _dr_run(sub, "validate", "<state-left-out>", state_root=repo)
+    if result.returncode != 1 or "No such file" not in result.stderr:
+        failures.append(f"{here}: an explicit validate of a path spelled like the placeholder exited {result.returncode} with stderr {result.stderr.strip()!r}, expected it refused as a missing file")
+
+    # Case 4: cwd is not the first answer. CLAUDE_PROJECT_DIR beats the repository the command is run in, and KEIN_STATE_ROOT beats both.
+    repo_a, files_a = _dr_repo(tmp, "dr-cwd-a", ["t1"])
+    repo_b, files_b = _dr_repo(tmp, "dr-cwd-b", ["t1"])
+    state_a = _dr_start(repo_a, files_a, "a", state_root=repo_a)
+    state_b = _dr_start(repo_b, files_b, "b", state_root=repo_b)
+    if state_a is not None and state_b is not None:
+        before_a, before_b = state_a.read_bytes(), state_b.read_bytes()
+        result = _dr_run(repo_b, "dispatch", "t1", project_dir=repo_a)
+        if result.returncode != 0 or result.stdout != f"{state_a}\n":
+            failures.append(f"{here}: a dispatch from inside B with CLAUDE_PROJECT_DIR set to A exited {result.returncode} printing {result.stdout!r}, expected A's state {state_a}: {result.stderr.strip()}")
+        if state_a.read_bytes() == before_a or state_b.read_bytes() != before_b:
+            failures.append(f"{here}: with CLAUDE_PROJECT_DIR naming A and cwd inside B, the dispatch did not change A's state alone")
+        result = _dr_run(repo_a, "dispatch", "t1", state_root=repo_b, project_dir=repo_a)
+        if result.returncode != 0 or result.stdout != f"{state_b}\n" or state_b.read_bytes() == before_b:
+            failures.append(f"{here}: with KEIN_STATE_ROOT naming B as well, the dispatch exited {result.returncode} printing {result.stdout!r}, expected B's state {state_b}: {result.stderr.strip()}")
+        # The same holds for the two other places a worktree is left out: bare check-worktree asks about A, not about B where it is run, and a pathless start records A and mints under A's run root.
+        result = _dr_run(repo_b, "check-worktree", project_dir=repo_a)
+        if result.returncode != 1 or json.loads(result.stdout or "{}").get("occupying_state") != str(state_a):
+            failures.append(f"{here}: bare check-worktree from inside B with CLAUDE_PROJECT_DIR set to A exited {result.returncode} printing {result.stdout!r}, expected A's run {state_a}")
+        result = _dr_run(repo_a, "check-worktree", str(repo_b / ".agents" / "kein" / "runs"), str(repo_b), project_dir=repo_a)
+        if result.returncode != 1 or json.loads(result.stdout or "{}").get("occupying_state") != str(state_b):
+            failures.append(f"{here}: an explicit check-worktree for B from a context whose default is A exited {result.returncode} printing {result.stdout!r}, expected B's run {state_b}")
+        result = _dr_run(repo_a, "check-worktree", str(repo_b / ".agents" / "kein" / "runs"), project_dir=repo_a)
+        if result.returncode != 1 or json.loads(result.stdout or "{}").get("occupying_state") != str(state_a):
+            failures.append(f"{here}: a check-worktree with only B's runs directory exited {result.returncode} printing {result.stdout!r}, expected the one operand read as the run root and the worktree left to the default, A's run {state_a}")
+        repo_c, files_c = _dr_repo(tmp, "dr-cwd-c", ["t1"])
+        started = _dr_start(repo_b, files_c, "c", project_dir=repo_c)
+        if started is not None:
+            if not str(started).startswith(f"{_dr_run_root(repo_c)}/") or _dr_state(started)["worktree"]["root"] != str(repo_c):
+                failures.append(f"{here}: a pathless start from inside B with CLAUDE_PROJECT_DIR set to C minted {started} for the worktree {_dr_state(started)['worktree']['root']}, expected a run of {repo_c} under {_dr_run_root(repo_c)}")
+
+    # Case 5: with neither variable, the repository the command runs in answers.
+    repo_g, files_g = _dr_repo(tmp, "dr-git", ["t1"])
+    state_g = _dr_start(repo_g, files_g, "g", state_root=repo_g)
+    if state_g is not None:
+        inner = repo_g / "inner"
+        inner.mkdir()
+        result = _dr_run(inner, "dispatch", "t1")
+        if result.returncode != 0 or result.stdout != f"{state_g}\n" or _dr_status(state_g, "t1") != "implementing":
+            failures.append(f"{here}: a dispatch with neither variable set exited {result.returncode} printing {result.stdout!r} and left t1 {_dr_status(state_g, 't1')}, expected the run of {repo_g}: {result.stderr.strip()}")
+        # A file beside the run whose lifecycle is not even a string is not a run, and one such file does not stop every pathless command.
+        broken = _dr_run_root(repo_g) / "250101-000000-broken" / "state.json"
+        broken.parent.mkdir()
+        broken.write_text(json.dumps({"lifecycle": ["active"], "worktree": {"root": str(repo_g)}}))
+        result = _dr_run(inner, "validate")
+        if result.returncode != 0 or "Traceback" in result.stderr:
+            failures.append(f"{here}: a pathless validate beside a state file whose lifecycle is a list exited {result.returncode} with stderr {result.stderr.strip()!r}, expected it to find the run and say nothing")
+        # validate prints its errors itself, so the path of the run found by default is held on its own lines: every line of a failure begins with it.
+        invalid = _dr_state(state_g)
+        invalid["phase"] = "no-such-phase"
+        state_g.write_text(json.dumps(invalid))
+        result = _dr_run(inner, "validate")
+        lines = result.stderr.splitlines()
+        if result.returncode != 1 or not lines or any(not line.startswith(f"{state_g}: ") for line in lines):
+            failures.append(f"{here}: a pathless validate over an invalid live run exited {result.returncode} with stderr {result.stderr!r}, expected exit 1 and every line beginning with {state_g}: ")
+
+    # Case 6: with the state first, a task id ending in .json is a task. Case 12: with nothing before it, that same operand is the state path, so a lone one is refused for the task id it lacks and a path that does not exist is refused as a file rather than as a task.
+    repo_w, files_w = _dr_repo(tmp, "dr-weird", ["weird.json", "t2"])
+    state_w = _dr_start(repo_w, files_w, "w", state_root=repo_w)
+    if state_w is not None:
+        before = state_w.read_bytes()
+        result = _dr_run(repo_w, "dispatch", "weird.json", state_root=repo_w)
+        if result.returncode == 0 or "no such task" in result.stderr.lower() or "task-id" not in result.stderr or "state path" not in result.stderr or state_w.read_bytes() != before:
+            failures.append(f"{here}: a pathless dispatch of weird.json exited {result.returncode} with stderr {result.stderr.strip()!r}, expected it taken as the state path, refused for the task id it lacks, and nothing written")
+        result = _dr_run(repo_w, "dispatch", "missing.json", "weird.json", state_root=repo_w)
+        if result.returncode == 0 or "missing.json" not in result.stderr or _dr_status(state_w, "weird.json") != "pending":
+            failures.append(f"{here}: a dispatch naming a state path that does not exist exited {result.returncode} with stderr {result.stderr.strip()!r}, expected it refused for the missing file with weird.json still pending")
+        result = _dr_run(repo_w, "dispatch", str(state_w), "weird.json", state_root=repo_w)
+        if result.returncode != 0 or _dr_status(state_w, "weird.json") != "implementing":
+            failures.append(f"{here}: dispatching weird.json with the state first exited {result.returncode}: {result.stderr.strip()}")
+        before = state_w.read_bytes()
+        result = _dr_run(repo_w, "submit", str(state_w), "--verification", str(verification), state_root=repo_w)
+        if result.returncode == 0 or "required: task-id" not in result.stderr or "no such task" in result.stderr.lower():
+            failures.append(f"{here}: a submit with a state and no task id exited {result.returncode} with stderr {result.stderr.strip()!r}, expected a usage error naming the missing task id")
+        result = _dr_run(repo_w, "dispatch", state_root=repo_w)
+        if result.returncode == 0 or "required: task-id" not in result.stderr:
+            failures.append(f"{here}: a dispatch with no operands exited {result.returncode} with stderr {result.stderr.strip()!r}, expected a usage error naming the missing task id")
+        result = _dr_run(repo_w, "validate", "--bogus", state_root=repo_w)
+        if result.returncode != 2 or "unrecognized arguments: --bogus" not in result.stderr or "required:" in result.stderr:
+            failures.append(f"{here}: a pathless validate with an unknown option exited {result.returncode} with stderr {result.stderr.strip()!r}, expected the unknown option as the problem and no list of missing operands")
+        result = _dr_run(repo_w, "checkpoint", "a.json", "b.json", "c.json", state_root=repo_w)
+        if result.returncode == 0 or "unrecognized arguments" not in result.stderr:
+            failures.append(f"{here}: a checkpoint with three operands exited {result.returncode} with stderr {result.stderr.strip()!r}, expected it refused")
+        if state_w.read_bytes() != before:
+            failures.append(f"{here}: a refused usage error changed the state")
+
+    # Case 7: with no run at all, the refusal names the run root and the remedy, and nothing is written.
+    repo_z, files_z = _dr_repo(tmp, "dr-zero", ["t1"])
+    result = _dr_run(repo_z, "dispatch", "t1", state_root=repo_z)
+    if result.returncode == 0 or str(_dr_run_root(repo_z)) not in result.stderr or str(repo_z) not in result.stderr.replace(str(_dr_run_root(repo_z)), "") or "pass the state path" not in result.stderr:
+        failures.append(f"{here}: a pathless dispatch with no run exited {result.returncode} with stderr {result.stderr.strip()!r}, expected a refusal naming {_dr_run_root(repo_z)} and saying to pass the state path")
+    if _dr_tree(_dr_run_root(repo_z)):
+        failures.append(f"{here}: a pathless dispatch with no run wrote {sorted(_dr_tree(_dr_run_root(repo_z)))}")
+
+    # Case 9: two live runs for one worktree are refused and named, and neither is touched; check-worktree still names one.
+    repo_t, files_t = _dr_repo(tmp, "dr-twin", ["t1"])
+    state_t = _dr_start(repo_t, files_t, "first", state_root=repo_t)
+    if state_t is not None:
+        twin = _dr_run_root(repo_t) / "261231-000000-twin" / "state.json"
+        twin.parent.mkdir()
+        twin.write_bytes(state_t.read_bytes())
+        before = _dr_tree(_dr_run_root(repo_t))
+        result = _dr_run(repo_t, "dispatch", "t1", state_root=repo_t)
+        # The text of the lookup's own refusal is held, not only the paths: a lookup that picked one run anyway would still have both paths in the occupancy refusal the dispatch itself then raises.
+        if result.returncode == 0 or "2 live runs hold" not in result.stderr or not result.stderr.startswith(f"2 live runs hold {repo_t}") or str(state_t) not in result.stderr or str(twin) not in result.stderr:
+            failures.append(f"{here}: a pathless dispatch with two live runs exited {result.returncode} with stderr {result.stderr.strip()!r}, expected the lookup's refusal naming both paths")
+        if _dr_tree(_dr_run_root(repo_t)) != before:
+            failures.append(f"{here}: a refused pathless dispatch with two live runs wrote under the run root")
+        result = _dr_run(repo_t, "check-worktree", state_root=repo_t)
+        occupant = json.loads(result.stdout or "{}").get("occupying_state")
+        if result.returncode != 1 or occupant not in (str(state_t), str(twin)) or result.stdout.count("state.json") != 1:
+            failures.append(f"{here}: bare check-worktree with two live runs exited {result.returncode} printing {result.stdout!r}, expected exit 1 and one path")
+
+    # Case 10: a live run stored for another worktree is not this worktree's, and the refusal names it with the worktree it holds.
+    repo_o, files_o = _dr_repo(tmp, "dr-own", ["t1", "t2", "t3"])
+    repo_x, files_x = _dr_repo(tmp, "dr-other", ["t1", "t2", "t3"])
+    result = _dr_run(repo_o, "start", "--run-root", str(_dr_run_root(repo_o)), "--slug", "away", "--kind", "brief", "--summary", "x", "--tasks", str(files_x / "tasks.json"), "--worktree", str(repo_x), state_root=repo_o)
+    if result.returncode != 0:
+        failures.append(f"{here}: starting a run for another worktree was refused: {result.stderr.strip()}")
+    else:
+        away = Path(result.stdout.strip())
+        before = _dr_tree(_dr_run_root(repo_o))
+        result = _dr_run(repo_o, "dispatch", "t1", state_root=repo_o)
+        if result.returncode == 0 or str(away) not in result.stderr or str(repo_x) not in result.stderr:
+            failures.append(f"{here}: a pathless dispatch beside a run for another worktree exited {result.returncode} with stderr {result.stderr.strip()!r}, expected a refusal naming {away} and {repo_x}")
+        if _dr_tree(_dr_run_root(repo_o)) != before:
+            failures.append(f"{here}: that refusal wrote under the run root")
+        # Every per-run command given that run's state explicitly acts on it, though the default for this context is no run at all: the lookup would refuse each of them, so one that ignored the explicit state would fail here.
+        explicit_candidate = files_x / "candidate.json"
+        for label, args, moves in (
+            ("dispatch", ["dispatch", str(away), "t1"], True),
+            ("park", ["park", str(away), "t2", "--question", "which"], True),
+            ("unpark", ["unpark", str(away), "t2"], True),
+            ("withdraw", ["withdraw", str(away), "t3", "--reason", "r"], True),
+            ("submit", ["submit", str(away), "t1", "--verification", str(verification)], True),
+            ("review", ["review", str(away), "t1", "--lanes", str(lanes)], True),
+            ("checkpoint", ["checkpoint", str(away), str(explicit_candidate)], True),
+            ("amend", ["amend", str(away), "--reason", "the brief moved", "--summary", "y"], True),
+            ("validate", ["validate", str(away)], False),
+            ("reconcile", ["reconcile", str(away)], False),
+            ("close", ["close", str(away)], False),
+            ("reconfirm", ["reconfirm", str(away), "--lanes", str(reconfirm_lanes)], False),
+            ("abort", ["abort", str(away), "--reason", "done with the fixture"], True),
+        ):
+            if label == "checkpoint":
+                candidate_state = _dr_state(away)
+                candidate_state["revision"] = "auto"
+                candidate_state["worktree"]["observed"] = "auto"
+                candidate_state["next_action"] = "moved by an explicit checkpoint"
+                write(explicit_candidate, candidate_state)
+            before_bytes = away.read_bytes()
+            result = _dr_run(repo_o, *args, state_root=repo_o)
+            if "no live run holds" in result.stderr or "live runs hold" in result.stderr:
+                failures.append(f"{here}: an explicit {label} of a run stored for another worktree was answered by the default lookup: {result.stderr.strip()!r}")
+            elif label in ("close", "reconfirm"):
+                if result.returncode == 0:
+                    failures.append(f"{here}: an explicit {label} before the final audit was accepted")
+            elif result.returncode != 0 or (moves and result.stdout != f"{away}\n") or (moves and away.read_bytes() == before_bytes):
+                failures.append(f"{here}: an explicit {label} of a run stored for another worktree exited {result.returncode} printing {result.stdout!r} with stderr {result.stderr.strip()!r}, expected it to act on {away}")
+        if _dr_state(away)["lifecycle"] != "aborted":
+            failures.append(f"{here}: the explicit commands did not carry the run stored for another worktree through to its abort")
+        # `start --slug` with an explicit --worktree and no --run-root mints under the default run root, which is the context's and not the worktree's.
+        result = _dr_run(repo_o, "start", "--slug", "m", "--kind", "brief", "--summary", "x", "--tasks", str(files_x / "tasks.json"), "--worktree", str(repo_x), state_root=repo_o)
+        minted = Path(result.stdout.strip()) if result.returncode == 0 else None
+        if minted is None or not str(minted).startswith(f"{_dr_run_root(repo_o)}/") or _dr_state(minted)["worktree"]["root"] != str(repo_x):
+            failures.append(f"{here}: start --slug with an explicit --worktree exited {result.returncode} printing {result.stdout!r} with stderr {result.stderr.strip()!r}, expected a run of {repo_x} minted under {_dr_run_root(repo_o)}")
+
+    # Case 11: with no project there is no worktree to default to, for a command or for `start`.
+    bare_dir = Path(tmp) / "dr-no-repo"
+    bare_dir.mkdir()
+    config = Path(tmp) / "dr-config"
+    config.mkdir()
+    result = _dr_run(bare_dir, "validate", config_dir=config)
+    if result.returncode == 0 or "no worktree was resolved" not in result.stderr:
+        failures.append(f"{here}: a pathless validate outside any project exited {result.returncode} with stderr {result.stderr.strip()!r}, expected `no worktree was resolved`")
+    result = _dr_run(bare_dir, "check-worktree", config_dir=config)
+    if result.returncode != 1 or "no worktree was resolved" not in result.stderr:
+        failures.append(f"{here}: a bare check-worktree outside any project exited {result.returncode} with stderr {result.stderr.strip()!r}, expected `no worktree was resolved`")
+    result = _dr_run(bare_dir, "start", "--slug", "s", "--kind", "brief", "--summary", "x", "--tasks", str(files / "tasks.json"), config_dir=config)
+    if result.returncode == 0 or "no worktree was resolved" not in result.stderr or "--worktree" not in result.stderr:
+        failures.append(f"{here}: a start outside any project exited {result.returncode} with stderr {result.stderr.strip()!r}, expected `no worktree was resolved` and the remedy --worktree")
+
+    # Case 13: `start` keeps the refusals it had and refuses a call that names nothing to mint or write.
+    repo_s, files_s = _dr_repo(tmp, "dr-start", ["t1"])
+    common = ["--kind", "brief", "--summary", "x", "--tasks", str(files_s / "tasks.json")]
+    explicit_path = files_s / "named" / "state.json"
+    for label, args, wanted in (
+        ("a destination together with --slug", ["start", str(explicit_path), "--slug", "s", *common], "Pass a state.json path or --run-root with --slug, not both"),
+        ("--run-root without --slug", ["start", "--run-root", str(files_s / "runs"), *common], "--run-root and --slug are used together"),
+        ("none of a destination, --run-root and --slug", ["start", *common], "start needs a state.json path, or --slug (with --run-root, or alone for the default run root)"),
+    ):
+        result = _dr_run(repo_s, *args, state_root=repo_s)
+        if result.returncode == 0 or wanted not in result.stderr:
+            failures.append(f"{here}: start with {label} exited {result.returncode} with stderr {result.stderr.strip()!r}, expected it refused saying {wanted!r}")
+    if _dr_tree(_dr_run_root(repo_s)) or explicit_path.exists():
+        failures.append(f"{here}: a refused start wrote a state")
+    elsewhere_runs = files_s / "runs"
+    result = _dr_run(repo_s, "start", "--run-root", str(elsewhere_runs), "--slug", "x", *common, "--worktree", str(repo_s), state_root=repo_s)
+    if result.returncode != 0 or not result.stdout.startswith(f"{elsewhere_runs}/") or _dr_tree(_dr_run_root(repo_s)):
+        failures.append(f"{here}: start with an explicit --run-root exited {result.returncode} printing {result.stdout!r}, expected a state minted under {elsewhere_runs} and none under the default run root")
+    # With a project that is not a git worktree there is no worktree to default to, which is not the same as no project.
+    plain = Path(tmp) / "dr-plain"
+    plain.mkdir()
+    result = _dr_run(plain, "validate", state_root=plain)
+    if result.returncode == 0 or "no worktree was resolved" not in result.stderr or "not a git worktree" not in result.stderr:
+        failures.append(f"{here}: a pathless validate in a project that is not a git worktree exited {result.returncode} with stderr {result.stderr.strip()!r}, expected `no worktree was resolved` and `not a git worktree`")
+
+    # Case 14: a run the claim file names is a default even when it is stored outside the run root, and bare check-worktree names the same path.
+    repo_k, files_k = _dr_repo(tmp, "dr-claim", ["t1"])
+    outside = files_k / "outside" / "state.json"
+    result = _dr_run(repo_k, "start", str(outside), "--kind", "brief", "--summary", "x", "--tasks", str(files_k / "tasks.json"), "--worktree", str(repo_k), state_root=repo_k)
+    if result.returncode != 0:
+        failures.append(f"{here}: starting a run outside the run root was refused: {result.stderr.strip()}")
+    else:
+        result = _dr_run(repo_k, "dispatch", "t1", state_root=repo_k)
+        if result.returncode != 0 or result.stdout != f"{outside.resolve()}\n" or _dr_status(outside, "t1") != "implementing":
+            failures.append(f"{here}: a pathless dispatch beside a run stored outside the run root exited {result.returncode} printing {result.stdout!r}, expected {outside.resolve()} found through the claim file: {result.stderr.strip()}")
+        result = _dr_run(repo_k, "check-worktree", state_root=repo_k)
+        if json.loads(result.stdout or "{}").get("occupying_state") != str(outside.resolve()):
+            failures.append(f"{here}: bare check-worktree beside a run stored outside the run root printed {result.stdout!r}, expected {outside.resolve()}")
+
+    # Case 15: with the claim file gone, the scan of the run root still finds the run, for a pathless command and for bare check-worktree, whose default run root is the parent of the execute run root.
+    repo_n, files_n = _dr_repo(tmp, "dr-scan", ["t1"])
+    state_n = _dr_start(repo_n, files_n, "n", state_root=repo_n)
+    if state_n is not None:
+        state_module()._global_claim_path(repo_n).unlink(missing_ok=True)
+        result = _dr_run(repo_n, "check-worktree", state_root=repo_n)
+        if result.returncode != 1 or json.loads(result.stdout or "{}").get("occupying_state") != str(state_n):
+            failures.append(f"{here}: bare check-worktree with no claim file exited {result.returncode} printing {result.stdout!r}, expected the scan to find {state_n}")
+        result = _dr_run(repo_n, "dispatch", "t1", state_root=repo_n)
+        if result.returncode != 0 or result.stdout != f"{state_n}\n":
+            failures.append(f"{here}: a pathless dispatch with no claim file exited {result.returncode} printing {result.stdout!r}, expected the scan to find {state_n}: {result.stderr.strip()}")
+        # An explicit run root is the one scanned: with no claim file to answer for the worktree, the run's own runs directory finds it from a context whose default is another repository, and an empty one finds nothing.
+        state_module()._global_claim_path(repo_n).unlink(missing_ok=True)
+        empty_runs = files_n / "empty-runs"
+        empty_runs.mkdir()
+        result = _dr_run(repo_z, "check-worktree", str(repo_n / ".agents" / "kein" / "runs"), str(repo_n), state_root=repo_z)
+        if result.returncode != 1 or json.loads(result.stdout or "{}").get("occupying_state") != str(state_n):
+            failures.append(f"{here}: an explicit check-worktree with the run's runs directory and no claim file exited {result.returncode} printing {result.stdout!r}, expected the scan of that directory to find {state_n}")
+        result = _dr_run(repo_z, "check-worktree", str(empty_runs), str(repo_n), state_root=repo_z)
+        if result.returncode != 0 or json.loads(result.stdout or "{}").get("occupying_state") is not None:
+            failures.append(f"{here}: an explicit check-worktree with an empty runs directory and no claim file exited {result.returncode} printing {result.stdout!r}, expected null")
+        # One operand is the run root and the worktree is the default: a run of the default worktree stored under another runs directory, with no claim file, is found only by scanning that directory.
+        repo_q, files_q = _dr_repo(tmp, "dr-oneop", ["t1"])
+        other_runs = files_q / "runs"
+        result = _dr_run(repo_q, "start", "--run-root", str(other_runs / "execute"), "--slug", "q", "--kind", "brief", "--summary", "x", "--tasks", str(files_q / "tasks.json"), "--worktree", str(repo_q), state_root=repo_q)
+        if result.returncode != 0:
+            failures.append(f"{here}: starting a run under another runs directory was refused: {result.stderr.strip()}")
+        else:
+            stored = Path(result.stdout.strip())
+            state_module()._global_claim_path(repo_q).unlink(missing_ok=True)
+            result = _dr_run(repo_q, "check-worktree", str(other_runs), state_root=repo_q)
+            if result.returncode != 1 or json.loads(result.stdout or "{}").get("occupying_state") != str(stored):
+                failures.append(f"{here}: a check-worktree with only the runs directory holding the run exited {result.returncode} printing {result.stdout!r}, expected the one operand scanned as the run root to find {stored}")
+            result = _dr_run(repo_q, "check-worktree", str(empty_runs), state_root=repo_q)
+            if result.returncode != 0 or json.loads(result.stdout or "{}").get("occupying_state") is not None:
+                failures.append(f"{here}: a check-worktree with only an empty runs directory exited {result.returncode} printing {result.stdout!r}, expected null")
+
+    # Case 17: only a name that ends in exactly `.json` is read as the state, so ids that merely hold it, or end in another case, are task ids.
+    repo_e, files_e = _dr_repo(tmp, "dr-ext", ["a.json5", "b.JSON", "README", "parse-json"])
+    (repo_e / "README").write_text("a file in cwd that is named like a task id\n")
+    state_e = _dr_start(repo_e, files_e, "e", state_root=repo_e)
+    if state_e is not None:
+        for task_id in ("a.json5", "b.JSON", "README", "parse-json"):
+            result = _dr_run(repo_e, "dispatch", task_id, state_root=repo_e)
+            if result.returncode != 0 or _dr_status(state_e, task_id) != "implementing":
+                failures.append(f"{here}: a pathless dispatch of {task_id} exited {result.returncode} with stderr {result.stderr.strip()!r} and left it {_dr_status(state_e, task_id)}, expected it taken as a task id")
+
+    # Case 18: a task id is not a path, so a first operand that Path would rewrite is the id it was typed as.
+    repo_r = _seeded_repo(tmp, "dr-raw")
+    for name in ("y", "ydot", "z"):
+        (repo_r / f"{name}.txt").write_text(f"{name}\n")
+    git(repo_r, "add", "-A")
+    git(repo_r, "commit", "-qm", "scopes")
+    files_r = Path(tmp) / "dr-raw-files"
+    files_r.mkdir()
+    write(files_r / "tasks.json", [{"id": task_id, "title": task_id, "scope": [f"{name}.txt"], "completion_condition": f"{task_id} is done", "verification_path": ["check it"], "rationale": "default-run-path fixture"}
+                                   for task_id, name in (("y", "y"), ("./y", "ydot"), ("z", "z"))])
+    state_r = _dr_start(repo_r, files_r, "r", state_root=repo_r)
+    if state_r is not None:
+        result = _dr_run(repo_r, "dispatch", "./y", "z", state_root=repo_r)
+        if result.returncode != 0 or [_dr_status(state_r, task_id) for task_id in ("y", "./y", "z")] != ["pending", "implementing", "implementing"]:
+            failures.append(f"{here}: a pathless dispatch of ./y and z exited {result.returncode} with stderr {result.stderr.strip()!r} and left y, ./y and z {[_dr_status(state_r, task_id) for task_id in ('y', './y', 'z')]}, expected ./y and z dispatched and y not")
+
+    # Case 19: a project reached through a symlink names its run by the same resolved path for a pathless command and for check-worktree.
+    repo_l, files_l = _dr_repo(tmp, "dr-link", ["t1"])
+    state_l = _dr_start(repo_l, files_l, "l", state_root=repo_l)
+    if state_l is not None:
+        alias = Path(tmp) / "dr-link-alias"
+        alias.symlink_to(repo_l)
+        pathless_result = _dr_run(repo_l, "dispatch", "t1", state_root=alias)
+        bare_result = _dr_run(repo_l, "check-worktree", state_root=alias)
+        occupant = json.loads(bare_result.stdout or "{}").get("occupying_state")
+        if pathless_result.returncode != 0 or pathless_result.stdout.strip() != occupant:
+            failures.append(f"{here}: through a symlinked project a pathless dispatch printed {pathless_result.stdout!r} while check-worktree named {occupant!r}, expected the same path: {pathless_result.stderr.strip()}")
+
+    # Case 23: a blocked or an interrupted run holds its worktree like an active one, so a pathless command finds it and bare check-worktree names the same path.
+    for lifecycle in ("blocked", "interrupted"):
+        repo_l, files_l = _dr_repo(tmp, f"dr-{lifecycle}", ["t1"])
+        state_l = _dr_start(repo_l, files_l, lifecycle, state_root=repo_l)
+        if state_l is None:
+            continue
+        held = _dr_state(state_l)
+        held["lifecycle"] = lifecycle
+        held["phase"] = lifecycle
+        state_l.write_text(json.dumps(held))
+        occupant = _dr_run(repo_l, "check-worktree", state_root=repo_l)
+        named = json.loads(occupant.stdout or "{}").get("occupying_state")
+        if occupant.returncode != 1 or named is None or Path(named).resolve() != state_l.resolve():
+            failures.append(f"{here}: a bare check-worktree over a {lifecycle} run exited {occupant.returncode} printing {occupant.stdout!r}, expected it to name {state_l}")
+        ended = _dr_run(repo_l, "abort", "--reason", "r", state_root=repo_l)
+        if ended.returncode != 0 or _dr_state(state_l)["lifecycle"] != "aborted":
+            failures.append(f"{here}: a pathless abort over a {lifecycle} run exited {ended.returncode} with stderr {ended.stderr.strip()!r} and left it {_dr_state(state_l)['lifecycle']}, expected the one live run found and aborted")
+
+    # Case 24: each source of the default lookup counts a blocked or an interrupted run as live on its own: a run stored outside the run root is found only through the claim file, and a run in the run root with no claim file only by the scan.
+    for lifecycle in ("blocked", "interrupted"):
+        repo_s, files_s = _dr_repo(tmp, f"dr-claim-{lifecycle}", ["t1"])
+        outside_s = files_s / "outside" / "state.json"
+        started = _dr_run(repo_s, "start", str(outside_s), "--kind", "brief", "--summary", "x", "--tasks", str(files_s / "tasks.json"), "--worktree", str(repo_s), state_root=repo_s)
+        if started.returncode != 0:
+            failures.append(f"{here}: starting a run outside the run root was refused: {started.stderr.strip()}")
+        else:
+            held = _dr_state(outside_s)
+            held["lifecycle"] = lifecycle
+            held["phase"] = lifecycle
+            outside_s.write_text(json.dumps(held))
+            ended = _dr_run(repo_s, "abort", "--reason", "r", state_root=repo_s)
+            if ended.returncode != 0 or _dr_state(outside_s)["lifecycle"] != "aborted":
+                failures.append(f"{here}: a pathless abort over a {lifecycle} run stored outside the run root exited {ended.returncode} with stderr {ended.stderr.strip()!r}, expected the claim file's run found and aborted")
+        repo_t, files_t = _dr_repo(tmp, f"dr-scan-{lifecycle}", ["t1"])
+        state_t = _dr_start(repo_t, files_t, lifecycle, state_root=repo_t)
+        if state_t is not None:
+            held = _dr_state(state_t)
+            held["lifecycle"] = lifecycle
+            held["phase"] = lifecycle
+            state_t.write_text(json.dumps(held))
+            state_module()._global_claim_path(repo_t).unlink(missing_ok=True)
+            ended = _dr_run(repo_t, "abort", "--reason", "r", state_root=repo_t)
+            if ended.returncode != 0 or _dr_state(state_t)["lifecycle"] != "aborted":
+                failures.append(f"{here}: a pathless abort over a {lifecycle} run with no claim file exited {ended.returncode} with stderr {ended.stderr.strip()!r}, expected the scan to find and abort it")
+
+    # Case 22: a claim file that names a terminal run is not a live run, so the claim source is held to the same lifecycle as the scan.
+    repo_c2, files_c2 = _dr_repo(tmp, "dr-stale-claim", ["t1"])
+    stale = files_c2 / "stale" / "state.json"
+    stale.parent.mkdir()
+    stale_receipt = {"schema_version": 1, "workflow": "execute", "run_id": "250101-000000-stale", "lifecycle": "aborted", "worktree_root": str(repo_c2)}
+    stale.write_text(json.dumps(stale_receipt))
+    state_module()._global_claim_path(repo_c2).write_text(str(stale) + "\n")
+    result = _dr_run(repo_c2, "validate", state_root=repo_c2)
+    if result.returncode == 0 or "no live run holds" not in result.stderr:
+        failures.append(f"{here}: a pathless validate with a claim file naming a terminal run exited {result.returncode} with stderr {result.stderr.strip()!r}, expected no live run to be found")
+    state_module()._global_claim_path(repo_c2).unlink(missing_ok=True)
+
+    # Case 21: a state directory that is itself a symlink still marks a project, so the pathless forms work there.
+    repo_y, files_y = _dr_repo(tmp, "dr-symlinked-state-dir", ["t1"])
+    shared = Path(tmp) / "dr-shared-agents"
+    shared.mkdir()
+    (repo_y / ".agents").symlink_to(shared)
+    state_y = _dr_start(repo_y, files_y, "y", state_root=repo_y)
+    if state_y is not None:
+        result = _dr_run(repo_y, "dispatch", "t1", state_root=repo_y)
+        if result.returncode != 0 or _dr_status(state_y, "t1") != "implementing":
+            failures.append(f"{here}: a pathless dispatch with a symlinked state directory exited {result.returncode} with stderr {result.stderr.strip()!r}, expected the run found")
+        bare_result = _dr_run(repo_y, "check-worktree", state_root=repo_y)
+        if result.stdout.strip() != json.loads(bare_result.stdout or "{}").get("occupying_state"):
+            failures.append(f"{here}: with a symlinked state directory a pathless dispatch printed {result.stdout!r} while check-worktree named {bare_result.stdout!r}, expected the same path")
+
+    # Case 20: each command keeps its own arity once the state is split from the task ids: park, unpark and withdraw take one or more, review exactly one.
+    repo_p, files_p = _dr_repo(tmp, "dr-arity", ["t1", "t2", "t3"])
+    state_p = _dr_start(repo_p, files_p, "p", state_root=repo_p)
+    if state_p is not None:
+        for label, args in (
+            ("park", ["park", str(state_p), "--question", "q"]),
+            ("unpark", ["unpark", str(state_p)]),
+            ("withdraw", ["withdraw", str(state_p), "--reason", "r"]),
+            ("review", ["review", str(state_p), "--lanes", str(lanes)]),
+        ):
+            before = state_p.read_bytes()
+            result = _dr_run(repo_p, *args, state_root=repo_p)
+            if result.returncode != 2 or "required: task-id" not in result.stderr or state_p.read_bytes() != before:
+                failures.append(f"{here}: {label} with a state and no task id exited {result.returncode} with stderr {result.stderr.strip()!r}, expected a usage error naming the missing task id and nothing written")
+        result = _dr_run(repo_p, "review", "t1", "t2", "--lanes", str(lanes), state_root=repo_p)
+        if result.returncode != 2 or "unrecognized arguments: t2" not in result.stderr:
+            failures.append(f"{here}: a pathless review of two task ids exited {result.returncode} with stderr {result.stderr.strip()!r}, expected exactly one task id taken")
+        for label, args, status in (
+            ("park", ["park", "t1", "t2", "--question", "q"], "parked"),
+            ("unpark", ["unpark", "t1", "t2"], "pending"),
+            ("withdraw", ["withdraw", "t1", "t2", "--reason", "r"], "withdrawn"),
+        ):
+            result = _dr_run(repo_p, *args, state_root=repo_p)
+            if result.returncode != 0 or [_dr_status(state_p, task_id) for task_id in ("t1", "t2")] != [status, status]:
+                failures.append(f"{here}: a pathless {label} of two task ids exited {result.returncode} with stderr {result.stderr.strip()!r} and left t1 and t2 {[_dr_status(state_p, task_id) for task_id in ('t1', 't2')]}, expected both {status}")
+
+    # Case 16: an explicit invocation is parsed as it always was, wherever its operands fall among the options: a task id after an option that follows the task ids is refused, as it was, with the top-level parser's words and nothing written, and the orders that were accepted still are, a task id that begins with `-` included.
+    repo_i, files_i = _dr_repo(tmp, "dr-order", ["t1", "t2", "-1", "t4"])
+    state_i = _dr_start(repo_i, files_i, "i", state_root=repo_i)
+    if state_i is not None:
+        for label, args in (
+            ("dispatch with a task id split from the others by an option", ["dispatch", str(state_i), "t1", "--next", "n", "t2"]),
+            ("park with a task id split from the others by an option", ["park", str(state_i), "t1", "--question", "q", "t2"]),
+        ):
+            before = state_i.read_bytes()
+            result = _dr_run(repo_i, *args, state_root=repo_i)
+            if result.returncode != 2 or not result.stderr.startswith("usage: state.py [-h]") or "{validate," not in result.stderr or not result.stderr.endswith("state.py: error: unrecognized arguments: t2\n") or state_i.read_bytes() != before:
+                failures.append(f"{here}: {label} exited {result.returncode} with stderr {result.stderr.strip()!r}, expected exit 2, the top-level parser's `unrecognized arguments: t2`, and nothing written")
+        result = _dr_run(repo_i, "submit", "t1", "t2", "--verification", str(verification), state_root=repo_i)
+        if result.returncode != 2 or "unrecognized arguments: t2" not in result.stderr:
+            failures.append(f"{here}: a pathless submit of two task ids exited {result.returncode} with stderr {result.stderr.strip()!r}, expected exactly one task id taken")
+        result = _dr_run(repo_i, "dispatch", "no/such", state_root=repo_i)
+        if result.returncode == 0 or "no such task: no/such" not in result.stderr:
+            failures.append(f"{here}: a pathless dispatch of an id with a slash exited {result.returncode} with stderr {result.stderr.strip()!r}, expected it taken as a task id and refused as none of the run's")
+        for label, args, task_id in (
+            ("the state, an option, then the task id", ["dispatch", str(state_i), "--next", "n", "t1"], "t1"),
+            ("an option, the state, then the task id", ["dispatch", "--next", "n", str(state_i), "t2"], "t2"),
+            ("the state, an option, then a task id that begins with a dash", ["dispatch", str(state_i), "--next", "n", "-1"], "-1"),
+        ):
+            result = _dr_run(repo_i, *args, state_root=repo_i)
+            if result.returncode != 0 or _dr_status(state_i, task_id) != "implementing":
+                failures.append(f"{here}: dispatching with {label} exited {result.returncode} with stderr {result.stderr.strip()!r} and left {task_id} {_dr_status(state_i, task_id)}, expected it dispatched")
+
+
 # ---------------------------------------------------------------------------
 # Section registry and CLI driver -- `--list` prints the section names below in the order they run; `--only <name>[,<name>...]` runs just those sections together with whatever earlier ones the declared dependency map names (a shared fixture an earlier section built -- the first run's own checkpoint chain, or the split run's -- is rebuilt exactly as it would be on a full run); neither flag runs every section in order exactly as running this file always has.
 
@@ -6512,6 +7116,7 @@ SECTIONS = [
     ("split-check-removed", (), _section_split_check_removed),
     ("flow-pointer", (), _section_flow_pointer),
     ("flow-validation", (), _section_flow_validation),
+    ("default-run-path", (), _section_default_run_path),
 ]
 SECTION_NAMES = [name for name, _, _ in SECTIONS]
 SECTION_DEPS = {name: deps for name, deps, _ in SECTIONS}
