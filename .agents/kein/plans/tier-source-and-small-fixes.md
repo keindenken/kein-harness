@@ -1,6 +1,6 @@
 # One source for the model tiers, and five small fixes
 
-Status: Draft — executable as written. No decision blocks a task. The Codex per-tier efforts in task-001 are a proposal stated as a decision so a reviewer can check it, and the three non-blocking questions at the end can each be answered by changing one value or one case.
+Status: Draft — executable as written. No decision blocks a task. The owner set the Codex per-tier efforts and the `--model` effort on 2026-12-04 (D3), and approved D7 and D10; the two questions left at the end are non-blocking.
 
 Three parts. Part 1 puts the tier-to-model and tier-to-effort mapping in one file that the shipped shell scripts and the dev-side renderer both read. Part 2 fixes three source defects from `.agents/docs/open-threads.md`, section "Source defects the 2026-11-28 docs review surfaced". Part 3 adds the two regression cases that `.agents/docs/skills/fsd/open.md`, section "Found in the stage 3 reviews", names.
 
@@ -67,15 +67,15 @@ D3, unified Codex effort per tier, used by both `ocs ask` and `ocs team`:
 
 | Tier | Effort | `ocs ask` today | `ocs team` today | Evidence |
 | --- | --- | --- | --- | --- |
-| deep | high | medium | high | 10e56ee: sol loses 8 points at medium. models.md: "high is the default for good reason". |
-| standard | high | medium | medium | 10e56ee: terra-5.6's cliff, 35% at medium against 54% at high. models.md: "raise its effort". 17c9b9f's "gains little" cites nothing, and it contradicts both. |
+| deep | medium | medium | high | The owner's 2026-12-04 ruling, citing the GPT-6.2 Sol launch post (https://openai.com/ko-KR/index/introducing-gpt-6-2-astra-sol/: better results on hard tasks with fewer output tokens). That post gives no per-effort curve for sol; 10e56ee's reading (sol-5.6 loses 8 points at medium) is from the previous generation. |
+| standard | high | medium | medium | The owner's 2026-12-04 ruling, citing the GPT-6.1 Terra launch post (https://openai.com/ko-KR/index/introducing-gpt-6-1-terra/: strong at medium on Agents' Last Exam and OSWorld, its coding results reported at max). 10e56ee: terra-5.6's cliff, 35% at medium against 54% at high. models.md: "raise its effort". 17c9b9f's "gains little" cites nothing. |
 | fast | medium | medium | high | The owner's 2026-12-04 ruling: `fast` is for light work such as `explore`. models.md: luna is for light work. |
 
-Xhigh, which was 10e56ee's reading for standard, is not proposed, because 21743f9 deliberately left per-tier xhigh behind. It is Open Question 1.
+The owner set these values on 2026-12-04 (deep medium, standard high, fast medium); they are a decision, not a reading to re-derive.
 
 Precedence, unchanged in spirit. An explicit `--effort` wins first. A resumed lane's recorded effort wins next (`ocs-team` lines 178-179). Only then does the tier's value apply.
 
-One deliberate change: the tier is now resolved whenever a role (or the no-role `GENERAL_TIER`) is known, even when `--model` is given. So effort follows the role's tier, while the model is taken from the tier only when `--model` is absent. Today `ocs team --model X` falls to `high` and `ocs ask --model X` falls to `medium` whatever the role. This is what 10e56ee did. It is Open Question 2.
+Under an explicit `--model` with no `--effort`, both scripts run at `medium`, one value for both (owner's ruling, 2026-12-04). The tier's effort applies only when the model also comes from the tier, because a tier's effort was chosen for that tier's model. Today `ocs team --model X` falls to `high` and `ocs ask --model X` to `medium`; after this change both give `medium`. The value lives in the tier source as one name beside the tier efforts.
 
 Antigravity keeps its rule: `agy` gets `--effort` only when the caller passes one, because the model name carries the thinking level.
 
@@ -168,7 +168,7 @@ Completion condition:
 - `dev/libexec/check-ocs-launch` exists with a `#:` summary line and asserts:
   - (a) `ocs-ask codex` per tier: `critic` (deep), `verifier` (standard), `explore` (fast) and no role (`GENERAL_TIER`) launch `-m $CODEX_<T>_MODEL` and `model_reasoning_effort=$CODEX_<T>_EFFORT`.
   - (b) `--effort xhigh` wins.
-  - (c) `--model other` without `--effort` keeps the tier's effort.
+  - (c) `--model other` without `--effort` runs at `medium` in both `ocs ask` and `ocs team`, whatever the role's tier.
   - (d) on macOS, `ocs-ask antigravity` per tier launches `--model $AGY_<T>_MODEL` with no `--effort` unless one is passed.
   - (e) `ocs-team codex --check` for `planner` (deep), `executor` (standard) and no role prints a launch line with `-m $CODEX_<T>_MODEL -c model_reasoning_effort=$CODEX_<T>_EFFORT`.
   - (f) `ocs-team --check --effort low` prints `low`.
@@ -193,7 +193,7 @@ Verification path:
   - `CLAUDE_ROLE_EFFORT='nosuch=high'` makes render refuse and name `nosuch`;
   - `CLAUDE_DEEP_EFFORT='huge'` makes render refuse.
 - Eval-arm compatibility. Export `agents/` at the commit before this task with `git archive` into scratch. Render it with `KEIN_ROLE_LIBRARY=<scratch> KEIN_TIER_MODEL=sonnet KEIN_TIER_EFFORT=session`. It must succeed, and no rendered file may carry `effort:`.
-- Non-vacuity (D10): on a scratch copy whose `ocs-ask` has its effort line reverted to a literal `medium`, `KEIN_ROOT=<scratch>/plugin sh dev/libexec/check-ocs-launch` must fail on the deep and standard tiers.
+- Non-vacuity (D10): on a scratch copy whose `ocs-ask` has its effort line reverted to a literal `medium`, `KEIN_ROOT=<scratch>/plugin sh dev/libexec/check-ocs-launch` must fail on the standard tier, and a scratch copy whose `--model` effort is reverted to `high` in `ocs-team` must fail case (c).
 
 ### task-002: the prose that restates the source, and the rule that names it
 
@@ -373,9 +373,7 @@ Verification path:
 
 ## Open Questions
 
-1. Codex `standard` effort. The plan sets `high` (D3). 10e56ee's DeepSWE reading for terra-5.6 supports `xhigh` (6 points over high), and 21743f9 set it aside for simplicity. This raises `ocs team` executor lanes from medium to high, and so their cost. If the owner wants xhigh, or wants to keep medium on the strength of 17c9b9f, it is one value in `tiers.sh` and one line in task-002's prose.
-2. Effort under an explicit `--model` now follows the role's tier (D3). Before, `ocs team` gave `high` and `ocs ask` gave `medium` whatever the role. The other choice is to apply no tier effort when `--model` names a model outside the tier, which risks Codex's own low default.
-3. The spawn guard still refuses read-only `git show`, `git grep`, `git diff`, `awk`, `find` and `less` commands that name the scripts (D8). Read and Grep cover them. Widening is a later change with its own adversarial gate.
-4. A stale rules link is repaired only when someone runs `/kein:onboard apply` (D9). Re-pointing it from `hud/repair.sh` on every prompt would fix it with no verb. That hook is off whenever the HUD is off, though, and it would change a user-level file unasked.
-5. Project-level `.claude/rules/*.md` with a repository-relative `paths:` entry is the documented mechanism. The repository's own measurement (`260926-path-scoped-rules-reach-subagents-once`) is for user-level rules. Whether the project-level rule actually injects on a Read of `plugin/libexec/lib/tiers.sh` has not been probed here. A one-session probe after task-002 would settle it.
-6. D10 runs mutation proofs beyond AGENTS.md's BLOCK-only rule: one per new check in tasks 001, 003, 004 and 005, and the item-named mutations in 006 and 007. The reviewer may drop the first four.
+Settled by the owner on 2026-12-04, kept here as the record: the Codex efforts are deep medium, standard high, fast medium (D3); an explicit `--model` without `--effort` runs at `medium` (D3); the launch check (D7) and the mutation proofs beyond AGENTS.md's BLOCK-only rule (D10) are approved as planned; and project-level `.claude/rules/*.md` with `paths:` does inject on a matching Read in the main session and in a subagent, which finding `260926-path-scoped-rules-reach-subagents-once` measured with a repository-level `.claude/rules/probe.md` (its Run 1), so D6 rests on a measured mechanism.
+
+1. The spawn guard still refuses read-only `git show`, `git grep`, `git diff`, `awk`, `find` and `less` commands that name the scripts (D8). Read and Grep cover them. Widening is a later change with its own adversarial gate.
+2. A stale rules link is repaired only when someone runs `/kein:onboard apply` (D9). Re-pointing it from `hud/repair.sh` on every prompt would fix it with no verb. That hook is off whenever the HUD is off, though, and it would change a user-level file unasked.
