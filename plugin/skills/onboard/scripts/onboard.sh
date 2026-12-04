@@ -120,9 +120,19 @@ python_report() {
 # It links the one file, not `prompts/`: that directory also holds `lead.md`, which carries
 # no `paths:` and would load into every session, subagents and `claude -p` included.
 
+# A marketplace install keeps each version in its own directory, `<cache>/<marketplace>/<plugin>/<version>/`, so a link left by an earlier version names a sibling of this one's directory.
+# That link is `stale` and is the one kind `apply` re-points: it is a string test on the target, so a link whose version directory is already gone qualifies too.
+# Any other target, a checkout's link included, stays `elsewhere`, because the user may have pointed it there.
 rules_state() {
   if [ -L "$RULES_LINK" ]; then
-    if [ "$(readlink "$RULES_LINK")" = "$RULES_TARGET" ]; then echo linked; else echo elsewhere; fi
+    target=$(readlink "$RULES_LINK")
+    if [ "$target" = "$RULES_TARGET" ]; then echo linked
+    else
+      siblings=$(dirname "$KEIN_ROOT")
+      rest=${target#"$siblings"/}
+      version=${rest%/prompts/standing-prompt.md}
+      if [ "$rest" != "$target" ] && [ "$version" != "$rest" ] && [ -n "$version" ] && [ "${version#*/}" = "$version" ] && [ "$version" != . ] && [ "$version" != .. ]; then echo stale; else echo elsewhere; fi
+    fi
   elif [ -e "$RULES_LINK" ]; then
     echo occupied
   else
@@ -133,6 +143,7 @@ rules_state() {
 rules_status() {
   case "$(rules_state)" in
     linked)    say rules already "$RULES_LINK -> $RULES_TARGET" ;;
+    stale)     say rules stale   "$RULES_LINK points at an older kein version ($(readlink "$RULES_LINK")); apply re-points it" ;;
     elsewhere) say rules other   "$RULES_LINK points at $(readlink "$RULES_LINK")" ;;
     occupied)  say rules blocked "$RULES_LINK exists and is not a symlink" ;;
     absent)    say rules absent  "no link at $RULES_LINK" ;;
@@ -140,10 +151,12 @@ rules_status() {
 }
 
 rules_apply() {
+  replaced=
   case "$(rules_state)" in
     linked)    say rules already "$RULES_LINK" ; return 0 ;;
     occupied)  say rules blocked "$RULES_LINK exists and is not a symlink; move it first"; return 1 ;;
     elsewhere) say rules blocked "$RULES_LINK points elsewhere; remove it first"; return 1 ;;
+    stale)     replaced=$(readlink "$RULES_LINK"); rm "$RULES_LINK" ;;
   esac
   if [ -L "$LEGACY_RULES_LINK" ]; then
     case "$(readlink "$LEGACY_RULES_LINK")" in
@@ -152,11 +165,11 @@ rules_apply() {
   fi
   mkdir -p "$CONFIG_HOME/rules"
   ln -s "$RULES_TARGET" "$RULES_LINK"
-  say rules applied "$RULES_LINK -> $RULES_TARGET"
+  say rules applied "$RULES_LINK -> $RULES_TARGET${replaced:+ (was $replaced)}"
 }
 
 rules_remove() {
-  if [ "$(rules_state)" != linked ]; then say rules already "nothing of ours at $RULES_LINK"; return 0; fi
+  case "$(rules_state)" in linked | stale) ;; *) say rules already "nothing of ours at $RULES_LINK"; return 0 ;; esac
   if [ "$consent" != yes ]; then
     say rules held "removing this leaves no rules at all, not the ones you had before"
     printf '\n  The harness carries the rules it links here, so this is not the inverse of\n'

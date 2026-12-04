@@ -268,3 +268,9 @@ The clauses as they stood: `.claude/skills/bump-version/SKILL.md` puts marketpla
 Closed 2026-12-05: `ocs team --worktree new` now checks the main worktree the lane branches from before `orca worktree create`, and `check-ocs-launch` runs it against a stub `orca` whose log shows no `worktree create` for an untrusted home.
 
 `ocs team --worktree new` creates the Orca worktree (`ocs-team` ~351-361) before the trust-record check (~387-419), so an untrusted project leaves a worktree behind on refusal. Moving the check first would make "refuses before creating anything" true.
+
+## `onboard.sh` rules link left on an older plugin version has no verb that repairs it — closed 2026-12-05
+
+Closed 2026-12-05: `onboard.sh` now reads a rules link that names a sibling version directory of the running plugin as `stale`, and `apply` re-points it; an unrelated target, a checkout's link included, stays blocked. A scratch run of cases (a) to (g) in the task's plan holds this, and the stale test fails when it drops the marketplace and plugin components.
+
+`onboard.sh` links the rules file into `$KEIN_ROOT/prompts/standing-prompt.md`, which in marketplace mode is a versioned cache directory. After `claude plugin update` the link keeps serving the old rule, then dangles when Claude Code deletes the orphaned version; `apply` reports it as `blocked … points elsewhere` and no onboard verb repairs it. The HUD's `plugin-root` is rewritten on every prompt by `repair.sh`; the rules link has no equivalent. `rules_apply` could re-point a link whose target is an older kein `prompts/standing-prompt.md`.
