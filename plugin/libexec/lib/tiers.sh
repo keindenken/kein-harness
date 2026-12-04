@@ -1,7 +1,7 @@
 # The one source for the tier-to-model and tier-to-effort mapping.
 # `ocs ask` and `ocs team` source this file; `dev/libexec/render-agents` and `dev/eval/run.py` read it through `dev/libexec/lib/tiers.py`.
 # It holds only comment lines, blank lines and `NAME='value'` assignments, one per line, and the Python reader refuses anything else, so this file cannot grow logic the renderer does not see.
-# Prose that restates a value here is listed in `.claude/rules/tier-source.md`, which loads when this file is read.
+# Prose that restates a value here is listed in `.claude/rules/tier-source.md`, which loads when this file is read in this repository.
 
 # The canonical role manifest states a vendor-neutral tier and never a model, so each vendor maps it.
 # Without a mapping a lane inherits whatever model the operator has set in their own config, which makes a lane's model a property of the machine rather than of the harness; the first cross-vendor conformance run showed it, when a reply came back as the operator's default and only looked correct because the default happened to match.

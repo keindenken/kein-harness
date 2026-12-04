@@ -37,6 +37,10 @@ fails=0; fail() { echo "check-ocs-launch: $1" >&2; fails=$((fails+1)); }
 ask=$KEIN_ROOT/libexec/ocs-ask; team=$KEIN_ROOT/libexec/ocs-team
 # shellcheck disable=SC1091
 . "$KEIN_ROOT/libexec/lib/tiers.sh"
+# A misspelt effort passes every comparison below, since they read the same file, and fails only inside a live `codex`; so each Codex effort is checked against the vocabulary here.
+for effort in "$CODEX_DEEP_EFFORT" "$CODEX_STANDARD_EFFORT" "$CODEX_FAST_EFFORT" "$CODEX_EXPLICIT_MODEL_EFFORT"; do
+  case "$effort" in low | medium | high | xhigh | max) ;; *) fail "tiers.sh names the Codex effort '$effort', which is not one of low medium high xhigh max" ;; esac
+done
 
 # The role fixtures name a tier each, so a role moving tier fails here by name and not as a puzzling mismatch below.
 role_tier() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["tier"])' "$KEIN_ROOT/agents.json" "$1"; }

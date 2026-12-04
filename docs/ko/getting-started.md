@@ -158,7 +158,7 @@ claude plugin update kein@kein
 
 그 뒤 Claude Code를 다시 시작하세요. 업데이트는 플러그인 버전이 올라가야만 적용됩니다. [버전 함정](#마켓플레이스-모드의-버전-함정)을 참고하세요. 심볼릭 링크로 연결한 체크아웃은 `git pull`만 하면 됩니다.
 
-마켓플레이스 모드에서 `/kein:onboard`가 만든 규칙 링크는 설치된 버전의 플러그인 캐시 디렉터리를 가리킵니다. 업데이트한 뒤에도 옛 규칙을 계속 제공하고, 나중에는 끊어질 수 있습니다. `status`는 이런 링크를 `stale`로 보고하고, `/kein:onboard apply --step rules`는 링크를 설치된 버전으로 다시 연결합니다. 다른 체크아웃의 `plugin/`처럼 그 밖의 곳을 가리키는 링크는 직접 고른 것일 수 있으므로 blocked로 남습니다. 바꾸려면 `~/.claude/rules/kein-standing-prompt.md`(`CLAUDE_CONFIG_DIR`을 설정했다면 그 아래)를 직접 지우세요.
+마켓플레이스 모드에서 `/kein:onboard`가 만든 규칙 링크는 설치된 버전의 플러그인 캐시 디렉터리를 가리킵니다. 다른 설치 모드에서는 이웃 폴더를 가리키는 링크를 옛 버전으로 보지 않으므로 `apply`는 그 링크를 blocked로 남깁니다. 업데이트한 뒤에도 옛 규칙을 계속 제공하고, 나중에는 끊어질 수 있습니다. `status`는 이런 링크를 `stale`로 보고하고, `/kein:onboard apply --step rules`는 링크를 설치된 버전으로 다시 연결합니다. 다른 체크아웃의 `plugin/`처럼 그 밖의 곳을 가리키는 링크는 직접 고른 것일 수 있으므로 blocked로 남습니다. 바꾸려면 `~/.claude/rules/kein-standing-prompt.md`(`CLAUDE_CONFIG_DIR`을 설정했다면 그 아래)를 직접 지우세요.
 
 ## 제거
 

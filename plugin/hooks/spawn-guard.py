@@ -16,7 +16,7 @@ A Bash command the check above flags is still allowed when it is a plain read of
 - Its separators are `|`, `||`, `&&`, `;` and newline, always bare: no backslash, no `;`, `|` or `&` inside a quote, because the lexer cannot tell a quoted one from a bare one and a split in the wrong place would give one command's options to another reader. A quote never spans a newline, and no command is empty.
 - Every simple command starts with one of `cat head tail grep rg wc nl ls file stat sed`, spelled exactly: no `NAME=value` prefix, no path, no `command`, `env`, `xargs` or `sh` in front.
 - A long option must be one of a fixed set of harmless ones, which leaves out `rg --pre`, `--pre-glob` and `--hostname-bin`, each of which runs a program. `file -C` writes a file and is refused.
-- `sed` takes `-n` and nothing else starting with `-`, and its script is `N` or `N,Mp`: `e`, `w` and `r` cannot appear.
+- `sed` takes `-n` and nothing else starting with `-`, and its script is `Np` or `N,Mp`: `e`, `w` and `r` cannot appear.
 
 `git show`, `git grep`, `awk`, `find`, `less` and `xargs` stay refused even when they only read; the Read and Grep tools cover them.
 

@@ -49,7 +49,7 @@
 - `--agent` 없이 부른 호출에는 역할이 없고 따라서 티어도 없습니다. 그러면 `ocs ask`와 `ocs team`은 `deep` 티어의 모델을 씁니다.
 - `--model`은 티어가 줄 모델을 대체하고, `--effort`는 추론 노력을 대체합니다.
 - Codex 노력(`ocs ask`와 `ocs team`이 같습니다): `deep`은 `medium`, `standard`는 `high`, `fast`는 `medium`입니다. `--effort` 없이 `--model`만 주면 `medium`으로 실행하는데, 티어의 노력은 그 티어의 모델을 위해 고른 값이기 때문입니다. `--effort` 플래그나 재개된 워커에 기록된 노력이 이 기본값보다 우선합니다.
-- Claude 서브에이전트는 모델을 티어에서 가져오므로, 역할의 frontmatter에는 `model: opus`, `sonnet`, `haiku`가 들어갑니다. 노력도 `effort`로 들어가는데, `deep`은 `medium`, `standard`는 `high`, `fast`는 `medium`이며 `analyst`, `architect`, `code-reviewer`, `critic`만 `high`입니다. 이 역할별 예외는 역할의 frontmatter가 아니라 티어 소스에 있으며, 역할 파일에 `effort:` 줄이 있으면 `render-agents`가 거부합니다. 이 필드가 없으면 리드와 다른 모델의 서브에이전트는 리드의 수준이 아니라 그 모델의 기본값으로 실행됩니다. 리드는 `Agent` 호출 한 번에 `effort`를 넘겨 이 값을 바꿀 수 있습니다.
+- Claude 서브에이전트는 모델을 티어에서 가져오므로, 역할의 frontmatter에는 `model: opus`, `sonnet`, `haiku`가 들어갑니다. 노력도 `effort`로 들어가는데, `deep`은 `medium`, `standard`는 `high`, `fast`는 `medium`이며 `analyst`, `architect`, `code-reviewer`, `critic`만 `high`입니다. 이 역할별 예외는 `agents/`의 역할 파일이 아니라 티어 소스에 있으며, 역할 파일에 `effort:` 줄이 있으면 `render-agents`가 거부합니다. 이 필드가 없으면 리드와 다른 모델의 서브에이전트는 리드의 수준이 아니라 그 모델의 기본값으로 실행됩니다. 리드는 `Agent` 호출 한 번에 `effort`를 넘겨 이 값을 바꿀 수 있습니다.
 
 ## Claude에서의 읽기 전용 변환
 
