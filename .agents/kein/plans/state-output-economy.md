@@ -77,12 +77,12 @@ The owner's brief asked for "anything else the tests show recurs". T1 asks the i
 - Stderr lines stay as they are: `review`'s outcome line, `submit`'s red line, warnings, `close`'s summary.
 - Exit status is unchanged and remains the success signal.
 
-This also holds for a pathless invocation under the sibling plan. That resolution refuses unless exactly one run is live, and its refusals name the path. A lead that wants to see the path runs `check-worktree`.
+A pathless invocation under the sibling plan is the one exception: on success it prints the resolved state path, one line and nothing else, because the lead did not type that path and the line shows which run was touched (owner's ruling, 2026-12-04: one short line is fine). An explicit path is never echoed.
 
 Alternatives:
 
 - (a) Print `next_action` instead of the path. Rejected: for `dispatch` that would be `await verification for <id>`, which the lead already knows, and for `review` it repeats the stderr line.
-- (b) Print the path only when it was resolved by default. Kept as an Open Question: it costs the path on every pathless call, which is the cost the sibling plan exists to remove.
+- (b) Print nothing for a pathless call too. Rejected by the owner: the lead would not see which run the resolver chose.
 
 **D4 — `reconcile` and `check-worktree` JSON.** Both print `json.dumps(...)` with no `indent`, on one line, with the same keys and values. `reconcile` keeps `sort_keys=True`. Default separators keep the text `"occupying_state": null` that `cancel/SKILL.md` quotes. Every parser uses `json.loads`, which is indifferent to layout. Keys are not dropped, because `check-fsd-state` and `check-execute-state` read `valid`, `worktree_matches` and `required_action`. Whether a key could go is not worth a caller audit for about 40 bytes.
 
@@ -111,7 +111,7 @@ But fsd's stdout is parsed far more widely: `continue` prints the successor's pa
 
 - **Relies on:** its T1's argparse grammar and resolver, and its rule that a failure after default resolution starts with the resolved path. D1's formatter produces the text that comes after that prefix and never strips it. Its `EXECUTE_HELP` usage tails stay as it leaves them, and T3 changes only the rows.
 - **Changes:**
-  - Its D4/case-3 promise that a pathless success prints the resolved path. Under D3, explicit and pathless successes both print nothing on stdout. T2 moves that pin in section `default-run-path`.
+  - Its D4/case-3 pin: a pathless success still prints the resolved path, as one line, while the explicit form now prints nothing. T2 moves that pin in section `default-run-path`.
   - Its T3 wording in `state-schema.md` line 31 ("prints the state path, which every later per-run command takes"). T2 rewrites the sentence over whatever the sibling left.
 - **Does not touch:** the resolver, the grammar, the D3 operand rule, `check-worktree`'s operands, `cancel/SKILL.md`'s `check-worktree` lines, `lanes.md`, or `check-waiver-lock`.
 
@@ -181,7 +181,7 @@ T1 adds a standalone section `refusal-text` to `check-execute-state` (in `SECTIO
 - **`close` stdout** (around 2727, 3297, 3631). It was "exactly the path and a newline" and becomes `stdout == ""`. The same assertion keeps exit 0 and the receipt's `lifecycle` `completed`, so a close that silently did nothing still fails. A path printed again also fails.
 - **`submit` and `review` stdout** (around 3761, 5603, 5632). They become `stdout == ""`, and their existing exit-status and state assertions stay.
 - **`submit`'s expected `next_action`** (around 3797). It becomes `await independent review of {task_id} round {round_number}`. The `reconcile` hand-back check (around 3803) stays as it is, so a default that drifts from what `reconcile` returns still fails. Add one assertion that the `next_action` contains no 64-hex run.
-- **`default-run-path` case 3** (the sibling's). The pathless form's stdout equals the explicit form's stdout, and both are empty. Comparing to the explicit form keeps the pin failing if the two paths diverge.
+- **`default-run-path` case 3** (the sibling's). The explicit form's stdout is empty; the pathless form's stdout is exactly the resolved state path and a newline, and that path is the one the explicit form was given. The pin fails if either form echoes something else or the pathless line names another run.
 - **`flow-pointer`'s `start` stdout** (around 5038) is unchanged.
 
 New assertions in an existing standalone section, `submit` or `withdraw`, whichever already drives these commands:
@@ -237,7 +237,6 @@ New assertions in an existing standalone section, `submit` or `withdraw`, whiche
 
 ## Open Questions
 
-- Should a pathless success (under the sibling plan) print the resolved path, since the lead did not type it? D3 says no: resolution refuses ambiguity, and the refusal names the path. An owner who wants the confirmation reverses one line in T2 and its case-3 pin.
 - Should `reconcile`'s drift `required_action` also carry the saved `next_action`, so a lead resuming after it has inspected the drift knows where the run was? That adds text the owner asked to cut, and no transcript was examined for it.
 - Is `(xN)` the count marker the owner wants? Something like `×N` reads better but is not ASCII, and stderr is read by models and terminals alike.
 - When the ralplan and fsd follow-up (D7) is taken up, should it share D1's formatter through a small common module, or copy it? Sharing creates a fourth import edge between the state scripts, and copying risks drift.
