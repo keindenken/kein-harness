@@ -13,7 +13,7 @@ This page is for people who change the harness itself. It restates the rules in 
 
 ## Changing a role
 
-A role is one file, `agents/<role>.md`, with the frontmatter fields `description`, `tier`, `sandbox_mode` and an optional `effort`, then the prompt body. Edit that file, frontmatter included. `plugin/agents/` and `plugin/agents.json` are render output, so do not edit them by hand.
+A role is one file, `agents/<role>.md`, with the frontmatter fields `description`, `tier` and `sandbox_mode`, then the prompt body. Edit that file, frontmatter included. `plugin/agents/` and `plugin/agents.json` are render output, so do not edit them by hand.
 
 After an edit:
 
@@ -24,7 +24,7 @@ dev/kein-dev check-agents
 
 `render-agents` regenerates the rendered subagents and the manifest. `check-agents` re-renders into a scratch directory and diffs against the committed copy, and fails on drift. See [Architecture](architecture.md#the-role-library-and-the-render) for why there is no recorded hash.
 
-Do not write a model name in prompt prose. The model comes from the role's `tier` in the frontmatter. A role is limited to the frontmatter keys `description`, `tier`, `sandbox_mode` and `effort`, each given at most once, and only `effort` may be left out.
+Do not write a model name in prompt prose. The model comes from the role's `tier` in the frontmatter. A role is limited to the frontmatter keys `description`, `tier` and `sandbox_mode`, each given exactly once. The tier's models and efforts, and a role's own effort, are in `plugin/libexec/lib/tiers.sh` and not in the role file, and `render-agents` refuses an `effort:` line there.
 
 ## State and records
 
@@ -74,6 +74,7 @@ Eval run directories are created in the hub's `../eval/`, which is outside the r
 | `check-fsd-hooks` | Feed fsd's stage-transition hook synthetic Stop, PreToolUse and PostToolUse JSON against fixture states, and fail if a listed case stops holding. |
 | `check-fsd-state` | Drive the fsd state machine through real fixture states and fail if any invariant stops holding. |
 | `check-git-guard` | Feed the git guard the worker calls it must refuse and the ones it must not, and fail if either side moved. |
+| `check-ocs-launch` | Check what `ocs ask` and `ocs team --check` would launch for each tier, under stub `codex`, `orca` and `agy`. No model is called. |
 | `check-prompt-layers` | Run the prompt-layer hook for the lead and the worker under each entrypoint and override, and fail if a prompt reaches a session it must not or misses one it must. |
 | `check-ralplan-state` | Drive a full RALPLAN run through the state machine and fail if any invariant stopped holding. |
 | `check-spawn-guard` | Feed the spawn guard the worker calls it must refuse and the ones it must not, and fail if either side moved. |

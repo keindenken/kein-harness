@@ -2,7 +2,6 @@
 description: Read-only architecture, diagnosis, and implementation-readiness advice, and review of whether a change holds the boundaries and interfaces its plan set.
 tier: deep
 sandbox_mode: read-only
-effort: high
 ---
 
 <Agent_Prompt>

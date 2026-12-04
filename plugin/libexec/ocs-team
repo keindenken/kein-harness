@@ -32,14 +32,8 @@ fi
 # Adding a provider is one entry here and no change at any call site.
 PROVIDERS='codex'
 
-# The Codex half of the canonical tier, identical to the table in `ocs ask`.
-TIER_DEEP_MODEL='gpt-6.2-sol'
-TIER_STANDARD_MODEL='gpt-6.1-terra'
-TIER_FAST_MODEL='gpt-6-luna'
-DEFAULT_EFFORT='high'
-# The standard tier's model gains little from effort above medium, so its lanes run at medium; an explicit `--effort` or a resumed lane's recorded effort still wins.
-TIER_STANDARD_EFFORT='medium'
-GENERAL_TIER='deep'
+# The tier-to-model and tier-to-effort mapping, with the reasons for each value, is one file shared with `ocs ask` and the renderer; the `CODEX_*` names are the half read here.
+. "$KEIN_ROOT/libexec/lib/tiers.sh"
 
 # A worker reports by calling Orca from inside its own sandbox.
 # Under `read-only`, and under a plain `workspace-write`, that call fails with the app unreachable while the binary itself runs fine, so the lane completes its work and its verdict is never delivered.
@@ -76,8 +70,8 @@ usage: ocs team <provider> [--agent <role>] [--worktree new|<path>] [--branch B]
              directory. --discard removes it regardless, stops a worker still
              attached, and loses what is there.
   --model:   override the model the role's tier resolves to
-  --effort:  override the reasoning effort (default: $DEFAULT_EFFORT;
-             $TIER_STANDARD_EFFORT for a standard-tier role)
+  --effort:  override the reasoning effort (default by tier: deep $CODEX_DEEP_EFFORT,
+             standard $CODEX_STANDARD_EFFORT, fast $CODEX_FAST_EFFORT; $CODEX_EXPLICIT_MODEL_EFFORT with an explicit --model)
   --timeout: seconds to wait for the worker (default: 3600)
   --resume:  continue the worker a previous invocation ran, in its session and
              worktree, with this task. For a correction to its own work, which a
@@ -219,6 +213,8 @@ fi
 # Names the lane's branch, run directory, report and terminal whether or not it has a role.
 lane=${role:-general}
 
+# The model comes from the tier only when none was named (by the caller or a resumed record), and the tier's effort goes with it: a tier's effort was chosen for that tier's model.
+# `--effort` and a resumed lane's recorded effort are already in `$effort` and win.
 if [ -z "$model" ]; then
   if [ -z "$role" ]; then tier=$GENERAL_TIER
   else tier=$(python3 -c '
@@ -227,13 +223,14 @@ print(json.load(open(sys.argv[1]))[sys.argv[2]]["tier"])
 ' "$manifest" "$role")
   fi
   case "$tier" in
-    deep)     model=$TIER_DEEP_MODEL ;;
-    standard) model=$TIER_STANDARD_MODEL; [ -n "$effort" ] || effort=$TIER_STANDARD_EFFORT ;;
-    fast)     model=$TIER_FAST_MODEL ;;
+    deep|standard|fast) ;;
     *) printf "ocs team: role '%s' has unknown tier '%s'\n" "$role" "$tier" >&2; exit 1 ;;
   esac
+  upper=$(printf '%s' "$tier" | tr 'a-z' 'A-Z')
+  eval "model=\$CODEX_${upper}_MODEL"
+  [ -n "$effort" ] || eval "effort=\$CODEX_${upper}_EFFORT"
 fi
-[ -n "$effort" ] || effort=$DEFAULT_EFFORT
+[ -n "$effort" ] || effort=$CODEX_EXPLICIT_MODEL_EFFORT
 
 # The plain home is pinned, never inherited, exactly as `ocs ask` does it, and `codex_vanilla_args` strips what it still carries.
 # Orca launches whatever command its client is configured with, which on this machine was a launcher pointing at the tuned home; a lane answering as the operator's own tuned lead is not the canonical role.
@@ -246,8 +243,8 @@ stamp=$(date +%y%m%d-%H%M%S)
 lead_main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" 2>/dev/null || true)
 [ "$lead_main" = "." ] && lead_main=''
 
-# Resolved before the trust check and before the run directory, because both have to name the tree the
-# worker will actually hold rather than the one the lead is standing in.
+# Resolved before the run directory, and before the trust check of every worktree but a new one, because both have to name the tree the worker will actually hold rather than the one the lead is standing in.
+# A new lane's trust check runs first of all, on the main worktree it will branch from, so that a refusal leaves nothing created.
 here=$PWD
 created_worktree=''
 base_branch=''
@@ -335,6 +332,46 @@ drop_unlaunched_dir() {
 on_exit() { close_worker || true; lane_worktree_notice || true; drop_unlaunched_dir || true; rebind_home; }
 trap on_exit EXIT
 
+# `$1` is the tree whose trust record is checked and `$2` the main worktree whose record decides it, empty when git cannot say.
+require_trust() {
+  # Codex keeps its project trust records per home, so a directory trusted in one is not trusted in the other.
+  # An untrusted directory stops the interactive agent at a prompt. Orca catches that for its own launch path and reports `codex-interactive-prompt`, but a terminal we created ourselves gets no such check: the brief would be typed into the trust prompt and the lane would hang with no timeout of its own.
+  # Refuse before creating anything, and do not write the operator's config to make the problem go away.
+  trusted=$(
+    python3 - "$codex_home/config.toml" "$1" "$2" <<'PY'
+import re, sys
+path = sys.argv[1]
+roots = {root for root in sys.argv[2:] if root}
+try:
+    lines = open(path, encoding="utf-8").read().splitlines()
+except OSError:
+    print("no")
+    raise SystemExit
+wanted = {f'[projects."{root}"]' for root in roots}
+inside = False
+for line in lines:
+    stripped = line.strip()
+    if stripped.startswith("["):
+        inside = stripped in wanted
+        continue
+    if inside and re.match(r'trust_level\s*=\s*"trusted"', stripped):
+        print("yes")
+        raise SystemExit
+print("no")
+PY
+)
+  if [ "$trusted" != "yes" ]; then
+    printf 'ocs team: %s is not trusted in %s\n' "$1" "$codex_home" >&2
+    if [ -n "$2" ] && [ "$2" != "$1" ]; then
+      printf '  Its main worktree %s carries no record either, and a linked worktree inherits that one.\n' "$2" >&2
+    fi
+    printf '  A worker launched there would stall at the trust prompt with no brief delivered.\n' >&2
+    printf '  Open the provider once in that directory and accept, or add to %s/config.toml:\n' "$codex_home" >&2
+    printf '    [projects."%s"]\n    trust_level = "trusted"\n' "${2:-$1}" >&2
+    exit 1
+  fi
+}
+
 case "$worktree_arg" in
   ''|current|.) worktree=$here ;;
   new)
@@ -342,6 +379,8 @@ case "$worktree_arg" in
     # that silently swapped them would be answering about an invocation the caller did not make.
     [ "$check" -eq 0 ] || { printf 'ocs team: --check cannot be combined with `--worktree new`, which would create one.\n' >&2; printf '  Check against the tree the lane would branch from, or name an existing worktree.\n' >&2; exit 1; }
     command -v orca >/dev/null 2>&1 || { printf 'ocs team: `orca` is not on PATH, so `--worktree new` cannot create one.\n' >&2; exit 1; }
+    # The record that decides a new lane's trust is its main worktree's, which is already known: the lane is created from the tree the lead stands in. So an untrusted project is refused before Orca creates anything.
+    require_trust "${lead_main:-$here}" "${lead_main:-$here}"
     # Orca's own command rather than `git worktree add`: a worktree it did not create is one it asks the
     # operator to adopt, and a lane should not open a dialog. It also runs the project's setup hook, which
     # is what leaves the worker able to run gates instead of landing in a tree with no dependencies.
@@ -381,42 +420,8 @@ esac
 main_worktree=$(dirname "$(git -C "$worktree" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" 2>/dev/null || true)
 [ "$main_worktree" = "." ] && main_worktree=''
 
-# Codex keeps its project trust records per home, so a directory trusted in one is not trusted in the other.
-# An untrusted directory stops the interactive agent at a prompt. Orca catches that for its own launch path and reports `codex-interactive-prompt`, but a terminal we created ourselves gets no such check: the brief would be typed into the trust prompt and the lane would hang with no timeout of its own.
-# Refuse before creating anything, and do not write the operator's config to make the problem go away.
-trusted=$(
-  python3 - "$codex_home/config.toml" "$worktree" "$main_worktree" <<'PY'
-import re, sys
-path = sys.argv[1]
-roots = {root for root in sys.argv[2:] if root}
-try:
-    lines = open(path, encoding="utf-8").read().splitlines()
-except OSError:
-    print("no")
-    raise SystemExit
-wanted = {f'[projects."{root}"]' for root in roots}
-inside = False
-for line in lines:
-    stripped = line.strip()
-    if stripped.startswith("["):
-        inside = stripped in wanted
-        continue
-    if inside and re.match(r'trust_level\s*=\s*"trusted"', stripped):
-        print("yes")
-        raise SystemExit
-print("no")
-PY
-)
-if [ "$trusted" != "yes" ]; then
-  printf 'ocs team: %s is not trusted in %s\n' "$worktree" "$codex_home" >&2
-  if [ -n "$main_worktree" ] && [ "$main_worktree" != "$worktree" ]; then
-    printf '  Its main worktree %s carries no record either, and a linked worktree inherits that one.\n' "$main_worktree" >&2
-  fi
-  printf '  A worker launched there would stall at the trust prompt with no brief delivered.\n' >&2
-  printf '  Open the provider once in that directory and accept, or add to %s/config.toml:\n' "$codex_home" >&2
-  printf '    [projects."%s"]\n    trust_level = "trusted"\n' "${main_worktree:-$worktree}" >&2
-  exit 1
-fi
+# `--worktree new` was checked before its worktree was created, so a refusal leaves nothing behind; every other path is checked here, once it is resolved.
+if [ "$worktree_arg" != new ]; then require_trust "$worktree" "$main_worktree"; fi
 
 orca_require 'ocs team' || exit 1
 

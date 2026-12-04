@@ -10,6 +10,16 @@ Scope is `agent_id`, which a subagent's tool events carry and the lead's do not 
 - `Workflow`, which fans out by definition.
 - `ocs team`, `ocs ask` and `ocs cleanroom` in a Bash command, including inside `sh -c` and `eval`, which start a worker.
 
+A Bash command the check above flags is still allowed when it is a plain read of those files, so a worker can `cat`, `grep` or `sed -n 1,80p` an `ocs` script to see what it does. The test is an allow-list and not a list of readers to trust, because three earlier attempts at the second shape each let real dispatch through: a list of what a reader must not do loses to the next form nobody listed, while a list of the only shapes that pass leaves an unforeseen form on the refusing side. A flagged command passes only when all of this holds, and any parse failure refuses:
+
+- Its text has no `$`, backtick, parenthesis, brace, `<`, `>`, `*`, `?`, `[`, `^`, `~`, `#`, `&` outside `&&`, or control character other than tab and newline, so there is no substitution, subshell, redirection, heredoc, background job, `|&`, or glob (including zsh's extended globs) that could expand to an option such as a file named `--pre=sh`.
+- Its separators are `|`, `||`, `&&`, `;` and newline, always bare: no backslash, no `;`, `|` or `&` inside a quote, because the lexer cannot tell a quoted one from a bare one and a split in the wrong place would give one command's options to another reader. A quote never spans a newline, and no command is empty.
+- Every simple command starts with one of `cat head tail grep rg wc nl ls file stat sed`, spelled exactly: no `NAME=value` prefix, no path, no `command`, `env`, `xargs` or `sh` in front.
+- A long option must be one of a fixed set of harmless ones, which leaves out `rg --pre`, `--pre-glob` and `--hostname-bin`, each of which runs a program. `file -C` writes a file and is refused.
+- `sed` takes `-n` and nothing else starting with `-`, and its script is `Np` or `N,Mp`: `e`, `w` and `r` cannot appear.
+
+`git show`, `git grep`, `awk`, `find`, `less` and `xargs` stay refused even when they only read; the Read and Grep tools cover them.
+
 Not covered: `SendMessage` to a worker that already exists, which is also how siblings coordinate; whatever a worker on another vendor does, since no Claude hook runs there; and a worker starting an agent through another CLI (`claude -p`, `codex exec`, `orca`), which nothing in a worker's context suggests and which a measurement probe legitimately runs.
 
 Exit 2 blocks the call and hands the reason to the model that made it.
@@ -55,9 +65,10 @@ def _without_heredoc_bodies(command: str) -> str:
     return "\n".join(kept)
 
 
-def _tokens(command: str) -> list[str]:
+def _tokens(command: str, commenters: str = "#") -> list[str]:
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
+    lexer.commenters = commenters
     try:
         return list(lexer)
     except ValueError:
@@ -66,7 +77,20 @@ def _tokens(command: str) -> list[str]:
 
 def _ocs_dispatches(command: str, depth: int = 0) -> list[str]:
     # Any position counts, not only a command's first word: `for ... do`, `timeout 600`, `xargs -n1` and the rest of shell grammar all put `ocs` somewhere else, and a false refusal costs a worker one reworded call where a missed one costs the rule. A quoted string stays one token and a heredoc body is dropped, so prose that names the command mostly passes.
-    tokens = _tokens(_without_heredoc_bodies(command))
+    text = _without_heredoc_bodies(command)
+    hits = []
+    if depth < 2:
+        # A substitution inside double quotes is one token that still runs, `echo "$(ocs ask codex x)"`; inside single quotes it is text, so only double-quoted spans are read again.
+        for span in re.findall(r'"([^"]*)"', text):
+            if "$(" in span or "`" in span:
+                hits += _ocs_dispatches(re.sub(r"[$`()]", " ", span), depth + 1)
+    # Two readings, because the lexer and the shell disagree about `#` in both directions. With the comment character, `echo a#;ocs team x` loses everything after the `#`, which the shell runs; without it, `# don't` / `ocs ask x` / `# isn't` reads the apostrophes as a quote around the dispatch line, which the shell sees as two comments around a command. A hit in either reading counts.
+    for commenters in ("#", ""):
+        hits += _dispatches_in(_tokens(text, commenters), depth)
+    return list(dict.fromkeys(hits))
+
+
+def _dispatches_in(tokens: list[str], depth: int) -> list[str]:
     hits = []
     for i, token in enumerate(tokens):
         name = os.path.basename(token)
@@ -82,7 +106,78 @@ def _ocs_dispatches(command: str, depth: int = 0) -> list[str]:
                     if target < len(tokens):
                         hits += _ocs_dispatches(tokens[target], depth + 1)
                     break
-    return list(dict.fromkeys(hits))
+    return hits
+
+
+READERS = {"cat", "head", "tail", "grep", "rg", "wc", "nl", "ls", "file", "stat", "sed"}
+SEPARATORS = {"|", "||", "&&", ";"}
+# Long options of the readers that only change what is read or how it is shown. `rg --pre`, `--pre-glob` and `--hostname-bin`, and `grep --exec`-like options in other builds, are not here.
+SAFE_LONG = {
+    "line-number", "ignore-case", "recursive", "count", "files-with-matches", "files-without-match", "fixed-strings", "no-filename", "with-filename",
+    "word-regexp", "invert-match", "only-matching", "quiet", "silent", "context", "after-context", "before-context", "max-count", "include", "exclude",
+    "exclude-dir", "glob", "type", "hidden", "no-ignore", "color", "colour", "lines", "bytes", "all", "almost-all", "human-readable", "heading", "no-heading",
+}
+SED_SCRIPT = re.compile(r"^[0-9]+(,[0-9]+)?p$")
+
+
+def _only_reads(command: str) -> bool:
+    # `*`, `?` and `[` too, and `^`, `~` and `#`, which zsh with `extendedglob` expands: the shell expands them before the reader starts, so a file named `--pre=sh` beside the script would turn `rg x * script` into a program run.
+    if any(c in command for c in "$`(){}<>*?[^~#") or "&" in command.replace("&&", ""):
+        return False
+    if any((ord(c) < 32 and c not in "\t\n") or ord(c) == 127 for c in command):
+        return False
+    # The lexer returns a quoted or escaped `;` as the same token as a bare one, which would split a command in two here while the shell runs it as one, and the second half's options would then be read as another reader's. So no backslash, and no separator character inside a quote: every separator token below is then bare.
+    if "\\" in command:
+        return False
+    quote = ""
+    for c in command:
+        if quote:
+            if c == quote:
+                quote = ""
+            elif c in ";|&":
+                return False
+        elif c in "'\"":
+            quote = c
+    commands, current = [], []
+    for line in command.split("\n"):
+        if not line.strip():
+            continue
+        # A quote cannot span lines here, so an unterminated one is a parse failure and refuses. No comment character: text after `#` is read like any other.
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        try:
+            tokens = list(lexer)
+        except ValueError:
+            return False
+        for token in tokens:
+            if token in SEPARATORS:
+                commands.append(current)
+                current = []
+            elif all(c in ";|&" for c in token):
+                return False
+            else:
+                current.append(token)
+        commands.append(current)
+        current = []
+    # A trailing `;`, `|` or `&&` leaves an empty command, which refuses: a continued line is read by the shell as one command and cannot be checked here.
+    return bool(commands) and all(_reads(argv) for argv in commands)
+
+
+def _reads(argv: list[str]) -> bool:
+    if not argv or argv[0] not in READERS:
+        return False
+    name, args = argv[0], argv[1:]
+    for arg in args:
+        if arg.startswith("--") and arg.split("=", 1)[0][2:] not in SAFE_LONG:
+            return False
+        if name == "file" and arg.startswith("-") and not arg.startswith("--") and "C" in arg:
+            return False
+    if name == "sed":
+        dashed = [a for a in args if a.startswith("-") and len(a) > 1]
+        plain = [a for a in args if not (a.startswith("-") and len(a) > 1)]
+        return dashed == ["-n"] and bool(plain) and SED_SCRIPT.match(plain[0]) is not None
+    return True
 
 
 def refusal(tool: str, tool_input: dict) -> str | None:
@@ -104,8 +199,9 @@ def refusal(tool: str, tool_input: dict) -> str | None:
     elif tool == "Workflow":
         return "a workflow"
     elif tool == "Bash":
-        hits = _ocs_dispatches(str(tool_input.get("command", "")))
-        if hits:
+        command = str(tool_input.get("command", ""))
+        hits = _ocs_dispatches(command)
+        if hits and not _only_reads(command):
             return ", ".join(hits)
     return None
 

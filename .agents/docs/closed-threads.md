@@ -262,3 +262,21 @@ The direction is a home Run per lead: bound once at session start, so the lead i
 Closed 2026-12-04: both are fixed. `.claude/skills/bump-version/SKILL.md` (line 13) now names the root `.claude-plugin/marketplace.json`, and `plugin/skills/research/references/lanes.md` has no line about MCP servers. They were two clauses of the "Stale text" bullet under "Source defects the 2026-11-28 docs review surfaced" in `.agents/docs/open-threads.md`, which stays open for the rest of that item.
 
 The clauses as they stood: `.claude/skills/bump-version/SKILL.md` puts marketplace.json under `plugin/`; `plugin/skills/research/references/lanes.md` says the harness declares no MCP servers (`plugin/.mcp.json` declares two).
+
+## `ocs team --worktree new` creates the Orca worktree before the trust check — closed 2026-12-05
+
+Closed 2026-12-05: `ocs team --worktree new` now checks the main worktree the lane branches from before `orca worktree create`, and `check-ocs-launch` runs it against a stub `orca` whose log shows no `worktree create` for an untrusted home.
+
+`ocs team --worktree new` creates the Orca worktree (`ocs-team` ~351-361) before the trust-record check (~387-419), so an untrusted project leaves a worktree behind on refusal. Moving the check first would make "refuses before creating anything" true.
+
+## `onboard.sh` rules link left on an older plugin version has no verb that repairs it — closed 2026-12-05
+
+Closed 2026-12-05: `onboard.sh` now reads a rules link that names a sibling version directory of the running plugin as `stale`, and `apply` re-points it; an unrelated target, a checkout's link included, stays blocked. A scratch run of cases (a) to (g) in the task's plan holds this, and the stale test fails when it drops the marketplace and plugin components.
+
+`onboard.sh` links the rules file into `$KEIN_ROOT/prompts/standing-prompt.md`, which in marketplace mode is a versioned cache directory. After `claude plugin update` the link keeps serving the old rule, then dangles when Claude Code deletes the orphaned version; `apply` reports it as `blocked … points elsewhere` and no onboard verb repairs it. The HUD's `plugin-root` is rewritten on every prompt by `repair.sh`; the rules link has no equivalent. `rules_apply` could re-point a link whose target is an older kein `prompts/standing-prompt.md`.
+
+## The `spawn-guard` refuses a worker's plain read of the `ocs` scripts — closed 2026-12-05
+
+Closed 2026-12-05: `spawn-guard.py` now allows a flagged Bash command that is a plain read by an allow-list grammar, so a worker can `cat`, `grep` or `sed -n 1,80p` an `ocs` script, and `check-spawn-guard` carries the allow cases and the refuse cases the gate raised. The gate also found that a plain double-quoted substitution and a bare mid-word `#` hid a dispatch from the flagging itself, and both are closed here; a double-quoted substitution that an earlier stray quote shifts is listed in the open thread on the spawn guard's flagging.
+
+The `spawn-guard` refuses any Bash command naming `ocs-ask`/`ocs-team` by basename, so a worker's `cat plugin/libexec/ocs-ask` is refused; both docs writers and one reviewer hit it while reading the scripts.

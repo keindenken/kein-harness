@@ -47,7 +47,7 @@ A one-shot, advisory question to another vendor's CLI, answered under a canonica
 | `--confine` | Codex on macOS only. Limit the lane's reads to the current directory, its repository and that repository's git directory, with nothing writable but a temporary directory and no command network. Codex then runs under a permission profile instead of `--sandbox read-only`, which limits writes but leaves every file readable. The home's `config.toml`, rules and hooks are ignored, whatever `KEIN_CODEX_VANILLA` says; its `AGENTS.md` still arrives. |
 | `--allow PATH` | With `--confine`, one more readable path. Repeatable. A path that does not exist, or that contains the home directory, is refused. |
 | `--model M` | Replace the model the role's tier resolves to. |
-| `--effort E` | Replace the reasoning effort. Codex defaults to `medium`. For Antigravity the model name sets the effort, and `--effort` is passed only when given. |
+| `--effort E` | Replace the reasoning effort. Codex defaults to the tier's: `medium` for `deep` and `fast`, `high` for `standard`, and `medium` when `--model` is given without `--effort`. For Antigravity the model name sets the effort, and `--effort` is passed only when given. |
 | `--task-file <path>` | Read the task from a file, or from stdin when the path is `-`. Pass a task or `--task-file`, not both. |
 
 The tier-to-model table is in [Agents](agents.md#model-tiers).
@@ -100,7 +100,7 @@ The provider is `codex`; `antigravity` is not accepted by `ocs team`. Orca must 
 | `--worktree new\|current\|<path>` | Where the worker writes. The default, `current` (or `.`), is the current directory. `new` creates an Orca-managed worktree for this lane through `orca worktree create`, which runs the project's setup hook. An absolute path reuses an existing git worktree. A relative path is refused. |
 | `--branch B` | With `--worktree new`, the lane's branch name. The default is Orca's. The name must be valid and not already exist. |
 | `--check` | Run every precondition, print what would be sent, and stop before a worker, an Orca Run or a worktree is created. It still creates `runs/team/` and `reports/` in the state directory, because resolving a path through `ocs state-dir` creates it. It is refused with `--resume` and with `--worktree new`. |
-| `--model M`, `--effort E` | Replace the model and effort the tier would give. The default effort is `high`, and `medium` for a standard-tier role whose model comes from the tier (no `--model`). |
+| `--model M`, `--effort E` | Replace the model and effort the tier would give. The default effort is the tier's, as for `ocs ask`: `medium` for `deep` and `fast`, `high` for `standard`, and `medium` when `--model` is given without `--effort`. |
 | `--timeout S` | Seconds to wait for the worker. The default is 3600. |
 | `--resume <run-dir>` | Continue the worker of a previous invocation, in its session and worktree, with a new task. Role, model and effort default to that invocation's, and the role cannot change. `--worktree` and `--branch` are refused. The run directory must have recorded a session, which an invocation records when it completes or fails but not when it times out. The worktree must still exist. |
 | `--task-file <path>` | As for `ocs ask`. |
@@ -108,7 +108,7 @@ The provider is `codex`; `antigravity` is not accepted by `ocs team`. Orca must 
 
 What the command owns is the execution environment, because Orca's own agent launch takes one global command per vendor. The model comes from the role's tier. The Codex home is pinned as for `ocs ask`. The sandbox is `workspace-write` with network access enabled, which is the narrowest setting measured to let the worker both write in the worktree and reach Orca to report, plus the worktree's `.agents/` directory as an extra writable root, so the worker can write its report. Git state stays unwritable under this sandbox, so a Codex worker cannot commit, stash or check out; git stays with the lead.
 
-Before any worker or Orca Run is created, the command refuses when the worktree has no trust record in the pinned Codex home, because an untrusted directory stops the agent at a prompt that the brief would be typed into. The error prints the `[projects."<path>"]` entry to add to `config.toml`. It does not edit the operator's config. It also refuses when the Codex build no longer accepts the `developer_instructions` field that carries the role prompt.
+Before any worker, Orca Run or worktree is created, the command refuses when the worktree has no trust record in the pinned Codex home, because an untrusted directory stops the agent at a prompt that the brief would be typed into. The error prints the `[projects."<path>"]` entry to add to `config.toml`. It does not edit the operator's config. It also refuses when the Codex build no longer accepts the `developer_instructions` field that carries the role prompt.
 
 It writes, under the state directory of the worker's worktree:
 

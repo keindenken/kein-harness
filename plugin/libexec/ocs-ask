@@ -15,30 +15,12 @@ set -eu
 # The call and its `exit` share the last line for the same reason: nothing is left for the shell to read once the function returns.
 ocs_main() {
 
-# Adding a provider is one entry here, its tier table below, and its launch in the `case` near the end; no call site changes.
+# Adding a provider is one entry here, its model names in the tier source, and its launch in the `case` near the end; no call site changes.
 PROVIDERS='codex antigravity'
 
-# The canonical manifest states a vendor-neutral tier, never a model, so each side maps it.
-# `kein-dev render-agents` is the Claude half of this; the lines below are the Codex half, and without them a lane inherits whatever model the operator happens to have set in their own config.
-# That makes a lane's model a property of the machine rather than of the harness, which the first cross-vendor conformance run demonstrated: the reply came back as the operator's default and only looked correct because the default happened to match.
-TIER_DEEP_MODEL='gpt-6.2-sol'
-TIER_STANDARD_MODEL='gpt-6.1-terra'
-TIER_FAST_MODEL='gpt-6-luna'
-
-# The Antigravity half (`agy`). Its model names carry the thinking level, so the three tiers can differ by effort on one model where Codex differs by model.
-# These are the Flash models the operator's account can reach today, chosen so the bridge can be exercised end to end; replace them when a Pro-class model is available.
-AGY_TIER_DEEP_MODEL='gemini-3.8-flash-high'
-AGY_TIER_STANDARD_MODEL='gemini-3.8-flash-medium'
-AGY_TIER_FAST_MODEL='gemini-3.8-flash-low'
-
-# One effort for every tier.
-# Codex defaults to low for sol and terra and medium for luna, so `deep` and `standard` roles would arrive at a *lower* effort than `fast` — the opposite of what the tier asks for.
-# Pinning medium everywhere corrects that and leaves the tier to mean model capability, which is the one thing it can mean on both sides.
-DEFAULT_EFFORT='medium'
-# Codex only. An Antigravity model name already fixes its thinking level, so `agy` gets `--effort` only when the caller passes one.
-
-# The tier of a lane with no role. Claude's `general-purpose` inherits the lead's model, and the lead runs deep.
-GENERAL_TIER='deep'
+# The tier-to-model and tier-to-effort mapping, with the reasons for each value, is one file shared with `ocs team` and the renderer.
+# `kein-dev render-agents` is the Claude half of it; the `CODEX_*` and `AGY_*` names are the halves read here.
+. "$KEIN_ROOT/libexec/lib/tiers.sh"
 
 usage() {
   cat >&2 <<EOF
@@ -49,7 +31,8 @@ usage: ocs ask <provider> [--agent <role>] [--trace] [--confine [--allow PATH]..
              Without --agent the task goes with only the worker layers, at the $GENERAL_TIER tier.
   --model:   override the model the role's tier resolves to
   --confine: codex on macOS only; limit reads to this repository. --allow adds a path.
-  --effort:  override the reasoning effort (codex default: $DEFAULT_EFFORT;
+  --effort:  override the reasoning effort (codex default: deep $CODEX_DEEP_EFFORT,
+             standard $CODEX_STANDARD_EFFORT, fast $CODEX_FAST_EFFORT; $CODEX_EXPLICIT_MODEL_EFFORT with an explicit --model;
              antigravity: the tier's model name sets it)
 
 example:
@@ -118,9 +101,6 @@ esac
 [ "$confine" -eq 0 ] || [ "$provider" = codex ] || { printf 'ocs ask: --confine is codex only\n' >&2; exit 1; }
 
 if [ "$provider" = antigravity ]; then
-  TIER_DEEP_MODEL=$AGY_TIER_DEEP_MODEL
-  TIER_STANDARD_MODEL=$AGY_TIER_STANDARD_MODEL
-  TIER_FAST_MODEL=$AGY_TIER_FAST_MODEL
   # Read-only is enforced by the OS around `agy`, below, and nothing else here can enforce it; without seatbelt the lane would run with write access, so it does not run.
   command -v sandbox-exec >/dev/null 2>&1 || { printf 'ocs ask: antigravity needs sandbox-exec (macOS) to run read-only\n' >&2; exit 1; }
   command -v agy >/dev/null 2>&1 || { printf 'ocs ask: agy (Antigravity CLI) is not on PATH\n' >&2; exit 1; }
@@ -160,6 +140,8 @@ if [ -n "$role" ]; then
   esac
 fi
 
+# The model comes from the tier only when the caller did not name one, and the tier's effort goes with it: a tier's effort was chosen for that tier's model.
+# `--effort` wins either way; `agy` takes an effort only from the caller, because its model name carries the thinking level.
 if [ -z "$model" ]; then
   if [ -z "$role" ]; then tier=$GENERAL_TIER
   else tier=$(python3 -c '
@@ -168,13 +150,17 @@ print(json.load(open(sys.argv[1]))[sys.argv[2]]["tier"])
 ' "$manifest" "$role")
   fi
   case "$tier" in
-    deep)     model=$TIER_DEEP_MODEL ;;
-    standard) model=$TIER_STANDARD_MODEL ;;
-    fast)     model=$TIER_FAST_MODEL ;;
+    deep|standard|fast) ;;
     *) printf "ocs ask: role '%s' has unknown tier '%s'\n" "$role" "$tier" >&2; exit 1 ;;
   esac
+  upper=$(printf '%s' "$tier" | tr 'a-z' 'A-Z')
+  if [ "$provider" = antigravity ]; then eval "model=\$AGY_${upper}_MODEL"
+  else
+    eval "model=\$CODEX_${upper}_MODEL"
+    [ -n "$effort" ] || eval "effort=\$CODEX_${upper}_EFFORT"
+  fi
 fi
-[ -n "$effort" ] || [ "$provider" != codex ] || effort=$DEFAULT_EFFORT
+[ -n "$effort" ] || [ "$provider" != codex ] || effort=$CODEX_EXPLICIT_MODEL_EFFORT
 
 # The user's and the project's worker layers follow the role, as `ocs team` sends them; the plugin's Claude-side worker core does not.
 prompt=$task

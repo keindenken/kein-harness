@@ -4,6 +4,8 @@ Status: Draft — executable as written. No decision blocks a task. The owner se
 
 Three parts. Part 1 puts the tier-to-model and tier-to-effort mapping in one file that the shipped shell scripts and the dev-side renderer both read. Part 2 fixes three source defects from `.agents/docs/open-threads.md`, section "Source defects the 2026-11-28 docs review surfaced". Part 3 adds the two regression cases that `.agents/docs/skills/fsd/open.md`, section "Found in the stage 3 reviews", names.
 
+report-to: term_4f01d201-c2da-4323-b5b0-95ae7d00c5d2
+
 ## Evidence this plan rests on
 
 The tier mapping is written in these places today (found with `grep -rnE "gpt-6|gemini-3|TIER_|_EFFORT|GENERAL_TIER"` and an effort-word grep over `plugin agents dev docs`):

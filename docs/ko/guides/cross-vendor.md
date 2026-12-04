@@ -34,7 +34,7 @@ ocs ask antigravity --agent critic --task-file brief.md
 
 긴 브리프는 셸 인자가 아니라 문서입니다. `--task-file <path>`는 파일에서, `--task-file -`는 표준 입력에서 읽습니다.
 
-`--model`과 `--effort`는 역할의 티어가 주는 모델과 effort를 대체합니다. 기본적으로 Codex는 모든 티어에서 medium effort로 실행됩니다.
+`--model`과 `--effort`는 역할의 티어가 주는 모델과 effort를 대체합니다. 기본적으로 Codex는 `deep`과 `fast`에서 `medium` effort로, `standard`에서 `high`로 실행되며, `ocs ask`와 `ocs team`이 같습니다. `--effort` 없이 `--model`만 주면 `medium`으로 실행되는데, 티어의 effort는 그 티어의 모델을 위해 고른 값이기 때문입니다.
 
 ### Codex
 
@@ -68,12 +68,12 @@ Orca가 설치되어 실행 중이고 오케스트레이션이 켜져 있어야 
 
 쓰기 전에 알아 둘 것은 다음과 같습니다.
 
-- **신뢰.** Codex는 각 홈에 프로젝트별 신뢰 기록을 둡니다. 고정된 홈에 워크트리의 기록이 없으면 `ocs team`은 거부합니다. 워커가 신뢰 프롬프트에서 멈춰 브리프를 읽지 못하기 때문입니다. 기본 워크트리에서는 아무것도 만들기 전에 거부합니다. `--worktree new`에서는 점검이 실행될 때 워크트리가 이미 만들어진 상태이며, 거부 메시지가 그것을 지우는 방법을 알려 줍니다. 거부 메시지는 홈의 `config.toml`에 추가할 `[projects."<path>"] trust_level = "trusted"` 항목을 출력합니다. 링크된 워크트리는 메인 워크트리의 기록을 상속합니다.
+- **신뢰.** Codex는 각 홈에 프로젝트별 신뢰 기록을 둡니다. 고정된 홈에 워크트리의 기록이 없으면 `ocs team`은 거부합니다. 워커가 신뢰 프롬프트에서 멈춰 브리프를 읽지 못하기 때문입니다. 어느 경로에서든 아무것도 만들기 전에 거부합니다. `--worktree new`에서는 Orca가 워크트리를 만들기 전에 레인이 갈라져 나올 메인 워크트리의 기록을 점검하므로, 거부해도 남는 것이 없습니다. 거부 메시지는 홈의 `config.toml`에 추가할 `[projects."<path>"] trust_level = "trusted"` 항목을 출력합니다. 링크된 워크트리는 메인 워크트리의 기록을 상속합니다.
 - **워크트리.** `--worktree`는 워커가 쓰는 위치를 정하며, 기본값은 현재 워크트리입니다. 한 워크트리에서 동시에 시작한 워커들은 그 안의 모든 파일을 공유하므로, `--worktree new`로 각자 자기 워크트리를 주세요. 이것은 Orca가 관리하는 워크트리를 만들고(프로젝트의 setup 훅도 실행합니다) `--branch <name>`이 그 브랜치 이름을 정합니다. 절대 경로는 기존 워크트리를 재사용합니다. `git worktree add`로 직접 만든 워크트리는 워커를 둘 수 없습니다. Orca는 자신이 아는 워크트리만 지정할 수 있기 때문입니다.
 - **git 없음.** Codex 워커는 commit, stash, checkout을 할 수 없습니다. 변경은 그 브랜치에 커밋되지 않은 채 남고, 리드가 검증하고 커밋합니다.
 - **보고서.** 워커는 보고서를 `.agents/kein/reports/<run_name>.md`에 쓰고 명령이 그 경로를 출력합니다. 그 파일이 산출물입니다. 명세, 실행 환경, Orca 핸들이 든 런 자체의 디렉터리는 `.agents/kein/runs/team/` 아래에 있으며, 요청하지 않아도 쓰입니다.
 - **여러 레인.** 호출 하나가 워커 하나이며, 블록됩니다. 여럿을 실행하려면 호출 여럿을 백그라운드로 돌리되 각각 `--worktree new`를 쓰세요.
-- **Effort.** `ocs team`은 Codex를 high effort로 실행하고, standard 티어 역할에는 medium으로 실행합니다.
+- **Effort.** `ocs team`은 티어별 effort가 `ocs ask`와 같습니다. `deep`과 `fast`는 `medium`, `standard`는 `high`이고, `--effort` 없이 `--model`만 주면 `medium`입니다.
 - **업데이트 프롬프트.** 명령은 시작 시 Codex의 업데이트 확인을 끕니다. Orca는 업데이트 확인이 떠 있는 터미널에는 붙기를 거부하기 때문입니다.
 
 다른 형태는 다음과 같습니다.
@@ -104,7 +104,7 @@ ocs team close <run-dir>
 | `standard` | `sonnet` | `gpt-6.1-terra` | `gemini-3.8-flash-medium` |
 | `fast` | `haiku` | `gpt-6-luna` | `gemini-3.8-flash-low` |
 
-이 이름들은 이 버전의 하네스 스크립트가 쓰는 것입니다. 한 번의 호출에서 바꾸려면 `--model`과 `--effort`를 쓰세요.
+이 이름들과 위의 effort는 이 버전의 하네스 스크립트가 쓰는 것이며, 파일 하나 `plugin/libexec/lib/tiers.sh`에 있습니다. Claude 서브에이전트는 `deep`이 `medium`, `standard`가 `high`, `fast`가 `medium`으로 실행되고, `analyst`, `architect`, `code-reviewer`, `critic`은 `high`로 실행됩니다. 이 역할별 예외도 역할의 frontmatter가 아니라 그 파일에 있습니다. 한 번의 호출에서 바꾸려면 `--model`과 `--effort`를 쓰세요.
 
 ## 스킬의 레인을 다른 벤더로 옮기기
 

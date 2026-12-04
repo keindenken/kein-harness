@@ -4,12 +4,11 @@
 
 하네스에는 역할이 열여섯 개 있습니다. 각 역할은 `agents/<role>.md`의 역할 라이브러리에 파일 하나씩이며, `kein-dev render-agents`가 라이브러리를 Claude 서브에이전트(`plugin/agents/<role>.md`, `kein:<role>`로 호출)와 매니페스트 `plugin/agents.json`으로 렌더합니다. 렌더가 어떻게, 왜 그렇게 동작하는지는 [아키텍처](../architecture.md#역할-라이브러리와-렌더)를 참고하십시오. 역할을 바꾸려면 [기여하기](../contributing.md#역할-바꾸기)를 참고하십시오.
 
-각 역할 파일은 벤더 중립 frontmatter 세 필드와 선택 필드 하나로 시작합니다.
+각 역할 파일은 벤더 중립 frontmatter 세 필드로 시작합니다.
 
 - `description`: 역할이 무엇을 위한 것인지, 한 문장.
 - `tier`: `deep`, `standard`, `fast` 중 하나. 티어는 모델이 아니라 성능 등급을 가리키며, 각 벤더가 자기 모델로 매핑합니다([모델 티어](#모델-티어) 참고).
 - `sandbox_mode`: `read-only` 또는 `workspace-write`.
-- `effort`(선택): `low`, `medium`, `high`, `xhigh`, `max` 중 하나. Claude 쪽에서 이 역할의 추론 노력을 티어 기본값 대신 이 값으로 정합니다([모델 티어](#모델-티어) 참고). `analyst`, `architect`, `code-reviewer`, `critic`이 `high`를 씁니다.
 
 ## 역할
 
@@ -38,7 +37,7 @@
 
 ## 모델 티어
 
-티어는 역할을 실행하는 각 쪽이 모델에 매핑합니다. Claude 매핑은 `dev/libexec/render-agents`에, Codex 매핑은 `plugin/libexec/ocs-ask`와 `plugin/libexec/ocs-team`에, Antigravity 매핑은 `plugin/libexec/ocs-ask`에만 있습니다.
+티어는 역할을 실행하는 각 쪽이 모델에 매핑합니다. 세 매핑과 아래의 모든 노력 값은 파일 하나 `plugin/libexec/lib/tiers.sh`에 있습니다. `render-agents`가 Claude 절반을, `ocs ask`와 `ocs team`이 Codex 절반을, `ocs ask`만 Antigravity 절반을 읽습니다.
 
 | 티어 | Claude | Codex | Antigravity (`ocs ask`만) |
 | :--- | :--- | :--- | :--- |
@@ -46,11 +45,11 @@
 | `standard` | `sonnet` | `gpt-6.1-terra` | `gemini-3.8-flash-medium` |
 | `fast` | `haiku` | `gpt-6-luna` | `gemini-3.8-flash-low` |
 
-- Antigravity 열은 브리지를 만들 때 운영자의 계정이 접근할 수 있던 Flash 모델이며, 브리지를 시험해 볼 수 있도록 골랐습니다. 스크립트 주석은 Pro급 모델을 쓸 수 있게 되면 교체하라고 적고 있습니다. 모델 이름에 사고 수준이 들어 있으므로 세 티어는 한 모델 위에서 노력 수준으로 갈리며, `agy`는 호출자가 `--effort`를 줄 때만 이를 받습니다.
+- Antigravity 열은 브리지를 만들 때 운영자의 계정이 접근할 수 있던 Flash 모델이며, 브리지를 시험해 볼 수 있도록 골랐습니다. 그 파일의 주석은 Pro급 모델을 쓸 수 있게 되면 교체하라고 적고 있습니다. 모델 이름에 사고 수준이 들어 있으므로 세 티어는 한 모델 위에서 노력 수준으로 갈리며, `agy`는 호출자가 `--effort`를 줄 때만 이를 받습니다.
 - `--agent` 없이 부른 호출에는 역할이 없고 따라서 티어도 없습니다. 그러면 `ocs ask`와 `ocs team`은 `deep` 티어의 모델을 씁니다.
 - `--model`은 티어가 줄 모델을 대체하고, `--effort`는 추론 노력을 대체합니다.
-- Codex 노력: `ocs ask`는 모든 티어를 `medium`으로 실행합니다. `ocs team`은 `high`로 실행하되, 모델이 티어에서 나온 경우(`--model` 없음) standard 티어 역할은 `medium`으로 실행합니다. `--effort` 플래그나 재개된 워커에 기록된 노력이 이 기본값보다 우선합니다.
-- Claude 서브에이전트는 모델을 티어에서 가져오므로, 역할의 frontmatter에는 `model: opus`, `sonnet`, `haiku`가 들어갑니다. 노력도 `effort`로 들어가는데, 역할이 정한 값이 있으면 그 값을, 없으면 `deep`은 `medium`, `standard`는 `high`, `fast`는 `medium`을 씁니다. 이 필드가 없으면 리드와 다른 모델의 서브에이전트는 리드의 수준이 아니라 그 모델의 기본값으로 실행됩니다. 리드는 `Agent` 호출 한 번에 `effort`를 넘겨 이 값을 바꿀 수 있습니다.
+- Codex 노력(`ocs ask`와 `ocs team`이 같습니다): `deep`은 `medium`, `standard`는 `high`, `fast`는 `medium`입니다. `--effort` 없이 `--model`만 주면 `medium`으로 실행하는데, 티어의 노력은 그 티어의 모델을 위해 고른 값이기 때문입니다. `--effort` 플래그나 재개된 워커에 기록된 노력이 이 기본값보다 우선합니다.
+- Claude 서브에이전트는 모델을 티어에서 가져오므로, 역할의 frontmatter에는 `model: opus`, `sonnet`, `haiku`가 들어갑니다. 노력도 `effort`로 들어가는데, `deep`은 `medium`, `standard`는 `high`, `fast`는 `medium`이며 `analyst`, `architect`, `code-reviewer`, `critic`만 `high`입니다. 이 역할별 예외는 `agents/`의 역할 파일이 아니라 티어 소스에 있으며, 역할 파일에 `effort:` 줄이 있으면 `render-agents`가 거부합니다. 이 필드가 없으면 리드와 다른 모델의 서브에이전트는 리드의 수준이 아니라 그 모델의 기본값으로 실행됩니다. 리드는 `Agent` 호출 한 번에 `effort`를 넘겨 이 값을 바꿀 수 있습니다.
 
 ## Claude에서의 읽기 전용 변환
 

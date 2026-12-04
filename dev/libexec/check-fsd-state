@@ -4373,7 +4373,7 @@ def _section_flow_join_full_drive():
         _assert_children_links_null("after closeout was entered", fsd_state)
 
 
-# Section "flow-select": which run is a stage's own. A nonterminal child beats a newer terminal one and the newest of several terminal ones is read; a child of another fsd run, one stamped before the flow, one of another stage or workflow, an unreadable one and one with a malformed pointer are not counted; a live pin and a completed pin beat a child, an aborted pin yields to the newest child that sorts after it and stays when there is none, an unreadable pin does not yield; the pin and the scan are read whatever the stage's status, and a skipped stage joins nothing.
+# Section "flow-select": which run is a stage's own. A nonterminal child beats a newer terminal one and the newest of several terminal ones is read; a child of another fsd run, one stamped before the flow, one of another stage or workflow, an unreadable one and one with a malformed pointer are not counted; a live pin and a completed pin beat a child, an aborted pin yields to the newest child that sorts after it and stays when there is none, an unreadable pin does not yield; the pin and the scan are read whatever the stage's status, and a skipped stage joins nothing. A pinned execute run whose lifecycle is a list or an object does not crash a paused `close` or a `resume`, and an aborted pin keeps the pin when the only run after it has such a lifecycle.
 
 def _section_flow_select():
     with tempfile.TemporaryDirectory() as tmp:
@@ -4492,6 +4492,13 @@ def _section_flow_select():
         pin_stage(fsd_state, "execute", pinned)
         expect_joined("an aborted pin with no child after it stays", view(), pinned, "kept")
 
+        # An aborted pin with only a later child whose lifecycle is corrupt keeps the pin: that child is no candidate, so it cannot be the newest run that yields the pin.
+        clear_children(execute_root)
+        pinned = clone_child(template, execute_root, "680101-000002-p", lifecycle="aborted")
+        clone_child(template, execute_root, "680101-000003-corrupt-after", flow=mine, lifecycle=[])
+        pin_stage(fsd_state, "execute", pinned)
+        expect_joined("an aborted pin with only a corrupt-lifecycle child after it stays", view(), pinned, "kept")
+
         # An unreadable pin does not yield, whether its file is damaged or gone.
         clear_children(execute_root)
         clone_child(template, execute_root, "680101-000002-q", flow=mine)
@@ -4540,6 +4547,43 @@ def _section_flow_select():
         live = clone_child(template, ralplan_root, "680101-000001-a", flow=mine)
         clone_child(template, ralplan_root, "680101-000002-b", flow=mine, lifecycle="aborted")
         expect_joined("a live ralplan child beats a newer aborted one", flow_view(work, fsd_state, "ralplan"), live, "flow")
+
+    # A pinned execute run whose lifecycle is not a string, with one fsd question unanswered: `close` pauses the run instead of raising, and `resume` returns it to active with execute pending, because a corrupt lifecycle is no terminal one. `_execute_lifecycle_or_none` and `resume` both read the lifecycle through `_lifecycle_of`; a raw read raises `TypeError: unhashable type` at the set membership.
+    for tag, corrupt_lifecycle in (("list", []), ("object", {})):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            work = base / "repo"
+            init_repo(work)
+            plan_path = work / f"plan-corrupt-{tag}.md"
+            write_plan(plan_path, "Approved")
+            fsd_state = flow_run(work, f"corrupt{tag}", str(plan_path))
+            run_id = read_json(fsd_state)["run_id"]
+            must(f"entering execute for the corrupt-{tag} lifecycle case", fsd(work, "enter", str(fsd_state), "execute"))
+            template = template_execute(work, base, plan_path)
+            execute_root = work / ".agents" / "kein" / "runs" / "execute"
+            corrupt = clone_child(template, execute_root, "680101-000001-corrupt", flow=flow_pointer(run_id, "execute", plan_path), lifecycle=corrupt_lifecycle)
+            pin_stage(fsd_state, "execute", corrupt)
+            qid = must(f"recording a question for the corrupt-{tag} lifecycle case", fsd(work, "question", str(fsd_state),
+                "--stage", "closeout", "--question", "does the corrupt run need a ruling?", "--options", "retry,abandon",
+                "--recommended", "retry", "--why-irreversible", "the owner's ruling is not something the flow can infer", "--parks", "whole run")).stdout.strip()
+            retro_path = fsd_state.parent / "retro.md"
+            retro_path.write_text(f"{qid} is unanswered; the pinned execute run's lifecycle is corrupt.\n")
+            closed = fsd(work, "close", str(fsd_state), "--retro", str(retro_path))
+            must(f"closing over a pinned execute run with a {tag} lifecycle and a question unanswered", closed)
+            if "Traceback" in closed.stderr:
+                failures.append(f"close raised over a pinned execute run with a {tag} lifecycle: {closed.stderr.strip()[-300:]}")
+            if read_json(fsd_state)["lifecycle"] != "paused":
+                failures.append(f"close did not pause over a pinned execute run with a {tag} lifecycle: {read_json(fsd_state)['lifecycle']}")
+            must(f"answering the question of the corrupt-{tag} lifecycle case", fsd(work, "answer", str(fsd_state), qid, "--text", "retry"))
+            resumed = fsd(work, "resume", str(fsd_state))
+            must(f"resuming over a pinned execute run with a {tag} lifecycle", resumed)
+            if "Traceback" in resumed.stderr:
+                failures.append(f"resume raised over a pinned execute run with a {tag} lifecycle: {resumed.stderr.strip()[-300:]}")
+            resumed_state = read_json(fsd_state)
+            if resumed_state["lifecycle"] != "active":
+                failures.append(f"resume did not return the run with a {tag} execute lifecycle to active: {resumed_state['lifecycle']}")
+            if resumed_state["stages"]["execute"]["status"] != "pending":
+                failures.append(f"resume did not reset execute to pending over a run with a {tag} lifecycle, which is no terminal one: {resumed_state['stages']['execute']['status']}")
 
 
 # Section "flow-seam-core": the seam between a stage and the one before it, as `status` prints it. `true` when a joined run started over what the stage before produced, `false` when both are known and differ, and the string `unverifiable` with one of four phrases when a side is not known: a run that carries no pointer, that records no input, an upstream stage that has not completed, a flow whose input is a plan. An interview ledger still `active` pinned with a stored `resolved_reference` is still not complete; a receipt from before `start` stored `plan.path` absolute, pinned by hand, names no plan fsd can place.

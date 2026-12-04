@@ -2,7 +2,6 @@
 description: Read-only adversarial quality gate for plans or explicitly scoped review.
 tier: deep
 sandbox_mode: read-only
-effort: high
 ---
 
 <Agent_Prompt>

@@ -158,7 +158,7 @@ claude plugin update kein@kein
 
 Restart Claude Code afterwards. The update only takes effect once the plugin's version has moved; see [the version trap](#the-version-trap-in-marketplace-mode). A symlinked checkout needs only `git pull`.
 
-In marketplace mode the rules link that `/kein:onboard` made points into the plugin's cache directory for the installed version. After an update it keeps serving the old rule, and later it can dangle, and `apply` then reports the rules step as blocked because the link "points elsewhere". To refresh it, remove `~/.claude/rules/kein-standing-prompt.md` (under `CLAUDE_CONFIG_DIR` if you set it) and run `/kein:onboard apply --step rules` again.
+In marketplace mode the rules link that `/kein:onboard` made points into the plugin's cache directory for the installed version. In the other install modes a link to a neighbouring folder is never taken for an old version, so `apply` leaves it blocked. After an update it keeps serving the old rule, and later it can dangle. `status` reports such a link as `stale`, and `/kein:onboard apply --step rules` re-points it at the installed version. A link that points anywhere else, such as another checkout's `plugin/`, stays blocked, because you may have chosen it; remove `~/.claude/rules/kein-standing-prompt.md` (under `CLAUDE_CONFIG_DIR` if you set it) yourself to replace it.
 
 ## Uninstall
 

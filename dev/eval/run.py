@@ -45,8 +45,12 @@ except KeyError as missing:
 #
 # Graders go the other way and stay at the role's tier: many narrow pass/fail calls, each
 # read on its own, nothing summed across judges.
-RANK_JUDGES = ["critic@codex:gpt-6.2-sol", "architect@codex:gpt-6.2-sol",
-               "verifier@codex:gpt-6.2-sol"]
+# The model is the deep tier's, read from the tier source rather than copied, so the judges follow it when it moves.
+sys.path.insert(0, str(KEIN_DEV_ROOT / "libexec" / "lib"))
+import tiers  # noqa: E402
+
+_JUDGE_MODEL = tiers.load(str(KEIN_REPO_ROOT / "plugin" / "libexec" / "lib" / "tiers.sh"))["CODEX_DEEP_MODEL"]
+RANK_JUDGES = [f"{role}@codex:{_JUDGE_MODEL}" for role in ("critic", "architect", "verifier")]
 
 # Plugins an arm can be given, by marketplace name, and the directory under the repository (or a
 # variant's checkout) each one ships from. A case names the ones it measures; the default is the

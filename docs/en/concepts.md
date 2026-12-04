@@ -52,7 +52,7 @@ Every role is also either read-only or write-capable. There are nine read-only r
 
 For a Claude subagent, read-only means the Write, Edit and NotebookEdit tools are removed. Bash stays, because these roles must run diagnostics, tests and history inspection, so keeping a read-only role from changing files through the shell is a matter of its prompt and not enforced by a tool. For a vendor worker, `ocs ask codex` runs Codex in its read-only sandbox, and `ocs ask antigravity` wraps `agy` in a macOS seatbelt profile that denies writes, since `agy` has no read-only mode of its own. [Agents reference](reference/agents.md) lists every role.
 
-On the Claude side the tier also sets a default reasoning effort: `medium` for `deep`, `high` for `standard`, `medium` for `fast`. A role that reviews or hunts for gaps (`analyst`, `architect`, `code-reviewer`, `critic`) sets `high` in its own frontmatter.
+On the Claude side the tier also sets a default reasoning effort: `medium` for `deep`, `high` for `standard`, `medium` for `fast`. A role that reviews or hunts for gaps (`analyst`, `architect`, `code-reviewer`, `critic`) runs at `high` instead, through a per-role override in the tier source, `plugin/libexec/lib/tiers.sh`, and not in the role's frontmatter. The Codex side sets an effort per tier too, the same in `ocs ask` and `ocs team`: `medium` for `deep`, `high` for `standard`, `medium` for `fast`, and `medium` when `--model` comes with no `--effort`.
 
 Model names are not written into role prompts. They come from the tier, so a model change is a configuration change.
 

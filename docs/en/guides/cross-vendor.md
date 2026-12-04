@@ -34,7 +34,7 @@ The prompt it sends is the role prompt, then your user-wide and project worker l
 
 A long brief is a document, not a shell word. `--task-file <path>` reads it from a file, and `--task-file -` reads standard input.
 
-`--model` and `--effort` replace the model and effort the role's tier would give. By default Codex runs at medium effort for every tier.
+`--model` and `--effort` replace the model and effort the role's tier would give. By default Codex runs at `medium` effort for `deep` and `fast` and at `high` for `standard`, in `ocs ask` and `ocs team` alike. A `--model` with no `--effort` runs at `medium`, because a tier's effort was chosen for that tier's model.
 
 ### Codex
 
@@ -68,12 +68,12 @@ It needs Orca installed and running, with orchestration turned on (Settings > Ex
 
 What to know before using it:
 
-- **Trust.** Codex keeps a trust record per project in each home. If the worktree has none in the pinned home, `ocs team` refuses, because the worker would stop at a trust prompt with its brief unread. With the default worktree it refuses before creating anything. With `--worktree new` the worktree has already been created when the check runs, and the refusal says how to remove it. The refusal prints the `[projects."<path>"] trust_level = "trusted"` entry to add to the home's `config.toml`. A linked worktree inherits the main worktree's record.
+- **Trust.** Codex keeps a trust record per project in each home. If the worktree has none in the pinned home, `ocs team` refuses, because the worker would stop at a trust prompt with its brief unread. It refuses before creating anything on every path: with `--worktree new` it checks the main worktree the lane would branch from before Orca creates the worktree, so a refusal leaves nothing behind. The refusal prints the `[projects."<path>"] trust_level = "trusted"` entry to add to the home's `config.toml`. A linked worktree inherits the main worktree's record.
 - **Worktrees.** `--worktree` decides where the worker writes and defaults to the current one. Workers started at the same time in one worktree share every file in it, so give each its own with `--worktree new`, which creates an Orca-managed worktree (and runs the project's setup hook). `--branch <name>` names its branch. An absolute path reuses an existing worktree. A worktree you made yourself with `git worktree add` cannot host a worker, because Orca addresses only worktrees it knows.
 - **No git.** A Codex worker cannot commit, stash or check out. Its changes stay uncommitted on its branch, and the lead verifies and commits them.
 - **The report.** The worker writes a report to `.agents/kein/reports/<run_name>.md` and the command prints that path. That file is the deliverable. The run's own directory, with the spec, launch environment and Orca handles, is under `.agents/kein/runs/team/`, written whether or not you asked.
 - **Several lanes.** One invocation is one worker, and it blocks. To run several, background several invocations, each with `--worktree new`.
-- **Effort.** `ocs team` runs Codex at high effort, and at medium for a standard-tier role.
+- **Effort.** `ocs team` takes the same effort per tier as `ocs ask`: `medium` for `deep` and `fast`, `high` for `standard`, and `medium` when `--model` comes with no `--effort`.
 - **Update prompts.** The command turns off Codex's update check on startup, because Orca refuses to attach to a terminal showing one.
 
 Other forms:
@@ -104,7 +104,7 @@ Each role's tier picks the other vendor's model, as it picks a Claude subagent's
 | `standard` | `sonnet` | `gpt-6.1-terra` | `gemini-3.8-flash-medium` |
 | `fast` | `haiku` | `gpt-6-luna` | `gemini-3.8-flash-low` |
 
-These names are what the scripts in this version of the harness use. Use `--model` and `--effort` to override them for one call.
+These names and the efforts above are what the scripts in this version of the harness use, and they live in one file, `plugin/libexec/lib/tiers.sh`. Claude subagents run at `medium` for `deep`, `high` for `standard` and `medium` for `fast`, and `analyst`, `architect`, `code-reviewer` and `critic` run at `high`; those per-role overrides live in that file too, not in a role's frontmatter. Use `--model` and `--effort` to override them for one call.
 
 ## Moving a skill's lanes to another vendor
 

@@ -723,7 +723,7 @@ def _section_flow_guard_restart():
             failures.append(f"the recovery's start did not name the plan the ralplan run produced: {halves[1]!r}")
 
 
-# Section "flow-pin": `attach` of a ralplan or execute run is a pin with no belonging test, and the pin and the pointer meet by the rules the reader keeps. A pointer-less run over another plan, and one from another repository, are pinned and read `unverifiable` with `carries no pointer`; the pin is written absolute whatever spelling was typed, and its own path again, in any spelling and after the run went terminal, writes nothing; a ralplan state under `execute`, an unreadable file, a skipped stage, a missing file and a terminal fsd state are each refused with their own text and leave the state as it was; a completed receipt at a different path replaces a live pin and its `connected` is read; a newer pin replaces a live one and clears the `resolved_reference` an old-shape pin carried, so the plan `gap` names is the new run's; a live pin and a completed pin are read ahead of a newer child that names this flow, and an aborted pin yields to the newest child after it and stays when none is; a child started with `--flow` outside the standard place is joined only after `attach`, and then `close` completes; `attach` onto a `pending` stage enters it, and the pin's own path over an old-shape `resolved_reference` writes nothing.
+# Section "flow-pin": `attach` of a ralplan or execute run is a pin with no belonging test, and the pin and the pointer meet by the rules the reader keeps. A pointer-less run over another plan, and one from another repository, are pinned and read `unverifiable` with `carries no pointer`; the pin is written absolute whatever spelling was typed, and its own path again, in any spelling and after the run went terminal, writes nothing; a ralplan state under `execute`, an unreadable file, a skipped stage, a missing file and a terminal fsd state are each refused with their own text and leave the state as it was; a completed receipt at a different path replaces a live pin and its `connected` is read; a newer pin replaces a live one and clears the `resolved_reference` an old-shape pin carried, so the plan `gap` names is the new run's; a live pin and a completed pin are read ahead of a newer child that names this flow, and an aborted pin yields to the newest child after it and stays when none is; a child started with `--flow` outside the standard place is joined only after `attach`, and then `close` completes; `attach` onto a `pending` stage enters it, and the pin's own path over an old-shape `resolved_reference` writes nothing; an aborted old-shape pin's stored `resolved_reference` does not leak to the pointer-carrying child that replaces it, so `gap` names that child's plan and the stale one appears nowhere in its output.
 
 def expect_run(label, view, run, association):
     # The run a stage reads and how it was found, whatever the seam says.
@@ -962,6 +962,27 @@ def _section_flow_pin():
         before = file_identity(fsd_state)
         must("re-pinning the kept path over an old-shape resolved_reference", fsd(work, "attach", str(fsd_state), "ralplan", str(first)))  # pin: the same-path no-op leaves an old-shape resolved_reference alone
         expect_untouched("the same-path pin over an old-shape resolved_reference", fsd_state, before)
+
+        # An aborted old-shape pin yields to a newer pointer-carrying child, and the `resolved_reference` it stored is the pin's own: `_ralplan_output` uses it only for the pin, so the plan `gap` names is the newer child's.
+        work, fsd_state, requirements = ralplan_flow(base, "pin-aborted-stale")
+        old_run, _ = new_ralplan_child(work, "680101-000001-old-pin", requirements, extra=("--no-flow",))
+        abort_child(work, ralplan, old_run)
+        stale_plan = work / "plan-pin-aborted-stale-old.md"
+        write_plan(stale_plan, "Approved", "the plan an aborted old-shape pin still names")
+        hand_pin(fsd_state, "ralplan", old_run, resolved_reference=str(stale_plan))
+        newer, newer_plan = new_ralplan_child(work, "680101-000002-newer", requirements)
+        if read_json(newer).get("flow", {}).get("run") != read_json(fsd_state)["run_id"]:
+            failures.append("the newer ralplan child carries no pointer to the flow; the aborted-pin case proves nothing")
+        complete_ralplan_child(work, newer, newer_plan)
+        expect_run("aborted old-shape pin: yields to the newer child", stage_view(work, fsd_state, "ralplan"), newer, "flow")
+        gap_result = fsd(work, "gap", str(fsd_state))
+        if gap_result.returncode != 0:
+            failures.append(f"gap was refused over the aborted old-shape pin: {gap_result.stderr.strip()}")
+        else:
+            if json.loads(gap_result.stdout).get("action", "") != f"invoke /kein:execute {shlex.quote(str(newer_plan))}":
+                failures.append(f"gap did not name the newer child's plan over an aborted old-shape pin: {gap_result.stdout!r}")
+            if str(stale_plan) in gap_result.stdout or stale_plan.name in gap_result.stdout:
+                failures.append(f"the aborted old-shape pin's stored plan leaked into gap's output: {gap_result.stdout!r}")
 
 
 # Section "enter-occupant": `enter execute` over a run that already holds the worktree. A run that carries no pointer to this flow refuses the entry with the occupant and the `attach` that pins it, whatever it ran over, and the sentence naming what the old `enter` did is added only for the run the old `enter` would have adopted; the refusal writes nothing, prints no success line and, run in-process as the hook runs it, prints nothing. A run that names this flow, and the run the pin names, enter without anything written. At `gap`, with ralplan completed and execute still `pending`, a live run that names this flow and a pinned one each leave `invoke /kein:execute <plan>` with no occupant block, so the flow's own live run is never offered for abort; a run that does not is offered for abort, with the pin sentence only when its directory is stamped no earlier than the flow (one stamped in the flow's own second gets it, an unstamped one does not) and with the occupant quoted in both the `attach` hint and the sentence when the repository path holds a space. The pin answers only for the run it names, through any spelling of its path; a pointer that carries this flow's slug under another stamp, or fails `validate_flow`, is no pointer to this flow. In a ralplan-led flow the `legacy:` sentence compares with the plan ralplan produced. `enter` keeps its terminal, skipped and already-entered checks, and only `execute` looks at the occupant.

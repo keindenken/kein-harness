@@ -100,3 +100,15 @@ Closed 2026-12-04: the lesson was applied. The stage 4 plan's deletion gate is b
 Closed 2026-12-04 as moot: the validator requires the exact stage field set (`plugin/skills/fsd/scripts/state.py`), so a state written before `resolved_reference` existed (2026-09-23) cannot be checkpointed, but runs are temporary and no such state is left in this checkout; the accepted risk has nothing left to apply to.
 
 Was, among the accepted risks: fsd states written before `resolved_reference` existed are no longer writable; runs are temporary.
+
+## An old-shape pin's stored `resolved_reference` used for a non-pin child is caught by no check — closed 2026-12-04
+
+Closed 2026-12-04: `check-fsd-flow --only flow-pin` now builds an aborted old-shape pin with a stored `resolved_reference` and a newer pointer-carrying child, and fails when `_ralplan_output` uses the stored value for a run that is not the pin.
+
+**An old-shape pin's stored `resolved_reference` used for a non-pin child is caught by no check.** `_ralplan_output` returns the stored value only when the run is the pin (`state.py`, `_ralplan_output`), and no case builds an aborted old-shape pin with a stored reference that yields to a newer pointer child and asserts `gap`'s ralplan-completed row, the one that names execute's invocation, names the newer child's `plan.path`. **Reopen when** `_ralplan_output` or the pin's yielding rule changes, or such a state is seen; that case is the one to add.
+
+## The corrupt-lifecycle fix has regression proof only for `status`, `gap` and a pinned `status` — closed 2026-12-04
+
+Closed 2026-12-04: `check-fsd-state --only flow-select` now holds a paused `close` and a `resume` over a pinned execute run with a `[]` or `{}` lifecycle, and an aborted pin whose only later child has a `[]` lifecycle; each of the three mutations this item names (the raw read in `_execute_lifecycle_or_none`, the raw read in `resume`, the filter removed from the aborted-pin branch of `_joined_child`) fails its case.
+
+**The corrupt-lifecycle fix has regression proof only for `status`, `gap` and a pinned `status`.** `_lifecycle_of` guards every reader of a child's or a pinned run's lifecycle in the fsd script (`_joined_child`, `_unflowed_children`, `_seam`, `_occupant_is_what_enter_once_adopted`, `_execute_lifecycle_or_none`, `_execute_not_done_message`, `resume`), and a scratch copy with `resume` and `_execute_lifecycle_or_none` reverted to the raw read still passed `check-fsd-state --only flow-select,flow-diagnosis`, while `close` on its paused outcome raised `TypeError: unhashable type` for a pinned or pinless execute run with lifecycle `[]` or `{}`. **Reopen when** any of those readers is next edited: add a paused-`close` and a `resume` case with a corrupt pinned execute lifecycle to `flow-select`. The same gap holds for the filter in the aborted-pin branch of `_joined_child`: dropping it stayed green on every named section, while an aborted pin with only a later corrupt-lifecycle pointer child reads that child as joined; the case to add is an aborted pin with a later `[]`-lifecycle pointer child, expecting the pin kept.
