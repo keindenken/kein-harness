@@ -108,7 +108,7 @@ The provider is `codex`; `antigravity` is not accepted by `ocs team`. Orca must 
 
 What the command owns is the execution environment, because Orca's own agent launch takes one global command per vendor. The model comes from the role's tier. The Codex home is pinned as for `ocs ask`. The sandbox is `workspace-write` with network access enabled, which is the narrowest setting measured to let the worker both write in the worktree and reach Orca to report, plus the worktree's `.agents/` directory as an extra writable root, so the worker can write its report. Git state stays unwritable under this sandbox, so a Codex worker cannot commit, stash or check out; git stays with the lead.
 
-Before any worker or Orca Run is created, the command refuses when the worktree has no trust record in the pinned Codex home, because an untrusted directory stops the agent at a prompt that the brief would be typed into. The error prints the `[projects."<path>"]` entry to add to `config.toml`. It does not edit the operator's config. It also refuses when the Codex build no longer accepts the `developer_instructions` field that carries the role prompt.
+Before any worker, Orca Run or worktree is created, the command refuses when the worktree has no trust record in the pinned Codex home, because an untrusted directory stops the agent at a prompt that the brief would be typed into. The error prints the `[projects."<path>"]` entry to add to `config.toml`. It does not edit the operator's config. It also refuses when the Codex build no longer accepts the `developer_instructions` field that carries the role prompt.
 
 It writes, under the state directory of the worker's worktree:
 

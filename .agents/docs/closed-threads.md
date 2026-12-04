@@ -262,3 +262,9 @@ The direction is a home Run per lead: bound once at session start, so the lead i
 Closed 2026-12-04: both are fixed. `.claude/skills/bump-version/SKILL.md` (line 13) now names the root `.claude-plugin/marketplace.json`, and `plugin/skills/research/references/lanes.md` has no line about MCP servers. They were two clauses of the "Stale text" bullet under "Source defects the 2026-11-28 docs review surfaced" in `.agents/docs/open-threads.md`, which stays open for the rest of that item.
 
 The clauses as they stood: `.claude/skills/bump-version/SKILL.md` puts marketplace.json under `plugin/`; `plugin/skills/research/references/lanes.md` says the harness declares no MCP servers (`plugin/.mcp.json` declares two).
+
+## `ocs team --worktree new` creates the Orca worktree before the trust check — closed 2026-12-05
+
+Closed 2026-12-05: `ocs team --worktree new` now checks the main worktree the lane branches from before `orca worktree create`, and `check-ocs-launch` runs it against a stub `orca` whose log shows no `worktree create` for an untrusted home.
+
+`ocs team --worktree new` creates the Orca worktree (`ocs-team` ~351-361) before the trust-record check (~387-419), so an untrusted project leaves a worktree behind on refusal. Moving the check first would make "refuses before creating anything" true.
