@@ -6952,6 +6952,51 @@ def _section_default_run_path(tmp):
         if pathless_result.returncode != 0 or pathless_result.stdout.strip() != occupant:
             failures.append(f"{here}: through a symlinked project a pathless dispatch printed {pathless_result.stdout!r} while check-worktree named {occupant!r}, expected the same path: {pathless_result.stderr.strip()}")
 
+    # Case 23: a blocked or an interrupted run holds its worktree like an active one, so a pathless command finds it and bare check-worktree names the same path.
+    for lifecycle in ("blocked", "interrupted"):
+        repo_l, files_l = _dr_repo(tmp, f"dr-{lifecycle}", ["t1"])
+        state_l = _dr_start(repo_l, files_l, lifecycle, state_root=repo_l)
+        if state_l is None:
+            continue
+        held = _dr_state(state_l)
+        held["lifecycle"] = lifecycle
+        held["phase"] = lifecycle
+        state_l.write_text(json.dumps(held))
+        occupant = _dr_run(repo_l, "check-worktree", state_root=repo_l)
+        named = json.loads(occupant.stdout or "{}").get("occupying_state")
+        if occupant.returncode != 1 or named is None or Path(named).resolve() != state_l.resolve():
+            failures.append(f"{here}: a bare check-worktree over a {lifecycle} run exited {occupant.returncode} printing {occupant.stdout!r}, expected it to name {state_l}")
+        ended = _dr_run(repo_l, "abort", "--reason", "r", state_root=repo_l)
+        if ended.returncode != 0 or _dr_state(state_l)["lifecycle"] != "aborted":
+            failures.append(f"{here}: a pathless abort over a {lifecycle} run exited {ended.returncode} with stderr {ended.stderr.strip()!r} and left it {_dr_state(state_l)['lifecycle']}, expected the one live run found and aborted")
+
+    # Case 24: each source of the default lookup counts a blocked or an interrupted run as live on its own: a run stored outside the run root is found only through the claim file, and a run in the run root with no claim file only by the scan.
+    for lifecycle in ("blocked", "interrupted"):
+        repo_s, files_s = _dr_repo(tmp, f"dr-claim-{lifecycle}", ["t1"])
+        outside_s = files_s / "outside" / "state.json"
+        started = _dr_run(repo_s, "start", str(outside_s), "--kind", "brief", "--summary", "x", "--tasks", str(files_s / "tasks.json"), "--worktree", str(repo_s), state_root=repo_s)
+        if started.returncode != 0:
+            failures.append(f"{here}: starting a run outside the run root was refused: {started.stderr.strip()}")
+        else:
+            held = _dr_state(outside_s)
+            held["lifecycle"] = lifecycle
+            held["phase"] = lifecycle
+            outside_s.write_text(json.dumps(held))
+            ended = _dr_run(repo_s, "abort", "--reason", "r", state_root=repo_s)
+            if ended.returncode != 0 or _dr_state(outside_s)["lifecycle"] != "aborted":
+                failures.append(f"{here}: a pathless abort over a {lifecycle} run stored outside the run root exited {ended.returncode} with stderr {ended.stderr.strip()!r}, expected the claim file's run found and aborted")
+        repo_t, files_t = _dr_repo(tmp, f"dr-scan-{lifecycle}", ["t1"])
+        state_t = _dr_start(repo_t, files_t, lifecycle, state_root=repo_t)
+        if state_t is not None:
+            held = _dr_state(state_t)
+            held["lifecycle"] = lifecycle
+            held["phase"] = lifecycle
+            state_t.write_text(json.dumps(held))
+            state_module()._global_claim_path(repo_t).unlink(missing_ok=True)
+            ended = _dr_run(repo_t, "abort", "--reason", "r", state_root=repo_t)
+            if ended.returncode != 0 or _dr_state(state_t)["lifecycle"] != "aborted":
+                failures.append(f"{here}: a pathless abort over a {lifecycle} run with no claim file exited {ended.returncode} with stderr {ended.stderr.strip()!r}, expected the scan to find and abort it")
+
     # Case 22: a claim file that names a terminal run is not a live run, so the claim source is held to the same lifecycle as the scan.
     repo_c2, files_c2 = _dr_repo(tmp, "dr-stale-claim", ["t1"])
     stale = files_c2 / "stale" / "state.json"
