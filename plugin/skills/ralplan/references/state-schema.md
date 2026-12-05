@@ -51,10 +51,12 @@ Allowed nonterminal phases are `initializing`, `drafting`, `drafted`, `reviewing
 ```sh
 ocs state ralplan start   --run-root <run-root> --slug <slug> --plan <path> --summary <text> --lanes architect@claude,critic@claude [--input <path>] [--primed] [--max-rounds <n>] [--planner lead] [--flow <fsd state.json> | --no-flow]
 ocs state ralplan open    <state.json> [--lanes <roster>] [--max-rounds <higher>] # the next official round; a blocking role may change vendor here
-ocs state ralplan block   <state.json> --findings <file>  # the round's consolidated findings
+ocs state ralplan file-report  <state.json> --lane <lane key> [--file <path>]  # a review lane files its report; prints one summary line
+ocs state ralplan reopen-lane  <state.json> --lane <lane key>                  # move that lane's report aside so it can file again
+ocs state ralplan block   <state.json> [--findings <file>]  # the round's consolidated findings; omitted, the round's filed reports
 ocs state ralplan revised <state.json> [--closure <file>] # Planner's revision landed; omitting --closure clears it
-ocs state ralplan approve <state.json> [--findings <file>] [--verdict <lane>=<verdict>] # every blocking lane answered this hash
-ocs state ralplan fix     <state.json> --findings <file>  # after approval: REVISE findings corrected in the text, no new round
+ocs state ralplan approve <state.json> [--findings <file> | --deferrals <file>] [--verdict <lane>=<verdict>] # every blocking lane answered this hash
+ocs state ralplan fix     <state.json> (--findings <file> | --fixed <lane key>#<index> [--fixed ...])  # after approval: REVISE findings corrected in the text, no new round
 ocs state ralplan close   <state.json>                    # compact to the receipt
 ocs state ralplan abort   <state.json> --reason <text>
 ```
@@ -63,9 +65,23 @@ ocs state ralplan abort   <state.json> --reason <text>
 
 `--next <text>` overrides `next_action` on every command above but `close` and `abort`.
 
+## Filed reports
+
+A review lane files its report with `file-report`, which validates it with the checks `block` and `approve` run, writes it to `<run dir>/lane-reports/round-<N>/<lane key>.json` (the key encoded as one path component, `%3A` for `:`), and prints one line, `<lane key> <VERDICT> findings=<n> blocking=<b>`. It reads `state.json` to check the phase, the roster and the review hash, and writes nothing to it. The input is exactly one JSON object, or text holding exactly one fenced `json` block, which is how a Codex response arrives:
+
+```json
+{"verdict": "PASS|REVISE|BLOCK", "plan_sha256": "<review hash from the package>",
+ "findings": [{"claim": "", "evidence": "", "impact": "", "required_correction": "", "blocking": null}],
+ "uncertainty": ["<string>"]}
+```
+
+The command fills each finding's `lane`. It refuses a report that is not in the `reviewing` phase, a lane outside the roster, a `plan_sha256` other than the state's current review hash, a `deferral` in a finding, any finding the validators refuse, a verdict that disagrees with its findings, and a second report for the same lane and round. `reopen-lane` renames the current report to `<name>.superseded-<k>.json`, and a superseded file is read by nothing.
+
+A round whose directory holds a current report is a filed round. `block` and `approve` then take its reports, in roster order, with `lane` on each finding: every blocking lane must have filed, each report must carry this round's review hash, and `--findings` is refused. `approve --deferrals` is `[{"finding": "<lane key>#<index>", "reason": "", "caught_by": ""}]`, with `agreed_by` `{lane, answer}` exactly where a deferral needs it, and the index counts from 0 within that lane's findings. `fix --fixed <lane key>#<index>` refers to the approving round's reports the same way. A round with nothing filed takes `--findings` as before, and a bare `approve` there records `PASS` for every blocking lane.
+
 `approve` reads `Status` from the plan, so set `Status: Approved — ...` first. A second `approve` on the same round and review hash restates the approval until a `fix` is recorded, replacing the verdicts and the findings together. `--verdict <lane>=<verdict>` overrides one lane and is the only way to record an advisory lane, which is otherwise left unset.
 
-`revised` rewrites `closure` on every call, and an approved state refuses any closure entry but `CLOSED`, so a non-`CLOSED` one is cleared by setting `Status` back to `In Review` and running `revised` without `--closure`, then `open` for a fresh round before approving again. `fix --findings` takes the `REVISE` entries exactly as `approve` recorded them, with no ground and no deferral. `fix` is refused on a run whose `planner` is `lead`, and a lead-mode state or receipt carrying `fixes` is invalid: a lead-authored plan carries no fixes, so its `REVISE` findings stand as `approve` recorded them.
+`revised` rewrites `closure` on every call, and an approved state refuses any closure entry but `CLOSED`, so a non-`CLOSED` one is cleared by setting `Status` back to `In Review` and running `revised` without `--closure`, then `open` for a fresh round before approving again. `fix --findings` (or `--fixed`) takes the `REVISE` entries exactly as `approve` recorded them, with no ground and no deferral. `fix` is refused on a run whose `planner` is `lead`, and a lead-mode state or receipt carrying `fixes` is invalid: a lead-authored plan carries no fixes, so its `REVISE` findings stand as `approve` recorded them.
 
 `close` compacts an approved run to a `completed` receipt (plan hashes, `approvals`, the findings the plan stands over, `round`, and `fixes`/`primed`/`planner` when present); `abort` compacts to an `aborted` receipt. Neither is hand-written, and a receipt takes no further transition.
 

@@ -40,6 +40,8 @@ RALPLAN is `/kein:plan` under a consensus gate. After the plan is drafted, a fre
 
 Use it where the gate could really return `BLOCK`: the architecture is contested, an independent reader would plausibly disagree, or a wrong plan is expensive to discover late. For a plan nobody is likely to block, `/kein:plan` alone produces the same artifact without the review rounds. `--max-rounds <n>` bounds the rounds; `--primed` lets the reviewer who raised a block check its own correction.
 
+Each reviewer files its own report to disk and the lead reads one summary line per reviewer (`architect@claude REVISE findings=2 blocking=0`), which carries counts and no claim. The report's path follows from the run's layout; `block`, `approve` and `fix` consume the filed reports directly, and the planner is handed their paths. The reviewers cannot read one another's reports: a hook refuses it, as a speed bump rather than a lock (see [Configuration](../reference/configuration.md)).
+
 ## Execute: from a plan to a reviewed change
 
 ```

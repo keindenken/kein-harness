@@ -45,7 +45,13 @@ It does not inject repository instructions, by design: it cannot know whether a 
 
 So a codex lane's package is the official package from the review contract plus the repository instructions a native lane receives from its own environment.
 Do not restate the role prompt; `ask` already supplies it.
-Everything else in the review contract applies unchanged, including the review-content plan hash and the response shape.
+Everything else in the review contract applies unchanged, including the review-content plan hash and the response shape, except the filing command and the summary-line final message, which a codex package leaves out and replaces with a request for the report JSON as the whole answer (see "Filing a codex lane's report" below).
+
+## Filing a codex lane's report
+
+The package asks for the report JSON as the whole answer. Run `ocs ask codex --agent <role> --trace --task-file <package> >/dev/null`, so the response does not enter your context, then file `<trace dir>/response.txt` with `ocs state ralplan file-report <state.json> --lane <lane key> --file <that file>`, taking the trace directory from the `trace:` line on stderr. Two same-role codex lanes that finish in the same second share a trace directory, whichever run they belong to, and the last `response.txt` wins, so you can be handed another lane's response. That response carries the other run's `plan_sha256`, and `file-report` refuses it as stale; run the lane again. On any other refusal, dispatch one fresh codex lane with the refusal message appended to the package. If that fails too, write that one lane's JSON yourself and file it.
+
+No Claude hook reaches a codex lane, so `hooks/lane-guard.py` does not keep it blind of the other lanes' reports. The only protection is that nothing in its package names the reports; its read-only sandbox blocks writes and does not stop a read.
 
 ## Freshness and concurrency
 
@@ -85,9 +91,9 @@ Only a blocking lane's ground needs it: an advisory lane's verdict does not gate
 Before `approve`, resume each blocking lane whose ground you mean to defer and send it the finding as the lane wrote it, the deferral's `reason` and `caught_by`, and the unchanged plan path and review hash.
 A native lane is resumed with `SendMessage`; this is not an official round, so Dispatch's "never continue an existing agent" does not apply.
 The lane answers `AGREE` or `DISAGREE` with one line of reason.
-Only an `AGREE` is recorded, as `agreed_by`, `{lane, answer}` on the deferral inside the finding passed to `approve --findings`: `lane` is the finding's own lane key and `answer` the lane's one line.
 A `DISAGREE` leaves the ground standing, and step 6 answers it; at `fsd`'s round-5 exit the decision policy's refused-deferral end does.
 Replace the lane with a fresh agent of the same lane key (`<role>@<vendor>`), given the same material, when resuming is not possible: the lane is a codex lane, which `ocs ask` runs `--ephemeral` and cannot continue; `SendMessage` refuses the agent; or you no longer hold the agent's id after a compaction or a resume.
+Only an `AGREE` is recorded, as `agreed_by` `{lane, answer}` on the entry in `approve --deferrals`: `lane` is the finding's own lane key and `answer` the lane's one line.
 The state refuses a blocking lane's deferral without an `agreed_by` that names that lane and carries an answer.
 That you asked is not something it can see.
 

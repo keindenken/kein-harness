@@ -198,7 +198,9 @@ It writes `plans/<slug>.md`, or follows the project's own convention for plan ar
 
 Each official round dispatches new `kein:planner`, `kein:architect` and `kein:critic` agents, with the two blind reviewers in one message so they run concurrently. `--primed` lets a `BLOCK` correction go back to the reviewer that raised it. Without `--max-rounds`, about five unsuccessful rounds is a diagnostic trigger and not a limit. The skill ends with an approved plan or an explicit unapproved state, and it grants no execution authority. Under `--planner lead` no `kein:planner` is dispatched and the lead writes the plan; deferring a ground a blocking lane raised then needs that lane's agreement, and `REVISE` findings are carried rather than fixed after approval. The state machine is `ocs state ralplan`.
 
-It writes `plans/<slug>.md` and run state under `runs/ralplan/`.
+Each review lane files its own report with `ocs state ralplan file-report`, and the lead reads one line per lane, `<lane key> <VERDICT> findings=<n> blocking=<b>`. `block`, `approve` and `fix` take the round's filed reports themselves, so a lane's words are never retyped: `approve --deferrals` and `fix --fixed` refer to a finding by `<lane key>#<index>`, and the Planner is handed the reports' paths. `reopen-lane` moves a lane's report aside so the lane can be run again. The `lane-guard` hook keeps a reviewer subagent from reading what other lanes filed; it is a speed bump with named holes, listed in the configuration reference, and a Codex lane is outside it.
+
+It writes `plans/<slug>.md` and run state under `runs/ralplan/`, where each run's filed reports are under `lane-reports/`.
 
 ## research
 

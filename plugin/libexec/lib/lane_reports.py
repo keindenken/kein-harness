@@ -1,13 +1,18 @@
 """The directory a review lane's filed report lives in, and the tests that say whether a path or a shell word names it.
 
 The writers in the ralplan and execute state scripts and the lane guard hook take the directory name from here, so the hook and the writers cannot drift apart.
-Nothing here writes or reads a state file.
+Nothing here writes or reads a state file: filing touches only the report files, so concurrent lanes and several runs never contend for a state write.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
-from typing import Iterable, List, Optional
+import tempfile
+import time
+import urllib.parse
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 # A run's filed reports live under `<run dir>/lane-reports/`.
 REPORTS_DIR = "lane-reports"
@@ -78,3 +83,94 @@ def below_project(text: str, roots: Iterable[str]) -> str:
         if root and root != "/":
             text = text.replace(root + "/", "").replace(root, "")
     return text
+
+
+# `KEIN_LANE_REPORT_TEST_PAUSE` holds a number of seconds the writer sleeps between writing its temporary file and linking it, so a check can force two filings to overlap. Unset, it does nothing.
+TEST_PAUSE_VARIABLE = "KEIN_LANE_REPORT_TEST_PAUSE"
+_FENCED_JSON = re.compile(r"```json[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.DOTALL)
+_SUPERSEDED = ".superseded-"
+
+
+def encode_component(name: str) -> str:
+    """One path component for a name that may hold `/` or `:`, so a task id `api/auth` or a lane key `critic@claude:advisory` is a single file or directory name."""
+    return urllib.parse.quote(str(name), safe="@-._")
+
+
+def reports_dir(run_dir: Path) -> Path:
+    return Path(run_dir) / REPORTS_DIR
+
+
+def report_path(round_dir: Path, name: str) -> Path:
+    return Path(round_dir) / f"{encode_component(name)}.json"
+
+
+def extract_report(text: str) -> Dict[str, Any]:
+    """The report a lane wrote: the whole text is exactly one JSON object, or it holds exactly one fenced `json` block, which is how a Codex response arrives. Anything else is refused."""
+    stripped = text.strip()
+    if not stripped:
+        raise ValueError("the report is empty: pass exactly one JSON object on stdin or with --file")
+    blocks = _FENCED_JSON.findall(stripped)
+    if len(blocks) > 1:
+        raise ValueError(f"the input holds {len(blocks)} fenced json blocks: exactly one is expected")
+    candidate = blocks[0] if blocks else stripped
+    try:
+        payload = json.loads(candidate)
+    except ValueError as error:
+        raise ValueError(f"the report is not JSON: {error}")
+    if not isinstance(payload, dict):
+        raise ValueError("the report must be exactly one JSON object")
+    return payload
+
+
+class ReportExists(ValueError):
+    """The no-clobber write found the name taken."""
+
+
+def write_new(path: Path, text: str) -> None:
+    """Write `text` to `path` only if nothing is there: a temporary file in the same directory, linked to the final name, which fails when the name exists, so two filings for one name cannot both succeed."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(dir=str(path.parent), prefix=".filing-", suffix=".tmp")
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        pause = os.environ.get(TEST_PAUSE_VARIABLE)
+        if pause:
+            time.sleep(float(pause))
+        try:
+            os.link(temporary, str(path))
+        except FileExistsError:
+            raise ReportExists(f"a report is already filed at {path}; `reopen-lane` moves it aside when the lane is to be run again")
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+
+
+def reopen(path: Path) -> Path:
+    """Move the current report aside as `<name>.superseded-<k>.json`, k the next free integer. Consumers ignore superseded files."""
+    path = Path(path)
+    if not path.exists():
+        raise ValueError(f"no report is filed at {path}")
+    stem = path.name[: -len(".json")]
+    k = 1
+    while True:
+        target = path.with_name(f"{stem}{_SUPERSEDED}{k}.json")
+        if not target.exists():
+            os.rename(str(path), str(target))
+            return target
+        k += 1
+
+
+def current_reports(round_dir: Path) -> List[Path]:
+    """The reports a round's directory holds now: every `.json` that is not a superseded file or a temporary one."""
+    directory = Path(round_dir)
+    if not directory.is_dir():
+        return []
+    return sorted(
+        entry for entry in directory.iterdir()
+        if entry.is_file() and entry.name.endswith(".json") and not entry.name.startswith(".") and _SUPERSEDED not in entry.name
+    )

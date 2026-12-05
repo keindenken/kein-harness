@@ -198,7 +198,9 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 공식 라운드마다 새 `kein:planner`, `kein:architect`, `kein:critic` 에이전트를 디스패치하며, 블라인드 리뷰어 둘은 한 메시지에 담아 동시에 실행합니다. `--primed`는 `BLOCK` 수정 결과를 그것을 낸 리뷰어에게 되돌려 보내게 합니다. `--max-rounds`가 없으면 실패한 라운드가 대략 다섯 번 쌓인 것은 한도가 아니라 진단 신호입니다. 스킬은 승인된 계획 또는 명시적인 미승인 상태로 끝나며, 실행 권한은 주지 않습니다. `--planner lead`에서는 `kein:planner`를 디스패치하지 않고 리드가 계획을 쓰며, 그때 block하는 레인이 지적한 근거를 보류하려면 그 레인의 동의가 필요하고 `REVISE` 발견은 승인 뒤에 고치지 않고 그대로 안고 갑니다. 상태 머신은 `ocs state ralplan`입니다.
 
-`plans/<slug>.md`와 `runs/ralplan/` 아래의 런 상태를 씁니다.
+각 리뷰 레인은 `ocs state ralplan file-report`로 자기 보고서를 직접 제출하고, 리드는 레인마다 한 줄, `<lane key> <VERDICT> findings=<n> blocking=<b>`만 읽습니다. `block`, `approve`, `fix`는 그 라운드의 제출된 보고서를 직접 가져가므로 레인의 말을 다시 옮겨 적는 일이 없습니다. `approve --deferrals`와 `fix --fixed`는 발견을 `<lane key>#<index>`로 가리키고, Planner에게는 보고서의 경로를 넘깁니다. `reopen-lane`은 레인의 보고서를 옆으로 치워 그 레인을 다시 돌릴 수 있게 합니다. `lane-guard` 훅은 리뷰어 서브에이전트가 다른 레인이 제출한 것을 읽지 못하게 하지만, 이름 붙은 구멍이 있는 속도 방지턱이며 구멍은 설정 레퍼런스에 있고 Codex 레인은 그 밖에 있습니다.
+
+`plans/<slug>.md`와 `runs/ralplan/` 아래의 런 상태를 쓰며, 각 런이 제출받은 보고서는 그 아래 `lane-reports/`에 있습니다.
 
 ## research
 

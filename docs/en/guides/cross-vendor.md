@@ -123,6 +123,7 @@ Details that matter when you use them:
 
 - Every vendor review lane is run with `--trace` and `--task-file`.
 - A role that is write-capable runs natively under `--reviewer`, whatever it names, because `ocs ask` refuses it.
+- In a `ralplan` round, a Codex review lane's report is filed by the lead. The package asks for the report JSON as the whole answer, the lead runs the lane with `--trace` and discards stdout, then files `<trace dir>/response.txt` with `file-report --file`, taking the directory from the `trace:` line on stderr. A response from another run carries that run's plan hash and is refused as stale, which matters because two same-role Codex lanes that finish in the same second share a trace directory. No Claude hook reaches a Codex lane, so the lane-guard hook does not keep it blind of other lanes' reports.
 - A codex executor works best in its own worktree: `--worktree new --branch <type>/<slug>`. Its changes stay uncommitted on that branch for the lead to verify and commit, and the tree stays until the task is accepted, because a correction resumes the worker in it.
 - The lead must put the repository's instructions into every package it sends, since the bridge sends only the role prompt, worker layers and the task.
 - `--executor lead` is not a vendor. It lets the lead implement a task itself instead of delegating it. It does not combine with `--executor codex`, since `--executor` takes one value. The skills reference describes it under `execute`.

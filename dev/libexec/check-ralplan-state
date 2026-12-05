@@ -211,7 +211,7 @@ help_norm() { status=0; COLUMNS=1000 NO_COLOR=1 $CMD "$@" --help >"$WORK/help.ou
 help_norm
 cp "$WORK/help.norm" "$WORK/help.top"
 if [ "$status" -ne 0 ] || [ -s "$WORK/err" ]; then fail "--help exited $status with stderr: $(cat "$WORK/err")"; fi
-want_names=$(printf '%s\n' validate-plan reconcile checkpoint start open block revised approve fix close abort | sort | tr '\n' ' ')
+want_names=$(printf '%s\n' validate-plan reconcile checkpoint start open block revised approve fix close abort file-report reopen-lane | sort | tr '\n' ' ')
 got_names=$(grep -o '{[^{}]*}' "$WORK/help.top" | tr -d '{}' | while read -r group; do printf '%s\n' "$group" | tr ',' '\n' | sort | tr '\n' ' '; printf '\n'; done | sort -u || true)
 [ "$got_names" = "$want_names" ] || fail "--help lists the names '$got_names' in its usage and choices lines, expected '$want_names' in each"
 # The list is held whole as well as row by row, so a row added for a command that has none, or text added to the list, shows: with each known row taken out of the list section, which runs from the last choices group to `options:` or `optional arguments:` whichever the Python version prints, nothing may remain.
@@ -231,12 +231,14 @@ reconcile||[-h] path
 checkpoint|promote a hand-authored candidate; the escape hatch for a state no transition names|[-h] destination candidate
 start|first checkpoint of a run|[-h] [--run-root RUN_ROOT] [--slug SLUG] --plan PLAN --summary SUMMARY --lanes LANES [--input REFERENCE] [--working-directory WORKING_DIRECTORY] [--repository REPOSITORY] [--primed] [--max-rounds MAX_ROUNDS] [--planner {lead}] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]
 open|open the next official round|[-h] [--lanes LANES] [--max-rounds MAX_ROUNDS] [--next NEXT_ACTION] destination
-block|record the round's consolidated findings and return to Planner|[-h] --findings FINDINGS [--next NEXT_ACTION] destination
+block|record the round's consolidated findings and return to Planner|[-h] [--findings FINDINGS] [--next NEXT_ACTION] destination
 revised|Planner's revision has landed; clears the findings|[-h] [--closure CLOSURE] [--next NEXT_ACTION] destination
-approve|record every blocking lane's verdict at the current review hash, and what the plan stands over|[-h] [--findings FINDINGS] [--verdict LANE=VERDICT] [--next NEXT_ACTION] destination
-fix|after approval, record REVISE findings corrected in the plan without another round|[-h] --findings FINDINGS [--next NEXT_ACTION] destination
+approve|record every blocking lane's verdict at the current review hash, and what the plan stands over|[-h] [--findings FINDINGS] [--deferrals DEFERRALS] [--verdict LANE=VERDICT] [--next NEXT_ACTION] destination
+fix|after approval, record REVISE findings corrected in the plan without another round|[-h] [--findings FINDINGS] [--fixed LANE#INDEX] [--next NEXT_ACTION] destination
 close|compact an approved run to its receipt|[-h] destination
 abort|compact to an aborted receipt|[-h] --reason REASON destination
+file-report|a review lane files its report: validated, written beside the run, one summary line printed|[-h] --lane LANE [--file REPORT_FILE] destination
+reopen-lane|move a lane's filed report aside so the lane can file again|[-h] --lane LANE destination
 EOF
 case $listing in *[!\ ]*) fail "--help's command list holds more than the rows of the table above, left over:$listing" ;; esac
 # One line per argument that has a help text: the command, then the text.
@@ -257,11 +259,16 @@ start|join this fsd run (its state.json) instead of detecting one
 start|do not join an fsd run
 open|a new roster for this round; a blocking role may change vendor here and may not leave
 open|raise the run's round bound, to continue past it
-block|JSON array of findings
+block|JSON array of findings; omit to take the round's filed reports
 revised|JSON array of per-item closure dispositions from a primed reader; omit to record none
-approve|JSON array of the findings the approved plan stands over
+approve|JSON array of the findings the approved plan stands over; omit to take the round's filed reports
+approve|JSON array of {finding: <lane key>#<index>, reason, caught_by[, agreed_by]} over the filed reports
 approve|override one lane; repeatable. Blocking lanes are otherwise derived from --findings; advisory lanes stay unset unless named here
 fix|JSON array of the approved findings the correction answered, exactly as approval recorded them
+fix|a finding of the approving round's filed reports the correction answered; repeatable
+file-report|the lane's roster key, e.g. critic@claude
+file-report|read the report from this file, a JSON object or text holding one fenced json block; default stdin
+reopen-lane|the lane's roster key
 EOF
 
 # --- flow pointer ---
@@ -646,6 +653,256 @@ header "In Review" "" "lead block body v0"
 must open "$ST6"
 must block "$ST6" --findings "$WORK/f.json"
 want_json "lead run (after block)" "$ST6" next_action '"revise the same artifact yourself"'
+
+# --- filed reports ---
+
+# A review lane files its report with `file-report`, which validates it with the validators `block` and `approve` run, writes it beside the run and prints one summary line; `block`, `approve` and `fix` read the round's reports when no lead-written file is given.
+# Each run has its own plan file, so the cases do not rewrite one another's text.
+fr_plan() { printf '# Filed plan\n\nStatus: %s\n\n---\n\n%s\n' "$2" "$3" > "$1"; }
+fr_hash() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["plan"]["review_sha256"])' "$1"; }
+# fr_report <out> <verdict> <plan hash> <findings json>: a lane's report as the lane writes it.
+fr_report() { python3 -c 'import json, sys
+out, verdict, digest, findings = sys.argv[1:5]
+json.dump({"verdict": verdict, "plan_sha256": digest, "findings": json.loads(findings), "uncertainty": ["u"]}, open(out, "w"))' "$@"; }
+# fr_find <claim> <blocking json>: one finding as a lane writes it, with no lane key.
+fr_find() { printf '{"claim":"%s","evidence":"e","impact":"i","required_correction":"r","blocking":%s}' "$1" "$2"; }
+# fr_start <name> <lanes> [extra start flags]: a run in round 1, with its own plan file in $FPLAN and its state in $FST.
+fr_start() {
+  FST="$WORK/fr-$1/state.json"; FPLAN="$WORK/fr-$1.md"; FBODY="fr body of $1"; lanes=$2; shift 2
+  fr_plan "$FPLAN" Draft "$FBODY"
+  $CMD start "$FST" --plan "$FPLAN" --summary "Filed $FST" --lanes "$lanes" "$@" >/dev/null 2>"$WORK/err" || fail "filed reports: start of $FST failed: $(cat "$WORK/err")"
+  fr_plan "$FPLAN" "In Review" "$FBODY"
+  $CMD open "$FST" >/dev/null 2>"$WORK/err" || fail "filed reports: open of $FST failed: $(cat "$WORK/err")"
+  FHASH=$(fr_hash "$FST")
+  FDIR=$(dirname "$FST")/lane-reports/round-1
+}
+# filing <lane> <report file> [file-report flags]: the status, stdout and stderr in $status, $WORK/out and $WORK/err.
+filing() { flane=$1; frep=$2; shift 2; status=0; $CMD file-report "$FST" --lane "$flane" "$@" <"$frep" >"$WORK/out" 2>"$WORK/err" || status=$?; }
+# refused_filing <label> <stderr substring> <lane> <report file> [flags]: exit 1, the substring on stderr, and no new file in the round's directory.
+refused_filing() {
+  label=$1; want=$2; shift 2
+  before=$(ls -A "$FDIR" 2>/dev/null | wc -l)
+  filing "$@"
+  { [ "$status" -eq 1 ] && grep -qF -e "$want" "$WORK/err"; } || fail "filed reports: $label: exit $status, stderr '$(cat "$WORK/err")', expected exit 1 holding '$want'"
+  [ "$(ls -A "$FDIR" 2>/dev/null | wc -l)" -eq "$before" ] || fail "filed reports: $label left a file in the round's directory"
+}
+FR_NONE=null
+FR_GROUND='"architecture"'
+
+# 1. Filing: the summary line alone on stdout, the file where the layout says, the lane filled in, and state.json untouched.
+fr_start one architect@claude,critic@claude
+cp "$FST" "$WORK/fr-one-before.json"
+fr_report "$WORK/fr-arch.json" REVISE "$FHASH" "[$(fr_find c1 $FR_NONE)]"
+filing architect@claude "$WORK/fr-arch.json"
+{ [ "$status" -eq 0 ] && printf '%s\n' "architect@claude REVISE findings=1 blocking=0" | cmp -s - "$WORK/out"; } || fail "filed reports: a valid report exited $status and printed '$(cat "$WORK/out")', not that line and one newline; stderr: $(cat "$WORK/err")"
+[ -s "$FDIR/architect@claude.json" ] || fail "filed reports: the report is not at <run>/lane-reports/round-1/architect@claude.json"
+want_json "filed reports" "$FDIR/architect@claude.json" lane '"architect@claude"'
+python3 -c 'import json, sys
+finding = json.load(open(sys.argv[1]))["findings"][0]
+raise SystemExit(0 if finding == {"lane": "architect@claude", "claim": "c1", "evidence": "e", "impact": "i", "required_correction": "r", "blocking": None} else 1)' "$FDIR/architect@claude.json" || fail "filed reports: the stored finding is not the lane's finding with the lane filled in"
+cmp -s "$WORK/fr-one-before.json" "$FST" || fail "filed reports: file-report changed state.json"
+FILED_PATH="$FDIR/architect@claude.json"
+ONE_ST=$FST; ONE_PLAN=$FPLAN; ONE_BODY=$FBODY; ONE_HASH=$FHASH; ONE_DIR=$FDIR
+
+# 2. Refusals, each exit 1 with the validator's own words and no new file.
+fr_report "$WORK/fr-vibes.json" REVISE "$FHASH" "[$(fr_find c2 '"vibes"')]"
+refused_filing "a blocking ground outside the vocabulary" "blocking must be null or one of" critic@claude "$WORK/fr-vibes.json"
+fr_report "$WORK/fr-noground.json" BLOCK "$FHASH" "[]"
+refused_filing "BLOCK with no ground" "returned BLOCK with no finding of its own naming a ground" critic@claude "$WORK/fr-noground.json"
+fr_report "$WORK/fr-passfind.json" PASS "$FHASH" "[$(fr_find c3 $FR_NONE)]"
+refused_filing "PASS over a finding" "returned PASS over its own recorded finding" critic@claude "$WORK/fr-passfind.json"
+fr_report "$WORK/fr-stale.json" PASS "$(printf '%064d' 7)" "[]"
+refused_filing "a stale plan hash" "the plan moved since the lane read it" critic@claude "$WORK/fr-stale.json"
+fr_report "$WORK/fr-clean.json" PASS "$FHASH" "[]"
+python3 -c 'import json, sys
+report = json.load(open(sys.argv[1]))
+report["verdict"] = ["PASS"]
+json.dump(report, open(sys.argv[2], "w"))' "$WORK/fr-clean.json" "$WORK/fr-verdictlist.json"
+refused_filing "a verdict that is a list" "verdict must be one of" critic@claude "$WORK/fr-verdictlist.json"
+fr_report "$WORK/fr-blocklist.json" REVISE "$FHASH" '[{"claim":"c","evidence":"e","impact":"i","required_correction":"r","blocking":["scope"]}]'
+refused_filing "a blocking ground that is a list" "blocking must be null or one of" critic@claude "$WORK/fr-blocklist.json"
+grep -qF Traceback "$WORK/err" && fail "filed reports: a list where a string belongs ended in a traceback"
+refused_filing "a lane outside the roster" "is not in the roster" critic@codex "$WORK/fr-clean.json"
+python3 -c 'import json, sys
+report = json.load(open(sys.argv[1]))
+report["verdict"] = "BLOCK"
+report["findings"] = [{"claim": "c", "evidence": "e", "impact": "i", "required_correction": "r", "blocking": "scope", "deferral": {"reason": "r", "caught_by": "c"}}]
+json.dump(report, open(sys.argv[2], "w"))' "$WORK/fr-clean.json" "$WORK/fr-deferral.json"
+refused_filing "a deferral in a lane's report" "deferral" critic@claude "$WORK/fr-deferral.json"
+refused_filing "a second filing for the same lane" "already filed" architect@claude "$WORK/fr-arch.json"
+printf 'one\n```json\n{"a": 1}\n```\ntwo\n```json\n{"b": 2}\n```\n' > "$WORK/fr-two-blocks.txt"
+refused_filing "two fenced blocks" "fenced json blocks" critic@claude /dev/null --file "$WORK/fr-two-blocks.txt"
+printf 'not json at all' > "$WORK/fr-notjson.txt"
+refused_filing "text with no JSON" "not JSON" critic@claude /dev/null --file "$WORK/fr-notjson.txt"
+# A Codex response: one fenced block inside prose is taken.
+{ printf 'Here is my report.\n```json\n'; cat "$WORK/fr-clean.json"; printf '\n```\nDone.\n'; } > "$WORK/fr-codex.txt"
+
+# 3. Reopen: the report moves aside and a second filing succeeds; block reads only the new one.
+$CMD reopen-lane "$FST" --lane architect@claude >"$WORK/out" 2>"$WORK/err" || fail "filed reports: reopen-lane failed: $(cat "$WORK/err")"
+[ ! -s "$WORK/out" ] || fail "filed reports: reopen-lane printed on stdout: $(cat "$WORK/out")"
+[ -s "$FDIR/architect@claude.superseded-1.json" ] && [ ! -e "$FDIR/architect@claude.json" ] || fail "filed reports: reopen-lane did not leave architect@claude.superseded-1.json in place of the report"
+fr_report "$WORK/fr-arch2.json" REVISE "$FHASH" "[$(fr_find c1b $FR_NONE)]"
+filing architect@claude "$WORK/fr-arch2.json"
+[ "$status" -eq 0 ] || fail "filed reports: a filing after reopen-lane was refused: $(cat "$WORK/err")"
+
+# 3b. A superseded report is not a filed one: with the only report moved aside, the round counts as having nothing filed, so --findings is taken, and a bare block says nothing is filed.
+fr_start threeb architect@claude,critic@claude
+fr_report "$WORK/fr3b-arch.json" PASS "$FHASH" "[]"
+filing architect@claude "$WORK/fr3b-arch.json"
+$CMD reopen-lane "$FST" --lane architect@claude >/dev/null 2>"$WORK/err" || fail "filed reports: reopen-lane of a lone report failed: $(cat "$WORK/err")"
+status=0; $CMD block "$FST" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -ne 0 ] && grep -qF 'no lane has filed for round' "$WORK/err"; } || fail "filed reports: a bare block over only a superseded report exited $status and said '$(cat "$WORK/err")'"
+printf '[{"lane":"critic@claude","claim":"c","evidence":"e","impact":"i","required_correction":"r","blocking":"architecture"}]\n' > "$WORK/fr3b-findings.json"
+$CMD block "$FST" --findings "$WORK/fr3b-findings.json" >/dev/null 2>"$WORK/err" || fail "filed reports: block --findings over only a superseded report was refused: $(cat "$WORK/err")"
+
+# 3c. A report read at one plan text is not consumed after the plan moved.
+fr_start threec architect@claude,critic@claude
+fr_report "$WORK/fr3c-arch.json" PASS "$FHASH" "[]"
+fr_report "$WORK/fr3c-crit.json" BLOCK "$FHASH" "[$(fr_find k0 $FR_GROUND)]"
+filing architect@claude "$WORK/fr3c-arch.json"; filing critic@claude "$WORK/fr3c-crit.json"
+fr_plan "$FPLAN" "In Review" "$FBODY, edited after the lanes read it"
+cp "$FST" "$WORK/fr3c-before.json"
+status=0; $CMD block "$FST" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -ne 0 ] && grep -qF 'the plan moved since the lane read it' "$WORK/err" && cmp -s "$WORK/fr3c-before.json" "$FST"; } || fail "filed reports: a block over reports read at an earlier plan text exited $status and said '$(cat "$WORK/err")', or changed the state"
+
+# Back to the run of cases 1 to 3 for case 4.
+FST=$ONE_ST; FPLAN=$ONE_PLAN; FBODY=$ONE_BODY; FHASH=$ONE_HASH; FDIR=$ONE_DIR
+
+# 4. block: an unfiled blocking lane holds it back; with both filed the state's findings are the union in roster order and round-1-findings.json holds the same; --findings is refused beside filed reports.
+cp "$FST" "$WORK/fr-one-pre-block.json"
+status=0; $CMD block "$FST" >"$WORK/out" 2>"$WORK/err" || status=$?
+{ [ "$status" -ne 0 ] && grep -qF 'critic@claude has not filed for round' "$WORK/err" && cmp -s "$WORK/fr-one-pre-block.json" "$FST"; } || fail "filed reports: block with an unfiled blocking lane exited $status and said '$(cat "$WORK/err")', or changed the state"
+fr_report "$WORK/fr-crit.json" BLOCK "$FHASH" "[$(fr_find c4 $FR_GROUND)]"
+filing critic@claude "$WORK/fr-crit.json"
+{ [ "$status" -eq 0 ] && [ "$(cat "$WORK/out")" = "critic@claude BLOCK findings=1 blocking=1" ]; } || fail "filed reports: a BLOCK report exited $status and printed '$(cat "$WORK/out")'"
+printf '[]\n' > "$WORK/fr-empty.json"
+status=0; $CMD block "$FST" --findings "$WORK/fr-empty.json" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -ne 0 ] && grep -qF 'drop --findings' "$WORK/err" && cmp -s "$WORK/fr-one-pre-block.json" "$FST"; } || fail "filed reports: block --findings beside filed reports exited $status and said '$(cat "$WORK/err")', or changed the state"
+$CMD block "$FST" >/dev/null 2>"$WORK/err" || fail "filed reports: block over both filed reports failed: $(cat "$WORK/err")"
+python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+saved = json.load(open(sys.argv[2]))
+claims = [(item["lane"], item["claim"]) for item in state["findings"]]
+raise SystemExit(0 if claims == [("architect@claude", "c1b"), ("critic@claude", "c4")] and saved == state["findings"] else 1)' "$FST" "$(dirname "$FST")/round-1-findings.json" || fail "filed reports: block's findings are not the union of the current reports in roster order, or round-1-findings.json differs from them"
+# The union is in roster order, which `start` fixes as architect before critic whatever order --lanes names: filing the critic first means filing order, file mtime and directory listing order each give the other sequence.
+fr_start fourb critic@claude,architect@claude
+fr_report "$WORK/fr4b-arch.json" REVISE "$FHASH" "[$(fr_find ba $FR_NONE)]"
+fr_report "$WORK/fr4b-crit.json" BLOCK "$FHASH" "[$(fr_find bk $FR_GROUND)]"
+filing critic@claude "$WORK/fr4b-crit.json"; sleep 1; filing architect@claude "$WORK/fr4b-arch.json"
+$CMD block "$FST" >/dev/null 2>"$WORK/err" || fail "filed reports: block over reports filed critic first failed: $(cat "$WORK/err")"
+python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+raise SystemExit(0 if [item["lane"] for item in state["findings"]] == ["architect@claude", "critic@claude"] else 1)' "$FST" || fail "filed reports: block did not put the findings in roster order, architect before critic, when the critic filed first"
+FST=$ONE_ST; FPLAN=$ONE_PLAN; FBODY=$ONE_BODY; FHASH=$ONE_HASH; FDIR=$ONE_DIR
+
+# A run past block is revising, so a lane may not file into it.
+fr_report "$WORK/fr-late.json" PASS "$FHASH" "[]"
+status=0; $CMD file-report "$FST" --lane critic@claude <"$WORK/fr-late.json" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -eq 1 ] && grep -qF 'reviewing phase' "$WORK/err"; } || fail "filed reports: a filing into a revising run exited $status and said '$(cat "$WORK/err")'"
+
+# 5. approve over a deferral, by reference; the lane's words stay as it wrote them.
+fr_start five architect@claude,critic@claude
+fr_report "$WORK/fr5-arch.json" REVISE "$FHASH" "[$(fr_find a0 $FR_NONE)]"
+fr_report "$WORK/fr5-crit.json" BLOCK "$FHASH" "[$(fr_find k0 $FR_GROUND)]"
+filing architect@claude "$WORK/fr5-arch.json"; filing critic@claude "$WORK/fr5-crit.json"
+printf '[{"finding":"critic@claude#0","reason":"the ground does not hold","caught_by":"S1"}]\n' > "$WORK/fr5-defer.json"
+printf '[{"finding":"critic@claude#5","reason":"r","caught_by":"S1"}]\n' > "$WORK/fr5-unknown.json"
+printf '[{"finding":"architect@claude#0","reason":"r","caught_by":"S1"}]\n' > "$WORK/fr5-noground.json"
+fr_plan "$FPLAN" "Approved — filed" "$FBODY"
+cp "$FST" "$WORK/fr5-before.json"
+for bad in "unknown|names no filed finding" "noground|names no blocking ground"; do
+  name=${bad%%|*}; want=${bad#*|}
+  status=0; $CMD approve "$FST" --deferrals "$WORK/fr5-$name.json" >/dev/null 2>"$WORK/err" || status=$?
+  { [ "$status" -eq 1 ] && grep -qF "$want" "$WORK/err" && cmp -s "$WORK/fr5-before.json" "$FST"; } || fail "filed reports: a deferral reference ($name) exited $status, said '$(cat "$WORK/err")' or changed the state; expected exit 1 holding '$want'"
+done
+$CMD approve "$FST" --deferrals "$WORK/fr5-defer.json" >/dev/null 2>"$WORK/err" || fail "filed reports: approve with a deferral by reference failed: $(cat "$WORK/err")"
+python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+report = json.load(open(sys.argv[2]))["findings"][0]
+stored = {item["lane"]: item for item in state["findings"]}["critic@claude"]
+deferral = stored.pop("deferral")
+raise SystemExit(0 if stored == report and deferral == {"reason": "the ground does not hold", "caught_by": "S1"} else 1)' "$FST" "$FDIR/critic@claude.json" || fail "filed reports: the approved finding is not the lane's finding with the deferral beside it"
+# On a --planner lead run the deferral needs the lane's agreement, and the state says so.
+fr_start fiveb architect@claude,critic@claude --planner lead
+fr_report "$WORK/fr5b-crit.json" BLOCK "$FHASH" "[$(fr_find k0 $FR_GROUND)]"
+fr_report "$WORK/fr5b-arch.json" PASS "$FHASH" "[]"
+filing critic@claude "$WORK/fr5b-crit.json"; filing architect@claude "$WORK/fr5b-arch.json"
+fr_plan "$FPLAN" "Approved — filed" "$FBODY"
+status=0; $CMD approve "$FST" --deferrals "$WORK/fr5-defer.json" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -ne 0 ] && grep -qF 'deferral needs agreed_by from its own blocking lane' "$WORK/err"; } || fail "filed reports: a lead run's deferral with no agreed_by exited $status and said '$(cat "$WORK/err")'"
+printf '[{"finding":"critic@claude#0","reason":"r","caught_by":"S1","agreed_by":{"lane":"critic@claude","answer":"agree"}}]\n' > "$WORK/fr5b-defer.json"
+$CMD approve "$FST" --deferrals "$WORK/fr5b-defer.json" >/dev/null 2>"$WORK/err" || fail "filed reports: a lead run's deferral with agreed_by was refused: $(cat "$WORK/err")"
+
+# 6. fix by reference moves the finding into `fixes`.
+fr_start six architect@claude,critic@claude
+fr_report "$WORK/fr6-arch.json" REVISE "$FHASH" "[$(fr_find a0 $FR_NONE)]"
+fr_report "$WORK/fr6-crit.json" PASS "$FHASH" "[]"
+filing architect@claude "$WORK/fr6-arch.json"; filing critic@claude "$WORK/fr6-crit.json"
+fr_plan "$FPLAN" "Approved — filed" "$FBODY"
+$CMD approve "$FST" >/dev/null 2>"$WORK/err" || fail "filed reports: approve over a REVISE report failed: $(cat "$WORK/err")"
+fr_plan "$FPLAN" "Approved — filed" "$FBODY, corrected"
+$CMD fix "$FST" --fixed architect@claude#0 >/dev/null 2>"$WORK/err" || fail "filed reports: fix --fixed failed: $(cat "$WORK/err")"
+python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+fixed = state["fixes"][0]["findings"]
+raise SystemExit(0 if len(fixed) == 1 and fixed[0]["claim"] == "a0" and state["findings"] == [] else 1)' "$FST" || fail "filed reports: fix --fixed did not move the finding into fixes"
+
+# 7. Runs in flight: a round with nothing filed keeps the --findings and bare-approve paths.
+fr_start seven architect@claude,critic@claude
+status=0; $CMD block "$FST" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -ne 0 ] && grep -qF 'no lane has filed for round' "$WORK/err"; } || fail "filed reports: a bare block with nothing filed exited $status and said '$(cat "$WORK/err")'"
+status=0; $CMD approve "$FST" --deferrals "$WORK/fr5-defer.json" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -ne 0 ] && grep -qF 'none is filed for round' "$WORK/err"; } || fail "filed reports: --deferrals with nothing filed exited $status and said '$(cat "$WORK/err")'"
+fr_plan "$FPLAN" "Approved — filed" "$FBODY"
+$CMD approve "$FST" >/dev/null 2>"$WORK/err" || fail "filed reports: a bare approve with nothing filed was refused: $(cat "$WORK/err")"
+[ "$(grep -c '"verdict": "PASS"' "$FST")" -eq 2 ] || fail "filed reports: a bare approve with nothing filed did not record PASS for both blocking lanes"
+fr_start sevenb architect@claude,critic@claude
+fr_report "$WORK/fr7-arch.json" PASS "$FHASH" "[]"
+filing architect@claude "$WORK/fr7-arch.json"
+fr_plan "$FPLAN" "Approved — filed" "$FBODY"
+status=0; $CMD approve "$FST" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -ne 0 ] && grep -qF 'critic@claude has not filed for round' "$WORK/err"; } || fail "filed reports: a bare approve with only the architect filed exited $status and said '$(cat "$WORK/err")'"
+fr_plan "$FPLAN" "In Review" "$FBODY"
+$CMD block "$FST" --findings "$WORK/fr-empty.json" >/dev/null 2>"$WORK/err" && fail "filed reports: block --findings beside a filed report was accepted"
+fr_start sevenc architect@claude,critic@claude
+printf '[{"lane":"critic@claude","claim":"c","evidence":"e","impact":"i","required_correction":"r","blocking":"architecture"}]\n' > "$WORK/fr7-findings.json"
+$CMD block "$FST" --findings "$WORK/fr7-findings.json" >/dev/null 2>"$WORK/err" || fail "filed reports: block --findings over a round with nothing filed was refused: $(cat "$WORK/err")"
+
+# 8. Concurrency: two filings of one lane overlap, so both have passed any existence check before either links; exactly one wins.
+fr_start eight architect@claude,critic@claude
+fr_report "$WORK/fr8-a.json" PASS "$FHASH" "[]"
+fr_report "$WORK/fr8-b.json" REVISE "$FHASH" "[$(fr_find b0 $FR_NONE)]"
+T0=$(date +%s)
+( rc=0; KEIN_LANE_REPORT_TEST_PAUSE=2 $CMD file-report "$FST" --lane critic@claude <"$WORK/fr8-a.json" >"$WORK/fr8-a.out" 2>"$WORK/fr8-a.err" || rc=$?; echo $rc > "$WORK/fr8-a.rc" ) &
+sleep 0.5
+( rc=0; KEIN_LANE_REPORT_TEST_PAUSE=2 $CMD file-report "$FST" --lane critic@claude <"$WORK/fr8-b.json" >"$WORK/fr8-b.out" 2>"$WORK/fr8-b.err" || rc=$?; echo $rc > "$WORK/fr8-b.rc" ) &
+wait
+[ $(( $(date +%s) - T0 )) -ge 2 ] || fail "filed reports: the two filings finished in under two seconds, so the test-only pause did not hold them apart"
+rcs="$(cat "$WORK/fr8-a.rc") $(cat "$WORK/fr8-b.rc")"
+case $rcs in "0 1" | "1 0") ;; *) fail "filed reports: two overlapping filings exited '$rcs', expected one success and one refusal" ;; esac
+[ "$(ls "$FDIR" | grep -c '^critic@claude\.json$')" -eq 1 ] && [ "$(ls -A "$FDIR" | wc -l)" -eq 1 ] || fail "filed reports: overlapping filings left $(ls -A "$FDIR" | tr '\n' ' ') instead of exactly one report"
+loser_err="$WORK/fr8-a.err"; [ "$(cat "$WORK/fr8-a.rc")" = 1 ] || loser_err="$WORK/fr8-b.err"
+grep -qF 'critic@claude.json' "$loser_err" || fail "filed reports: the refused overlapping filing does not name the existing report: $(cat "$loser_err")"
+
+# 9. The lane guard refuses a reviewer's Read of the report case 1 wrote.
+python3 -c 'import json, sys
+print(json.dumps({"tool_name": "Read", "tool_input": {"file_path": sys.argv[1]}, "agent_id": "a1", "agent_type": "kein:critic", "cwd": "/tmp"}))' "$FILED_PATH" > "$WORK/fr-guard.json"
+[ -f "$KEIN_ROOT/hooks/lane-guard.py" ] || fail "filed reports: $KEIN_ROOT/hooks/lane-guard.py is missing"
+status=0; python3 "$KEIN_ROOT/hooks/lane-guard.py" < "$WORK/fr-guard.json" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -eq 2 ] && grep -qF 'Refused:' "$WORK/err"; } || fail "filed reports: the lane guard exited $status and said '$(cat "$WORK/err")' on a reviewer's Read of $FILED_PATH, expected exit 2 and a refusal"
+
+# 10. A Codex response from another run carries that run's plan hash, and filing refuses it as stale.
+fr_start tenx architect@claude,critic@codex
+OTHER_HASH=$FHASH
+fr_report "$WORK/fr10-other.json" PASS "$OTHER_HASH" "[]"
+{ printf 'prose\n```json\n'; cat "$WORK/fr10-other.json"; printf '\n```\n'; } > "$WORK/fr10-response.txt"
+fr_start teny architect@claude,critic@codex
+[ "$OTHER_HASH" != "$FHASH" ] || fail "filed reports: the two runs share a plan hash, so the stale-response case measured nothing"
+refused_filing "a Codex response from another run" "the plan moved since the lane read it" critic@codex /dev/null --file "$WORK/fr10-response.txt"
+# The same response filed to its own run is taken.
+FST="$WORK/fr-tenx/state.json"; FDIR=$(dirname "$FST")/lane-reports/round-1
+filing critic@codex /dev/null --file "$WORK/fr10-response.txt"
+{ [ "$status" -eq 0 ] && [ "$(cat "$WORK/out")" = "critic@codex PASS findings=0 blocking=0" ]; } || fail "filed reports: a Codex response with its own run's hash exited $status and printed '$(cat "$WORK/out")': $(cat "$WORK/err")"
 
 if [ "$failures" -ne 0 ]; then
   printf 'check-ralplan-state: %d check(s) failed\n' "$failures" >&2

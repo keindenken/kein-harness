@@ -15,6 +15,8 @@ Do not include state history. No lane receives another lane's response before re
 
 A path rather than a copy, because the plan is the largest thing in the package and a copy is paid for again in every lane of every round. The lane reads the file, so the file carries nothing on that list either: the `Status` line is bare while the gate is open (see [plan-gate.md](plan-gate.md)), and the run's account is in state.
 
+The package also carries the filing command with the state path written out, `ocs state ralplan file-report <state.json> --lane <lane key>`, and says that the lane's final message is the one line it prints. It carries the refusal split too. The filing command and the summary line are for the native lanes: a codex lane cannot write under the run, so its package leaves them out and takes the report as its answer (see [lanes.md](lanes.md)). A refusal about the report's shape or coherence, a missing key included, is fixed in the report and the report is filed again. A refusal that says the plan moved since the lane read it is not fixed: the lane does not change the hash in any way, neither copying it from `state.json` nor computing it from the plan file as it stands now, because it reads another text than the run holds. It makes the refusal its final message, and the lead dispatches the lane again.
+
 ## Architect lane
 
 Apply the `kein:architect` role to architecture soundness, boundaries, interfaces, tradeoffs, reversibility, hidden dependencies, implementation readiness, and whether each Evidence Gate discriminates the decision it claims to gate.
@@ -24,6 +26,8 @@ Apply the `kein:architect` role to architecture soundness, boundaries, interface
 Apply the `kein:critic` role to requirement coverage, contradictions, missing failure behavior, unsupported assumptions, falsifiability, acceptance and verification adequacy, and whether the supplied gate could genuinely fail.
 
 ## Response
+
+The lane writes this as a JSON object for `file-report` ([state-schema.md](state-schema.md) has the keys), with the same fields and the same rules; the markdown below is the shape of the content.
 
 ```markdown
 VERDICT: PASS | REVISE | BLOCK

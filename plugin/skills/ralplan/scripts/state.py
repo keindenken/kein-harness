@@ -27,6 +27,19 @@ def _load_flow():
 
 _flow = _load_flow()
 
+
+def _load_lane_reports():
+    path = Path(__file__).resolve().parents[3] / "libexec" / "lib" / "lane_reports.py"
+    spec = importlib.util.spec_from_file_location("_kein_ralplan_lane_reports", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_lane_reports = _load_lane_reports()
+
 SCHEMA_VERSION = 1
 PLAN_STATUSES = frozenset({"Draft", "In Review", "Approved"})
 # Case and inner spacing are the author's; the stored value is not. Parsing folds a written
@@ -318,7 +331,7 @@ def _validate_findings(value: Any, lead: bool = False) -> List[str]:
             if not isinstance(finding.get(key), str) or not finding[key].strip():
                 errors.append(f"Finding {index} requires non-empty {key}")
         blocking = finding.get("blocking")
-        if blocking is not None and blocking not in BLOCKING_GROUNDS:
+        if blocking is not None and (not isinstance(blocking, str) or blocking not in BLOCKING_GROUNDS):
             errors.append(
                 f"Finding {index} blocking must be null or one of {', '.join(sorted(BLOCKING_GROUNDS))}"
             )
@@ -975,12 +988,158 @@ def open_round(destination: Path, lanes: Optional[List[str]], next_action: Optio
     _advance(destination, mutate, next_action, f"await round {upcoming} lane verdicts")
 
 
-def block(destination: Path, findings_path: Path, next_action: Optional[str]) -> None:
-    findings = _load_findings(findings_path)
+# A lane files its report with `file-report`, which writes only the report; `block`, `approve` and `fix` read the round's reports when no lead-written file is given.
+REPORT_FIELDS = ("verdict", "plan_sha256", "findings", "uncertainty")
+# The lead's dispositions, which a lane's report may not carry: they are added by reference, never typed into a lane's words.
+DEFERRAL_REFERENCE_FIELDS = frozenset({"finding", "reason", "caught_by"})
+
+
+def _round_dir(destination: Path, state: Dict[str, Any]) -> Path:
+    return _lane_reports.reports_dir(destination.parent) / f"round-{state.get('round')}"
+
+
+def _filed(destination: Path, state: Dict[str, Any]) -> List[Path]:
+    return _lane_reports.current_reports(_round_dir(destination, state))
+
+
+def _reviewing_state(destination: Path, what: str) -> Dict[str, Any]:
     state = _load_json(destination)
+    if state.get("lifecycle") not in NONTERMINAL_LIFECYCLES or state.get("phase") != "reviewing":
+        raise ValueError(f"{what} needs a run in the reviewing phase; this one is {state.get('lifecycle')} in {state.get('phase') or 'no phase'}")
+    return state
+
+
+def _lane_of(state: Dict[str, Any], lane: str) -> str:
+    if lane not in state["verdicts"]:
+        raise ValueError(f"{lane} is not in the roster: {', '.join(state['verdicts'])}")
+    return lane
+
+
+def file_report(destination: Path, lane: str, text: str) -> str:
+    """Validate a lane's report with the validators `block` and `approve` run, write it beside the run, and return the one summary line.
+
+    Nothing here reads or writes `state.json` for writing, so concurrent lanes never contend for a state write. The lane's words are stored as written, with `lane` filled in; a deferral is the lead's disposition and is refused here.
+    """
+    state = _reviewing_state(destination, "file-report")
+    _lane_of(state, lane)
+    report = _lane_reports.extract_report(text)
+    if set(report) != set(REPORT_FIELDS):
+        raise ValueError(f"the report must use exactly the fields {', '.join(REPORT_FIELDS)}; it has {', '.join(sorted(report))}")
+    if not isinstance(report["verdict"], str) or report["verdict"] not in VERDICT_VALUES:
+        raise ValueError(f"verdict must be one of {', '.join(sorted(VERDICT_VALUES))}")
+    if report["plan_sha256"] != state["plan"]["review_sha256"]:
+        raise ValueError("the plan moved since the lane read it: plan_sha256 is not this round's review hash; do not copy the hash from state.json, the lane read another text and the lead re-dispatches it")
+    uncertainty = report["uncertainty"]
+    if not isinstance(uncertainty, list) or not all(isinstance(item, str) for item in uncertainty):
+        raise ValueError("uncertainty must be a list of strings")
+    raw = report["findings"]
+    if not isinstance(raw, list):
+        raise ValueError("Findings must be a list")
+    findings: List[Any] = []
+    for index, item in enumerate(raw):
+        if isinstance(item, dict) and "deferral" in item:
+            raise ValueError(f"Finding {index} carries a deferral: a deferral is the lead's disposition, added with `approve --deferrals`, and a lane does not file one")
+        if isinstance(item, dict) and item.get("lane", lane) != lane:
+            raise ValueError(f"Finding {index} names lane {item.get('lane')}, not {lane}")
+        findings.append({"lane": lane, **item} if isinstance(item, dict) else item)
+    errors = _validate_findings(findings)
+    if not errors:
+        errors = _verdict_coherence({lane: {"verdict": report["verdict"]}}, findings)
+    if errors:
+        raise ValueError("; ".join(errors))
+    stored = {"lane": lane, "verdict": report["verdict"], "plan_sha256": report["plan_sha256"], "findings": findings, "uncertainty": uncertainty}
+    _lane_reports.write_new(_lane_reports.report_path(_round_dir(destination, state), lane), json.dumps(stored, indent=2) + "\n")
+    blocking = sum(1 for item in findings if item.get("blocking") is not None)
+    return f"{lane} {report['verdict']} findings={len(findings)} blocking={blocking}"
+
+
+def reopen_lane(destination: Path, lane: str) -> None:
+    state = _reviewing_state(destination, "reopen-lane")
+    _lane_of(state, lane)
+    _lane_reports.reopen(_lane_reports.report_path(_round_dir(destination, state), lane))
+
+
+def _read_reports(destination: Path, state: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Each roster lane's current report for the state's round, in roster order, and nothing for a lane that filed none."""
+    round_dir = _round_dir(destination, state)
+    reports: Dict[str, Dict[str, Any]] = {}
+    for lane in state["verdicts"]:
+        path = _lane_reports.report_path(round_dir, lane)
+        if path.exists():
+            reports[lane] = json.loads(path.read_text())
+    return reports
+
+
+def _filed_findings(destination: Path, state: Dict[str, Any], plan_path: Path) -> Dict[str, List[Dict[str, Any]]]:
+    """The findings by lane of the round's filed reports, each at this round's review hash and every blocking lane filed. An advisory lane that filed nothing is skipped."""
+    digest = review_sha256(plan_path)
+    reports = _read_reports(destination, state)
+    by_lane: Dict[str, List[Dict[str, Any]]] = {}
+    for lane in state["verdicts"]:
+        parsed = _parse_lane(lane)
+        if lane not in reports:
+            if parsed is not None and not parsed[2]:
+                raise ValueError(f"{lane} has not filed for round {state.get('round')}")
+            continue
+        if reports[lane].get("plan_sha256") != digest:
+            raise ValueError(f"{lane}'s report was read at another plan text: the plan moved since the lane read it")
+        by_lane[lane] = reports[lane]["findings"]
+    return by_lane
+
+
+def _resolve_reference(by_lane: Dict[str, List[Dict[str, Any]]], reference: Any) -> Dict[str, Any]:
+    if not isinstance(reference, str) or "#" not in reference:
+        raise ValueError(f"{reference!r} is not <lane key>#<index>")
+    lane, _, index = reference.rpartition("#")
+    if lane not in by_lane or not index.isdigit() or int(index) >= len(by_lane[lane]):
+        raise ValueError(f"{reference} names no filed finding")
+    return by_lane[lane][int(index)]
+
+
+def _flatten(by_lane: Dict[str, List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    return [finding for findings in by_lane.values() for finding in findings]
+
+
+def _load_deferrals(path: Path) -> List[Dict[str, Any]]:
+    payload = json.loads(path.read_text())
+    if isinstance(payload, dict) and "deferrals" in payload:
+        payload = payload["deferrals"]
+    if not isinstance(payload, list) or not all(isinstance(item, dict) for item in payload):
+        raise ValueError("Deferrals must be a JSON array of objects, or an object carrying one under `deferrals`")
+    return payload
+
+
+def _attach_deferrals(by_lane: Dict[str, List[Dict[str, Any]]], deferrals: List[Dict[str, Any]]) -> None:
+    for entry in deferrals:
+        extra = sorted(set(entry) - DEFERRAL_REFERENCE_FIELDS - {"agreed_by"})
+        missing = sorted(DEFERRAL_REFERENCE_FIELDS - set(entry))
+        if extra or missing:
+            raise ValueError(f"A deferral reference is {{finding, reason, caught_by[, agreed_by]}}; it has {', '.join(sorted(entry))}")
+        finding = _resolve_reference(by_lane, entry["finding"])
+        if "deferral" in finding:
+            raise ValueError(f"{entry['finding']} is already deferred")
+        if finding.get("blocking") is None:
+            raise ValueError(f"{entry['finding']} names no blocking ground, so there is nothing to defer: it is carried, not deferred")
+        deferral = {"reason": entry["reason"], "caught_by": entry["caught_by"]}
+        if "agreed_by" in entry:
+            deferral["agreed_by"] = entry["agreed_by"]
+        finding["deferral"] = deferral
+
+
+def block(destination: Path, findings_path: Optional[Path], next_action: Optional[str]) -> None:
+    state = _load_json(destination)
+    plan_path = Path(state["plan"]["path"])
+    filed = _filed(destination, state)
+    if filed and findings_path is not None:
+        raise ValueError(f"reports are filed for round {state.get('round')}: drop --findings, the filed reports are this round's findings and a typed copy would replace a lane's words")
+    if findings_path is not None:
+        findings = _load_findings(findings_path)
+    elif filed:
+        findings = _flatten(_filed_findings(destination, state, plan_path))
+    else:
+        raise ValueError(f"no lane has filed for round {state.get('round')}: have the lanes `file-report`, or pass --findings with the findings you wrote")
     # At the bound the run stops rather than revising: nothing is approved by running out of rounds, and whether to go on is the owner's call.
     at_bound = type(state.get("max_rounds")) is int and state.get("round") == state["max_rounds"]
-    plan_path = Path(state["plan"]["path"])
     if at_bound and parse_plan_text(plan_path.read_text())["status"] != "Draft":
         raise ValueError(f"--max-rounds {state['max_rounds']} is reached: set the plan's Status to Draft first, so the stop this records is the one the artifact shows")
     # The text this round reviewed and what it found, beside the run: the only copy a primed reader has once Planner revises the plan, since lanes read the file rather than a pasted package.
@@ -1027,7 +1186,7 @@ def revised(destination: Path, closure_path: Optional[Path], next_action: Option
 
 
 def approve(destination: Path, overrides: Dict[str, str], findings_path: Optional[Path],
-            next_action: Optional[str]) -> None:
+            next_action: Optional[str], deferrals_path: Optional[Path] = None) -> None:
     """Approval is the one transition that may stand over findings, so it is the one that writes them.
 
     `--findings` carries what the approved plan is standing over: a lane's `REVISE` items, and any `BLOCK` item the lead is deferring.
@@ -1041,7 +1200,19 @@ def approve(destination: Path, overrides: Dict[str, str], findings_path: Optiona
         raise ValueError("Approval must transition from an official reviewing round")
     if state.get("fixes"):
         raise ValueError("An approval is not restated after a fix: the lanes read the text before it, and a fix is recorded only once the lead has read its diff")
-    findings = _load_findings(findings_path) if findings_path is not None else []
+    filed = _filed(destination, state)
+    if filed:
+        # The round's filed reports are the findings, and the lead adds only its own dispositions to them by reference.
+        if findings_path is not None:
+            raise ValueError(f"reports are filed for round {state['round']}: drop --findings, the filed reports are this round's findings; defer a finding with --deferrals")
+        by_lane = _filed_findings(destination, state, Path(state["plan"]["path"]))
+        if deferrals_path is not None:
+            _attach_deferrals(by_lane, _load_deferrals(deferrals_path))
+        findings = _flatten(by_lane)
+    else:
+        if deferrals_path is not None:
+            raise ValueError(f"--deferrals refers to filed reports, and none is filed for round {state['round']}")
+        findings = _load_findings(findings_path) if findings_path is not None else []
 
     def mutate(candidate: Dict[str, Any]) -> None:
         digest = candidate["plan"]["review_sha256"]
@@ -1061,7 +1232,7 @@ def approve(destination: Path, overrides: Dict[str, str], findings_path: Optiona
     _advance(destination, mutate, next_action, "compact to the completed receipt")
 
 
-def fix(destination: Path, findings_path: Path, next_action: Optional[str]) -> None:
+def fix(destination: Path, findings_path: Optional[Path], next_action: Optional[str], fixed_references: Optional[List[str]] = None) -> None:
     """Approve over a corrected `REVISE` finding without another round.
 
     The lanes' verdicts stay bound to the text they read; the plan moves to the corrected text, and the move is recorded with the findings it answered, which leave the standing list. The lead reads the diff -- no lane reviews a fix, because the finding never touched whether the plan could be approved.
@@ -1071,7 +1242,15 @@ def fix(destination: Path, findings_path: Path, next_action: Optional[str]) -> N
         raise ValueError("--planner lead carries REVISE findings as they stand; a lead-authored plan is not fixed after approval")
     if state.get("plan", {}).get("status") != "Approved":
         raise ValueError("A fix follows an approval; approve first, with the findings it stands over")
-    fixed = _load_findings(findings_path)
+    if (findings_path is None) == (not fixed_references):
+        raise ValueError("fix takes either --findings with the findings it answered, or --fixed <lane key>#<index> for each finding of the approving round's reports")
+    if fixed_references:
+        # The reports hold the findings as approval stored them, and each is bound to the text the lane read, so the review hash is not asked of them again.
+        reports = _read_reports(destination, state)
+        by_lane = {lane: report["findings"] for lane, report in reports.items()}
+        fixed = [_resolve_reference(by_lane, reference) for reference in fixed_references]
+    else:
+        fixed = _load_findings(findings_path)
     reviewed = state["plan"]["review_sha256"]
 
     def mutate(candidate: Dict[str, Any]) -> None:
@@ -1200,7 +1379,7 @@ def main() -> int:
 
     block_parser = subparsers.add_parser("block", help="record the round's consolidated findings and return to Planner")
     block_parser.add_argument("destination", type=Path)
-    block_parser.add_argument("--findings", type=Path, required=True, help="JSON array of findings")
+    block_parser.add_argument("--findings", type=Path, default=None, help="JSON array of findings; omit to take the round's filed reports")
     block_parser.add_argument("--next", dest="next_action", default=None)
 
     revised_parser = subparsers.add_parser("revised", help="Planner's revision has landed; clears the findings")
@@ -1212,16 +1391,30 @@ def main() -> int:
     approve_parser = subparsers.add_parser("approve", help="record every blocking lane's verdict at the current review hash, and what the plan stands over")
     approve_parser.add_argument("destination", type=Path)
     approve_parser.add_argument("--findings", type=Path, default=None,
-                                help="JSON array of the findings the approved plan stands over")
+                                help="JSON array of the findings the approved plan stands over; omit to take the round's filed reports")
+    approve_parser.add_argument("--deferrals", type=Path, default=None,
+                                help="JSON array of {finding: <lane key>#<index>, reason, caught_by[, agreed_by]} over the filed reports")
     approve_parser.add_argument("--verdict", action="append", default=[], metavar="LANE=VERDICT",
                                 help="override one lane; repeatable. Blocking lanes are otherwise derived from --findings; advisory lanes stay unset unless named here")
     approve_parser.add_argument("--next", dest="next_action", default=None)
 
     fix_parser = subparsers.add_parser("fix", help="after approval, record REVISE findings corrected in the plan without another round")
     fix_parser.add_argument("destination", type=Path)
-    fix_parser.add_argument("--findings", type=Path, required=True,
+    fix_parser.add_argument("--findings", type=Path, default=None,
                             help="JSON array of the approved findings the correction answered, exactly as approval recorded them")
+    fix_parser.add_argument("--fixed", action="append", default=[], metavar="LANE#INDEX",
+                            help="a finding of the approving round's filed reports the correction answered; repeatable")
     fix_parser.add_argument("--next", dest="next_action", default=None)
+
+    file_parser = subparsers.add_parser("file-report", help="a review lane files its report: validated, written beside the run, one summary line printed")
+    file_parser.add_argument("destination", type=Path)
+    file_parser.add_argument("--lane", required=True, help="the lane's roster key, e.g. critic@claude")
+    file_parser.add_argument("--file", type=Path, default=None, dest="report_file",
+                             help="read the report from this file, a JSON object or text holding one fenced json block; default stdin")
+
+    reopen_parser = subparsers.add_parser("reopen-lane", help="move a lane's filed report aside so the lane can file again")
+    reopen_parser.add_argument("destination", type=Path)
+    reopen_parser.add_argument("--lane", required=True, help="the lane's roster key")
 
     # `close` is the name and `complete` is gone, because Claude Code refuses any Bash command naming `complete`, `eval`, `trap` or `source` once a session has entered a worktree with EnterWorktree, even as a plain argument.
     close_parser = subparsers.add_parser("close", help="compact an approved run to its receipt")
@@ -1232,7 +1425,7 @@ def main() -> int:
     abort_parser.add_argument("--reason", required=True)
 
     args = parser.parse_args()
-    builders = {"start", "open", "block", "revised", "approve", "fix", "close", "abort"}
+    builders = {"start", "open", "block", "revised", "approve", "fix", "close", "abort", "file-report", "reopen-lane"}
     if args.command in builders:
         try:
             if args.command == "start":
@@ -1256,9 +1449,14 @@ def main() -> int:
                 revised(args.destination, args.closure, args.next_action)
             elif args.command == "approve":
                 overrides = dict(item.split("=", 1) for item in args.verdict)
-                approve(args.destination, overrides, args.findings, args.next_action)
+                approve(args.destination, overrides, args.findings, args.next_action, args.deferrals)
             elif args.command == "fix":
-                fix(args.destination, args.findings, args.next_action)
+                fix(args.destination, args.findings, args.next_action, args.fixed)
+            elif args.command == "file-report":
+                text = args.report_file.read_text() if args.report_file is not None else sys.stdin.read()
+                print(file_report(args.destination, args.lane, text))
+            elif args.command == "reopen-lane":
+                reopen_lane(args.destination, args.lane)
             elif args.command == "close":
                 complete(args.destination)
             else:

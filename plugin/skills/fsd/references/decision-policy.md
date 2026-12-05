@@ -51,7 +51,7 @@ ocs state execute park <execute state> <task>... --question <the same question> 
 When the standing grounds keep coming from one story while the others have settled, split before the round count matters. Removing a story edits the plan, which moves the review hash, so the round under way cannot resolve over the remainder -- `approve` is refused from a moved hash, and the only way past an edited plan is another round. The split costs that round and buys back every one after it:
 
 1. Record an assumption naming what the removal defers and what the remaining stories still cover.
-2. `ocs state ralplan block <state> --findings <file>`, which is what clears the round's verdicts; `revised` does not, and a candidate that leaves `reviewing` carrying a standing verdict is refused.
+2. `ocs state ralplan block <state>` over the round's filed reports (`--findings <file>` only for a round nothing was filed in), which is what clears the round's verdicts; `revised` does not, and a candidate that leaves `reviewing` carrying a standing verdict is refused.
 3. Remove the story from the plan.
 4. `ocs state ralplan revised <state>`, which moves to `drafted` and drops the findings.
 5. `ocs state ralplan open <state>` with fresh lanes over the trimmed plan.
@@ -75,7 +75,7 @@ When an official round numbered 5 or higher resolves with a standing BLOCK:
    Otherwise there is nothing to approve, so end the run instead: record a question with `--parks 'whole run'` naming the ground, the lane and its one-line reason, whose `--why-irreversible` says that the ground's blocking lane would not agree to defer it and that no story split clears it; set the plan's `Status` to `Draft — <the refused ground>`; run `ocs state ralplan abort <state> --reason <the refused deferral>`, since `block` would move the run to `revising`; then run `ocs state fsd closeout <state>`.
    `close` pauses on that question, and once it is answered a new `ralplan` run replaces the aborted one.
 
-5. From that round's `reviewing` phase, run `ocs state ralplan approve <state> --findings <file>` with every standing ground deferred. The deferrals are in the findings `approve` records, which the ralplan receipt carries, and the parked stories are in this flow's questions; the approving `Status` line names neither.
+5. From that round's `reviewing` phase, run `ocs state ralplan approve <state> --deferrals <file>` with every standing ground deferred (`--findings <file>` only for a round nothing was filed in). The deferrals are in the findings `approve` records, which the ralplan receipt carries, and the parked stories are in this flow's questions; the approving `Status` line names neither.
 6. After `ocs state execute start`, park the tasks normalized from those stories, then run `ocs state fsd guard <state>`.
 
 `ralplan` wants a deferred ground's `Caught by` in the plan's pre-mortem. Here it goes in the finding's `deferral.caught_by`, which the receipt carries, and in the retrospective instead, because revising the plan moves the review hash and reopens the round, which is the loop this exit exists to break.
