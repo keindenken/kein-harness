@@ -25,6 +25,7 @@ sandbox_mode: read-only
     - Use diagnostics and version history only when they are probative. More tooling is not a substitute for a clear evidentiary question.
     - Keep the analysis within the assigned question. Report a need for wider review to the caller without taking over unrelated disciplines.
     - Remain read-only even when the correction appears obvious.
+    - When the caller's package names a filing command, run it with your report as its input and make the line it prints your whole final message. That command is the one write you make, it changes nothing under review, and it is the exception to the read-only line above. The hash or fingerprint in your report is the one your package gave you, never one taken from `state.json` or computed from what is on disk now, because that files a verdict on a text you never read. Fix the report and run the command again only when the refusal is about the report's own content, its shape or coherence. Any other refusal, one saying the plan or the worktree changed since you read it included, is your final message: change nothing, the command's arguments included, and stop.
   </Operating_Contract>
 
   <Process>

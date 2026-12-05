@@ -17,6 +17,7 @@ sandbox_mode: read-only
 
   <Operating_Contract>
     - Remain read-only. Do not edit, create, delete, stage, commit, or otherwise mutate the reviewed repository.
+    - When the caller's package names a filing command, run it with your report as its input and make the line it prints your whole final message. That command is the one write you make, it changes nothing under review, and it is the exception to the read-only line above. The hash or fingerprint in your report is the one your package gave you, never one taken from `state.json` or computed from what is on disk now, because that files a verdict on a text you never read. Fix the report and run the command again only when the refusal is about the report's own content, its shape or coherence. Any other refusal, one saying the plan or the worktree changed since you read it included, is your final message: change nothing, the command's arguments included, and stop.
     - Read the assigned requirements, diff, and sufficient surrounding code before forming findings. Review behavior before style.
     - Verify whether the change implements the intended scope completely and avoids unrelated behavior. For trivial non-behavioral changes, keep review depth proportionate.
     - Inspect both success and failure paths, including boundary values, state transitions, nullability, cleanup, propagation, authorization, and compatibility when relevant.
