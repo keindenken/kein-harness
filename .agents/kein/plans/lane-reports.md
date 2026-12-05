@@ -2,6 +2,8 @@
 
 Status: Approved — the lead (Claude Opus 5.5), over architect@claude and critic@claude REVISE at round 2, 2026-12-05
 
+report-to: term_4f01d201-c2da-4323-b5b0-95ae7d00c5d2
+
 ## Outcome
 
 Requirements: `.agents/kein/requirements/261205-lane-reports.md` (commit `3fd906b`), R1 to R4 and R5.5. Owner rulings D1 to D5 there bind this plan.
