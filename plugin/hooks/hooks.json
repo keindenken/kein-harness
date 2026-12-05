@@ -75,6 +75,15 @@
             "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/waiver-lock.py\" guard"
           }
         ]
+      },
+      {
+        "matcher": "Read|Grep|Glob|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/lane-guard.py\""
+          }
+        ]
       }
     ],
     "PostToolUse": [

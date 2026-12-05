@@ -114,8 +114,8 @@ A lane that could not file, a Codex lane or a malformed response, is filed by th
 
 - **Scope.** A payload without `agent_id` passes. Otherwise `agent_type`, with any `<plugin>:` prefix stripped, decides the allowance: `planner` and `executor` pass, because they consume reports (R3.2), and every other subagent is refused. That covers every reviewer role (R3.1). It also covers a lookup a reviewer spawns, since `spawn-guard.py` lets a worker start `kein:explore`, which would otherwise read reports on its behalf, and the lookups a Planner starts (D5), which do not need reports.
 - **What is refused.** Two guarded locations are covered: a `lane-reports` segment, and the consecutive segments `runs` then `ask`. The second is where `ocs ask --trace` copies each Codex lane's response, outside `lane-reports/`.
-  - Read `file_path`, Grep `path` and `glob`, and Glob `path` and `pattern`, when their `/`-separated segments contain either one.
-  - Bash, when, after heredoc bodies are dropped, the way `spawn-guard.py` does it (imported, not copied), a shell token holds `lane-reports` or `runs/ask` bounded by `/` on at least one side, or a token is `reopen-lane`.
+  - Read `file_path`, Grep `path` and `glob`, and Glob `path` and `pattern`, when their `/`-separated segments contain either one, tested below the project: the nearest ancestor of the payload's `cwd` that holds `.git` (a file in a linked worktree), and `CLAUDE_PROJECT_DIR`, are taken out of the path first, because a checkout whose own absolute path has a `lane-reports` segment, as this plan's worktree does, would otherwise refuse every call. With no `.git` above `cwd` nothing is taken out.
+  - Bash, when, after the same project prefix is taken out of the command and heredoc bodies are dropped, the way `spawn-guard.py` does it (imported, not copied), a shell token holds `lane-reports` or `runs/ask` bounded by `/` on at least one side, or a token is `reopen-lane` (or a word of a quoted command string such as `sh -c`'s argument; a pattern that merely holds the text, `--grep=reopen-lane`, is not it).
   - A reviewer has no reason to read another lane's Codex trace, and the lead reads traces from its own session, which the guard never refuses.
 - **Fail-open.** An unreadable payload exits 0, as `git-guard.py` does.
 - **The directory name comes from `lane_reports.py`,** so the hook and the writers cannot drift.
@@ -129,6 +129,8 @@ Rejected:
 The hook, the skill text and `configuration.md` name the holes:
 
 - an ancestor search, meaning `grep -r` or `rg` from Bash, or a Grep whose root holds the reports (T3's gate settles how far a `.ignore` file narrows this);
+- a wildcard or brace inside the directory name of a Glob or Grep pattern, and the directory spelled in another case on a case-insensitive volume;
+- a heredoc body that a shell or an interpreter runs, such as `python3 - <<'EOF'` with a script that opens a report, which is dropped before the test because a reviewer's own `file-report` call carries the report in one (and a `<<X` inside a comment drops the lines after it, as `spawn-guard.py` reads it);
 - a path the shell assembles at run time;
 - a bare `lane-reports` token, as in `cd lane-reports` after a `cd` into the run directory. Refusing the bare word would also refuse every reviewer command that searches for it, `grep -n "lane-reports" <file>` included, and that is how this harness's own changes to the guard are reviewed;
 - MCP file tools, which the matcher does not reach;

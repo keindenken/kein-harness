@@ -74,6 +74,7 @@ eval 런 디렉터리는 허브의 `../eval/`에 만들어지며 리포지토리
 | `check-fsd-hooks` | fsd의 단계 전환 훅에 픽스처 상태에 대한 합성 Stop, PreToolUse, PostToolUse JSON을 주고, 나열된 케이스가 더 이상 성립하지 않으면 실패합니다. |
 | `check-fsd-state` | fsd 상태 머신을 실제 픽스처 상태로 구동하고, 불변식이 더 이상 성립하지 않으면 실패합니다. |
 | `check-git-guard` | git 가드에 거부해야 하는 워커 호출과 그렇지 않은 호출을 주고, 어느 쪽이든 움직이면 실패합니다. |
+| `check-lane-guard` | 레인 가드에 거부해야 하는 리뷰어 호출과 그렇지 않은 호출을 주고, 어느 쪽이든 움직이면 실패합니다. |
 | `check-ocs-launch` | 티어마다 `ocs ask`와 `ocs team --check`가 무엇을 실행할지를 스텁 `codex`, `orca`, `agy` 아래에서 확인합니다. 모델은 호출하지 않습니다. |
 | `check-prompt-layers` | 각 진입점과 오버라이드에서 리드와 워커에 대한 프롬프트 레이어 훅을 실행하고, 프롬프트가 받아선 안 되는 세션에 닿거나 받아야 하는 세션에 닿지 못하면 실패합니다. |
 | `check-ralplan-state` | 전체 RALPLAN 런을 상태 머신으로 구동하고, 불변식이 더 이상 성립하지 않으면 실패합니다. |

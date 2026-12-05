@@ -74,6 +74,7 @@ Eval run directories are created in the hub's `../eval/`, which is outside the r
 | `check-fsd-hooks` | Feed fsd's stage-transition hook synthetic Stop, PreToolUse and PostToolUse JSON against fixture states, and fail if a listed case stops holding. |
 | `check-fsd-state` | Drive the fsd state machine through real fixture states and fail if any invariant stops holding. |
 | `check-git-guard` | Feed the git guard the worker calls it must refuse and the ones it must not, and fail if either side moved. |
+| `check-lane-guard` | Feed the lane guard the reviewer calls it must refuse and the ones it must not, and fail if either side moved. |
 | `check-ocs-launch` | Check what `ocs ask` and `ocs team --check` would launch for each tier, under stub `codex`, `orca` and `agy`. No model is called. |
 | `check-prompt-layers` | Run the prompt-layer hook for the lead and the worker under each entrypoint and override, and fail if a prompt reaches a session it must not or misses one it must. |
 | `check-ralplan-state` | Drive a full RALPLAN run through the state machine and fail if any invariant stopped holding. |

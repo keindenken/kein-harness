@@ -35,6 +35,7 @@ jobs:
           - check-fsd-flow
           - check-fsd-hooks
           - check-git-guard
+          - check-lane-guard
           - check-prompt-layers
           - check-ralplan-state
           - check-spawn-guard

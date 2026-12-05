@@ -1,0 +1,213 @@
+#!/usr/bin/env sh
+#: Feed the lane guard the reviewer calls it must refuse and the ones it must not, and fail if either side moved.
+#
+# The guard is a PreToolUse hook that refuses a reviewer subagent's read of the reports other review lanes filed. It tells a worker's call from the lead's by `agent_id`, and the roles that consume reports from the ones that judge blind by `agent_type`. Whether Claude Code sends both on a plugin role's Read, Grep, Glob and Bash events is a live measurement (the findings store, `plugin-subagent-pretooluse-payload`); everything here is synthetic hook input.
+# The allowed and refused halves together are the discrimination: a no-op hook fails every refused case, and a hook keyed on `agent_id` alone fails the planner and executor cases. Every caller is driven over the same table of calls, so none is checked on fewer calls than another.
+set -eu
+
+GUARD="${KEIN_ROOT:?}/hooks/lane-guard.py"
+failures=0
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+ERRF="$tmp/stderr"
+RUNS="/w/.agents/kein/runs"
+REPORT="$RUNS/ralplan/r/lane-reports/round-1/critic@claude.json"
+EXEC_REPORT="$RUNS/execute/r/lane-reports/t-1/round-0/code-reviewer.json"
+TRACE="/w/.agents/kein/runs/ask/261205-120000-critic/response.txt"
+
+# run <agent> <type> <tool> <field> <value> [<field> <value>]: a hook payload piped to the guard, its stderr left in $ERRF. <agent> is `sub` (agent_id and agent_type <type>, `-` leaves agent_type out), `agent-flag` (agent_type only, a main session started with --agent) or `lead` (neither). The payload's cwd is $CHECK_CWD, or /tmp. With <tool> `raw`, the first <field> is sent as the whole stdin.
+run() { python3 -c '
+import json, os, sys
+agent, kind, tool = sys.argv[1:4]
+fields = sys.argv[4:]
+if tool == "raw":
+    sys.stdout.write(fields[0]); sys.exit(0)
+tool_input = {}
+for i in range(0, len(fields), 2):
+    tool_input[fields[i]] = fields[i + 1]
+payload = {"tool_name": tool, "tool_input": tool_input, "session_id": "s", "cwd": os.environ.get("CHECK_CWD", "/tmp"), "hook_event_name": "PreToolUse"}
+if agent == "sub":
+    payload["agent_id"] = "a1"
+    if kind != "-":
+        payload["agent_type"] = kind
+elif agent == "agent-flag":
+    payload["agent_type"] = kind
+print(json.dumps(payload))' "$@" | "${PY:-python3}" "${GUARD_UNDER_TEST:-$GUARD}" 2>"$ERRF"; }
+
+# Exit 2 is the only status Claude Code treats as a block; a crash exits 1 and lets the call through, so it counts as neither.
+status() { rc=0; run "$@" || rc=$?; echo "$rc"; }
+# A refusal carries its reason on stderr as well, because that text is the guard's only channel back to the lane that was refused.
+refuse() {
+  label=$1; shift; rc=$(status "$@")
+  if [ "$rc" -ne 2 ]; then printf 'check-lane-guard: %s exited %s, not 2\n' "$label" "$rc" >&2; failures=$((failures + 1))
+  elif ! grep -q '^Refused: .*review' "$ERRF" || ! grep -q 'File your own report' "$ERRF"; then
+    printf 'check-lane-guard: %s was refused with no reason on stderr: %s\n' "$label" "$(cat "$ERRF")" >&2; failures=$((failures + 1))
+  fi
+}
+allow() { label=$1; shift; rc=$(status "$@"); [ "$rc" -eq 0 ] || { printf 'check-lane-guard: %s exited %s, not 0\n' "$label" "$rc" >&2; failures=$((failures + 1)); }; }
+
+# The calls every caller is driven over: label|tool|field|value[|field|value].
+cat > "$tmp/calls" <<EOF
+a ralplan report Read|Read|file_path|$REPORT
+an execute report Read|Read|file_path|$EXEC_REPORT
+a Grep over the reports directory|Grep|path|$RUNS/ralplan/r/lane-reports|pattern|x
+a Grep with a reports glob|Grep|glob|**/lane-reports/**|pattern|x
+a Glob pattern over the reports|Glob|pattern|.agents/kein/runs/*/lane-reports/**
+a Glob path in the reports directory|Glob|path|$RUNS/ralplan/r/lane-reports|pattern|*.json
+cat of a ralplan report|Bash|command|cat $REPORT
+sh -c cat of a ralplan report|Bash|command|sh -c 'cat $REPORT'
+a ralplan reopen-lane|Bash|command|ocs state ralplan reopen-lane s.json --lane critic@claude
+an execute reopen-lane|Bash|command|ocs state execute reopen-lane t-1 --role code-reviewer
+a Codex trace Read|Read|file_path|$TRACE
+cat of a Codex trace|Bash|command|cat $TRACE
+EOF
+
+# over <refuse|allow> <caller args...>: every call in the table, from that caller. The loop reads a file, so it runs in this shell and its failures are counted.
+over() {
+  verb=$1; shift
+  set -f
+  while IFS='|' read -r label tool f1 v1 f2 v2; do
+    if [ -n "$f2" ]; then "$verb" "$* $label" "$@" "$tool" "$f1" "$v1" "$f2" "$v2"; else "$verb" "$* $label" "$@" "$tool" "$f1" "$v1"; fi
+  done < "$tmp/calls"
+  set +f
+}
+
+REFUSED_TYPES="kein:architect kein:critic kein:code-reviewer kein:verifier kein:explore Explore general-purpose"
+ALLOWED_TYPES="kein:planner kein:executor planner executor"
+for t in $REFUSED_TYPES; do over refuse sub "$t"; done
+for t in $ALLOWED_TYPES; do over allow sub "$t"; done
+# The lead has no agent_id, and a main session started with --agent has agent_type alone, a reviewer's included.
+over allow lead -
+over allow agent-flag kein:critic
+over allow agent-flag kein:planner
+
+# A reviewer's own work: the plan, the run's state, the round's findings file, its own report command.
+allow "a reviewer reading the plan"                  sub kein:critic Read file_path /w/.agents/kein/plans/x.md
+allow "a reviewer reading state.json"                sub kein:critic Read file_path "$RUNS/ralplan/r/state.json"
+allow "a reviewer reading the findings file"         sub kein:critic Read file_path "$RUNS/ralplan/r/round-1-findings.json"
+allow "a reviewer filing through a heredoc that names a reports path" sub kein:critic Bash command "ocs state ralplan file-report s.json --lane critic@claude <<'EOF'
+{\"note\": \"$REPORT\"}
+EOF"
+# A heredoc body is dropped only up to its terminator: a command after it is read.
+refuse "a reviewer's cat after a heredoc"            sub kein:critic Bash command "cat <<'EOF'
+harmless
+EOF
+cat $REPORT"
+# `lane-reports` as a bare word has no `/` beside it, so it is a search for the name, not a path.
+allow "a reviewer searching for the directory name"  sub kein:critic Bash command 'grep -n "lane-reports" plugin/hooks/lane-guard.py'
+allow "a reviewer reading ocs-ask"                   sub kein:critic Read file_path plugin/libexec/ocs-ask
+allow "a reviewer reading a runs path with no ask"   sub kein:critic Read file_path /w/.agents/kein/runs/ralplan/r/state.json
+allow "a reviewer reading a name that only starts like ask" sub kein:critic Read file_path /w/.agents/kein/runs/asker/x
+allow "a reviewer reading a lane-reports-old file"   sub kein:critic Read file_path /w/docs/lane-reports-old/x.md
+refuse "a subagent whose payload carries no agent_type" sub - Read file_path "$REPORT"
+
+# `reopen-lane` is refused as a shell token, and as a word of a quoted command string such as `sh -c`; a pattern that merely holds the text is not the subcommand.
+refuse "a reviewer sh -c reopening a lane"           sub kein:critic Bash command "sh -c 'ocs state ralplan reopen-lane s.json --lane critic@claude'"
+refuse "a reviewer's grep for the bare word reopen-lane (the accepted cost)" sub kein:critic Bash command 'grep -n "reopen-lane" docs/x.md'
+allow "a reviewer's git log --grep=reopen-lane"      sub kein:critic Bash command 'git log --grep=reopen-lane'
+allow "a reviewer's rg for an alternation holding reopen-lane" sub kein:critic Bash command 'rg "reopen-lane|file-report" docs'
+allow "a reviewer's sed address holding reopen-lane" sub kein:critic Bash command "sed -n '/reopen-lane/p' docs/x.md"
+
+# A word bounded by `/` on one side only is still refused: the directory listed, or entered with a relative path after a `cd`.
+refuse "a reviewer's ls of the reports directory (a slash before only)" sub kein:critic Bash command "ls $RUNS/ralplan/r/lane-reports"
+refuse "a reviewer's relative cat in the reports directory (a slash after only)" sub kein:critic Bash command 'cat lane-reports/round-1/critic@claude.json'
+
+# Boundaries of the name as a Bash word: a file or directory whose name only holds it is not the reports directory.
+allow "a reviewer reading the plan file named lane-reports.md" sub kein:critic Bash command 'cat .agents/kein/plans/lane-reports.md'
+allow "a reviewer reading a lane-reports-old directory in Bash" sub kein:critic Bash command 'cat docs/lane-reports-old/x.md'
+allow "a reviewer reading a my-lane-reports directory in Bash" sub kein:critic Bash command 'cat docs/my-lane-reports/x'
+allow "a reviewer reading an ask directory not under runs" sub kein:critic Read file_path /w/docs/ask/x.md
+allow "a reviewer's Bash on a runs/asker path"       sub kein:critic Bash command 'cat /w/.agents/kein/runs/asker/x'
+
+# A checkout whose own absolute path has a `lane-reports` segment: only what sits below the project is tested, so ordinary work in it passes and a filed report in it is still refused.
+proj="$tmp/x/lane-reports"
+mkdir -p "$proj/.git" "$proj/plugin/hooks"
+export CHECK_CWD="$proj"
+allow "in a checkout named lane-reports, a reviewer reading a file"  sub kein:critic Read file_path "$proj/plugin/hooks/lane-guard.py"
+allow "in a checkout named lane-reports, a reviewer's cd and git diff" sub kein:critic Bash command "cd $proj && git diff"
+allow "in a checkout named lane-reports, a reviewer's Grep root"     sub kein:critic Grep path "$proj" pattern x
+allow "in a checkout named lane-reports, a reviewer's Glob path"     sub kein:critic Glob path "$proj" pattern '*.py'
+refuse "in a checkout named lane-reports, a reviewer reading a filed report" sub kein:critic Read file_path "$proj/.agents/kein/runs/ralplan/r/lane-reports/round-1/critic@claude.json"
+refuse "in a checkout named lane-reports, a reviewer's cat of a filed report" sub kein:critic Bash command "cat $proj/.agents/kein/runs/ralplan/r/lane-reports/round-1/critic@claude.json"
+# A worktree's `.git` is a file, and a working directory below the root finds it too.
+proj2="$tmp/y/lane-reports"
+mkdir -p "$proj2/plugin"
+printf 'gitdir: /elsewhere\n' > "$proj2/.git"
+export CHECK_CWD="$proj2/plugin"
+allow "in a linked worktree named lane-reports, from a subdirectory"  sub kein:critic Read file_path "$proj2/plugin/x.py"
+# A working directory that is itself a reports directory hides nothing: the root is the project above it.
+proj3="$tmp/z"
+mkdir -p "$proj3/.git" "$proj3/.agents/kein/runs/ralplan/r/lane-reports"
+export CHECK_CWD="$proj3/.agents/kein/runs/ralplan/r/lane-reports"
+refuse "with a reports directory as the working directory, a reviewer reading a report" sub kein:critic Read file_path "$CHECK_CWD/round-1/critic@claude.json"
+# With no `.git` above the working directory nothing is taken out, so an absolute path with the segment is refused as before.
+export CHECK_CWD="$tmp/nogit/lane-reports"
+mkdir -p "$CHECK_CWD"
+refuse "with no .git above a reports working directory, a report in it" sub kein:critic Read file_path "$CHECK_CWD/a.json"
+unset CHECK_CWD
+
+# The project root also comes from CLAUDE_PROJECT_DIR when the working directory has no `.git` above it.
+envroot="$tmp/p/lane-reports"
+mkdir -p "$envroot" "$tmp/elsewhere"
+export CHECK_CWD="$tmp/elsewhere"
+CLAUDE_PROJECT_DIR="$envroot" allow "with CLAUDE_PROJECT_DIR in a checkout named lane-reports, a reviewer reading a file" sub kein:critic Read file_path "$envroot/plugin/x.py"
+CLAUDE_PROJECT_DIR="$envroot" refuse "with CLAUDE_PROJECT_DIR in a checkout named lane-reports, a reviewer reading a filed report" sub kein:critic Read file_path "$envroot/.agents/kein/runs/ralplan/r/lane-reports/round-1/critic@claude.json"
+unset CHECK_CWD
+
+# A quoted string holding `reopen-lane` as a word is refused whatever it is; joined to other characters it passes.
+refuse "a reviewer's quoted string holding reopen-lane as a word" sub kein:critic Bash command "grep -n 'run reopen-lane now' docs/x.md"
+
+# The named holes, pinned so that closing one shows up as a deliberate edit here and in the docs that list them. None of these is claimed as protected.
+allow "a reviewer's cd into the reports directory (hole: a bare word)" sub kein:critic Bash command 'cd lane-reports'
+allow "a reviewer's python3 reading a report from a heredoc body (hole: a body that runs)" sub kein:critic Bash command "python3 - <<'EOF'
+print(open('$REPORT').read())
+EOF"
+allow "a reviewer's command ending in a comment that opens a heredoc (hole: the lines after it are dropped)" sub kein:critic Bash command "true # <<X
+cat $REPORT
+X"
+allow "a reviewer's Glob with a wildcard inside the directory name (hole)" sub kein:critic Glob pattern '.agents/kein/runs/*/lane-report*/**'
+allow "a reviewer's Read with the directory in another case (hole)" sub kein:critic Read file_path "$RUNS/ralplan/r/Lane-Reports/round-1/critic@claude.json"
+
+# An unreadable payload is not a refusal.
+allow "an empty payload"                             lead - raw ''
+allow "a payload that is not JSON"                   lead - raw 'not json'
+allow "a payload that is not an object"              lead - raw '[1, 2]'
+
+# Plain `python3` on PATH is what hooks.json runs, and on stock macOS that is 3.9.
+if [ -x /usr/bin/python3 ]; then
+  PY=/usr/bin/python3 refuse "under /usr/bin/python3, a critic reading a report" sub kein:critic Read file_path "$REPORT"
+  PY=/usr/bin/python3 refuse "under /usr/bin/python3, a critic's cat of a report" sub kein:critic Bash command "cat $REPORT"
+  PY=/usr/bin/python3 allow "under /usr/bin/python3, a planner reading a report" sub kein:planner Read file_path "$REPORT"
+  PY=/usr/bin/python3 allow "under /usr/bin/python3, the lead reading a report" lead - Read file_path "$REPORT"
+fi
+
+# The directory name comes from the one module the writers share, so the hook cannot drift from them: with the name changed in a copy of that module, the hook's refusals follow it.
+drift="$tmp/drift"
+mkdir -p "$drift/hooks" "$drift/libexec/lib"
+cp "$GUARD" "$(dirname "$GUARD")/spawn-guard.py" "$drift/hooks/"
+sed 's/^REPORTS_DIR = "lane-reports"/REPORTS_DIR = "zz-reports"/' "$KEIN_ROOT/libexec/lib/lane_reports.py" > "$drift/libexec/lib/lane_reports.py"
+if cmp -s "$KEIN_ROOT/libexec/lib/lane_reports.py" "$drift/libexec/lib/lane_reports.py"; then
+  printf 'check-lane-guard: lane_reports.py no longer defines REPORTS_DIR = "lane-reports" at the start of a line, so the drift case measured nothing\n' >&2; failures=$((failures + 1))
+fi
+GUARD_UNDER_TEST="$drift/hooks/lane-guard.py" refuse "a copy whose REPORTS_DIR is renamed, a critic reading the new name" sub kein:critic Read file_path /w/.agents/kein/runs/ralplan/r/zz-reports/round-1/a.json
+GUARD_UNDER_TEST="$drift/hooks/lane-guard.py" allow "a copy whose REPORTS_DIR is renamed, a critic reading the old name" sub kein:critic Read file_path "$REPORT"
+GUARD_UNDER_TEST="$drift/hooks/lane-guard.py" refuse "a copy whose REPORTS_DIR is renamed, a critic's cat of the new name" sub kein:critic Bash command "cat /w/.agents/kein/runs/ralplan/r/zz-reports/round-1/a.json"
+GUARD_UNDER_TEST="$drift/hooks/lane-guard.py" allow "a copy whose REPORTS_DIR is renamed, a critic's cat of the old name" sub kein:critic Bash command "cat $REPORT"
+
+# hooks.json registers the guard once, on the four tools.
+if ! python3 - "$KEIN_ROOT/hooks/hooks.json" <<'PY'
+import json, sys
+hooks = json.load(open(sys.argv[1]))["hooks"]["PreToolUse"]
+found = [h for entry in hooks for h in entry["hooks"] if h["command"].endswith("hooks/lane-guard.py\"")]
+matchers = [entry["matcher"] for entry in hooks if any(h["command"].endswith("hooks/lane-guard.py\"") for h in entry["hooks"])]
+sys.exit(0 if len(found) == 1 and matchers == ["Read|Grep|Glob|Bash"] else 1)
+PY
+then
+  printf 'check-lane-guard: hooks.json does not register the lane guard once, on Read|Grep|Glob|Bash\n' >&2; failures=$((failures + 1))
+fi
+
+if [ "$failures" -ne 0 ]; then
+  printf 'check-lane-guard: %d case(s) failed\n' "$failures" >&2
+  exit 1
+fi
+echo "check-lane-guard: ok"
