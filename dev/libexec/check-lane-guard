@@ -42,6 +42,9 @@ refuse() {
   if [ "$rc" -ne 2 ]; then printf 'check-lane-guard: %s exited %s, not 2\n' "$label" "$rc" >&2; failures=$((failures + 1))
   elif ! grep -q '^Refused: .*review' "$ERRF" || ! grep -q 'File your own report' "$ERRF"; then
     printf 'check-lane-guard: %s was refused with no reason on stderr: %s\n' "$label" "$(cat "$ERRF")" >&2; failures=$((failures + 1))
+  elif ! grep -q 'when it names one' "$ERRF"; then
+    # A subagent whose package carries no filing command is not told to use one.
+    printf 'check-lane-guard: %s was refused with text that tells every subagent to file a report: %s\n' "$label" "$(cat "$ERRF")" >&2; failures=$((failures + 1))
   elif grep -qi 'state.json\|findings file' "$ERRF"; then
     # A blind lane that was just refused a read is not pointed at the other places earlier rounds' findings sit.
     printf 'check-lane-guard: %s was refused with text that names where earlier findings are kept: %s\n' "$label" "$(cat "$ERRF")" >&2; failures=$((failures + 1))
@@ -112,6 +115,8 @@ allow "a reviewer's rg for an alternation holding reopen-lane" sub kein:critic B
 allow "a reviewer's sed address holding reopen-lane" sub kein:critic Bash command "sed -n '/reopen-lane/p' docs/x.md"
 
 # A word bounded by `/` on one side only is still refused: the directory listed, or entered with a relative path after a `cd`.
+refuse "a project's own runs/ask directory (a named false refusal: the test does not look for the state directory)" sub kein:critic Read file_path src/runs/ask/handler.py
+refuse "a project's own lane-reports directory (a named false refusal)" sub kein:critic Read file_path docs/lane-reports/index.md
 refuse "a reviewer's ls of the reports directory (a slash before only)" sub kein:critic Bash command "ls $RUNS/ralplan/r/lane-reports"
 refuse "a reviewer's relative cat in the reports directory (a slash after only)" sub kein:critic Bash command 'cat lane-reports/round-1/critic@claude.json'
 
