@@ -5381,7 +5381,7 @@ EXECUTE_HELP = {
     "validate": ("check a state against the schema", "[-h] [state.json]", []),
     "reconcile": ("check a state against its input and tree", "[-h] [state.json]", []),
     "check-worktree": ("name the run that holds a worktree", "[-h] [run_root [worktree]]", []),
-    "start": ("first checkpoint of a run, built from its parts",
+    "start": ("first checkpoint of a run",
               "[-h] [--run-root RUN_ROOT] [--slug SLUG] --kind {plan,brief} [--input REFERENCE] [--summary SUMMARY] [--declared-status DECLARED_STATUS] [--worktree WORKTREE] --tasks TASKS_PATH [--primed] [--executor {lead}] [--max-rounds MAX_ROUNDS] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]",
               ["state.json path; omit and pass --slug (with --run-root, or alone) to have one named for you",
                "mint <run-root>/<YYMMDD-HHMMSS>-<slug>/state.json instead of naming it; used with --slug",
@@ -5401,7 +5401,7 @@ EXECUTE_HELP = {
                "the new text, for a brief input; a plan input is re-read from its path"]),
     "dispatch": ("pending -> implementing, sealing the scope",
                  "[-h] [--lead] [--cite PATH[:LINE]] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", []),
-    "park": ("pending|implementing|correcting -> parked; restore or commit scope first",
+    "park": ("pending|implementing|correcting -> parked",
              "[-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] [state.json] task-id [task-id ...]",
              ["the decision, as asked", "the caller's id for the decision, e.g. Q1"]),
     "unpark": ("parked -> pending",
@@ -5413,9 +5413,20 @@ EXECUTE_HELP = {
                "[-h] --verification VERIFICATION [--next NEXT_ACTION] [state.json] task-id",
                ["JSON array of {command, exit_code}, one entry per command that was run"]),
     "review": ("reviewing -> accepted | correcting, from a lanes file",
-               "[-h] --lanes LANES [--verification VERIFICATION] [--next NEXT_ACTION] [state.json] task-id",
+               "[-h] [--lanes LANES | --roles ROLES [--fixed ROLE#N] [--carried ROLE#N=REASON]] [--verification VERIFICATION] [--next NEXT_ACTION] [state.json] task-id",
                ["JSON array of lanes, each {role, verdict, fresh, independent, findings}, one lane per role",
+                "the roles dispatched, comma-separated: the lanes are the reports they filed with file-report for this round, in this order",
+                "finding N (from 0) of that role's report is fixed",
+                "finding N of that role's report is carried for REASON",
                 "JSON array of {command, exit_code} run on the corrected tree, replacing the task's verification on an acceptance"]),
+    "file-report": ("a lane files its report",
+                    "[-h] --role ROLE [--primed] [--file FILE] [state.json] task-id",
+                    ["the lane's role, e.g. code-reviewer or kein:code-reviewer; the two name one report",
+                     "the lane is the reviewer that raised the BLOCK this round closes, so it files fresh: false",
+                     "read the report from this file, a JSON object or text holding one fenced json block; default stdin"]),
+    "reopen-lane": ("reopen a lane",
+                    "[-h] --role ROLE [state.json] task-id",
+                    ["the lane's role"]),
     "reconfirm": ("accepted -> accepted | correcting after an amendment",
                   "[-h] --lanes LANES [--next NEXT_ACTION] [state.json]",
                   ["JSON array with one entry per task, each {task_id, role, verdict, fresh, independent, input_sha256, findings}, input_sha256 being the hash of the amended input the lane judged"]),
@@ -5425,7 +5436,7 @@ EXECUTE_HELP = {
     "close": ("final_audit -> completed, before committing",
               "[-h] [--waive-audit REASON] [state.json]",
               ["complete without the final-audit checkpoint or binding, keeping every other completion rule, and record audit_waiver"]),
-    "checkpoint": ("promote a hand-written candidate state", "[-h] [state.json] candidate.json", []),
+    "checkpoint": ("promote a candidate state", "[-h] [state.json] candidate.json", []),
 }
 
 
@@ -6533,7 +6544,7 @@ def _section_review_routes(tmp):
             failures.append(f"the receipt's carried_findings are not the ones review kept: {[t['carried_findings'] for t in receipt['accepted_tasks']]}")
 
 
-def _dr_run(cwd, *args, state_root=None, project_dir=None, config_dir=None):
+def _dr_run(cwd, *args, state_root=None, project_dir=None, config_dir=None, stdin_text=None, extra_env=None):
     """`state.py` with CLAUDE_PROJECT_DIR and KEIN_STATE_ROOT removed unless the case sets them, because this check may itself run inside a Claude session that has CLAUDE_PROJECT_DIR set, and a pathless command resolves the project from exactly these.
     KEIN_ROOT is removed as well, because the check shims of the fsd runs call `state.py` without it and the resolver is found beside the script."""
     env = {key: value for key, value in os.environ.items() if key not in ("CLAUDE_PROJECT_DIR", "KEIN_STATE_ROOT", "CLAUDE_CONFIG_DIR", "KEIN_ROOT")}
@@ -6543,7 +6554,8 @@ def _dr_run(cwd, *args, state_root=None, project_dir=None, config_dir=None):
         env["CLAUDE_PROJECT_DIR"] = str(project_dir)
     if config_dir is not None:
         env["CLAUDE_CONFIG_DIR"] = str(config_dir)
-    return subprocess.run([sys.executable, str(STATE), *args], cwd=cwd, env=env, capture_output=True, text=True)
+    env.update(extra_env or {})
+    return subprocess.run([sys.executable, str(STATE), *args], cwd=cwd, env=env, capture_output=True, text=True, input=stdin_text)
 
 
 def _dr_tasks(*ids):
@@ -6648,6 +6660,12 @@ def _section_default_run_path(tmp):
     expect("a pathless submit", pathless("submit", "t1", "--verification", str(verification)))
     if _dr_status(state, "t1") != "reviewing":
         failures.append(f"{here}: a pathless submit left t1 {_dr_status(state, 't1')}")
+    # `file-report` is the exception to the path line: its stdout is the lane's summary line and nothing else, in either form. `reopen-lane` follows the rule, and moves the report aside so the lanes file below is the round's.
+    filed_report = files / "report.json"
+    write(filed_report, {"verdict": "PASS", "worktree_fingerprint": _dr_state(state)["tasks"][0]["latest_verification"][0]["worktree_fingerprint"], "findings": [], "uncertainty": []})
+    summary = "code-reviewer PASS critical=0/0 important=0/0 minor=0/0\n"
+    expect("a pathless file-report", pathless("file-report", "t1", "--role", "code-reviewer", "--file", str(filed_report)), stdout=summary)
+    expect("a pathless reopen-lane", pathless("reopen-lane", "t1", "--role", "code-reviewer"))
     lanes = files / "lanes.json"
     write(lanes, [{"role": "code-reviewer", "verdict": "PASS", "fresh": True, "independent": True, "findings": []}])
     expect("a pathless review", pathless("review", "t1", "--lanes", str(lanes)))
@@ -7435,6 +7453,303 @@ def _section_refusal_text(tmp):
 # ---------------------------------------------------------------------------
 # Section registry and CLI driver -- `--list` prints the section names below in the order they run; `--only <name>[,<name>...]` runs just those sections together with whatever earlier ones the declared dependency map names (a shared fixture an earlier section built -- the first run's own checkpoint chain, or the split run's -- is rebuilt exactly as it would be on a full run); neither flag runs every section in order exactly as running this file always has.
 
+# --- lane-reports: a review lane files its own report, and `review --roles` reads what was filed ---
+
+LR_SUMMARY = "code-reviewer PASS critical=0/0 important=0/0 minor=0/0\n"
+
+
+def _lr_fp(rv, task_id):
+    return rv.task(task_id)["latest_verification"][0]["worktree_fingerprint"]
+
+
+def _lr_body(rv, task_id, verdict="PASS", findings=(), **over):
+    """A lane's report as the package asks for it, bound to the fingerprint the task's verification recorded."""
+    return {"verdict": verdict, "worktree_fingerprint": _lr_fp(rv, task_id), "findings": list(findings), "uncertainty": [], **over}
+
+
+def _lr_files(rv):
+    """Every file under the run directory with its bytes, so a refusal can be shown to have created, changed and left nothing."""
+    return _dr_tree(rv.state_path.parent)
+
+
+def _lr_dir(rv, task_component, round_number=0):
+    return rv.state_path.parent / "lane-reports" / task_component / f"round-{round_number}"
+
+
+def _lr_file(rv, task_id, role, body, *args, text=None, **where):
+    """`file-report` with the state named, the report on stdin."""
+    return _dr_run(rv.repo, "file-report", str(rv.state_path), task_id, "--role", role, *args, stdin_text=json.dumps(body) if text is None else text, **where)
+
+
+def _lr_review(rv, task_id, *args, state=True):
+    return _dr_run(rv.repo, "review", *([str(rv.state_path)] if state else []), task_id, *args, state_root=None if state else rv.repo)
+
+
+def _lr_ok(label, result, stdout, said=None):
+    """Exit 0 with exactly `stdout`; stderr is empty, or is exactly the line `review` says on an acceptance when `said` names it."""
+    if result.returncode != 0 or result.stdout != stdout or result.stderr != ("" if said is None else said):
+        failures.append(f"lane-reports: {label} exited {result.returncode} with stdout {result.stdout!r} and stderr {result.stderr.strip()!r}, expected exit 0, stdout {stdout!r} and {'nothing on stderr' if said is None else repr(said)}")
+
+
+def _lr_refused(rv, label, task_id, role, body, reasons, *args, text=None, hints=()):
+    """A filing that must exit 1 with the reasons on stderr, print nothing, and leave the run directory byte for byte as it was."""
+    before, state = _lr_files(rv), rv.state_path.read_bytes()
+    result = _lr_file(rv, task_id, role, body, *args, text=text)
+    if result.returncode != 1:
+        failures.append(f"lane-reports: {label} exited {result.returncode}, expected 1: {result.stderr.strip()}")
+    for reason in ([reasons] if isinstance(reasons, str) else reasons):
+        if reason not in result.stderr:
+            failures.append(f"lane-reports: {label} did not say {reason!r}: {result.stderr.strip()}")
+    for hint in hints:
+        if f"next: {hint}" not in result.stderr.splitlines():
+            failures.append(f"lane-reports: {label} did not end in the line `next: {hint}`: {result.stderr.strip()}")
+    if "Traceback" in result.stderr or result.stdout != "":
+        failures.append(f"lane-reports: {label} raised a traceback or printed on stdout: {result.stderr.strip()!r} {result.stdout!r}")
+    if _lr_files(rv) != before or rv.state_path.read_bytes() != state:
+        failures.append(f"lane-reports: {label} created, changed or removed a file under the run directory")
+
+
+def _lr_review_refused(rv, label, task_id, reasons, *args, hints=(), state=True):
+    before = _lr_files(rv)
+    result = _lr_review(rv, task_id, *args, state=state)
+    if result.returncode != 1:
+        failures.append(f"lane-reports: {label} exited {result.returncode}, expected 1: {result.stderr.strip()}")
+    for reason in ([reasons] if isinstance(reasons, str) else reasons):
+        if reason not in result.stderr:
+            failures.append(f"lane-reports: {label} did not say {reason!r}: {result.stderr.strip()}")
+    for hint in hints:
+        if f"next: {hint}" not in result.stderr.splitlines():
+            failures.append(f"lane-reports: {label} did not end in the line `next: {hint}`: {result.stderr.strip()}")
+    if "Traceback" in result.stderr or result.stdout != "":
+        failures.append(f"lane-reports: {label} raised a traceback or printed on stdout: {result.stderr.strip()!r} {result.stdout!r}")
+    if _lr_files(rv) != before:
+        failures.append(f"lane-reports: {label} created, changed or removed a file under the run directory")
+    return result
+
+
+def _lr_mask(value):
+    """A state with every `*_at` stamp taken out, so two reviews of the same tree compare by what they recorded."""
+    if isinstance(value, dict):
+        return {key: "<stamp>" if key.endswith("_at") else _lr_mask(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_lr_mask(item) for item in value]
+    return value
+
+
+def _section_lane_reports(tmp):
+    here = "lane-reports"
+    ids = ("t-1", "api/auth", "lr-twin", "lr-miss", "lr-none", "lr-fix", "lr-block", "lr-prime", "lr-conc", "lr-path", "lr-path2", "lr-codex", "lr-impl")
+    rv = _ReviewRun(tmp, "lr", ids=ids, seed={"api/auth.txt": "seed\n"})
+    if not rv.ok:
+        return
+    rv.dispatch(*ids)
+    for task_id in ids:
+        if task_id != "lr-impl":
+            rv.submit(task_id)
+    finding = _rv_finding("the check cannot fail", "important")
+    minor = _rv_finding("a note", "minor")
+
+    # 1. Filing. The summary line is the whole of stdout, the report lands under its task and round, and the state is untouched.
+    state_before = rv.state_path.read_bytes()
+    result = _lr_file(rv, "t-1", "code-reviewer", _lr_body(rv, "t-1", "REVISE", [finding]))
+    _lr_ok("a valid code-reviewer report", result, "code-reviewer REVISE critical=0/0 important=1/0 minor=0/0\n")
+    stored_path = _lr_dir(rv, "t-1") / "code-reviewer.json"
+    if not stored_path.is_file():
+        failures.append(f"{here}: the report did not land at {stored_path}")
+    else:
+        stored = json.loads(stored_path.read_text())
+        if (stored["role"], stored["verdict"], stored["fresh"], stored["independent"], stored["findings"]) != ("code-reviewer", "REVISE", True, True, [finding]):
+            failures.append(f"{here}: the stored report is not the lane's words with fresh and independent filled in: {stored}")
+    if rv.state_path.read_bytes() != state_before:
+        failures.append(f"{here}: filing changed state.json")
+    reconciled = json.loads(run(rv.repo, "reconcile", str(rv.state_path)).stdout or "{}")
+    if reconciled.get("valid") is not True or reconciled.get("worktree_matches") is not True:
+        failures.append(f"{here}: the run no longer reconciles after a filing, so the report moved the fingerprint or the state: {reconciled}")
+    _lr_ok("a report for a task id holding a slash", _lr_file(rv, "api/auth", "code-reviewer", _lr_body(rv, "api/auth")), LR_SUMMARY)
+    if not (_lr_dir(rv, "api%2Fauth") / "code-reviewer.json").is_file():
+        failures.append(f"{here}: the report of the task api/auth did not land under the one component api%2Fauth: {sorted(str(p.relative_to(rv.state_path.parent)) for p in (rv.state_path.parent / 'lane-reports').rglob('*'))}")
+
+    # 2. Refusals, each with the shared validator's words, each leaving no file. The lane is the verifier, so nothing here is a duplicate.
+    ok = _lr_body(rv, "t-1")
+    _lr_refused(rv, "a confidence of high", "t-1", "verifier", {**ok, "verdict": "REVISE", "findings": [_rv_finding("c", "minor", confidence="high")]}, "a rung from 1 to 5")
+    _lr_refused(rv, "a severity of high", "t-1", "verifier", {**ok, "verdict": "REVISE", "findings": [_rv_finding("c", "high")]}, "severity is invalid")
+    _lr_refused(rv, "an empty claim", "t-1", "verifier", {**ok, "verdict": "REVISE", "findings": [_rv_finding("", "minor")]}, "requires non-empty claim")
+    _lr_refused(rv, "an instruction citation of a missing file", "t-1", "verifier", {**ok, "verdict": "BLOCK", "findings": [_rv_finding("c", "important", "instruction: AGENTS.md: anything")]}, "could not be read")
+    _lr_refused(rv, "a blocks clause that is not in the completion condition", "t-1", "verifier", {**ok, "verdict": "BLOCK", "findings": [_rv_finding("c", "important", "a clause nobody wrote")]}, "is not in this task's completion condition")
+    _lr_refused(rv, "PASS over a finding", "t-1", "verifier", {**ok, "findings": [_rv_finding("c")]}, "returned PASS over its own recorded finding")
+    _lr_refused(rv, "a stale fingerprint", "t-1", "verifier", {**ok, "worktree_fingerprint": "0" * 64}, "the worktree changed since the lane read it", hints=("the tree moved since submit; re-dispatch the lane over the current round",))
+    _lr_refused(rv, "a task still implementing", "lr-impl", "verifier", ok, "only a reviewing task takes a lane's report")
+    _lr_refused(rv, "the role lead", "t-1", "lead", ok, "is not in plugin/agents.json")
+    _lr_refused(rv, "a fixed finding", "t-1", "verifier", {**ok, "verdict": "REVISE", "findings": [_rv_finding("c", "minor", fixed=True)]}, "that is the lead's disposition")
+    _lr_refused(rv, "a carried_because finding", "t-1", "verifier", {**ok, "verdict": "REVISE", "findings": [_rv_finding("c", "minor", carried_because="x")]}, "that is the lead's disposition")
+    _lr_refused(rv, "two findings with the same fault", "t-1", "verifier", {**ok, "verdict": "REVISE", "findings": [_rv_finding("c", "high"), _rv_finding("d", "high")]}, "Finding 0 severity is invalid")
+    before = _lr_file(rv, "t-1", "verifier", {**ok, "verdict": "REVISE", "findings": [_rv_finding("c", "high"), _rv_finding("d", "high")]})
+    if before.stderr.count("\n") != 2 or "Finding 1 severity is invalid" not in before.stderr or "; Finding" in before.stderr:
+        failures.append(f"{here}: two refused findings are not two lines of the refusal formatter: {before.stderr!r}")
+    _lr_refused(rv, "a report with a key of its own", "t-1", "verifier", {**ok, "plan_sha256": "x"}, "exactly verdict, worktree_fingerprint, findings and uncertainty")
+    _lr_refused(rv, "text that is not JSON", "t-1", "verifier", None, "the report is not JSON", text="verdict: PASS")
+    _lr_refused(rv, "a second filing of the lane", "t-1", "code-reviewer", ok, "a report is already filed")
+    _lr_refused(rv, "kein:code-reviewer after code-reviewer", "t-1", "kein:code-reviewer", ok, "a report is already filed")
+
+    # 3. `review --roles`: dispositions on t-1, whose code-reviewer filed an important finding.
+    _lr_ok("the verifier's report", _lr_file(rv, "t-1", "verifier", ok), "verifier PASS critical=0/0 important=0/0 minor=0/0\n")
+    damaged = _lr_dir(rv, "lr-none")
+    damaged.mkdir(parents=True)
+    (damaged / "verifier.json").write_text(json.dumps({"role": "verifier", "worktree_fingerprint": _lr_fp(rv, "lr-none")}))
+    _lr_review_refused(rv, "a filed report that lacks keys", "lr-none", "is not a lane's report", "--roles", "verifier")
+    (damaged / "verifier.json").unlink()
+    damaged.rmdir()
+    _lr_review_refused(rv, "no --lanes and no --roles", "t-1", "needs the round's lanes")
+    _lr_review_refused(rv, "--roles and --lanes together", "t-1", "not both", "--roles", "code-reviewer,verifier", "--lanes", str(rv.write_input([_rv_lane("code-reviewer")])))
+    _lr_review_refused(rv, "--lanes over filed reports", "t-1", "has reports filed for round 0", "--lanes", str(rv.write_input([_rv_lane("code-reviewer")])), hints=("drop --lanes; the filed reports are this round's lanes",))
+    _lr_review_refused(rv, "--carried over an index that is not filed", "t-1", "code-reviewer#5 names no filed finding", "--roles", "code-reviewer,verifier", "--carried", "code-reviewer#5=because")
+    _lr_review_refused(rv, "--fixed over a lane with no findings", "t-1", "verifier#0 names no filed finding", "--roles", "code-reviewer,verifier", "--fixed", "verifier#0")
+    _lr_review_refused(rv, "--carried with no reason", "t-1", "with a reason", "--roles", "code-reviewer,verifier", "--carried", "code-reviewer#0")
+    _lr_review_refused(rv, "one finding fixed and carried", "t-1", "dispositioned twice", "--roles", "code-reviewer,verifier", "--fixed", "code-reviewer#0", "--carried", "code-reviewer#0=because")
+    _lr_review_refused(rv, "an important finding accepted with no disposition", "t-1", "carried_because", "--roles", "code-reviewer,verifier")
+    result = _lr_review(rv, "t-1", "--roles", "code-reviewer,verifier", "--carried", "code-reviewer#0=outside this task's scope")
+    _lr_ok("review --roles with the finding carried", result, "", "t-1 accepted at round 0\n")
+    task = rv.task("t-1")
+    if task["status"] != "accepted" or [(f["reviewer_role"], f["claim"], f.get("carried_because")) for f in task["unresolved_findings"]] != [("code-reviewer", finding["claim"], "outside this task's scope")]:
+        failures.append(f"{here}: the carried finding is not on the accepted task as the lane worded it with the lead's reason: {task['status']} {task['unresolved_findings']}")
+
+    # 3b. The same two entries through a lanes file give the same record: the accepted review is put back, the reports moved aside, and the file read.
+    _lr_ok("the twin's code-reviewer report", _lr_file(rv, "lr-twin", "code-reviewer", _lr_body(rv, "lr-twin", "REVISE", [minor])), "code-reviewer REVISE critical=0/0 important=0/0 minor=1/0\n")
+    _lr_ok("the twin's verifier report", _lr_file(rv, "lr-twin", "verifier", _lr_body(rv, "lr-twin")), "verifier PASS critical=0/0 important=0/0 minor=0/0\n")
+    before = rv.state_path.read_bytes()
+    result = _lr_review(rv, "lr-twin", "--roles", "code-reviewer,verifier")
+    if result.returncode != 0:
+        failures.append(f"{here}: review --roles over a REVISE and a PASS was refused: {result.stderr.strip()}")
+    from_reports = _lr_mask(rv.current())
+    rv.state_path.write_bytes(before)
+    for role in ("code-reviewer", "verifier"):
+        reopened = _dr_run(rv.repo, "reopen-lane", str(rv.state_path), "lr-twin", "--role", role)
+        if reopened.returncode != 0 or reopened.stdout != "":
+            failures.append(f"{here}: reopen-lane {role} exited {reopened.returncode} with stdout {reopened.stdout!r}: {reopened.stderr.strip()}")
+    superseded = sorted(path.name for path in _lr_dir(rv, "lr-twin").iterdir())
+    if superseded != ["code-reviewer.superseded-1.json", "verifier.superseded-1.json"]:
+        failures.append(f"{here}: reopen-lane left {superseded} where the two reports were moved aside")
+    result = _lr_review(rv, "lr-twin", "--lanes", str(rv.write_input([_rv_lane("code-reviewer", "REVISE", minor), _rv_lane("verifier")])))
+    if result.returncode != 0:
+        failures.append(f"{here}: the twin review through a lanes file, beside superseded reports, was refused: {result.stderr.strip()}")
+    if _lr_mask(rv.current()) != from_reports:
+        failures.append(f"{here}: --roles over filed reports did not record what the same entries in a --lanes file record")
+    rv.state_path.write_bytes(before)
+
+    # 3c. Which roles filed must be the roles named.
+    _lr_ok("lr-miss code-reviewer", _lr_file(rv, "lr-miss", "code-reviewer", _lr_body(rv, "lr-miss")), LR_SUMMARY)
+    _lr_review_refused(rv, "a dispatched role that has not filed", "lr-miss", "verifier was dispatched and has not filed for lr-miss round 0", "--roles", "code-reviewer,verifier")
+    _lr_ok("lr-miss verifier", _lr_file(rv, "lr-miss", "verifier", _lr_body(rv, "lr-miss")), "verifier PASS critical=0/0 important=0/0 minor=0/0\n")
+    _lr_review_refused(rv, "a filed role that was not named", "lr-miss", "verifier filed for lr-miss round 0 and is not in --roles", "--roles", "code-reviewer")
+    result = _lr_review(rv, "lr-miss", "--roles", "kein:code-reviewer,kein:verifier")
+    if result.returncode != 0 or rv.task("lr-miss")["status"] != "accepted":
+        failures.append(f"{here}: --roles kein:code-reviewer,kein:verifier over code-reviewer and verifier filings was refused, though the names are normalized: {result.stderr.strip()}")
+
+    # 3d. Nothing filed.
+    _lr_review_refused(rv, "--roles with nothing filed", "lr-none", "no lane has filed for lr-none round 0", "--roles", "code-reviewer", hints=("have the lanes run file-report, or pass --lanes with the lanes you wrote",))
+    _lr_review_refused(rv, "--fixed with nothing filed", "lr-none", "no lane has filed for lr-none round 0", "--roles", "code-reviewer", "--fixed", "code-reviewer#0", hints=("have the lanes run file-report, or pass --lanes with the lanes you wrote",))
+    _lr_review_refused(rv, "--fixed with a lanes file", "lr-none", "refer to filed reports", "--lanes", str(rv.write_input([_rv_lane("code-reviewer")])), "--fixed", "code-reviewer#0")
+
+    # 4. Dispositions: a finding named fixed moves to the acceptance's fixed list, with the verification run again.
+    _lr_ok("lr-fix report", _lr_file(rv, "lr-fix", "code-reviewer", _lr_body(rv, "lr-fix", "REVISE", [finding])), "code-reviewer REVISE critical=0/0 important=1/0 minor=0/0\n")
+    rv.edit("lr-fix", "the correction")
+    result = _lr_review(rv, "lr-fix", "--roles", "code-reviewer", "--fixed", "code-reviewer#0", "--verification", str(rv.write_input(REVIEW_GREEN)))
+    task = rv.task("lr-fix")
+    if result.returncode != 0 or task["status"] != "accepted" or [f["claim"] for f in task["acceptance"].get("fixed", [])] != [finding["claim"]] or task["unresolved_findings"]:
+        failures.append(f"{here}: --fixed did not move the finding to acceptance.fixed: exit {result.returncode}, {result.stderr.strip()!r}, {task['status']}, {task.get('acceptance')}")
+
+    # 3e. A BLOCK opens the correction round with the lane's findings.
+    blocker = _rv_finding("the clause is not met", "important", REVIEW_CLAUSE)
+    _lr_ok("lr-block report", _lr_file(rv, "lr-block", "code-reviewer", _lr_body(rv, "lr-block", "BLOCK", [blocker])), "code-reviewer BLOCK critical=0/0 important=1/1 minor=0/0\n")
+    result = _lr_review(rv, "lr-block", "--roles", "code-reviewer")
+    task = rv.task("lr-block")
+    if result.returncode != 0 or (task["status"], task["round"]) != ("correcting", 1) or [f["claim"] for f in task["unresolved_findings"]] != [blocker["claim"]]:
+        failures.append(f"{here}: a filed BLOCK did not open round 1 with its finding: exit {result.returncode}, {result.stderr.strip()!r}, {task['status']} {task['round']} {task['unresolved_findings']}")
+
+    # 5. Primed: the lane files fresh: false, and the acceptance rules decide as they do for a typed file.
+    _lr_ok("a primed lane", _lr_file(rv, "lr-prime", "code-reviewer", _lr_body(rv, "lr-prime"), "--primed"), LR_SUMMARY)
+    if json.loads((_lr_dir(rv, "lr-prime") / "code-reviewer.json").read_text())["fresh"] is not False:
+        failures.append(f"{here}: --primed did not record fresh: false")
+    before = rv.state_path.read_bytes()
+    from_report = _lr_review(rv, "lr-prime", "--roles", "code-reviewer")
+    typed = None
+    if from_report.returncode == 0:
+        failures.append(f"{here}: a lone primed lane on a run not started --primed was accepted")
+    else:
+        _dr_run(rv.repo, "reopen-lane", str(rv.state_path), "lr-prime", "--role", "code-reviewer")
+        typed = _lr_review(rv, "lr-prime", "--lanes", str(rv.write_input([_rv_lane("code-reviewer", fresh=False)])))
+        if (typed.returncode, typed.stderr) != (from_report.returncode, from_report.stderr):
+            failures.append(f"{here}: the filed primed lane and the typed fresh: false lane were not refused alike: {from_report.stderr.strip()!r} against {typed.stderr.strip()!r}")
+    if rv.state_path.read_bytes() != before:
+        failures.append(f"{here}: a refused primed review changed the state")
+
+    # 6. Pathless and explicit stdout. `file-report` prints its summary line and nothing else in either form.
+    path_state = f"{rv.state_path}\n"
+    body = _lr_body(rv, "lr-path")
+    _lr_ok("a pathless file-report", _dr_run(rv.repo, "file-report", "lr-path", "--role", "code-reviewer", state_root=rv.repo, stdin_text=json.dumps(body)), LR_SUMMARY)
+    if not (_lr_dir(rv, "lr-path") / "code-reviewer.json").is_file():
+        failures.append(f"{here}: a pathless file-report did not file into the resolved run")
+    _lr_ok("an explicit file-report", _lr_file(rv, "lr-path2", "code-reviewer", _lr_body(rv, "lr-path2")), LR_SUMMARY)
+    _lr_ok("a pathless reopen-lane", _dr_run(rv.repo, "reopen-lane", "lr-path", "--role", "code-reviewer", state_root=rv.repo), path_state)
+    _lr_ok("an explicit reopen-lane", _dr_run(rv.repo, "reopen-lane", str(rv.state_path), "lr-path2", "--role", "code-reviewer"), "")
+    _lr_ok("a pathless file-report after the reopen", _dr_run(rv.repo, "file-report", "lr-path", "--role", "code-reviewer", state_root=rv.repo, stdin_text=json.dumps(body)), LR_SUMMARY)
+    _lr_ok("an explicit file-report after the reopen", _lr_file(rv, "lr-path2", "code-reviewer", _lr_body(rv, "lr-path2")), LR_SUMMARY)
+    _lr_ok("a pathless review --roles", _lr_review(rv, "lr-path", "--roles", "code-reviewer", state=False), path_state, "lr-path accepted at round 0\n")
+    _lr_ok("an explicit review --roles", _lr_review(rv, "lr-path2", "--roles", "code-reviewer"), "", "lr-path2 accepted at round 0\n")
+    for task_id in ("lr-path", "lr-path2"):
+        if rv.task(task_id)["status"] != "accepted":
+            failures.append(f"{here}: review --roles left {task_id} {rv.task(task_id)['status']}")
+
+    # 7. Concurrency: two filings of one lane overlap, both past any existence check before either links, and exactly one wins.
+    pause = {"KEIN_LANE_REPORT_TEST_PAUSE": "2"}
+    started = time.time()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(lambda: _lr_file(rv, "lr-conc", "code-reviewer", _lr_body(rv, "lr-conc"), extra_env=pause))
+        time.sleep(0.5)
+        second = pool.submit(lambda: _lr_file(rv, "lr-conc", "code-reviewer", _lr_body(rv, "lr-conc", "REVISE", [minor]), extra_env=pause))
+        results = [first.result(), second.result()]
+    if time.time() - started < 2:
+        failures.append(f"{here}: the two filings finished in under two seconds, so the test-only pause did not hold them apart")
+    if sorted(r.returncode for r in results) != [0, 1]:
+        failures.append(f"{here}: two overlapping filings exited {[r.returncode for r in results]}, expected one success and one refusal")
+    left = sorted(path.name for path in _lr_dir(rv, "lr-conc").iterdir())
+    if left != ["code-reviewer.json"]:
+        failures.append(f"{here}: overlapping filings left {left} instead of exactly one report")
+    loser = next((r for r in results if r.returncode == 1), None)
+    if loser is not None and "code-reviewer.json" not in loser.stderr:
+        failures.append(f"{here}: the refused overlapping filing does not name the existing report: {loser.stderr.strip()}")
+
+    # 7b. A report is bound to the verification it read: one filed before the task's recorded fingerprint moved is refused at review.
+    before = rv.state_path.read_bytes()
+    moved = json.loads(before)
+    by_id(moved, "lr-conc")["latest_verification"][0]["worktree_fingerprint"] = "f" * 64
+    rv.state_path.write_text(json.dumps(moved))
+    _lr_review_refused(rv, "a report read at another tree", "lr-conc", "the worktree changed since the lane read it", "--roles", "code-reviewer", hints=("the tree moved since the lane filed; re-dispatch the lane over the current round",))
+    rv.state_path.write_bytes(before)
+
+    # 8. The lane guard refuses a reviewer's Read of a report this section filed.
+    guard = ROOT / "hooks" / "lane-guard.py"
+    if not guard.is_file():
+        failures.append(f"{here}: {guard} is missing")
+    else:
+        payload = {"tool_name": "Read", "tool_input": {"file_path": str(_lr_dir(rv, "lr-conc") / "code-reviewer.json")}, "agent_id": "a1", "agent_type": "kein:code-reviewer", "cwd": "/tmp"}
+        guarded = subprocess.run([sys.executable, str(guard)], input=json.dumps(payload), capture_output=True, text=True)
+        if guarded.returncode != 2 or "Refused:" not in guarded.stderr:
+            failures.append(f"{here}: the lane guard exited {guarded.returncode} and said {guarded.stderr.strip()!r} on a reviewer's Read of a filed report, expected exit 2 and a refusal")
+
+    # 9. A Codex response from another run carries that run's fingerprint, and filing refuses it as stale.
+    other = _ReviewRun(tmp, "lr-other", ids=("lr-codex",), seed={"other-seed.txt": "another head\n"})
+    if other.ok:
+        other.reach("lr-codex")
+        foreign = _lr_body(other, "lr-codex")
+        if foreign["worktree_fingerprint"] == _lr_fp(rv, "lr-codex"):
+            failures.append(f"{here}: the two runs share a fingerprint, so the stale-response case measured nothing")
+        response = "prose around the answer\n```json\n" + json.dumps(foreign) + "\n```\n"
+        _lr_refused(rv, "a Codex response from another run", "lr-codex", "code-reviewer@codex", None, "the worktree changed since the lane read it", text=response, hints=("the tree moved since submit; re-dispatch the lane over the current round",))
+        own = "prose around the answer\n```json\n" + json.dumps(_lr_body(rv, "lr-codex")) + "\n```\n"
+        _lr_ok("a Codex response with its own run's fingerprint", _lr_file(rv, "lr-codex", "code-reviewer@codex", None, text=own), "code-reviewer@codex PASS critical=0/0 important=0/0 minor=0/0\n")
+
+
 SECTIONS = [
     ("derive-and-reconcile", (), _section_derive_and_reconcile),
     ("revision-guard", ("derive-and-reconcile",), _section_revision_guard),
@@ -7473,6 +7788,7 @@ SECTIONS = [
     ("flow-validation", (), _section_flow_validation),
     ("default-run-path", (), _section_default_run_path),
     ("refusal-text", (), _section_refusal_text),
+    ("lane-reports", (), _section_lane_reports),
 ]
 SECTION_NAMES = [name for name, _, _ in SECTIONS]
 SECTION_DEPS = {name: deps for name, deps, _ in SECTIONS}

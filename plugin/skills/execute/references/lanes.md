@@ -82,7 +82,13 @@ The mechanism is not a choice to make. `ocs ask` runs the vendor in a read-only 
 
 So a codex lane's package is the review-contract package plus the repository instructions a native lane receives from its own environment — which the contract already requires for a final audit and which every round needs here. Quoting them or naming the file that holds them both work, since the lane runs with the worktree as its working directory. Do not restate the role prompt; `ask` already supplies it.
 
-Everything else in the review contract applies unchanged, including the task, round, and fingerprint binding and the response shape.
+Everything else in the review contract applies unchanged, including the task, round, and fingerprint binding and the response shape, except the filing command and the summary-line final message, which a codex package leaves out and replaces with a request for the report JSON as the whole answer (see "Filing a codex lane's report" below).
+
+## Filing a codex lane's report
+
+The package asks for the report JSON as the whole answer. Run `ocs ask codex --agent <role> --trace --task-file <package> >/dev/null`, so the response does not enter your context, then file `<trace dir>/response.txt` with `ocs state execute file-report <state.json> <task-id> --role <role> --file <that file>`, taking the trace directory from the `trace:` line on stderr. Two same-role codex lanes that finish in the same second share a trace directory, whichever run they belong to, and the last `response.txt` wins, so you can be handed another lane's response. That response carries the other run's `worktree_fingerprint`, and `file-report` refuses it as stale; run the lane again. On any other refusal, dispatch one fresh codex lane with the refusal message appended to the package. If that fails too, write that one lane's JSON yourself and file it.
+
+No Claude hook reaches a codex lane, so `hooks/lane-guard.py` does not keep it blind of the other lanes' reports. The only protection is that nothing in its package names the reports; its read-only sandbox blocks writes and does not stop a read.
 
 ## Freshness and concurrency
 

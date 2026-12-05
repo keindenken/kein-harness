@@ -124,6 +124,7 @@ ocs team close <run-dir>
 - 모든 벤더 리뷰 레인은 `--trace`와 `--task-file`로 실행됩니다.
 - `ralplan` 라운드에서 Codex 리뷰 레인의 보고서는 리드가 제출합니다. 패키지는 보고서 JSON을 답 전체로 달라고 요청하고, 리드는 `--trace`로 레인을 돌려 stdout을 버린 뒤, stderr의 `trace:` 줄에서 디렉터리를 알아내 `<trace dir>/response.txt`를 `file-report --file`로 제출합니다. 다른 런의 응답은 그 런의 계획 해시를 담고 있어 낡은 것으로 거부됩니다. 같은 역할의 Codex 레인 둘이 같은 초에 끝나면 trace 디렉터리를 공유하기 때문에 이 점이 중요합니다. Claude 훅은 Codex 레인에 닿지 않으므로 lane-guard 훅은 그 레인이 다른 레인의 보고서를 보지 못하게 하지 못합니다.
 - 쓰기 가능 역할은 `--reviewer`가 무엇을 지정하든 네이티브로 실행됩니다. `ocs ask`가 거부하기 때문입니다.
+- `execute` 라운드에서도 Codex 리뷰 레인의 보고서는 리드가 같은 방식으로 제출합니다. `ocs state execute file-report <state.json> <task-id> --role <role> --file <response.txt>`로 제출하며, 다른 런의 응답은 그 런의 워크트리 지문을 담고 있어 낡은 것으로 거부됩니다.
 - codex executor는 자기 워크트리에서 가장 잘 작동합니다. `--worktree new --branch <type>/<slug>`를 쓰세요. 변경은 그 브랜치에 커밋되지 않은 채 남아 리드가 검증하고 커밋하며, 작업이 승인될 때까지 트리는 남습니다. 수정은 그 안에서 워커를 재개하기 때문입니다.
 - 브리지는 역할 프롬프트, 워커 레이어, 작업만 보내므로, 리드가 보내는 모든 패키지에 저장소의 지침을 넣어야 합니다.
 - `--executor lead`는 벤더가 아닙니다. 리드가 작업을 위임하지 않고 직접 구현할 수 있게 합니다. `--executor`는 값을 하나만 받으므로 `--executor codex`와는 함께 쓸 수 없습니다. 스킬 레퍼런스의 `execute` 항목에 설명되어 있습니다.

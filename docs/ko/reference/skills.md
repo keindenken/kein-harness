@@ -89,7 +89,9 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 리드는 작업마다 범위를 확정하고, `kein:executor` 하나를 디스패치하고, executor의 새로운 자체 검증을 기록한 뒤, 위험도에 따라 고른 독립 리뷰어를 최소 한 명 실행합니다. `BLOCK` 판정이 나오면 수정 라운드가 열리고 다음 리뷰는 블라인드로 진행됩니다. `--reviewer`와 `--executor claude|codex`는 레인에 다른 벤더를 지정합니다. `--executor lead`는 벤더가 아닙니다. 리드가 작업의 범위 안에서 읽은 파일을 인용하며 작업을 직접 구현하거나, 작업을 `kein:executor`에 위임할 수 있게 하며, `--executor`는 값을 하나만 받으므로 `--executor codex`와는 함께 쓸 수 없습니다. 어느 쪽이든 리뷰는 독립적으로 유지됩니다. `--primed`는 수정 결과를 BLOCK을 낸 리뷰어에게 되돌려 보내게 합니다. `--max-rounds`는 리뷰 라운드 수의 상한입니다. 상태 머신은 `ocs state execute`입니다.
 
-`runs/execute/` 아래에 런 상태를 쓰고, executor가, 또는 `--executor lead`에서 리드가 직접 맡은 작업이면 리드가 리뷰 대상 코드를 변경합니다. `ralplan`은 호출하지 않습니다.
+각 리뷰 레인은 `ocs state execute file-report`로 자기 보고서를 직접 제출하고, 리드는 레인마다 한 줄, `<role> <VERDICT> critical=<n>/<b> important=<n>/<b> minor=<n>/<b>`만 읽습니다. `<b>`는 그 심각도의 발견 중 블로킹인 것의 수입니다. `review --roles <디스패치한 역할>`은 그 라운드의 제출된 보고서를 직접 가져가므로 레인의 말을 다시 옮겨 적는 일이 없습니다. `--fixed`와 `--carried`는 발견을 `<role>#<index>`로 가리키고, executor에게는 보고서의 경로를 넘깁니다. `reopen-lane`은 레인의 보고서를 옆으로 치워 그 레인을 다시 돌릴 수 있게 합니다. `lane-guard` 훅은 리뷰어 서브에이전트가 다른 레인이 제출한 것을 읽지 못하게 하지만, 이름 붙은 구멍이 있는 속도 방지턱이며 구멍은 설정 레퍼런스에 있고 Codex 레인은 그 밖에 있습니다. 재확인(reconfirm) 레인과 최종 감사 레인은 지금처럼 텍스트로 돌려줍니다.
+
+`runs/execute/` 아래에 런 상태를 쓰며 각 런이 제출받은 보고서는 그 아래 `lane-reports/`에 있고, executor가, 또는 `--executor lead`에서 리드가 직접 맡은 작업이면 리드가 리뷰 대상 코드를 변경합니다. `ralplan`은 호출하지 않습니다.
 
 ## findings
 

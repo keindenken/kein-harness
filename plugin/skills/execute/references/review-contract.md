@@ -10,7 +10,11 @@ Supply the original bounded task, completion condition, repository instructions,
 
 A new blind reviewer after correction receives no earlier finding, verdict, reviewer identity, correction note, claimed fix, closure result, or desired outcome. Wait for every selected lane, then consolidate the blocking findings before correction.
 
+The package also carries the filing command with the state path written out, `ocs state execute file-report <state.json> <task-id> --role <role>`, and says that the lane's final message is the one line it prints. It carries the refusal split too. The filing command and the summary line are for the native lanes: a codex lane cannot write under the run, so its package leaves them out and takes the report as its answer (see [lanes.md](lanes.md)). A refusal about the report's shape or coherence, a missing key included, is fixed in the report and the report is filed again. A refusal that says the worktree changed since the lane read it is not fixed: the lane does not change the fingerprint in any way, neither copying it from `state.json` nor computing it from the tree as it stands now, because it read another tree than the round holds. It makes the refusal its final message, and the lead dispatches the lane again over the current round.
+
 ## Response
+
+The lane writes this as a JSON object for `file-report` ([state-schema.md](state-schema.md) has the keys), with the same fields and the same rules; the markdown below is the shape of the content. A reconfirm lane and a final-audit lane return it as text, since neither has a reviewing task to file against.
 
 ```markdown
 VERDICT: PASS | REVISE | BLOCK

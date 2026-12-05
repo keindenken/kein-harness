@@ -30,6 +30,19 @@ def _load_flow():
 
 _flow = _load_flow()
 
+
+def _load_lane_reports():
+    path = Path(__file__).resolve().parents[3] / "libexec" / "lib" / "lane_reports.py"
+    spec = importlib.util.spec_from_file_location("_kein_execute_lane_reports", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_lane_reports = _load_lane_reports()
+
 SCHEMA_VERSION = 1
 TASK_STATUSES = frozenset({"pending", "implementing", "verifying", "reviewing", "correcting", "accepted", "parked", "withdrawn"})
 WRITE_ACTIVE_STATUSES = frozenset({"implementing", "verifying", "reviewing", "correcting"})
@@ -2742,11 +2755,15 @@ def submit(destination: Path, task_id: str, verification_path: Path, next_action
 
 
 def _load_review_lanes(path: Path, root: Path, extra_fields: frozenset = frozenset(), one_per_role: bool = True) -> List[Dict[str, Any]]:
+    """The lanes file at `path`, checked by `_check_review_lanes`."""
+    return _check_review_lanes(json.loads(path.read_text()), root, extra_fields, one_per_role)
+
+
+def _check_review_lanes(payload: Any, root: Path, extra_fields: frozenset = frozenset(), one_per_role: bool = True) -> List[Dict[str, Any]]:
     """One lane's output per entry, as `review` takes it: a non-empty JSON array of lanes carrying exactly `role`, `verdict`, `fresh`, `independent` and `findings`, each finding carrying exactly the lane's seven finding keys plus optionally `carried_because` and `fixed: true`. A finding whose `blocks` reads `instruction: ` must quote an instruction file, resolved against `root`, the run's worktree (`_instruction_citation_error`). Everything else a verdict or finding record carries is derived by `_lane_records`, so the lead types none of it. Two lanes whose normalized roles are equal are refused, because the coherence check judges a role's verdict against all of that role's findings. `reconfirm` names its own extra keys and passes `one_per_role=False`, because its entries are one per task and a role may answer for several."""
     lane_fields = frozenset({"role", "verdict", "fresh", "independent", "findings"}) | extra_fields
     finding_fields = FINDING_FIELDS - {"reviewer_role"}
     finding_optional = FINDING_OPTIONAL | {"fixed"}
-    payload = json.loads(path.read_text())
     if not isinstance(payload, list) or not payload:
         raise ValueError("The lanes file must be a non-empty JSON array of lanes")
     roles: Dict[str, int] = {}
@@ -2803,8 +2820,168 @@ def _finding_label(finding: Dict[str, Any]) -> str:
     return f"{finding.get('reviewer_role')} {finding.get('severity')}: {finding.get('claim')}"
 
 
-def review(destination: Path, task_id: str, lanes_path: Path, verification_path: Optional[Path], next_action: Optional[str]) -> bool:
-    """`reviewing -> accepted | correcting`, recording the round's reviewer verdicts and findings from a lanes file, as one checkpoint. Returns False when the task did not advance, which is the blocked route below.
+# A review lane files its report with `file-report`, which writes only the report; `review --roles` reads the task's reports for its round when no lead-written lanes file is given.
+REPORT_FIELDS = frozenset({"verdict", "worktree_fingerprint", "findings", "uncertainty"})
+# The lead's dispositions, which a lane's report may not carry: they are added by reference with `review --fixed` and `--carried`, never typed into a lane's words.
+DISPOSITION_FIELDS = ("fixed", "carried_because")
+# What a stored report holds: the lanes entry `review` reads, with the fingerprint and uncertainty the lane filed.
+STORED_REPORT_FIELDS = frozenset({"role", "verdict", "fresh", "independent", "findings", "worktree_fingerprint", "uncertainty"})
+SEVERITIES = ("critical", "important", "minor")
+
+
+def _task_round_dir(destination: Path, task_id: str, round_number: Any) -> Path:
+    return _lane_reports.reports_dir(destination.parent) / _lane_reports.encode_component(task_id) / f"round-{round_number}"
+
+
+def _reviewing_task(destination: Path, task_id: str, what: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """The state and the named task of a run that can take a lane's report: active, the task `reviewing`."""
+    state = _load(destination)
+    if state.get("lifecycle") in TERMINAL_LIFECYCLES:
+        raise ValueError("Terminal state cannot transition")
+    if state.get("lifecycle") != "active":
+        raise ValueError(f"The run's lifecycle is {state.get('lifecycle')}, and {what} needs an active one: clear it with a hand-written checkpoint first")
+    task = _named_tasks(state, [task_id])[task_id]
+    if task.get("status") != "reviewing":
+        raise ValueError(f"{task_id} is {task.get('status')}; only a reviewing task takes a lane's report")
+    return state, task
+
+
+def _verified_fingerprint(task: Dict[str, Any]) -> Optional[str]:
+    verification = task.get("latest_verification")
+    value = verification[0].get("worktree_fingerprint") if isinstance(verification, list) and verification and isinstance(verification[0], dict) else None
+    return value if isinstance(value, str) and value else None
+
+
+def _role_of(role: Any) -> str:
+    if not isinstance(role, str) or not role.strip():
+        raise ValueError("--role must be a non-empty reviewer role")
+    if _role_base(role) not in _known_roles():
+        raise ValueError(f"--role {role!r} is not in plugin/agents.json")
+    return role
+
+
+def _summary_line(role: str, verdict: str, findings: List[Dict[str, Any]]) -> str:
+    counts = " ".join(
+        f"{severity}={sum(1 for item in findings if item['severity'] == severity)}/{sum(1 for item in findings if item['severity'] == severity and item['blocks'] is not None)}"
+        for severity in SEVERITIES
+    )
+    return f"{role} {verdict} {counts}"
+
+
+def file_report(destination: Path, task_id: str, role: str, text: str, primed: bool = False) -> str:
+    """Validate a lane's report with the checks `review` runs, write it beside the run, and return the one summary line.
+
+    Nothing here writes `state.json`, so concurrent lanes never contend for a state write. The lane's words are stored as written, with `role`, `fresh` and `independent` filled in: `fresh` is false under `primed`, and a lane that needs another value of either writes a `--lanes` file.
+    A `fixed` or `carried_because` is the lead's disposition, added by `review --fixed` and `--carried`, and is refused here. What depends on other lanes, such as a `PASS` over a finding of the same role from an earlier round, stays `review`'s check.
+    """
+    state, task = _reviewing_task(destination, task_id, "file-report")
+    _role_of(role)
+    report = _lane_reports.extract_report(text)
+    if set(report) != REPORT_FIELDS:
+        raise ValueError(_field_set_error("The report must carry exactly verdict, worktree_fingerprint, findings and uncertainty", report, REPORT_FIELDS))
+    if not isinstance(report["verdict"], str) or report["verdict"] not in VERDICT_VALUES:
+        raise ValueError(f"verdict must be one of {', '.join(sorted(VERDICT_VALUES))}")
+    expected = _verified_fingerprint(task)
+    if expected is None:
+        raise ValueError(f"{task_id} has no latest_verification to bind the report to")
+    if report["worktree_fingerprint"] != expected:
+        raise Refusal(
+            ["the worktree changed since the lane read it: worktree_fingerprint is not the one this round's verification recorded; do not copy the fingerprint from state.json, the lane read another tree and the lead re-dispatches it"],
+            ["the tree moved since submit; re-dispatch the lane over the current round"],
+        )
+    uncertainty = report["uncertainty"]
+    if not isinstance(uncertainty, list) or not all(isinstance(item, str) for item in uncertainty):
+        raise ValueError("uncertainty must be a list of strings")
+    findings = report["findings"]
+    if not isinstance(findings, list):
+        raise ValueError("Findings must be a list")
+    for index, item in enumerate(findings):
+        for key in DISPOSITION_FIELDS:
+            if isinstance(item, dict) and key in item:
+                raise ValueError(f"Finding {index} carries {key}: that is the lead's disposition, added with `review --fixed` or `--carried`, and a lane does not file one")
+    lane = {"role": role, "verdict": report["verdict"], "fresh": not primed, "independent": True, "findings": findings}
+    _check_review_lanes([lane], Path(state["worktree"]["root"]))
+    stamped = [{"reviewer_role": role, **item} for item in findings]
+    errors = _validate_findings(stamped, task.get("completion_condition"))
+    if not errors:
+        errors = _verdict_coherence([{"reviewer_role": role, "verdict": report["verdict"]}], stamped)
+    if errors:
+        raise Refusal(errors)
+    stored = {**lane, "worktree_fingerprint": report["worktree_fingerprint"], "uncertainty": uncertainty}
+    path = _lane_reports.report_path(_task_round_dir(destination, task_id, task["round"]), _normalize_role(role))
+    _lane_reports.write_new(path, json.dumps(stored, indent=2) + "\n")
+    return _summary_line(role, report["verdict"], findings)
+
+
+def reopen_lane(destination: Path, task_id: str, role: str) -> None:
+    """Move the role's current report for the task's round aside, so the lane can file again."""
+    _, task = _reviewing_task(destination, task_id, "reopen-lane")
+    _role_of(role)
+    _lane_reports.reopen(_lane_reports.report_path(_task_round_dir(destination, task_id, task["round"]), _normalize_role(role)))
+
+
+def _filed_lanes(destination: Path, task_id: str, task: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """The task's current-round reports, by normalized role: each is a lanes entry `{role, verdict, fresh, independent, findings}` plus the `worktree_fingerprint` and `uncertainty` the lane filed."""
+    filed: Dict[str, Dict[str, Any]] = {}
+    for path in _lane_reports.current_reports(_task_round_dir(destination, task_id, task["round"])):
+        try:
+            report = json.loads(path.read_text())
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            raise ValueError(f"The filed report {path} could not be read as JSON: {error}") from None
+        if not isinstance(report, dict) or not isinstance(report.get("role"), str) or not STORED_REPORT_FIELDS <= set(report):
+            raise ValueError(f"The filed report {path} is not a lane's report: it lacks {', '.join(sorted(STORED_REPORT_FIELDS - set(report) if isinstance(report, dict) else STORED_REPORT_FIELDS))}")
+        filed[_normalize_role(report["role"])] = report
+    return filed
+
+
+def _split_reference(reference: str, flag: str) -> Tuple[str, int]:
+    role, separator, index = reference.rpartition("#")
+    if not separator or not role or not index.isdigit():
+        raise ValueError(f"{flag} {reference!r} is not <role>#<index>")
+    return _normalize_role(role), int(index)
+
+
+def _lanes_from_reports(destination: Path, task_id: str, task: Dict[str, Any], fingerprint: str, roles: List[str], fixed: Sequence[str], carried: Sequence[str]) -> List[Dict[str, Any]]:
+    """The lanes entries of the task's filed reports for `roles`, the lead's dispositions added to the findings they name. Refused before anything is built when a dispatched role has not filed, a filed role was not dispatched, or a report was read at another tree."""
+    round_number = task["round"]
+    filed = _filed_lanes(destination, task_id, task)
+    named = [_normalize_role(role) for role in roles]
+    if not filed:
+        raise Refusal([f"no lane has filed for {task_id} round {round_number}"], ["have the lanes run file-report, or pass --lanes with the lanes you wrote"])
+    if len(set(named)) != len(named):
+        raise ValueError("--roles names a role twice")
+    problems = [f"{role} was dispatched and has not filed for {task_id} round {round_number}" for role, key in zip(roles, named) if key not in filed]
+    problems += [f"{key} filed for {task_id} round {round_number} and is not in --roles" for key in filed if key not in named]
+    if problems:
+        raise Refusal(problems)
+    stale = [key for key in named if filed[key].get("worktree_fingerprint") != fingerprint]
+    if stale:
+        raise Refusal([f"{key}'s report was read at another tree: the worktree changed since the lane read it" for key in stale], ["the tree moved since the lane filed; re-dispatch the lane over the current round"])
+    lanes = [{key: filed[name][key] for key in ("role", "verdict", "fresh", "independent", "findings")} for name in named]
+    by_role = {name: lane for name, lane in zip(named, lanes)}
+    marked: Dict[Tuple[str, int], str] = {}
+    for flag, items in (("--fixed", fixed), ("--carried", carried)):
+        for item in items:
+            reference, separator, reason = item.partition("=") if flag == "--carried" else (item, "", "")
+            if flag == "--carried" and (not separator or not reason.strip()):
+                raise ValueError(f"--carried {item!r} is not <role>#<index>=<reason>, with a reason")
+            role, index = _split_reference(reference, flag)
+            if role not in by_role or index >= len(by_role[role]["findings"]):
+                raise ValueError(f"{flag} {reference} names no filed finding")
+            if (role, index) in marked:
+                raise ValueError(f"{reference} is dispositioned twice, by {marked[(role, index)]} and {flag}")
+            marked[(role, index)] = flag
+            finding = by_role[role]["findings"][index]
+            if flag == "--fixed":
+                finding["fixed"] = True
+            else:
+                finding["carried_because"] = reason
+    return lanes
+
+
+def review(destination: Path, task_id: str, lanes_path: Optional[Path], verification_path: Optional[Path], next_action: Optional[str],
+           roles: Optional[List[str]] = None, fixed: Sequence[str] = (), carried: Sequence[str] = ()) -> bool:
+    """`reviewing -> accepted | correcting`, recording the round's reviewer verdicts and findings from a lanes file, or from the reports the lanes filed when `roles` names them, as one checkpoint. Returns False when the task did not advance, which is the blocked route below.
     The route is decided by the words alone: any lane returning `BLOCK` sends the task to correction, because the validator refuses an acceptance that retains one. Verdicts and findings are built by `_lane_records` from the fingerprint in the task's saved `latest_verification[0]`, which `submit` recorded at the tree the lanes were handed, and `reviewed_at` is read once, here, at the start.
     The findings standing from earlier rounds are the saved list's non-blocking ones whose normalized role is not among the roles of this round's lanes stating `fresh` and `independent`: a later fresh independent judgement of a role supersedes that role's earlier findings, and a role that did not run again keeps them. The saved list's blocking findings are dropped on every accepting route, since the validator requires none retained, and what was superseded or dropped is printed on stderr.
     An accepting round writes the standing findings and this round's unmarked findings as `unresolved_findings`, moves each finding marked `fixed: true` into `acceptance.fixed` with the marker removed, and with `--verification` replaces the task's `latest_verification` with entries stamped here, the task's round and `"auto"`. A correcting round writes `correcting` at round r+1 with verification cleared, acceptance null and the standing findings plus all of this round's as the correction brief; the verdict words are taken as returned and neither `_validate_verdict` nor `_verdict_coherence` runs on this route. At the `--max-rounds` bound (r+1 not below `max_rounds`) the validator refuses a correcting candidate and refuses a reviewing task left with an open BLOCK unless the run is blocked, so the blocked checkpoint is written instead: `lifecycle` and `phase` `blocked`, the task still `reviewing` at round r with the same list.
@@ -2822,10 +2999,22 @@ def review(destination: Path, task_id: str, lanes_path: Path, verification_path:
     fingerprint = saved_verification[0].get("worktree_fingerprint") if isinstance(saved_verification, list) and saved_verification and isinstance(saved_verification[0], dict) else None
     if not isinstance(fingerprint, str) or not fingerprint:
         raise ValueError(f"{task_id} has no latest_verification to bind the verdicts to; the lanes' fingerprint is the one submit recorded")
-    try:
-        lanes = _load_review_lanes(lanes_path, Path(state["worktree"]["root"]))
-    except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        raise ValueError(f"The lanes file {lanes_path} could not be read as JSON: {error}") from None
+    root = Path(state["worktree"]["root"])
+    if lanes_path is not None and roles is not None:
+        raise ValueError("pass --lanes with a lanes file, or --roles with the roles whose reports are filed, not both")
+    if lanes_path is None and roles is None:
+        raise ValueError("review needs the round's lanes: --lanes with a lanes file, or --roles with the roles that filed their reports")
+    if lanes_path is not None:
+        if (fixed or carried):
+            raise ValueError("--fixed and --carried refer to filed reports, so they go with --roles; with --lanes, mark the finding in the file")
+        if _filed_lanes(destination, task_id, task):
+            raise Refusal([f"{task_id} has reports filed for round {task['round']}, and --lanes would replace what the lanes filed"], ["drop --lanes; the filed reports are this round's lanes"])
+        try:
+            lanes = _load_review_lanes(lanes_path, root)
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            raise ValueError(f"The lanes file {lanes_path} could not be read as JSON: {error}") from None
+    else:
+        lanes = _check_review_lanes(_lanes_from_reports(destination, task_id, task, fingerprint, roles, fixed, carried), root)
     try:
         submitted = _load_submitted_verification(verification_path) if verification_path is not None else None
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
@@ -3127,8 +3316,8 @@ def _close_summary(receipt: Dict[str, Any]) -> str:
 STATE_OPERAND_HELP = "the run's state.json; left out, the one live run of the default worktree (the `ocs state-dir` project, not cwd)"
 TASK_ID_HELP = "the task id(s) to act on; a first operand ending in .json is taken as the state path, so a task id that ends so needs the state named before it"
 # What each command takes after its state: the least and the most task ids, `None` for no most.
-TASK_ARITY = {"dispatch": (1, None), "park": (1, None), "unpark": (1, None), "withdraw": (1, None), "submit": (1, 1), "review": (1, 1)}
-PER_RUN_COMMANDS = frozenset({"validate", "reconcile", "amend", "dispatch", "park", "unpark", "withdraw", "submit", "review", "reconfirm", "abort", "close", "checkpoint"})
+TASK_ARITY = {"dispatch": (1, None), "park": (1, None), "unpark": (1, None), "withdraw": (1, None), "submit": (1, 1), "review": (1, 1), "file-report": (1, 1), "reopen-lane": (1, 1)}
+PER_RUN_COMMANDS = frozenset({"validate", "reconcile", "amend", "dispatch", "park", "unpark", "withdraw", "submit", "review", "file-report", "reopen-lane", "reconfirm", "abort", "close", "checkpoint"})
 # The state path is the first operand of every per-run command and may be left out; argparse then fails on a missing operand, and the command is parsed again with this placeholder in front, which is the old grammar with its first operand given.
 # Everything the old grammar refused, in whatever order the operands and options came, is refused here in the same words, because the first parse is the old parse.
 STATE_LEFT_OUT = "<state-left-out>"
@@ -3176,7 +3365,7 @@ def main() -> int:
     worktree_parser = commands.add_parser("check-worktree", usage="%(prog)s [-h] [run_root [worktree]]", help="name the run that holds a worktree")
     worktree_parser.add_argument("run_root", type=Path, nargs="?", default=None, help="the directory holding the execute/ run directories, `ocs state-dir runs` when left out")
     worktree_parser.add_argument("worktree", type=Path, nargs="?", default=None, help="any path inside the worktree to ask about, the project `ocs state-dir` resolves when left out")
-    start_parser = commands.add_parser("start", help="first checkpoint of a run, built from its parts")
+    start_parser = commands.add_parser("start", help="first checkpoint of a run")
     start_parser.add_argument("destination", type=Path, nargs="?",
                               help="state.json path; omit and pass --slug (with --run-root, or alone) to have one named for you")
     start_parser.add_argument("--run-root", type=Path, default=None,
@@ -3214,7 +3403,7 @@ def main() -> int:
     dispatch_parser.add_argument("--cite", action="append", default=None, metavar="PATH[:LINE]", help="a repository-relative path of a file in the task's scope the lead read, repeatable; only with --lead")
     dispatch_parser.add_argument("--next", dest="next_action", default=None)
 
-    park_parser = commands.add_parser("park", usage="%(prog)s [-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending|implementing|correcting -> parked; restore or commit scope first")
+    park_parser = commands.add_parser("park", usage="%(prog)s [-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending|implementing|correcting -> parked")
     park_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     park_parser.add_argument("task_ids", nargs="+", metavar="task-id", help=TASK_ID_HELP)
     park_parser.add_argument("--question", required=True, help="the decision, as asked")
@@ -3238,12 +3427,27 @@ def main() -> int:
     submit_parser.add_argument("--verification", type=Path, required=True, help="JSON array of {command, exit_code}, one entry per command that was run")
     submit_parser.add_argument("--next", dest="next_action", default=None)
 
-    review_parser = commands.add_parser("review", usage="%(prog)s [-h] --lanes LANES [--verification VERIFICATION] [--next NEXT_ACTION] [state.json] task-id", help="reviewing -> accepted | correcting, from a lanes file")
+    review_parser = commands.add_parser("review", usage="%(prog)s [-h] [--lanes LANES | --roles ROLES [--fixed ROLE#N] [--carried ROLE#N=REASON]] [--verification VERIFICATION] [--next NEXT_ACTION] [state.json] task-id", help="reviewing -> accepted | correcting, from a lanes file")
     review_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     review_parser.add_argument("task_id", metavar="task-id", help=TASK_ID_HELP)
-    review_parser.add_argument("--lanes", type=Path, required=True, help="JSON array of lanes, each {role, verdict, fresh, independent, findings}, one lane per role")
+    review_parser.add_argument("--lanes", type=Path, default=None, help="JSON array of lanes, each {role, verdict, fresh, independent, findings}, one lane per role")
+    review_parser.add_argument("--roles", default=None, help="the roles dispatched, comma-separated: the lanes are the reports they filed with file-report for this round, in this order")
+    review_parser.add_argument("--fixed", action="append", default=[], metavar="ROLE#N", help="with --roles: finding N (from 0) of that role's report is fixed, as `fixed: true` in a lanes file; repeatable")
+    review_parser.add_argument("--carried", action="append", default=[], metavar="ROLE#N=REASON", help="with --roles: finding N of that role's report is carried for REASON, as `carried_because` in a lanes file; repeatable")
     review_parser.add_argument("--verification", type=Path, default=None, help="JSON array of {command, exit_code} run on the corrected tree, replacing the task's verification on an acceptance")
     review_parser.add_argument("--next", dest="next_action", default=None)
+
+    file_parser = commands.add_parser("file-report", usage="%(prog)s [-h] --role ROLE [--primed] [--file FILE] [state.json] task-id", help="a lane files its report")
+    file_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
+    file_parser.add_argument("task_id", metavar="task-id", help=TASK_ID_HELP)
+    file_parser.add_argument("--role", required=True, help="the lane's role, e.g. code-reviewer or kein:code-reviewer; the two name one report")
+    file_parser.add_argument("--primed", action="store_true", help="the lane is the reviewer that raised the BLOCK this round closes, so it files fresh: false")
+    file_parser.add_argument("--file", type=Path, default=None, dest="report_file", help="read the report from this file, a JSON object or text holding one fenced json block; default stdin")
+
+    reopen_parser = commands.add_parser("reopen-lane", usage="%(prog)s [-h] --role ROLE [state.json] task-id", help="reopen a lane")
+    reopen_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
+    reopen_parser.add_argument("task_id", metavar="task-id", help=TASK_ID_HELP)
+    reopen_parser.add_argument("--role", required=True, help="the lane's role")
 
     reconfirm_parser = commands.add_parser("reconfirm", usage="%(prog)s [-h] --lanes LANES [--next NEXT_ACTION] [state.json]", help="accepted -> accepted | correcting after an amendment")
     reconfirm_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
@@ -3259,7 +3463,7 @@ def main() -> int:
     close_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     close_parser.add_argument("--waive-audit", dest="waive_audit", default=None, metavar="REASON", help="complete without the final-audit checkpoint or binding, keeping every other completion rule, and record audit_waiver")
 
-    checkpoint_parser = commands.add_parser("checkpoint", usage="%(prog)s [-h] [state.json] candidate.json", help="promote a hand-written candidate state")
+    checkpoint_parser = commands.add_parser("checkpoint", usage="%(prog)s [-h] [state.json] candidate.json", help="promote a candidate state")
     checkpoint_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     checkpoint_parser.add_argument("candidate", type=Path, metavar="candidate.json", help="the hand-authored candidate state")
     argv = sys.argv[1:]
@@ -3369,9 +3573,23 @@ def main() -> int:
             echo_state()
             return 0
         if args.command == "review":
-            advanced = review(args.destination, args.task_id, args.lanes, args.verification, args.next_action)
+            roles = None
+            if args.roles is not None:
+                roles = [item.strip() for item in args.roles.split(",")]
+                if not all(roles):
+                    raise ValueError("--roles must name roles separated by commas, with none left empty")
+            advanced = review(args.destination, args.task_id, args.lanes, args.verification, args.next_action, roles, args.fixed, args.carried)
             echo_state()
             return 0 if advanced else 1
+        if args.command == "file-report":
+            text = args.report_file.read_text() if args.report_file is not None else sys.stdin.read()
+            # The line is the lane's final message, so a command that found the run by default still prints nothing else.
+            print(file_report(args.destination, args.task_id, args.role, text, args.primed))
+            return 0
+        if args.command == "reopen-lane":
+            reopen_lane(args.destination, args.task_id, args.role)
+            echo_state()
+            return 0
         if args.command == "reconfirm":
             reconfirm(args.destination, args.lanes, args.next_action)
             echo_state()
