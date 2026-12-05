@@ -2342,6 +2342,25 @@ def _section_chain_continue():
         if lesson_result.stdout.strip() != "L2":
             failures.append(f"the next slice's lesson ids did not continue past slice 1's: {lesson_result.stdout!r}")
 
+        # `report` names the plan of the ralplan run a slice joined, and an aborted receipt now carries the plan it was reviewing, which is not an output of the slice: a live child still names its plan, an aborted one names none. (A completed child naming its plan is asserted by the chain-final section of a full run, not by `--only chain-continue`.)
+        slice2_plan = work / "plan-chain-continue-slice2.md"
+        must("entering ralplan for chain-continue slice 2", fsd(work, "enter", str(next_state_path), "ralplan"))
+        write_plan(slice2_plan, "Draft", "first cut", "v0")
+        slice2_ralplan = work / ".agents" / "kein" / "runs" / "ralplan" / "260101-000001-chain-continue-2" / "state.json"
+        must("starting chain-continue slice 2's ralplan run",
+             ralplan(work, "start", str(slice2_ralplan), "--input", str(requirements_path), "--plan", str(slice2_plan),
+                     "--summary", "check", "--lanes", "architect@claude,critic@claude"))
+        must("attaching chain-continue slice 2's ralplan run", fsd(work, "attach", str(next_state_path), "ralplan", str(slice2_ralplan)))
+        live_line = _find_line_starting_with(fsd(work, "report", str(next_state_path)).stdout, "- slice 2 (this state):")
+        if live_line is None or f"plan {slice2_plan}," not in live_line:
+            failures.append(f"chain-continue's report did not name the plan of a slice whose joined ralplan child is live: {live_line!r}")
+        must("aborting chain-continue slice 2's ralplan run", ralplan(work, "abort", str(slice2_ralplan), "--reason", "check"))
+        if "plan" not in read_json(slice2_ralplan):
+            failures.append("chain-continue's aborted ralplan child carries no plan, so this case proves nothing")
+        aborted_line = _find_line_starting_with(fsd(work, "report", str(next_state_path)).stdout, "- slice 2 (this state):")
+        if aborted_line is None or "plan none linked," not in aborted_line:
+            failures.append(f"chain-continue's report named a plan for a slice whose joined ralplan child is aborted: {aborted_line!r}")
+
         # A checkbox with nothing after it on its own line is skipped rather than swallowing the following criterion's own text: three items where the middle one is empty, read directly through the in-process module so this asserts the exact `(id, text)` pairs `_acceptance_criteria` itself returns, not only an indirect result through `--covered`.
         checkbox_requirements = work / "req-chain-continue-empty-checkbox.md"
         write_requirements_with_criteria(checkbox_requirements, "Approved", ["first criterion", "", "third criterion"])

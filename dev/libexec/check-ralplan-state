@@ -211,7 +211,7 @@ help_norm() { status=0; COLUMNS=1000 NO_COLOR=1 $CMD "$@" --help >"$WORK/help.ou
 help_norm
 cp "$WORK/help.norm" "$WORK/help.top"
 if [ "$status" -ne 0 ] || [ -s "$WORK/err" ]; then fail "--help exited $status with stderr: $(cat "$WORK/err")"; fi
-want_names=$(printf '%s\n' validate-plan reconcile checkpoint start open block revised approve fix close abort file-report reopen-lane | sort | tr '\n' ' ')
+want_names=$(printf '%s\n' validate-plan reconcile checkpoint start open block revised approve fix close abort file-report reopen-lane approved | sort | tr '\n' ' ')
 got_names=$(grep -o '{[^{}]*}' "$WORK/help.top" | tr -d '{}' | while read -r group; do printf '%s\n' "$group" | tr ',' '\n' | sort | tr '\n' ' '; printf '\n'; done | sort -u || true)
 [ "$got_names" = "$want_names" ] || fail "--help lists the names '$got_names' in its usage and choices lines, expected '$want_names' in each"
 # The list is held whole as well as row by row, so a row added for a command that has none, or text added to the list, shows: with each known row taken out of the list section, which runs from the last choices group to `options:` or `optional arguments:` whichever the Python version prints, nothing may remain.
@@ -237,6 +237,7 @@ approve|record every blocking lane's verdict at the current review hash, and wha
 fix|after approval, record REVISE findings corrected in the plan without another round|[-h] [--findings FINDINGS] [--fixed LANE#INDEX] [--next NEXT_ACTION] destination
 close|compact an approved run to its receipt|[-h] destination
 abort|compact to an aborted receipt|[-h] --reason REASON destination
+approved|exit 0 when the plan's latest ralplan run approved its current text or no run names it, else exit 1 with one line saying why|[-h] [--run-root RUN_ROOT] plan
 file-report|a review lane files its report: validated, written beside the run, one summary line printed|[-h] --lane LANE [--file REPORT_FILE] destination
 reopen-lane|move a lane's filed report aside so the lane can file again|[-h] --lane LANE destination
 EOF
@@ -269,6 +270,7 @@ fix|a finding of the approving round's filed reports the correction answered; re
 file-report|the lane's roster key, e.g. critic@claude
 file-report|read the report from this file, a JSON object or text holding one fenced json block; default stdin
 reopen-lane|the lane's roster key
+approved|the directory holding the ralplan run directories; default `ocs state-dir runs/ralplan`
 EOF
 
 # --- flow pointer ---
@@ -362,6 +364,9 @@ want_json "receipts (second run)" "$ABORT" flow "$POINTER"
 must abort "$ABORT" --reason "flow check"
 want_json "receipts (aborted receipt)" "$ABORT" lifecycle '"aborted"'
 want_json "receipts (aborted receipt)" "$ABORT" flow "$POINTER"
+python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+raise SystemExit(0 if sorted(receipt.get("plan", {})) == ["path", "review_sha256"] and receipt["plan"]["path"] == sys.argv[2] else 1)' "$ABORT" "$FPD/plan.md" || fail "flow-pointer: receipts (aborted receipt): plan is not exactly path and review_sha256 naming the run's plan"
 
 # abort-terminal: abort refuses a completed or an aborted receipt up front, naming the terminal state and leaving the file's bytes as they were.
 # The refusal must not be the validator's `Previous state is invalid`, which a terminal receipt can draw first and which depends on the validator's ordering.
@@ -535,6 +540,9 @@ fcapture "$PHYS" checkpoint "$HAND2" "$WORK/hand-aborted-noflow.json"
 fcapture "$PHYS" checkpoint "$HAND2" "$WORK/hand-aborted.json"
 want_ok "hand-receipts (the aborted twin)"
 want_json "hand-receipts (the aborted twin)" "$HAND2" lifecycle '"aborted"'
+python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+raise SystemExit(0 if sorted(receipt.get("plan", {})) == ["path", "review_sha256"] else 1)' "$HAND2" || fail "flow-pointer: hand-receipts (the aborted twin): the receipt abort wrote carries no plan of exactly path and review_sha256"
 
 # fix: an approval fixed after the lanes read it, then closed, keeps the pointer through both transitions.
 FIXED=$FRUNS/ralplan/260101-000017-fix/state.json
@@ -903,6 +911,188 @@ refused_filing "a Codex response from another run" "the plan moved since the lan
 FST="$WORK/fr-tenx/state.json"; FDIR=$(dirname "$FST")/lane-reports/round-1
 filing critic@codex /dev/null --file "$WORK/fr10-response.txt"
 { [ "$status" -eq 0 ] && [ "$(cat "$WORK/out")" = "critic@codex PASS findings=0 blocking=0" ]; } || fail "filed reports: a Codex response with its own run's hash exited $status and printed '$(cat "$WORK/out")': $(cat "$WORK/err")"
+
+# --- approved plans ---
+
+# `abort` names the plan in its receipt, `approved` answers whether a plan's latest ralplan run approved its current text, and `toss.sh --execute` refuses a plan that is not. Each case builds its own plan file and run directory, named explicitly, so a run id carries no time.
+AROOT="$WORK/ap-root"
+mkdir -p "$AROOT"
+# ap_run <name> <plan file> <final: active|completed|aborted> [plan body]: a ralplan run on that plan, left in that lifecycle. The plan file is written here when it is not there yet.
+ap_run() {
+  aname=$1; aplan=$2; afinal=$3
+  AST="$AROOT/$aname/state.json"
+  [ -f "$aplan" ] || fr_plan "$aplan" Draft "approved-plan body of $(basename "$aplan")"
+  fr_plan "$aplan" Draft "$(sed -n '$p' "$aplan")"
+  $CMD start "$AST" --plan "$aplan" --summary "approved $aname" --lanes architect@claude,critic@claude >/dev/null 2>"$WORK/err" || fail "approved plans: start of $aname failed: $(cat "$WORK/err")"
+  case $afinal in
+    active) return 0 ;;
+    aborted) $CMD abort "$AST" --reason "approved check" >/dev/null 2>"$WORK/err" || fail "approved plans: abort of $aname failed: $(cat "$WORK/err")" ;;
+    completed)
+      fr_plan "$aplan" "In Review" "$(sed -n '$p' "$aplan")"
+      $CMD open "$AST" >/dev/null 2>"$WORK/err" || fail "approved plans: open of $aname failed: $(cat "$WORK/err")"
+      fr_plan "$aplan" "Approved — approved check" "$(sed -n '$p' "$aplan")"
+      $CMD approve "$AST" >/dev/null 2>"$WORK/err" || fail "approved plans: approve of $aname failed: $(cat "$WORK/err")"
+      $CMD close "$AST" >/dev/null 2>"$WORK/err" || fail "approved plans: close of $aname failed: $(cat "$WORK/err")" ;;
+  esac
+}
+# ap_expect <label> <exit> <stderr substring or -> <plan> [run root]
+ap_expect() {
+  alabel=$1; awant=$2; asub=$3; aplan=$4; aroot=${5:-$AROOT}
+  status=0; $CMD approved "$aplan" --run-root "$aroot" >"$WORK/out" 2>"$WORK/err" || status=$?
+  [ "$status" -eq "$awant" ] || fail "approved plans: $alabel: exit $status, expected $awant; stderr: $(cat "$WORK/err")"
+  [ "$asub" = - ] || grep -qF -e "$asub" "$WORK/err" || fail "approved plans: $alabel: stderr '$(cat "$WORK/err")' does not hold '$asub'"
+  [ "$awant" -ne 0 ] || [ ! -s "$WORK/err" ] || fail "approved plans: $alabel: an approved plan printed on stderr: $(cat "$WORK/err")"
+}
+
+# 1. The aborted receipt names the plan.
+AP1="$WORK/ap-1.md"
+ap_run one "$AP1" aborted
+python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+raise SystemExit(0 if receipt["lifecycle"] == "aborted" and receipt["plan"] == {"path": sys.argv[2], "review_sha256": sys.argv[3]} else 1)' "$AST" "$AP1" "$($CMD validate-plan "$AP1" >/dev/null 2>&1; python3 -c 'import hashlib, re, sys
+text = open(sys.argv[1]).read()
+print(hashlib.sha256("".join(l for l in text.splitlines(True) if not re.match(r"^Status:", l)).encode()).hexdigest())' "$AP1")" || fail "approved plans: abort on a run did not write plan.path and plan.review_sha256 equal to the state's"
+# A hand-written aborted receipt: its plan may be left out (a receipt from before it) or present, and a plan with another key or without a path is refused.
+ap_hand() {
+  hname=$1; hwant=$2; hmut=$3
+  AHP="$WORK/ap-hand-$hname.md"; fr_plan "$AHP" Draft "hand body $hname"
+  HST="$AROOT/hand-$hname/state.json"
+  $CMD start "$HST" --plan "$AHP" --summary "hand" --lanes architect@claude,critic@claude >/dev/null 2>"$WORK/err" || fail "approved plans: start of hand-$hname failed: $(cat "$WORK/err")"
+  cp "$HST" "$WORK/ap-hand-$hname-active.json"
+  $CMD abort "$HST" --reason r >/dev/null 2>&1
+  python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+mutation = sys.argv[3]
+if mutation == "drop":
+    receipt.pop("plan")
+elif mutation == "extra":
+    receipt["plan"]["artifact_sha256"] = "0" * 64
+elif mutation == "nopath":
+    receipt["plan"].pop("path")
+json.dump(receipt, open(sys.argv[2], "w"))' "$HST" "$WORK/ap-hand-$hname-receipt.json" "$hmut"
+  cp "$WORK/ap-hand-$hname-active.json" "$HST"
+  status=0; $CMD checkpoint "$HST" "$WORK/ap-hand-$hname-receipt.json" >/dev/null 2>"$WORK/err" || status=$?
+  if [ "$hwant" = accept ]; then
+    [ "$status" -eq 0 ] || fail "approved plans: a hand-written aborted receipt ($hname) was refused: $(cat "$WORK/err")"
+  else
+    { [ "$status" -ne 0 ] && grep -qF 'Aborted receipt plan' "$WORK/err"; } || fail "approved plans: a hand-written aborted receipt ($hname) exited $status and said '$(cat "$WORK/err")', expected a refusal naming the aborted receipt's plan"
+  fi
+}
+ap_hand with accept keep
+ap_hand without accept drop
+ap_hand extra refuse extra
+ap_hand nopath refuse nopath
+
+# 2. approved.
+AP2="$WORK/ap-2-none.md"; fr_plan "$AP2" Approved "no run names this plan"
+ap_expect "no run names the plan" 0 - "$AP2"
+AP2="$WORK/ap-2-aborted.md"; ap_run zq-abt "$AP2" aborted
+ap_expect "the only run is aborted" 1 "zq-abt" "$AP2"
+grep -qF aborted "$WORK/err" || fail "approved plans: the refusal for an aborted run does not name its lifecycle"
+AP2="$WORK/ap-2-old.md"; ap_run oldshape "$AP2" aborted
+python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+receipt.pop("plan")
+json.dump(receipt, open(sys.argv[1], "w"))' "$AST"
+ap_expect "an aborted receipt with no plan beside no other run" 0 - "$AP2"
+AP2="$WORK/ap-2-done.md"; ap_run zq-done "$AP2" completed
+ap_expect "latest receipt completed at the current review hash" 0 - "$AP2"
+python3 - "$AP2" <<'EOF'
+import re, sys
+text = open(sys.argv[1]).read()
+open(sys.argv[1], "w").write(re.sub(r"^Status:.*$", "Status: Approved — reworded after the fact", text, count=1, flags=re.M))
+EOF
+ap_expect "only the Status line changed" 0 - "$AP2"
+printf '\nA sentence added to the body after approval.\n' >> "$AP2"
+ap_expect "a body edit after approval" 1 "text has changed" "$AP2"
+grep -qF zq-done "$WORK/err" && grep -qF completed "$WORK/err" || fail "approved plans: the refusal for an edited plan does not name the run and its lifecycle"
+AP2="$WORK/ap-2-live.md"; ap_run liveold "$AP2" completed
+ap_run zq-live "$AP2" active
+ap_expect "a live run beside an older completed receipt" 1 "zq-live" "$AP2"
+grep -qF active "$WORK/err" || fail "approved plans: the refusal for a live run does not name its lifecycle"
+# Ordering is by the receipts' stamps, and the ids are chosen to sort the other way: a stamp one second later is the later receipt.
+AP2="$WORK/ap-2-order-a.md"; ap_run y-first "$AP2" completed; sleep 1; ap_run x-second "$AP2" aborted
+ap_expect "an aborted receipt later than a completed one, ids sorting the other way" 1 "x-second" "$AP2"
+AP2="$WORK/ap-2-order-b.md"; ap_run b-first "$AP2" aborted; sleep 1; ap_run a-second "$AP2" completed
+ap_expect "a completed receipt later than an aborted one, ids sorting the other way" 0 - "$AP2"
+AP2="$WORK/ap-2-order-c.md"; ap_run m-first "$AP2" aborted; sleep 1; ap_run n-second "$AP2" completed
+ap_expect "a completed receipt later than an aborted one, ids sorting the same way" 0 - "$AP2"
+AP2="$WORK/ap-2-order-d.md"; ap_run p-first "$AP2" completed; sleep 1; ap_run q-second "$AP2" aborted
+ap_expect "an aborted receipt later than a completed one, ids sorting the same way" 1 "q-second" "$AP2"
+# A tie on the stamp is broken toward the aborted receipt, whatever the ids: the two receipts are given the same stamp by hand.
+AP2="$WORK/ap-2-tie.md"; ap_run t-aaa "$AP2" completed; ap_run t-zzz "$AP2" aborted
+python3 - "$AROOT/t-aaa/state.json" "$AROOT/t-zzz/state.json" <<'EOF'
+import json, sys
+done, abort = (json.load(open(path)) for path in sys.argv[1:3])
+abort["aborted_at"] = done["completed_at"]
+json.dump(abort, open(sys.argv[2], "w"))
+EOF
+ap_expect "a completed and an aborted receipt with one stamp" 1 "t-zzz" "$AP2"
+# A plan reached through a symlinked directory is the same plan.
+mkdir -p "$WORK/ap-real"; ln -s "$WORK/ap-real" "$WORK/ap-link"
+AP2="$WORK/ap-real/ap-2-link.md"; ap_run linked "$AP2" aborted
+ap_expect "a plan reached through a symlinked directory" 1 "aborted" "$WORK/ap-link/ap-2-link.md"
+
+# A run root or a state that cannot be read may hold the run that stands in the way, so it is refused, not skipped.
+AP2="$WORK/ap-2-closed.md"; fr_plan "$AP2" Approved "no run is known to name this"
+ap_expect "a run root that does not exist" 0 - "$AP2" "$WORK/ap-no-such-root"
+mkdir -p "$WORK/ap-bad-root/junk" "$WORK/ap-list-root/junk" "$WORK/ap-locked-root/r" "$WORK/ap-lockedstate-root/r"
+printf 'not json' > "$WORK/ap-bad-root/junk/state.json"
+ap_expect "a state that is not JSON" 1 "junk/state.json" "$AP2" "$WORK/ap-bad-root"
+printf '[]' > "$WORK/ap-list-root/junk/state.json"
+ap_expect "a state that is a JSON list" 1 "junk/state.json" "$AP2" "$WORK/ap-list-root"
+grep -qF Traceback "$WORK/err" && fail "approved plans: a state that is a JSON list ended in a traceback"
+# A state that names this plan but does not validate cannot rule the plan approved, and ends in a line, not a traceback.
+mkdir -p "$WORK/ap-invalid-root/bad-lc" "$WORK/ap-invalid-root2/bad-done"
+python3 -c 'import json, sys
+json.dump({"workflow": "ralplan", "lifecycle": "weird", "plan": {"path": sys.argv[1]}}, open(sys.argv[2], "w"))' "$AP2" "$WORK/ap-invalid-root/bad-lc/state.json"
+ap_expect "a state naming the plan with a lifecycle that does not exist" 1 "bad-lc/state.json" "$AP2" "$WORK/ap-invalid-root"
+python3 -c 'import json, sys
+json.dump({"workflow": "ralplan", "lifecycle": "completed", "completed_at": "2026-01-01T00:00:00+00:00", "plan": {"path": sys.argv[1]}}, open(sys.argv[2], "w"))' "$AP2" "$WORK/ap-invalid-root2/bad-done/state.json"
+ap_expect "a completed receipt naming the plan without its hash" 1 "bad-done/state.json" "$AP2" "$WORK/ap-invalid-root2"
+grep -qF Traceback "$WORK/err" && fail "approved plans: a completed receipt without its hash ended in a traceback"
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 000 "$WORK/ap-locked-root"
+  ap_expect "a run root that cannot be read" 1 "cannot be read" "$AP2" "$WORK/ap-locked-root"
+  chmod 755 "$WORK/ap-locked-root"
+  printf '{}' > "$WORK/ap-lockedstate-root/r/state.json"; chmod 000 "$WORK/ap-lockedstate-root/r/state.json"
+  ap_expect "a state that cannot be read" 1 "r/state.json" "$AP2" "$WORK/ap-lockedstate-root"
+  chmod 644 "$WORK/ap-lockedstate-root/r/state.json"
+fi
+
+# 3. toss.sh --execute, with an orca stub that records any call and fails, and the state root on a scratch repository.
+TREPO="$WORK/toss-repo"; STUB="$WORK/toss-stub"; MARK="$WORK/toss-orca-called"
+mkdir -p "$TREPO/plans" "$STUB"
+git -C "$TREPO" init -q . >/dev/null 2>&1
+printf '#!/bin/sh\necho called >> "%s"\nexit 1\n' "$MARK" > "$STUB/orca"; chmod +x "$STUB/orca"
+TROOT="$TREPO/.agents/kein/runs/ralplan"; mkdir -p "$TROOT"
+# The state root is pinned from the caller's environment, and the caller stands outside the document's repository: the run root is the caller's, not the document's.
+mkdir -p "$WORK/toss-caller"
+toss() { status=0; rm -f "$MARK"; (cd "$WORK/toss-caller" && env -u CLAUDE_PROJECT_DIR PATH="$STUB:$PATH" KEIN_STATE_ROOT="$TREPO" sh "$KEIN_ROOT/skills/toss/scripts/toss.sh" "$@") >"$WORK/out" 2>"$WORK/err" || status=$?; }
+# With nothing pinned, the run root is the one `ocs state-dir` derives from the caller's own directory, a git checkout.
+toss_unpinned() { status=0; rm -f "$MARK"; (cd "$TREPO" && env -u CLAUDE_PROJECT_DIR -u KEIN_STATE_ROOT PATH="$STUB:$PATH" sh "$KEIN_ROOT/skills/toss/scripts/toss.sh" "$@") >"$WORK/out" 2>"$WORK/err" || status=$?; }
+tossrun() { AROOT_SAVE=$AROOT; AROOT=$TROOT; ap_run "$@"; AROOT=$AROOT_SAVE; }
+# A plan with an active run.
+TP="$TREPO/plans/active-plan.md"; tossrun zq-tact "$TP" active
+toss "$TP" --execute
+{ [ "$status" -eq 2 ] && grep -qF zq-tact "$WORK/err" && [ ! -e "$MARK" ]; } || fail "approved plans: toss --execute over an active run's plan exited $status, said '$(cat "$WORK/err")' or called orca ($( [ -e "$MARK" ] && echo yes || echo no))"
+toss_unpinned "$TP" --execute
+{ [ "$status" -eq 2 ] && grep -qF zq-tact "$WORK/err" && [ ! -e "$MARK" ]; } || fail "approved plans: toss --execute with no state root pinned exited $status and said '$(cat "$WORK/err")' over a plan whose run sits in the caller's own checkout"
+# The run root is the caller's: a caller in another checkout does not see the runs of this one, so the plan reaches the stub. That is the cost of reading the run root where ralplan ran, and it is stated in toss/SKILL.md.
+mkdir -p "$WORK/toss-other"; git -C "$WORK/toss-other" init -q . >/dev/null 2>&1
+status=0; rm -f "$MARK"; (cd "$WORK/toss-other" && env -u CLAUDE_PROJECT_DIR -u KEIN_STATE_ROOT PATH="$STUB:$PATH" sh "$KEIN_ROOT/skills/toss/scripts/toss.sh" "$TP" --execute) >"$WORK/out" 2>"$WORK/err" || status=$?
+{ [ "$status" -eq 1 ] && [ -e "$MARK" ]; } || fail "approved plans: toss --execute from a caller in another checkout exited $status and said '$(cat "$WORK/err")', expected the plan to reach the orca stub: the run root is the caller's"
+# --fsd is not gated: it reaches the stub.
+toss "$TP" --fsd
+{ [ -e "$MARK" ] && [ "$status" -eq 1 ]; } || fail "approved plans: toss --fsd over an active run's plan exited $status and did not reach the orca stub"
+# An approved plan passes the gate and stops at the stub with the Orca advice.
+TP="$TREPO/plans/approved-plan.md"; tossrun zq-tapd "$TP" completed
+toss "$TP" --execute
+{ [ "$status" -eq 1 ] && [ -e "$MARK" ] && grep -qF 'Orca app is not reachable' "$WORK/err"; } || fail "approved plans: toss --execute over an approved plan exited $status and said '$(cat "$WORK/err")', expected exit 1 at the orca stub"
+# A plan whose only run is aborted is refused.
+TP="$TREPO/plans/aborted-plan.md"; tossrun zq-tabt "$TP" aborted
+toss "$TP" --execute
+{ [ "$status" -eq 2 ] && grep -qF zq-tabt "$WORK/err" && [ ! -e "$MARK" ]; } || fail "approved plans: toss --execute over an aborted run's plan exited $status, said '$(cat "$WORK/err")' or called orca"
 
 if [ "$failures" -ne 0 ]; then
   printf 'check-ralplan-state: %d check(s) failed\n' "$failures" >&2

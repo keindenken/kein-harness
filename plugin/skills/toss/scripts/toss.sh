@@ -5,7 +5,7 @@
 #
 # Two modes. `--fsd` (the default) runs `/kein:fsd <doc>`, flags go into the document's `fsd-flags:` line, and the session starts as opus:medium. `--execute` runs `/kein:execute <doc> --executor lead`, flags go on the prompt line, and the session starts as sonnet:high.
 #
-# Exit codes: 0 launched, 1 Orca missing or down, or a step failed (the message says which; a worktree already created is left in place and named), 2 bad input.
+# Exit codes: 0 launched, 1 Orca missing or down, or a step failed (the message says which; a worktree already created is left in place and named), 2 bad input, or `--execute` over a plan that a ralplan run has not approved.
 set -eu
 
 usage() {
@@ -65,6 +65,10 @@ fi
 printf '%s\n' "$name" | grep -Eq '^[A-Za-z0-9._-]+$' || die "bad worktree name: $name" 2
 
 here_dir=$(cd "$(dirname "$0")" && pwd -P)
+# A plan goes to `--execute` only once a ralplan run approved its current text: an aborted run, an open one and a text edited since approval are each refused here, before Orca is asked for anything. The runs are the ones `ocs state-dir runs/ralplan` finds from this shell, which is where the session that planned it ran ralplan. A plan no ralplan run names passes, and `--fsd` runs its own review. There is no override: to execute such a plan, run ralplan to approval or toss it with `--fsd`.
+if [ "$mode" = execute ]; then
+  python3 "$here_dir/../../ralplan/scripts/state.py" approved "$abs" || die "$rel is not an approved plan: run ralplan on it to approval, or toss it with --fsd" 2
+fi
 # shellcheck source=/dev/null
 . "$here_dir/../../../libexec/lib/orca-preflight.sh"
 orca_require toss || exit 1

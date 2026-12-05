@@ -242,6 +242,8 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 `--model`은 모델 별칭이나 모델 id를 받고, 콜론 뒤에 effort를 받습니다. `opus:high`, `sonnet:medium`, `claude-opus-5-5:high`, `opus`처럼 씁니다. 콜론을 빼면 세션은 기본 effort를 씁니다.
 
+`--execute`는 ralplan 런이 이름을 올렸지만 승인하지 않은 계획을 거부합니다. exit 2로 끝나고, 거부 메시지가 그 런을 가리키며, Orca에는 아무것도 요청하기 전에 일어납니다. 열려 있는 런, 가장 최근 런이 중단된 경우, 계획이 더는 갖지 않은 본문에 대한 승인이 해당합니다(`Status` 줄만 바뀐 것은 본문이 바뀐 것으로 보지 않습니다). 현재 본문을 나중에 승인했다면 통과합니다. 런은 토스하는 셸에서 `ocs state-dir runs/ralplan`이 찾는 것이고, 읽을 수 없는 run root나 상태도 거부합니다. 어떤 런도 이름을 올리지 않은 계획은 통과하고, 영수증에 `plan`이 생기기 전에 쓰인 중단 영수증은 보이지 않습니다. 덮어쓰는 옵션은 없습니다. `/kein:ralplan`을 승인까지 돌리거나 `--fsd`로 토스하세요. 그 뒤에서 답하는 쿼리가 `ocs state ralplan approved <plan.md>`이며, 어떤 런 상태도 바꾸지 않습니다(run root가 없으면 `ocs state-dir`처럼 빈 디렉터리를 만듭니다).
+
 Orca가 설치되어 실행 중이어야 합니다. 전체가 스크립트 하나 `scripts/toss.sh`로 처리됩니다. 이 스크립트는 먼저 Orca를 확인한 뒤 `orca worktree create`로 이 체크아웃의 브랜치의 하위 워크트리를 만들고(Orca의 부모 계보이며, 그 브랜치의 마지막 커밋에서 시작합니다), 문서를 그곳의 같은 리포지토리 상대 경로로 복사하고(커밋하지 않은 문서는 그대로는 없을 것입니다), 고른 모델과 한 줄 프롬프트로 Claude 세션을 시작합니다. `--fsd`에서 런의 플래그는 프롬프트가 아니라, 문서를 복사하기 전에 문서의 `fsd-flags:` 줄에 써서 복사본이 그것을 담게 합니다. 시작된 세션은 경로만 보기 때문입니다. `--execute`에서는 플래그가 프롬프트의 명령 뒤에 붙고, 플래그가 executor를 지정하지 않으면 `--executor lead`가 더해집니다. `--fsd`에 아이디어만 주면 먼저 아이디어를 `requirements/YYMMDD-<slug>.md`에 씁니다.
 
 런은 결과를 되돌려 보고합니다. 스크립트는 새 세션이 읽는 복사본의 첫 `##` 제목 위에 `report-to: <handle>` 줄로 이 터미널의 핸들을 쓰고, `/kein:fsd`와 `/kein:execute`는 마지막 요약을 `orca orchestration send --to <handle> --type status`로 거기에 보냅니다. 런이 질문에서 멈출 때도 같습니다. 메일은 이 세션이 유휴이고 Orca Run에 묶여 있을 때 닿으며, 세션 시작 훅이 그렇게 묶습니다. Orca 터미널 밖에는 핸들이 없어서 스크립트가 `report-to: none`이라고 알립니다.

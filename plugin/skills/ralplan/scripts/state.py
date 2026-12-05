@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
@@ -106,7 +107,9 @@ ABORTED_FIELDS = frozenset({
     "aborted_at",
     "reason",
 })
-ABORTED_OPTIONAL = frozenset({"flow"})
+# `plan` names the artifact the run was reviewing, copied from the state `abort` compacts, so `approved` can tell an aborted run from no run. A receipt written before it has none and stays invisible to `approved`.
+ABORTED_OPTIONAL = frozenset({"flow", "plan"})
+ABORTED_PLAN_FIELDS = frozenset({"path", "review_sha256"})
 PLAN_FIELDS = frozenset({"path", "artifact_sha256", "review_sha256", "status"})
 COMPLETED_PLAN_FIELDS = frozenset({"path", "artifact_sha256", "review_sha256"})
 VERDICT_FIELDS = frozenset({"lane", "verdict", "plan_sha256", "reviewed_at"})
@@ -593,6 +596,15 @@ def validate_state(payload: Any) -> List[str]:
             return errors
         if "flow" in payload:
             errors.extend(_flow.validate_flow(payload["flow"]))
+        if "plan" in payload:
+            plan = payload["plan"]
+            if not isinstance(plan, dict) or set(plan) != ABORTED_PLAN_FIELDS:
+                errors.append("Aborted receipt plan must be exactly path and review_sha256")
+            else:
+                if not isinstance(plan.get("path"), str) or not plan["path"]:
+                    errors.append("Aborted receipt plan requires a path")
+                if not _valid_hash(plan.get("review_sha256")):
+                    errors.append("Aborted receipt plan requires a valid review_sha256")
         if not _valid_timestamp(payload.get("aborted_at")):
             errors.append("Aborted receipt requires timezone-aware aborted_at")
         if not isinstance(payload.get("reason"), str) or not payload["reason"]:
@@ -1301,7 +1313,73 @@ def abort(destination: Path, reason: str) -> None:
     }
     if "flow" in state:
         receipt["flow"] = copy.deepcopy(state["flow"])
+    plan = state.get("plan")
+    if isinstance(plan, dict) and plan.get("path") and plan.get("review_sha256"):
+        receipt["plan"] = {"path": plan["path"], "review_sha256": plan["review_sha256"]}
     _commit(destination, receipt)
+
+
+# The answer to "is this plan approved" is the run root's own: every ralplan state or receipt under it that names the plan, whatever its lifecycle.
+STATE_DIR_SCRIPT = Path(__file__).resolve().parents[3] / "libexec" / "ocs-state-dir"
+
+
+def _default_run_root() -> Path:
+    result = subprocess.run(["sh", str(STATE_DIR_SCRIPT), "runs/ralplan"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+    answer = result.stdout.strip()
+    if result.returncode != 0 or not answer:
+        raise ValueError(f"could not resolve the run root from {STATE_DIR_SCRIPT}: {result.stderr.strip() or 'no answer'}")
+    return Path(answer)
+
+
+def approved(plan_path: Path, run_root: Path) -> Optional[str]:
+    """None when the plan may be executed as an approved one, else one line saying which run stands in the way and why.
+
+    A plan no ralplan run names is not refused: nothing reviewed it and nothing is open. A run root or a state that cannot be read is refused, because it may hold the run that stands in the way. Any nonterminal run is a review still open. Otherwise the latest terminal receipt decides, by the timezone-aware stamp each lifecycle requires, because a run id does not always carry a time, and an aborted receipt wins a tie on the stamp: it must be `completed` at the plan's current review hash.
+    """
+    wanted = os.path.realpath(plan_path)
+    matches: List[Dict[str, Any]] = []
+    root = Path(run_root)
+    try:
+        entries = sorted(root.iterdir()) if root.exists() else []
+    except OSError as error:
+        return f"{root} cannot be read ({error.strerror or error}), so no ralplan run on this plan can be ruled out"
+    for entry in entries:
+        state_path = entry / "state.json"
+        try:
+            payload = json.loads(state_path.read_text())
+        except FileNotFoundError:
+            continue
+        except NotADirectoryError:
+            continue
+        except (OSError, ValueError) as error:
+            return f"{state_path} cannot be read ({getattr(error, 'strerror', None) or error}), so no ralplan run on this plan can be ruled out"
+        if not isinstance(payload, dict):
+            return f"{state_path} is not a run state, so no ralplan run on this plan can be ruled out"
+        plan = payload.get("plan")
+        named = plan.get("path") if isinstance(plan, dict) else None
+        if payload.get("workflow") != "ralplan" or not isinstance(named, str) or os.path.realpath(named) != wanted:
+            continue
+        problems = validate_state(payload)
+        if problems:
+            return f"{state_path} is a ralplan state on this plan that does not validate ({problems[0]}), so the plan cannot be ruled approved"
+        matches.append(payload)
+    live = [item for item in matches if item.get("lifecycle") in NONTERMINAL_LIFECYCLES]
+    if live:
+        item = live[0]
+        return f"{item.get('run_id')} is a ralplan run on this plan that is {item.get('lifecycle')}: its review is still open, so the plan is not approved"
+    terminal = []
+    for item in matches:
+        stamp = item.get("completed_at") if item.get("lifecycle") == "completed" else item.get("aborted_at")
+        if item.get("lifecycle") in TERMINAL_LIFECYCLES and _valid_timestamp(stamp):
+            terminal.append((datetime.fromisoformat(stamp), item))
+    if not terminal:
+        return None
+    latest = max(terminal, key=lambda pair: (pair[0], pair[1]["lifecycle"] == "aborted"))[1]
+    if latest["lifecycle"] == "aborted":
+        return f"{latest.get('run_id')} is the latest ralplan run on this plan and it is aborted, so the plan is not approved"
+    if latest["plan"]["review_sha256"] != review_sha256(Path(plan_path)):
+        return f"{latest.get('run_id')} is the latest ralplan run on this plan and it is completed, but the plan's text has changed since its approval: run ralplan again, or toss with --fsd"
+    return None
 
 
 def _load_findings(path: Path, key: str = "findings") -> List[Dict[str, Any]]:
@@ -1406,6 +1484,10 @@ def main() -> int:
                             help="a finding of the approving round's filed reports the correction answered; repeatable")
     fix_parser.add_argument("--next", dest="next_action", default=None)
 
+    approved_parser = subparsers.add_parser("approved", help="exit 0 when the plan's latest ralplan run approved its current text or no run names it, else exit 1 with one line saying why")
+    approved_parser.add_argument("plan", type=Path)
+    approved_parser.add_argument("--run-root", type=Path, default=None, help="the directory holding the ralplan run directories; default `ocs state-dir runs/ralplan`")
+
     file_parser = subparsers.add_parser("file-report", help="a review lane files its report: validated, written beside the run, one summary line printed")
     file_parser.add_argument("destination", type=Path)
     file_parser.add_argument("--lane", required=True, help="the lane's roster key, e.g. critic@claude")
@@ -1465,6 +1547,17 @@ def main() -> int:
         except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
             print(error, file=sys.stderr)
             return 1
+
+    if args.command == "approved":
+        try:
+            refusal = approved(args.plan, args.run_root if args.run_root is not None else _default_run_root())
+        except (OSError, UnicodeError, ValueError) as error:
+            print(error, file=sys.stderr)
+            return 1
+        if refusal is not None:
+            print(refusal, file=sys.stderr)
+            return 1
+        return 0
 
     if args.command == "validate-plan":
         errors = validate_plan(args.path)

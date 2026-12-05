@@ -59,6 +59,7 @@ ocs state ralplan approve <state.json> [--findings <file> | --deferrals <file>] 
 ocs state ralplan fix     <state.json> (--findings <file> | --fixed <lane key>#<index> [--fixed ...])  # after approval: REVISE findings corrected in the text, no new round
 ocs state ralplan close   <state.json>                    # compact to the receipt
 ocs state ralplan abort   <state.json> --reason <text>
+ocs state ralplan approved <plan.md> [--run-root <run-root>]  # exit 0, or exit 1 with one line naming the run that stands in the way; changes no run state
 ```
 
 `<run-root>` is the output of `ocs state-dir runs/ralplan`. `start` mints `<run-root>/<YYMMDD-HHMMSS>-<slug>/state.json` and prints that path; every later command takes it, and a lead that lost it finds it in that directory. The round is the state's own count, advanced by `open`; both hashes and `Status` are read from the plan, never supplied.
@@ -83,7 +84,7 @@ A round whose directory holds a current report is a filed round. `block` and `ap
 
 `revised` rewrites `closure` on every call, and an approved state refuses any closure entry but `CLOSED`, so a non-`CLOSED` one is cleared by setting `Status` back to `In Review` and running `revised` without `--closure`, then `open` for a fresh round before approving again. `fix --findings` (or `--fixed`) takes the `REVISE` entries exactly as `approve` recorded them, with no ground and no deferral. `fix` is refused on a run whose `planner` is `lead`, and a lead-mode state or receipt carrying `fixes` is invalid: a lead-authored plan carries no fixes, so its `REVISE` findings stand as `approve` recorded them.
 
-`close` compacts an approved run to a `completed` receipt (plan hashes, `approvals`, the findings the plan stands over, `round`, and `fixes`/`primed`/`planner` when present); `abort` compacts to an `aborted` receipt. Neither is hand-written, and a receipt takes no further transition.
+`close` compacts an approved run to a `completed` receipt (plan hashes, `approvals`, the findings the plan stands over, `round`, and `fixes`/`primed`/`planner` when present); `abort` compacts to an `aborted` receipt, which carries `plan`, exactly `path` and `review_sha256` copied from the state it compacts (`flow` too when present). A receipt written before `plan` was added has none, and `approved` does not see it. Neither is hand-written, and a receipt takes no further transition.
 
 `checkpoint <state.json> <candidate.json>` promotes a hand-authored state for a shape no command writes (`interrupted`, `gathering_evidence`). It leaves the candidate file behind, so delete it once it succeeds.
 

@@ -27,6 +27,8 @@ Start a run on the given document in a new Orca worktree, then stop. This is a f
 
    The launched run sends its result back to this session by `orca orchestration send --to <report-to handle>`, and the mail reaches this session when it is idle and bound to a Run, which its SessionStart hook does. When `report-to` says `none`, this shell is not an Orca terminal and nothing will come back; tell the user.
 
+`--execute` is refused, with exit 2 and before Orca is asked for anything, when a ralplan run names the plan and the plan is not approved: a run still open, an aborted run as the latest of them, or an approval over text the plan no longer has. A later approval of the current text passes. The refusal names the run. The runs are those `ocs state-dir runs/ralplan` finds from this shell, and a run root or a run state that cannot be read is refused too. A plan no ralplan run names passes, and so does an aborted receipt written before receipts carried `plan`, which is not seen. There is no override: run ralplan on the plan to approval, or toss it with `--fsd`.
+
 If the script exits non-zero, tell the user its message and stop. On `missing` or `down` it names the next step (install Orca, or `orca open`). If it fails after creating the worktree, the message names the worktree it left behind.
 
 If the user asks to run it in this checkout instead, add `--here`. A worktree holds one open run and one writer, so this session must not touch the checkout while that run lives.

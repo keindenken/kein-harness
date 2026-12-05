@@ -2744,6 +2744,10 @@ def _slice_plan_path(payload: Dict[str, Any], state_path: Path) -> Optional[str]
     run_path = _resolve_association(payload, "ralplan", state_path)
     if run_path is None:
         return None
+    # An aborted receipt names the plan it was reviewing, which is not an output of the slice. A live child still names its plan, as does a completed one.
+    child = _read_child(run_path)
+    if child is not None and child.get("lifecycle") == "aborted":
+        return None
     return _ralplan_output(payload, run_path)
 
 
