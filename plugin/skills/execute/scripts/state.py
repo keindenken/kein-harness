@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 
 def _load_flow():
@@ -1959,11 +1959,75 @@ def _claimed_state(descriptor: int) -> Optional[Path]:
     return Path(value).resolve() if value else None
 
 
+def _collapsed(messages: List[str]) -> List[str]:
+    """Each distinct message once, in first-seen order, and a message seen n > 1 times with the suffix ` (xN)`.
+    One stale field in a candidate fails once per entry that repeats it, and the count carries the same information as the repeats do."""
+    counts: Dict[str, int] = {}
+    for message in messages:
+        counts[message] = counts.get(message, 0) + 1
+    return [message if count == 1 else f"{message} (x{count})" for message, count in counts.items()]
+
+
+def _refusal_text(messages: List[str], hints: Sequence[str] = (), after: str = "") -> str:
+    """How a multi-message refusal reads: the distinct messages on a line each, then one `next: ` line per hint.
+    `after` is a cause sentence a command adds to the refusal, and it ends the last message line, where it stood when the messages were joined with `; `, so no hint line ever reads as part of it.
+    A single message with no hint and no `after` comes out unchanged, which `close` relies on when it compares a refusal with `FINGERPRINT_MISMATCH`."""
+    lines = _collapsed(messages)
+    if lines:
+        lines[-1] += after
+    return "\n".join([*lines, *(f"next: {hint}" for hint in hints)])
+
+
+class Refusal(ValueError):
+    """A refusal that keeps its messages and its hints apart until the outermost caller turns them into text, so a sentence a command adds goes after the messages and never after a `next: ` line."""
+
+    def __init__(self, messages: Sequence[str], hints: Sequence[str] = (), after: str = "") -> None:
+        self.messages, self.hints, self.after = list(messages), list(hints), after
+        super().__init__(_refusal_text(self.messages, self.hints, after))
+
+
+def _followed_by(error: ValueError, sentence: str) -> ValueError:
+    """`error` with `sentence` ending its messages, as a refusal that still holds its hints apart."""
+    if isinstance(error, Refusal):
+        return Refusal(error.messages, error.hints, error.after + sentence)
+    return ValueError(str(error) + sentence)
+
+
+def _refusal_hints(destination: Path, candidate: Dict[str, Any], written_observed: Any, written_revision: Any) -> List[str]:
+    """The next step for a refusal whose cause is a condition of the candidate itself and always refuses, so a hint never names a cause that is not present.
+    `written_observed` and `written_revision` are the candidate's `worktree.observed` fingerprint and `revision` as they were written, before `_autofill` filled anything.
+    It runs after the refusal is decided and only reads, and a hint that cannot be computed is dropped rather than raised, so the refusal reads as it would without it."""
+    hints: List[str] = []
+    try:
+        if candidate.get("lifecycle") not in NONTERMINAL_LIFECYCLES:
+            return hints
+        worktree = candidate.get("worktree")
+        root = worktree.get("root") if isinstance(worktree, dict) else None
+        if isinstance(written_observed, str) and isinstance(root, str) and worktree_fingerprint(Path(root))["fingerprint"] != written_observed:
+            hints.append("`worktree.observed` is the saved state's, not this tree's; write `\"observed\": \"auto\"` and checkpoint again")
+        previous = _load(destination) if destination.exists() else None
+        candidate_input = candidate.get("input")
+        if previous is None or not isinstance(candidate_input, dict):
+            return hints
+        previous_input = previous.get("input")
+        stale_input = candidate_input != previous_input and bool(_amendment_transition_errors(previous_input, candidate_input))
+        stale_revision = type(written_revision) is int and written_revision != previous.get("revision", -1) + 1
+        reference = candidate_input.get("reference")
+        if (not stale_input and isinstance(reference, str) and Path(reference).is_file()
+                and _sha256_bytes(Path(reference).read_bytes()) != candidate_input.get("sha256")):
+            hints.append("the input file changed since the run hashed it: run `amend --reason <why>` if the change was authorized, otherwise block; then retry from the amended state")
+        if stale_input or stale_revision:
+            hints.append("the candidate was built from an older state, so its `revision` or `input` is not the current state's: rebuild the candidate from the current state with `\"revision\": \"auto\"`, or retry the command")
+    except Exception:
+        return []
+    return hints
+
+
 def reconcile(state_path: Path) -> Dict[str, Any]:
     payload = _load(state_path)
     errors = validate_state(payload, state_path, _legacy_findings(payload), existing_stamps=_existing_stamps(payload), existing_roles=_existing_roles(payload))
     if errors:
-        return {"valid": False, "errors": errors, "input_matches": False, "worktree_matches": False, "required_action": "repair invalid state before resuming"}
+        return {"valid": False, "errors": _collapsed(errors), "input_matches": False, "worktree_matches": False, "required_action": "repair invalid state before resuming"}
     if payload["lifecycle"] in TERMINAL_LIFECYCLES:
         return {"valid": True, "errors": [], "input_matches": True, "worktree_matches": True, "required_action": "terminal receipt requires no resume action"}
     input_value = payload["input"]
@@ -2131,10 +2195,18 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
     _root_value = candidate.get("worktree", {}).get("root") if isinstance(candidate.get("worktree"), dict) else candidate.get("worktree_root")
     _known_task_ids = {task.get("id") for task in _predecessor.get("tasks", [])} if _predecessor is not None else set()
     _refuse_unreadable_scope([task for task in candidate.get("tasks", []) if isinstance(task, dict) and task.get("id") not in _known_task_ids])
+    _worktree_as_written = candidate.get("worktree")
+    _observed_as_written = _worktree_as_written.get("observed") if isinstance(_worktree_as_written, dict) else None
+    written_observed = _observed_as_written.get("fingerprint") if isinstance(_observed_as_written, dict) else None
+    written_revision = candidate.get("revision")
+
+    def hints() -> List[str]:
+        return _refusal_hints(destination, candidate, written_observed, written_revision)
+
     _autofill(candidate, destination, Path(_root_value) if isinstance(_root_value, str) else None)
     candidate_errors = validate_state(candidate, destination, _legacy_findings(_predecessor) if _predecessor is not None else frozenset(), now, existing_stamps, existing_roles)
     if candidate_errors:
-        raise ValueError("; ".join(candidate_errors))
+        raise Refusal(candidate_errors, hints())
     lifecycle = candidate["lifecycle"]
     root_value = candidate.get("worktree", {}).get("root") if isinstance(candidate.get("worktree"), dict) else candidate.get("worktree_root")
     root = Path(root_value) if isinstance(root_value, str) else None
@@ -2161,7 +2233,7 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
             previous_for_scope = _load(destination) if destination.exists() else None
             citation_errors = _new_instruction_citation_errors(previous_for_scope, candidate, root)
             if citation_errors:
-                raise ValueError("; ".join(citation_errors))
+                raise Refusal(citation_errors)
             previous_tasks_by_id = {t["id"]: t for t in (previous_for_scope or {}).get("tasks", []) if isinstance(t, dict) and "id" in t}
             for task in candidate.get("tasks", []):
                 if not isinstance(task, dict):
@@ -2254,7 +2326,14 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
         previous = _load(destination) if destination.exists() else None
         errors = validate_transition(previous, candidate, now)
         if errors:
-            raise ValueError("; ".join(errors))
+            raise Refusal(errors)
+
+    def with_hints(check: Callable[[], None]) -> None:
+        # The hints are read after `check` has refused, so they are never computed for a candidate that is accepted.
+        try:
+            check()
+        except ValueError as error:
+            raise Refusal(error.messages if isinstance(error, Refusal) else [str(error)], hints()) from None
 
     if root is not None:
         with _worktree_claim(run_root, root) as claim:
@@ -2267,13 +2346,13 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
                     claimed_active = False
                 if claimed_active:
                     raise ValueError(f"Canonical worktree is occupied by {claimed}")
-            validate_current_transition()
-            validate_external_state()
+            with_hints(validate_current_transition)
+            with_hints(validate_external_state)
             atomic_write()
             _record_claim(claim, destination if lifecycle in NONTERMINAL_LIFECYCLES else None)
     else:
-        validate_current_transition()
-        validate_external_state()
+        with_hints(validate_current_transition)
+        with_hints(validate_external_state)
         atomic_write()
 
 
@@ -2431,8 +2510,7 @@ def amend(destination: Path, reason: str, summary: Optional[str], next_action: O
         if isinstance(task, dict) and task.get("status") == "accepted"
     )
     default_next = (
-        f"dispatch one fresh independent re-confirmation lane against the amended plan for: {', '.join(accepted_ids)}; "
-        "a task it judges no longer satisfying its completion condition returns to correcting"
+        f"re-confirm {', '.join(accepted_ids)} against the amended plan: one fresh independent lane, recorded with reconfirm"
         if accepted_ids else "reassess the remaining tasks against the amended input, then continue"
     )
     candidate["next_action"] = next_action or default_next
@@ -2614,7 +2692,7 @@ def _load_submitted_verification(path: Path) -> List[Dict[str, Any]]:
 def submit(destination: Path, task_id: str, verification_path: Path, next_action: Optional[str]) -> None:
     """`implementing | correcting | verifying -> verifying -> reviewing` for one task, recording the verification that opens the review, as two checkpoints inside one command.
     The two stay two on purpose: one revision from `implementing` or `correcting` straight to `reviewing` would need edges `TASK_TRANSITIONS` does not have, and a hand-written checkpoint could use them to skip verification. Both go through `_promote`, so the second is refused unless the first left a passing, current verification, which is also what any hand-written checkpoint into `reviewing` is held to in `validate_transition`.
-    Each entry written gets `observed_at` read here, when the checkpoint is made, the task's own round, and `"auto"` for the fingerprint, which the checkpoint fills with the task's scope fingerprint at that moment. The run-level `latest_verification` is left as it was: `validate_state` holds a non-empty one to the whole tree's current fingerprint at every nonterminal checkpoint, so one written here would go stale on the next write anywhere in the tree and refuse it. `current_task_id`, `current_round` and `phase` are set, and `next_action` defaults to the instruction `reconcile` will return word for word: await the review of this task, this round and this fingerprint.
+    Each entry written gets `observed_at` read here, when the checkpoint is made, the task's own round, and `"auto"` for the fingerprint, which the checkpoint fills with the task's scope fingerprint at that moment. The run-level `latest_verification` is left as it was: `validate_state` holds a non-empty one to the whole tree's current fingerprint at every nonterminal checkpoint, so one written here would go stale on the next write anywhere in the tree and refuse it. `current_task_id`, `current_round` and `phase` are set, and `next_action` defaults to the instruction `reconcile` will return word for word: await the review of this task and this round.
     A task already `verifying` is accepted so a verification that failed can be submitted again; its self-loop is the edge that allows it. A red result, any non-zero `exit_code` (a negative one included), records the task in `verifying` and stops there: the review is not opened, no correction round opens, and the command exits non-zero saying so. A task in any other status is refused before anything is written.
     `--next` is recorded where the run rests: on a red result at the first checkpoint, on a green one only at the second. The first checkpoint of a green submit always carries `submit <task> again: ...`, so a second checkpoint that is refused leaves a `next_action` that tells the lead to submit again and not the `--next` text meant for a review that never opened.
     What `submit` leaves alone is what the checkpoints it runs then hold the state to. It touches no findings, no run-level `latest_verification` and no `final_audit` verdicts, and it sets `phase` to `task` without touching `lifecycle`. So a stale blocking finding on the task at the `--max-rounds` bound, a run-level `latest_verification` that no longer matches the tree, retained `final_audit` verdicts, or a `blocked` or `interrupted` lifecycle makes a checkpoint refuse with the validator's own message ('is at --max-rounds N's bound with an open BLOCK', 'Verification does not match the current worktree fingerprint', 'Post-audit mutation must clear final audit verdicts', 'Blocked lifecycle requires blocked phase', 'Interrupted lifecycle requires interrupted phase'). A hand-written checkpoint clears those first. When it is the second checkpoint that is refused, the task stays `verifying` with its green verification and the saved `next_action` says to submit again; when it is the first, nothing is written."""
@@ -2653,14 +2731,13 @@ def submit(destination: Path, task_id: str, verification_path: Path, next_action
     saved_task = next((task for task in saved.get("tasks") or [] if isinstance(task, dict) and task.get("id") == task_id), None)
     if saved_task is None or saved_task.get("status") != "verifying" or not saved_task.get("latest_verification"):
         raise ValueError(f"{task_id} is no longer verifying: a checkpoint landed after the one that recorded its verification, so reviewing was not opened")
-    fingerprint = saved_task["latest_verification"][0]["worktree_fingerprint"]
     candidate = copy.deepcopy(saved)
     candidate["revision"] = saved["revision"] + 1
     candidate["worktree"]["observed"] = AUTO
     for task in candidate["tasks"]:
         if task.get("id") == task_id:
             task["status"] = "reviewing"
-    candidate["next_action"] = next_action or f"await independent review of {task_id} round {round_number} at {fingerprint}"
+    candidate["next_action"] = next_action or f"await independent review of {task_id} round {round_number}"
     _promote(destination, candidate)
 
 
@@ -2815,10 +2892,10 @@ def review(destination: Path, task_id: str, lanes_path: Path, verification_path:
     except ValueError as error:
         message = str(error)
         if "Accepted task requires current-round verification" in message:
-            message += ". The tree changed after submit; that is cured by a finding marked fixed: true plus --verification run on the corrected tree, or by a new round, which only a BLOCK opens, and never by --verification alone, because the verdicts keep the old fingerprint."
+            error = _followed_by(error, ". The tree changed after submit; that is cured by a finding marked fixed: true plus --verification run on the corrected tree, or by a new round, which only a BLOCK opens, and never by --verification alone, because the verdicts keep the old fingerprint.")
         if "returned PASS over its own recorded finding" in message:
-            message += ". A finding of that role stands from an earlier round or is marked fixed or carried in this file; a lane that saw it must answer REVISE."
-        raise ValueError(message) from None
+            error = _followed_by(error, ". A finding of that role stands from an earlier round or is marked fixed or carried in this file; a lane that saw it must answer REVISE.")
+        raise error from None
     for finding in superseded:
         print(f"superseded by a later fresh independent lane of its role: {_finding_label(finding)}", file=sys.stderr)
     for finding in dropped:
@@ -2902,10 +2979,9 @@ def reconfirm(destination: Path, lanes_path: Path, next_action: Optional[str]) -
     try:
         _promote(destination, candidate)
     except ValueError as error:
-        message = str(error)
-        if "returned PASS over its own recorded finding" in message:
-            message += ". A finding of that role stands on the task; a lane that saw it must answer REVISE."
-        raise ValueError(message) from None
+        if "returned PASS over its own recorded finding" in str(error):
+            error = _followed_by(error, ". A finding of that role stands on the task; a lane that saw it must answer REVISE.")
+        raise error from None
 
 
 def abort(destination: Path, reason: str) -> None:
@@ -3023,9 +3099,9 @@ def close(destination: Path, waive_audit: Optional[str] = None) -> None:
         current = None
     sentences = _close_refusal_sentences(state, transition_errors, current)
     if sentences:
-        raise ValueError(". ".join(["; ".join(transition_errors) or FINGERPRINT_MISMATCH, *sentences]) + ".")
+        raise ValueError(". ".join([_refusal_text(transition_errors) or FINGERPRINT_MISMATCH, *sentences]) + ".")
     if transition_errors:
-        raise ValueError("; ".join(transition_errors))
+        raise Refusal(transition_errors)
     if nothing_to_waive:
         raise ValueError("nothing to waive; close without --waive-audit")
     try:
@@ -3093,14 +3169,14 @@ def main() -> int:
     parser = _OperandParser()
     commands = parser.add_subparsers(dest="command", required=True, parser_class=_OperandParser)
     # The usage lines are written out, so that `--help` shows the state as optional while the grammar underneath is the old one, with the state required.
-    validate_parser = commands.add_parser("validate", usage="%(prog)s [-h] [state.json]")
+    validate_parser = commands.add_parser("validate", usage="%(prog)s [-h] [state.json]", help="check a state against the schema")
     validate_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
-    reconcile_parser = commands.add_parser("reconcile", usage="%(prog)s [-h] [state.json]")
+    reconcile_parser = commands.add_parser("reconcile", usage="%(prog)s [-h] [state.json]", help="check a state against its input and tree")
     reconcile_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
-    worktree_parser = commands.add_parser("check-worktree", usage="%(prog)s [-h] [run_root [worktree]]")
+    worktree_parser = commands.add_parser("check-worktree", usage="%(prog)s [-h] [run_root [worktree]]", help="name the run that holds a worktree")
     worktree_parser.add_argument("run_root", type=Path, nargs="?", default=None, help="the directory holding the execute/ run directories, `ocs state-dir runs` when left out")
     worktree_parser.add_argument("worktree", type=Path, nargs="?", default=None, help="any path inside the worktree to ask about, the project `ocs state-dir` resolves when left out")
-    start_parser = commands.add_parser("start", help="first checkpoint of a run; builds the state from its parts")
+    start_parser = commands.add_parser("start", help="first checkpoint of a run, built from its parts")
     start_parser.add_argument("destination", type=Path, nargs="?",
                               help="state.json path; omit and pass --slug (with --run-root, or alone) to have one named for you")
     start_parser.add_argument("--run-root", type=Path, default=None,
@@ -3125,65 +3201,65 @@ def main() -> int:
     flow_group.add_argument("--no-flow", action="store_true", dest="no_flow", help="do not join an fsd run")
     start_parser.add_argument("--next", dest="next_action", default=None)
 
-    amend_parser = commands.add_parser("amend", usage="%(prog)s [-h] --reason REASON [--summary SUMMARY] [--next NEXT_ACTION] [state.json]", help="the input changed under the run: re-hash it and record why, in place")
+    amend_parser = commands.add_parser("amend", usage="%(prog)s [-h] --reason REASON [--summary SUMMARY] [--next NEXT_ACTION] [state.json]", help="the input changed: re-hash it and record why")
     amend_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     amend_parser.add_argument("--reason", required=True, help="what changed and who ruled it")
     amend_parser.add_argument("--summary", default=None, help="the new text, for a brief input; a plan input is re-read from its path")
     amend_parser.add_argument("--next", dest="next_action", default=None)
 
-    dispatch_parser = commands.add_parser("dispatch", usage="%(prog)s [-h] [--lead] [--cite PATH[:LINE]] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending -> implementing, sealing dispatch_scope_fingerprint before any executor is dispatched; run this before telling an executor to start, never after")
+    dispatch_parser = commands.add_parser("dispatch", usage="%(prog)s [-h] [--lead] [--cite PATH[:LINE]] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending -> implementing, sealing the scope")
     dispatch_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     dispatch_parser.add_argument("task_ids", nargs="+", metavar="task-id", help=TASK_ID_HELP)
     dispatch_parser.add_argument("--lead", action="store_true", help="the lead implements this one task itself; needs a run started with --executor lead and at least one --cite")
     dispatch_parser.add_argument("--cite", action="append", default=None, metavar="PATH[:LINE]", help="a repository-relative path of a file in the task's scope the lead read, repeatable; only with --lead")
     dispatch_parser.add_argument("--next", dest="next_action", default=None)
 
-    park_parser = commands.add_parser("park", usage="%(prog)s [-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending|implementing|correcting -> parked; refuses a write-active task whose scope is not yet restored to its dispatch content and not clean against HEAD either")
+    park_parser = commands.add_parser("park", usage="%(prog)s [-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending|implementing|correcting -> parked; restore or commit scope first")
     park_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     park_parser.add_argument("task_ids", nargs="+", metavar="task-id", help=TASK_ID_HELP)
     park_parser.add_argument("--question", required=True, help="the decision, as asked")
     park_parser.add_argument("--ref", default=None, help="the caller's id for the decision, e.g. Q1")
     park_parser.add_argument("--next", dest="next_action", default=None)
 
-    unpark_parser = commands.add_parser("unpark", usage="%(prog)s [-h] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="parked -> pending; drops the parked record so the task is dispatched again in the ordinary way")
+    unpark_parser = commands.add_parser("unpark", usage="%(prog)s [-h] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="parked -> pending")
     unpark_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     unpark_parser.add_argument("task_ids", nargs="+", metavar="task-id", help=TASK_ID_HELP)
     unpark_parser.add_argument("--next", dest="next_action", default=None)
 
-    withdraw_parser = commands.add_parser("withdraw", usage="%(prog)s [-h] --reason REASON [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending|parked -> withdrawn; ends a task that will never run, which then occupies no scope and counts as done")
+    withdraw_parser = commands.add_parser("withdraw", usage="%(prog)s [-h] --reason REASON [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending|parked -> withdrawn; done, holds no scope")
     withdraw_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     withdraw_parser.add_argument("task_ids", nargs="+", metavar="task-id", help=TASK_ID_HELP)
     withdraw_parser.add_argument("--reason", required=True, help="why the task will not run, recorded in the completed receipt")
     withdraw_parser.add_argument("--next", dest="next_action", default=None)
 
-    submit_parser = commands.add_parser("submit", usage="%(prog)s [-h] --verification VERIFICATION [--next NEXT_ACTION] [state.json] task-id", help="implementing|correcting|verifying -> verifying -> reviewing for one task, recording the verification that opens the review; a failing verification stays in verifying, opens no review, and exits non-zero")
+    submit_parser = commands.add_parser("submit", usage="%(prog)s [-h] --verification VERIFICATION [--next NEXT_ACTION] [state.json] task-id", help="implementing|correcting|verifying -> reviewing")
     submit_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     submit_parser.add_argument("task_id", metavar="task-id", help=TASK_ID_HELP)
     submit_parser.add_argument("--verification", type=Path, required=True, help="JSON array of {command, exit_code}, one entry per command that was run")
     submit_parser.add_argument("--next", dest="next_action", default=None)
 
-    review_parser = commands.add_parser("review", usage="%(prog)s [-h] --lanes LANES [--verification VERIFICATION] [--next NEXT_ACTION] [state.json] task-id", help="reviewing -> accepted | correcting for one task, recording the round's verdicts and findings from a lanes file; a BLOCK past --max-rounds blocks the run and exits non-zero")
+    review_parser = commands.add_parser("review", usage="%(prog)s [-h] --lanes LANES [--verification VERIFICATION] [--next NEXT_ACTION] [state.json] task-id", help="reviewing -> accepted | correcting, from a lanes file")
     review_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     review_parser.add_argument("task_id", metavar="task-id", help=TASK_ID_HELP)
     review_parser.add_argument("--lanes", type=Path, required=True, help="JSON array of lanes, each {role, verdict, fresh, independent, findings}, one lane per role")
     review_parser.add_argument("--verification", type=Path, default=None, help="JSON array of {command, exit_code} run on the corrected tree, replacing the task's verification on an acceptance")
     review_parser.add_argument("--next", dest="next_action", default=None)
 
-    reconfirm_parser = commands.add_parser("reconfirm", usage="%(prog)s [-h] --lanes LANES [--next NEXT_ACTION] [state.json]", help="accepted -> accepted | correcting for the tasks an amendment left waiting, recording each re-confirmation lane's verdict from a lanes file; a stale input_sha256 is refused")
+    reconfirm_parser = commands.add_parser("reconfirm", usage="%(prog)s [-h] --lanes LANES [--next NEXT_ACTION] [state.json]", help="accepted -> accepted | correcting after an amendment")
     reconfirm_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     reconfirm_parser.add_argument("--lanes", type=Path, required=True, help="JSON array with one entry per task, each {task_id, role, verdict, fresh, independent, input_sha256, findings}, input_sha256 being the hash of the amended input the lane judged")
     reconfirm_parser.add_argument("--next", dest="next_action", default=None)
 
-    abort_parser = commands.add_parser("abort", usage="%(prog)s [-h] --reason REASON [state.json]", help="any nonterminal run -> aborted; builds the aborted receipt from the saved state and stamps aborted_at itself")
+    abort_parser = commands.add_parser("abort", usage="%(prog)s [-h] --reason REASON [state.json]", help="any nonterminal run -> aborted")
     abort_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     abort_parser.add_argument("--reason", required=True, help="why the run stops, recorded in the aborted receipt")
 
     # `allow_abbrev=False`, so `--waive` is refused rather than resolved to `--waive-audit`: the waiver hook matches the flag's full text only.
-    close_parser = commands.add_parser("close", allow_abbrev=False, usage="%(prog)s [-h] [--waive-audit REASON] [state.json]", help="final_audit -> completed; builds the completed receipt from the saved state and stamps completed_at itself; run it before committing, since a commit after the final audit moves HEAD")
+    close_parser = commands.add_parser("close", allow_abbrev=False, usage="%(prog)s [-h] [--waive-audit REASON] [state.json]", help="final_audit -> completed, before committing")
     close_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     close_parser.add_argument("--waive-audit", dest="waive_audit", default=None, metavar="REASON", help="complete without the final-audit checkpoint or binding, keeping every other completion rule, and record audit_waiver")
 
-    checkpoint_parser = commands.add_parser("checkpoint", usage="%(prog)s [-h] [state.json] candidate.json")
+    checkpoint_parser = commands.add_parser("checkpoint", usage="%(prog)s [-h] [state.json] candidate.json", help="promote a hand-written candidate state")
     checkpoint_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     checkpoint_parser.add_argument("candidate", type=Path, metavar="candidate.json", help="the hand-authored candidate state")
     argv = sys.argv[1:]
@@ -3240,18 +3316,23 @@ def main() -> int:
         print(f"{args.destination}: {message}" if default_state else message, file=sys.stderr)
         return 1
 
+    def echo_state() -> None:
+        # A command given its state path prints nothing on success, since the caller already holds it; one that found the run by default prints the path it found, so the lead sees which run it touched.
+        if default_state:
+            print(args.destination)
+
     try:
         if args.command == "validate":
             payload = _load(args.state)
             errors = validate_state(payload, args.state, _legacy_findings(payload), existing_stamps=_existing_stamps(payload), existing_roles=_existing_roles(payload))
             if errors:
-                for error in errors:
-                    refuse(error)
+                for line in _collapsed(errors):
+                    refuse(line)
                 return 1
             return 0
         if args.command == "reconcile":
             result = reconcile(args.state)
-            print(json.dumps(result, indent=2, sort_keys=True))
+            print(json.dumps(result, sort_keys=True))
             return 0 if result["valid"] and result["input_matches"] and result["worktree_matches"] else 1
         if args.command == "check-worktree":
             run_root = args.run_root
@@ -3261,47 +3342,47 @@ def main() -> int:
                 run_root = run_root if run_root is not None else default_root.parent
                 worktree = worktree if worktree is not None else default_worktree(default_root, "pass the worktree")
             occupant = find_occupying_run(run_root, worktree)
-            print(json.dumps({"occupying_state": str(occupant) if occupant else None}, indent=2))
+            print(json.dumps({"occupying_state": str(occupant) if occupant else None}))
             return 1 if occupant else 0
         if args.command == "amend":
             amend(args.destination, args.reason, args.summary, args.next_action)
-            print(args.destination)
+            echo_state()
             return 0
         if args.command == "dispatch":
             dispatch(args.destination, args.task_ids, args.next_action, args.lead, args.cite)
-            print(args.destination)
+            echo_state()
             return 0
         if args.command == "park":
             park(args.destination, args.task_ids, args.question, args.ref, args.next_action)
-            print(args.destination)
+            echo_state()
             return 0
         if args.command == "unpark":
             unpark(args.destination, args.task_ids, args.next_action)
-            print(args.destination)
+            echo_state()
             return 0
         if args.command == "withdraw":
             withdraw(args.destination, args.task_ids, args.reason, args.next_action)
-            print(args.destination)
+            echo_state()
             return 0
         if args.command == "submit":
             submit(args.destination, args.task_id, args.verification, args.next_action)
-            print(args.destination)
+            echo_state()
             return 0
         if args.command == "review":
             advanced = review(args.destination, args.task_id, args.lanes, args.verification, args.next_action)
-            print(args.destination)
+            echo_state()
             return 0 if advanced else 1
         if args.command == "reconfirm":
             reconfirm(args.destination, args.lanes, args.next_action)
-            print(args.destination)
+            echo_state()
             return 0
         if args.command == "abort":
             abort(args.destination, args.reason)
-            print(args.destination)
+            echo_state()
             return 0
         if args.command == "close":
             close(args.destination, args.waive_audit)
-            print(args.destination)
+            echo_state()
             print(_close_summary(_load(args.destination)), file=sys.stderr)
             return 0
         if args.command == "start":
@@ -3317,7 +3398,7 @@ def main() -> int:
             print(destination)
             return 0
         checkpoint(args.destination, args.candidate)
-        print(args.destination)
+        echo_state()
         return 0
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
         return refuse(error)

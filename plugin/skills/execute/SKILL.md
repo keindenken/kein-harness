@@ -19,8 +19,6 @@ Read from this working directory when the skill loaded; `ocs state-dir` answers 
 - `command -v ocs` → !`command -v ocs || echo "NOTHING ON PATH — no state command will run"`
 - `ocs state-dir runs/execute` → !`ocs state-dir runs/execute 2>&1`
 
-!`ocs state execute --help 2>&1`
-
 ## References
 
 - Read [state-schema.md](references/state-schema.md) before creating or resuming state.
@@ -28,7 +26,7 @@ Read from this working directory when the skill loaded; `ocs state-dir` answers 
 - Read [review-contract.md](references/review-contract.md) before review, closure check, or final audit.
 - Read [measurement.md](references/measurement.md) when a task's completion condition is a measured number, before writing that completion condition and again before reviewing the task.
 - Read [lanes.md](references/lanes.md) only when the invocation names a vendor for a lane or `--executor lead`, or the run's state holds `executor` — `--reviewer claude,codex` for review, `--executor codex` for the implementation itself, `--executor lead` to let the lead implement a task.
-- Run `ocs state execute --help` for checkpoint and reconciliation commands.
+- The command index is in [state-schema.md](references/state-schema.md), `ocs state execute --help` lists each command in one line, and `ocs state execute <command> --help` gives one command's flags.
 
 ## Entry and Resume
 

@@ -141,7 +141,7 @@ Binds this Orca terminal to its own home Run, creating it once, so that mail add
 ocs state <workflow> <args...>
 ```
 
-Runs a workflow's state machine, which owns that workflow's durable run state. It dispatches to `plugin/skills/<workflow>/scripts/state.py` and exits 1 with `no state machine for workflow '<workflow>'` when there is none. The workflows with a state machine are `execute`, `ralplan` and `fsd`. Run `ocs state <workflow> --help` for the transition commands of each; the `execute` and `ralplan` skills embed that help when they load. The state files live under `runs/<workflow>/` in the state directory.
+Runs a workflow's state machine, which owns that workflow's durable run state. It dispatches to `plugin/skills/<workflow>/scripts/state.py` and exits 1 with `no state machine for workflow '<workflow>'` when there is none. The workflows with a state machine are `execute`, `ralplan` and `fsd`. Run `ocs state <workflow> --help` for the transition commands of each; only the `ralplan` skill embeds that help when it loads. The state files live under `runs/<workflow>/` in the state directory.
 
 Skill text calls the scripts through `ocs state` and `ocs validate` because `CLAUDE_PLUGIN_ROOT` is not in the Bash tool's environment, so a script path written into a skill would resolve only by accident.
 

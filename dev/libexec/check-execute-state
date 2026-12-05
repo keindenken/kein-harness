@@ -9,8 +9,9 @@
 # Written because nothing else exercises this file. The one recorded execute run is a compacted
 # receipt, so no leftover candidate shows what a live loop actually costs.
 #
-# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, close-refusal-cause, close-waiver, lead-dispatch, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, confidence-rungs, instruction-citations, future-time, role-normalization, legacy-commands, flow-pointer, flow-validation, and default-run-path -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
+# The sections below through `disjoint-scope-acceptance` share one worktree and one checkpoint chain, so a later section in that chain declares the earlier ones as dependencies in the `SECTIONS` list near the end of this file; every other section -- seal-bypass, collision-bypass, park-lifecycle, root-scope, legacy-root-scope, park-lifecycle-continued, isolated-completion, withdraw, abort, close, close-refusal-cause, close-waiver, lead-dispatch, submit, revision-confirmation, primed-acceptance, max-rounds, review-input, review-routes, confidence-rungs, instruction-citations, future-time, role-normalization, legacy-commands, flow-pointer, flow-validation, default-run-path, and refusal-text -- builds its own throwaway repository (park-lifecycle and park-lifecycle-continued build several apiece, one per group of fixtures that shares no task with any other group) and declares no dependency at all.
 import concurrent.futures
+import copy
 import hashlib
 import importlib.util
 import json
@@ -2602,6 +2603,56 @@ def _section_withdraw(tmp):
     })
     w_refused("completing a run that withdrew every task", run(a_root, "checkpoint", str(a_state), str(a_cand)), "Completed receipt requires accepted task summaries")
 
+    # A command given its state path prints nothing on stdout when it succeeds, the path being the caller's own, and the two commands that report a result print it as one line of JSON.
+    q_repo = _seeded_repo(tmp, "quiet-success")
+    q_tasks = [{"id": task_id, "title": task_id, "scope": [f"{task_id}.txt"], "completion_condition": "it works", "verification_path": ["true"], "rationale": "quiet success fixture"} for task_id in ("q-a", "q-b")]
+    q_state, q_cand = _start_lane(q_repo, "260101-000060-quiet-success", q_tasks, "quiet success fixture")
+    if q_state.exists():
+        q_current, q_attempt, q_must, q_refuse = _checkpoint_helpers(q_repo, q_state, q_cand)
+        q_verification = {"command": "true", "exit_code": 0, "observed_at": STAMP, "round": 1, "worktree_fingerprint": "auto"}
+        q_must("dispatching q-a", set_status("q-a", "implementing"))
+        q_must("verifying q-a", set_status("q-a", "verifying", latest_verification=[q_verification]))
+        q_must("reviewing q-a", set_status("q-a", "reviewing"))
+        q_must("accepting q-a", set_status("q-a", "accepted", acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [split_verdict("q-a", "PASS", 1)]}))
+        q_lanes = q_state.parent / "quiet-reconfirm.json"
+        q_note = q_state.parent / "quiet-candidate.json"
+
+        def quiet(label, *args):
+            result = run(q_repo, *args)
+            if result.returncode != 0 or result.stdout != "":
+                failures.append(f"quiet success: {label} exited {result.returncode} with stdout {result.stdout!r} and stderr {result.stderr.strip()!r}, expected exit 0 and nothing on stdout")
+
+        quiet("dispatch", "dispatch", str(q_state), "q-b")
+        quiet("park", "park", str(q_state), "q-b", "--question", "which way")
+        quiet("unpark", "unpark", str(q_state), "q-b")
+        quiet("withdraw", "withdraw", str(q_state), "q-b", "--reason", "not needed")
+        moved = q_current()
+        moved["revision"] = "auto"
+        moved["worktree"]["observed"] = "auto"
+        moved["next_action"] = "carry on"
+        write(q_note, moved)
+        quiet("checkpoint", "checkpoint", str(q_state), str(q_note))
+        quiet("amend", "amend", str(q_state), "--reason", "owner ruling", "--summary", "quiet success fixture, amended")
+        write(q_lanes, [{"task_id": "q-a", "role": "architect", "verdict": "PASS", "fresh": True, "independent": True, "input_sha256": q_current()["input"]["sha256"], "findings": []}])
+        quiet("reconfirm", "reconfirm", str(q_state), "--lanes", str(q_lanes))
+        # `reconcile` and `check-worktree` print exactly one line, which parses to the keys they always carried.
+        q_runs = q_state.parent.parent.parent
+        for label, args, keys in (("reconcile", ["reconcile", str(q_state)], {"errors", "input_matches", "required_action", "valid", "worktree_matches"}), ("check-worktree", ["check-worktree", str(q_runs), str(q_repo)], {"occupying_state"})):
+            result = run(q_repo, *args)
+            lines = result.stdout.splitlines()
+            try:
+                parsed = json.loads(result.stdout)
+            except ValueError:
+                parsed = None
+            if len(lines) != 1 or not result.stdout.endswith("\n") or not isinstance(parsed, dict) or set(parsed) != keys:
+                failures.append(f"quiet success: {label} printed {result.stdout!r}, expected one line of JSON with the keys {sorted(keys)}")
+        if '"occupying_state": "' not in run(q_repo, "check-worktree", str(q_runs), str(q_repo)).stdout:
+            failures.append("quiet success: check-worktree over a live run did not name it")
+        quiet("abort", "abort", str(q_state), "--reason", "done with the fixture")
+        free = run(q_repo, "check-worktree", str(q_runs), str(q_repo))
+        if free.returncode != 0 or '"occupying_state": null' not in free.stdout or len(free.stdout.splitlines()) != 1:
+            failures.append(f"quiet success: check-worktree over a free worktree exited {free.returncode} printing {free.stdout!r}, expected one line containing \"occupying_state\": null")
+
 
 def w_checkpoint_raw(root, state_path, cand_path, current, mutate):
     """A hand-authored checkpoint candidate built from the current state, returned without judging it, so a refusal can be asserted by its own reason."""
@@ -2724,8 +2775,8 @@ def _check_close_output(label, result, state_path, receipt):
     ratio = (Decimal(checkpoints) / Decimal(accepted)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
     if result.returncode != 0:
         failures.append(f"close's exit status in the {label} fixture is {result.returncode}, not 0")
-    if result.stdout != f"{state_path}\n":
-        failures.append(f"close's stdout in the {label} fixture is not exactly the state path and a newline: {result.stdout!r}")
+    if result.stdout != "":
+        failures.append(f"close's stdout in the {label} fixture is not empty: {result.stdout!r}")
     lines = result.stderr.splitlines()
     if len(lines) != 1 or not result.stderr.endswith("\n") or result.stderr.endswith("\n\n"):
         failures.append(f"close's stderr in the {label} fixture is not exactly one line: {result.stderr!r}")
@@ -3294,8 +3345,8 @@ def _section_close_waiver(tmp):
         if result.returncode != 0:
             failures.append(f"{label} was refused: {result.stderr.strip()}")
             return None
-        if result.stdout != f"{state_path}\n":
-            failures.append(f"{label} did not print exactly the state path on stdout: {result.stdout!r}")
+        if result.stdout != "":
+            failures.append(f"{label} printed on stdout: {result.stdout!r}")
         lines = result.stderr.splitlines()
         if len(lines) != 1 or re.fullmatch(r"ocs: execute run closed after \d+ checkpoints for \d+ tasks \(\d+\.\d per task\), final audit waived", lines[0]) is None:
             failures.append(f"{label} did not print one closing line ending ', final audit waived': {result.stderr!r}")
@@ -3628,8 +3679,8 @@ def _section_close(tmp):
     if result.returncode != 0:
         failures.append(f"closing a run that satisfies every completion rule was refused: {result.stderr.strip()}")
         return
-    if result.stdout.strip() != str(state_path):
-        failures.append(f"close did not print the state path: {result.stdout.strip()!r}")
+    if result.stdout != "":
+        failures.append(f"close printed on stdout: {result.stdout!r}")
     if run_files() != files_before:
         failures.append(f"closing a run added or removed files under the run directory, so a candidate or another file was left: {sorted(run_files() ^ files_before)}")
     if candidate_path.exists():
@@ -3758,8 +3809,8 @@ def _section_submit(tmp):
             refused(f"{label}: submitting {task_id} over a failing verification", result, "reviewing was not opened")
             if "recorded in verifying" not in result.stderr:
                 failures.append(f"{label}: the failure does not say the task was recorded in verifying: {result.stderr.strip()}")
-        elif result.stdout.strip() != str(state_path):
-            failures.append(f"{label}: submit did not print the state path: {result.stdout.strip()!r}")
+        elif result.stdout != "":
+            failures.append(f"{label}: submit printed on stdout: {result.stdout!r}")
         if run_files(repo) != files_before:
             failures.append(f"{label}: submitting {task_id} added or removed files under the run directory, so a candidate or another file was left: {sorted(run_files(repo) ^ files_before)}")
         if candidate_path.exists():
@@ -3794,11 +3845,13 @@ def _section_submit(tmp):
         if after["phase"] != "task" or after["current_task_id"] != task_id or after["current_round"] != round_number:
             failures.append(f"{label}: phase, current_task_id and current_round are {after['phase']}, {after['current_task_id']}, {after['current_round']}")
         if passing:
-            expected_next = next_text or f"await independent review of {task_id} round {round_number} at {scope_fingerprint}"
+            expected_next = next_text or f"await independent review of {task_id} round {round_number}"
         else:
             expected_next = next_text or f"submit {task_id} again: its verification at round {round_number} did not open a review"
         if after["next_action"] != expected_next:
             failures.append(f"{label}: next_action is {after['next_action']!r}, expected {expected_next!r}")
+        if re.search(r"[0-9a-f]{64}", after["next_action"]) and next_text is None:
+            failures.append(f"{label}: the default next_action carries a 64-hex run: {after['next_action']!r}")
         reconciled = json.loads(run(repo, "reconcile", str(state_path)).stdout or "{}")
         if not reconciled.get("worktree_matches") or reconciled.get("required_action") != after["next_action"]:
             failures.append(f"{label}: reconcile does not hand back the next_action as the resume instruction: {reconciled.get('required_action')!r}")
@@ -4206,7 +4259,7 @@ def _section_revision_confirmation(tmp):
     if amended["tasks"][0]["status"] != "accepted" or amended["tasks"][0]["acceptance"].get("input_sha256") != original_hash:
         failures.append("the amendment unseated task-001's acceptance, or moved its recorded revision on its own; only a re-confirmation lane may move it")
     # F6 - amend's default next_action names the re-confirmation lane and the task ids waiting on it.
-    if "re-confirmation" not in amended["next_action"] or "task-001" not in amended["next_action"]:
+    if "re-confirm" not in amended["next_action"] or "one fresh independent lane" not in amended["next_action"] or "task-001" not in amended["next_action"]:
         failures.append(f"amend's default next_action did not name the re-confirmation lane and task-001: {amended['next_action']!r}")
 
     def try_completion():
@@ -5322,13 +5375,13 @@ def _section_flow_validation(tmp):
                     _flow_expect("flow-validation: a pre-pointer receipt's key", receipt.get("flow", "<absent>"), "<absent>")
 
 
-# What `state.py --help` says of each remaining command, in the order the lead reads them: the text of its row in the command list (`None` for a command with no `help`, which has no row), the tail of its own usage line, and the help text of each of its arguments.
+# What `state.py --help` says of each remaining command, in the order the lead reads them: the text of its row in the command list (every command has one), the tail of its own usage line, and the help text of each of its arguments.
 # It is compared as words, never as a layout: `_help` collapses every run of whitespace to one space, so argparse's wrapping, columns and heading wording, which differ between Python versions, are not what is held.
 EXECUTE_HELP = {
-    "validate": (None, "[-h] [state.json]", []),
-    "reconcile": (None, "[-h] [state.json]", []),
-    "check-worktree": (None, "[-h] [run_root [worktree]]", []),
-    "start": ("first checkpoint of a run; builds the state from its parts",
+    "validate": ("check a state against the schema", "[-h] [state.json]", []),
+    "reconcile": ("check a state against its input and tree", "[-h] [state.json]", []),
+    "check-worktree": ("name the run that holds a worktree", "[-h] [run_root [worktree]]", []),
+    "start": ("first checkpoint of a run, built from its parts",
               "[-h] [--run-root RUN_ROOT] [--slug SLUG] --kind {plan,brief} [--input REFERENCE] [--summary SUMMARY] [--declared-status DECLARED_STATUS] [--worktree WORKTREE] --tasks TASKS_PATH [--primed] [--executor {lead}] [--max-rounds MAX_ROUNDS] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]",
               ["state.json path; omit and pass --slug (with --run-root, or alone) to have one named for you",
                "mint <run-root>/<YYMMDD-HHMMSS>-<slug>/state.json instead of naming it; used with --slug",
@@ -5342,37 +5395,37 @@ EXECUTE_HELP = {
                "at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them",
                "join this fsd run (its state.json) instead of detecting one",
                "do not join an fsd run"]),
-    "amend": ("the input changed under the run: re-hash it and record why, in place",
+    "amend": ("the input changed: re-hash it and record why",
               "[-h] --reason REASON [--summary SUMMARY] [--next NEXT_ACTION] [state.json]",
               ["what changed and who ruled it",
                "the new text, for a brief input; a plan input is re-read from its path"]),
-    "dispatch": ("pending -> implementing, sealing dispatch_scope_fingerprint before any executor is dispatched; run this before telling an executor to start, never after",
+    "dispatch": ("pending -> implementing, sealing the scope",
                  "[-h] [--lead] [--cite PATH[:LINE]] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", []),
-    "park": ("pending|implementing|correcting -> parked; refuses a write-active task whose scope is not yet restored to its dispatch content and not clean against HEAD either",
+    "park": ("pending|implementing|correcting -> parked; restore or commit scope first",
              "[-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] [state.json] task-id [task-id ...]",
              ["the decision, as asked", "the caller's id for the decision, e.g. Q1"]),
-    "unpark": ("parked -> pending; drops the parked record so the task is dispatched again in the ordinary way",
+    "unpark": ("parked -> pending",
                "[-h] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", []),
-    "withdraw": ("pending|parked -> withdrawn; ends a task that will never run, which then occupies no scope and counts as done",
+    "withdraw": ("pending|parked -> withdrawn; done, holds no scope",
                  "[-h] --reason REASON [--next NEXT_ACTION] [state.json] task-id [task-id ...]",
                  ["why the task will not run, recorded in the completed receipt"]),
-    "submit": ("implementing|correcting|verifying -> verifying -> reviewing for one task, recording the verification that opens the review; a failing verification stays in verifying, opens no review, and exits non-zero",
+    "submit": ("implementing|correcting|verifying -> reviewing",
                "[-h] --verification VERIFICATION [--next NEXT_ACTION] [state.json] task-id",
                ["JSON array of {command, exit_code}, one entry per command that was run"]),
-    "review": ("reviewing -> accepted | correcting for one task, recording the round's verdicts and findings from a lanes file; a BLOCK past --max-rounds blocks the run and exits non-zero",
+    "review": ("reviewing -> accepted | correcting, from a lanes file",
                "[-h] --lanes LANES [--verification VERIFICATION] [--next NEXT_ACTION] [state.json] task-id",
                ["JSON array of lanes, each {role, verdict, fresh, independent, findings}, one lane per role",
                 "JSON array of {command, exit_code} run on the corrected tree, replacing the task's verification on an acceptance"]),
-    "reconfirm": ("accepted -> accepted | correcting for the tasks an amendment left waiting, recording each re-confirmation lane's verdict from a lanes file; a stale input_sha256 is refused",
+    "reconfirm": ("accepted -> accepted | correcting after an amendment",
                   "[-h] --lanes LANES [--next NEXT_ACTION] [state.json]",
                   ["JSON array with one entry per task, each {task_id, role, verdict, fresh, independent, input_sha256, findings}, input_sha256 being the hash of the amended input the lane judged"]),
-    "abort": ("any nonterminal run -> aborted; builds the aborted receipt from the saved state and stamps aborted_at itself",
+    "abort": ("any nonterminal run -> aborted",
               "[-h] --reason REASON [state.json]",
               ["why the run stops, recorded in the aborted receipt"]),
-    "close": ("final_audit -> completed; builds the completed receipt from the saved state and stamps completed_at itself; run it before committing, since a commit after the final audit moves HEAD",
+    "close": ("final_audit -> completed, before committing",
               "[-h] [--waive-audit REASON] [state.json]",
               ["complete without the final-audit checkpoint or binding, keeping every other completion rule, and record audit_waiver"]),
-    "checkpoint": (None, "[-h] [state.json] candidate.json", []),
+    "checkpoint": ("promote a hand-written candidate state", "[-h] [state.json] candidate.json", []),
 }
 
 
@@ -5419,6 +5472,13 @@ def _section_legacy_commands(tmp):
     status, top, errors = _help()
     if status != 0 or errors:
         failures.append(f"--help exited {status} with stderr {errors!r}")
+    # The list is an index and not a manual: every command has a row of at most 72 characters, and the whole top-level help stays within 1,500 characters at the width argparse uses for the lead, under whichever interpreter runs this check.
+    narrow = subprocess.run([sys.executable, str(STATE), "--help"], capture_output=True, text=True, env=dict(os.environ, COLUMNS="80", NO_COLOR="1"))
+    if len(narrow.stdout) > 1500:
+        failures.append(f"--help prints {len(narrow.stdout)} characters under COLUMNS=80, more than the 1500 an index may take:\n{narrow.stdout}")
+    for command, (row, _, _) in EXECUTE_HELP.items():
+        if row is None or len(row) > 72:
+            failures.append(f"the row for {command} is {row!r}, expected one of at most 72 characters")
     expected_names = sorted(EXECUTE_HELP)
     choices = re.findall(r"\{([^{}]*)\}", top)
     if not choices or any(sorted(group.split(",")) != expected_names for group in choices):
@@ -5503,7 +5563,7 @@ def _rv_saved(role, claim, severity="minor", blocks=None, **extra):
 class _ReviewRun:
     """One throwaway repository with one run in it, each task's scope a file of its own, and the calls a lead makes around `review`: dispatch, submit, review."""
 
-    def __init__(self, tmp, name, ids=("rv-a",), max_rounds=None, primed=False, seed=None):
+    def __init__(self, tmp, name, ids=("rv-a",), max_rounds=None, primed=False, seed=None, plan=None):
         self.repo = _seeded_repo(tmp, name)
         if seed:
             # Files the run should find committed before it starts, so they move no fingerprint the run records.
@@ -5516,7 +5576,7 @@ class _ReviewRun:
         self.inputs.mkdir()
         self.count = 0
         rows = [{"id": task_id, "title": task_id, "scope": [f"{task_id}.txt"], "completion_condition": REVIEW_CONDITION, "verification_path": ["true"], "rationale": "review fixture"} for task_id in ids]
-        self.state_path, self.candidate_path = _start_lane(self.repo, f"260101-000080-{name}", rows, f"{name} fixture", max_rounds=max_rounds, primed=primed)
+        self.state_path, self.candidate_path = _start_lane(self.repo, f"260101-000080-{name}", rows, f"{name} fixture", plan, max_rounds=max_rounds, primed=primed)
         self.ok = self.state_path.exists()
         self.current, self.attempt, self.must, self.refuse = _checkpoint_helpers(self.repo, self.state_path, self.candidate_path)
 
@@ -5594,14 +5654,14 @@ def _rv_refused(rv, label, task_id, lanes, reasons, verification=None):
 
 
 def _rv_accepted(rv, label, task_id, lanes, verification=None, restore=True):
-    """The accepted twin: exit 0, the state path on stdout, a state that validates and no candidate left; returns the saved state and the result, and puts the state back as it was unless `restore` is false."""
+    """The accepted twin: exit 0, nothing on stdout, a state that validates and no candidate left; returns the saved state and the result, and puts the state back as it was unless `restore` is false."""
     before, files = rv.state_path.read_bytes(), rv.files()
     result = rv.review(task_id, lanes, verification)
     if result.returncode != 0:
         failures.append(f"{label} was refused and should not be: {result.stderr.strip()}")
         return None, result
-    if result.stdout.strip() != str(rv.state_path):
-        failures.append(f"{label} did not print the state path: {result.stdout!r}")
+    if result.stdout != "":
+        failures.append(f"{label} printed on stdout: {result.stdout!r}")
     if rv.files() != files or rv.candidate_path.exists():
         failures.append(f"{label} added or removed files under the run directory: {sorted(rv.files() ^ files)}")
     validated = run(rv.repo, "validate", str(rv.state_path))
@@ -5629,8 +5689,8 @@ def _rv_driven(rv, label, task_id, lanes, verification=None, status=0, next_text
     finished = datetime.now().astimezone()
     if result.returncode != status:
         failures.append(f"{label} exited {result.returncode}, expected {status}: {result.stderr.strip()}")
-    if result.stdout.strip() != str(rv.state_path):
-        failures.append(f"{label} did not print the state path: {result.stdout!r}")
+    if result.stdout != "":
+        failures.append(f"{label} printed on stdout: {result.stdout!r}")
     if rv.files() != files or rv.candidate_path.exists():
         failures.append(f"{label} added or removed files under the run directory: {sorted(rv.files() ^ files)}")
     reconciled = json.loads(run(rv.repo, "reconcile", str(rv.state_path)).stdout or "{}")
@@ -6622,6 +6682,17 @@ def _section_default_run_path(tmp):
     expect("a pathless amend", pathless("amend", "--reason", "the brief moved", "--summary", "y"))
     if _dr_state(state)["revision"] != revision + 1 or not _dr_state(state)["input"].get("amendments"):
         failures.append(f"{here}: a pathless amend did not record an amendment")
+    # The explicit form of a command prints nothing where the pathless form prints the path it found.
+    for label, args in (("amend", ["amend", str(state), "--reason", "the brief moved again", "--summary", "z"]), ("checkpoint", ["checkpoint", str(state), str(candidate)])):
+        if label == "checkpoint":
+            again = _dr_state(state)
+            again["revision"] = "auto"
+            again["worktree"]["observed"] = "auto"
+            again["next_action"] = "moved by an explicit checkpoint"
+            write(candidate, again)
+        explicit = _dr_run(sub, *args)
+        if explicit.returncode != 0 or explicit.stdout != "":
+            failures.append(f"{here}: the explicit {label} exited {explicit.returncode} printing {explicit.stdout!r}, expected nothing on stdout: {explicit.stderr.strip()}")
     expect("a pathless abort", pathless("abort", "--reason", "done with the fixture"))
     if _dr_state(state)["lifecycle"] != "aborted":
         failures.append(f"{here}: a pathless abort left the lifecycle {_dr_state(state)['lifecycle']}")
@@ -6813,7 +6884,7 @@ def _section_default_run_path(tmp):
             elif label in ("close", "reconfirm"):
                 if result.returncode == 0:
                     failures.append(f"{here}: an explicit {label} before the final audit was accepted")
-            elif result.returncode != 0 or (moves and result.stdout != f"{away}\n") or (moves and away.read_bytes() == before_bytes):
+            elif result.returncode != 0 or (moves and result.stdout != "") or (moves and away.read_bytes() == before_bytes):
                 failures.append(f"{here}: an explicit {label} of a run stored for another worktree exited {result.returncode} printing {result.stdout!r} with stderr {result.stderr.strip()!r}, expected it to act on {away}")
         if _dr_state(away)["lifecycle"] != "aborted":
             failures.append(f"{here}: the explicit commands did not carry the run stored for another worktree through to its abort")
@@ -7077,6 +7148,290 @@ def _section_default_run_path(tmp):
                 failures.append(f"{here}: dispatching with {label} exited {result.returncode} with stderr {result.stderr.strip()!r} and left {task_id} {_dr_status(state_i, task_id)}, expected it dispatched")
 
 
+def _section_refusal_text(tmp):
+    # A refusal names each distinct message once with a count when it repeats, and says the next step when the cause is a condition of the candidate that always refuses. One stale `worktree.observed` fails once per verification and verdict that repeats it, and a plan edited under a run fails with a bare "input hash does not match"; both read in the shape this section pins.
+    module = state_module()
+    verification = {"command": "true", "exit_code": 0, "observed_at": STAMP, "round": 1, "worktree_fingerprint": "auto"}
+    tasks = [{"id": "rt-task", "title": "task", "scope": ["task.txt"], "completion_condition": "task works", "verification_path": ["true"], "rationale": "refusal text fixture"}]
+    count_suffix = re.compile(r" \(x\d+\)$")
+
+    def distinct(stderr):
+        return {count_suffix.sub("", line) for line in stderr.splitlines() if not line.startswith("next: ")}
+
+    def lane(name, plan=None):
+        repo = _seeded_repo(tmp, name)
+        state_path, candidate_path = _start_lane(repo, f"260101-000050-{name}", tasks, f"{name} fixture", plan)
+        if not state_path.exists():
+            return None
+        current, attempt, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
+        return repo, state_path, candidate_path, current, must
+
+    def to_accepted(must):
+        must("dispatching rt-task", set_status("rt-task", "implementing"))
+        must("verifying rt-task", set_status("rt-task", "verifying", latest_verification=[verification]))
+        must("reviewing rt-task", set_status("rt-task", "reviewing"))
+        must("accepting rt-task", set_status("rt-task", "accepted", acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [split_verdict("rt-task", "PASS", 1)]}))
+
+    # Case 1 and case 2 - a candidate copied from the saved state keeps its literal `observed`, so every run-level verification and final-audit verdict that holds the live fingerprint disagrees with it.
+    context = lane("stale")
+    if context is None:
+        return
+    repo, state_path, candidate_path, current, must = context
+    to_accepted(must)
+
+    def stale_candidate():
+        state = current()
+        state["revision"] = "auto"
+        state["phase"] = "final_audit"
+        state["latest_verification"] = [dict(verification, command=f"check {index}", round=state["current_round"]) for index in range(3)]
+        state["final_audit"] = [split_verdict("whole-change", "PASS", state["current_round"]), dict(split_verdict("whole-change", "PASS", state["current_round"]), reviewer_role="architect")]
+        return state
+
+    (repo / "moved.txt").write_text("the tree moved after the state was saved\n")
+    candidate = stale_candidate()
+    write(candidate_path, candidate)
+    before = state_path.read_bytes()
+    stale = run(repo, "checkpoint", str(state_path), str(candidate_path))
+    lines = stale.stderr.splitlines()
+    if stale.returncode != 1 or stale.stdout != "":
+        failures.append(f"case 1: a stale observed exited {stale.returncode} with stdout {stale.stdout!r}, not 1 and nothing: {stale.stderr.strip()}")
+    if state_path.read_bytes() != before:
+        failures.append("case 1: a refused stale-observed checkpoint changed the saved state")
+    for text in ("Verification does not match the current worktree fingerprint (x3)", "Review verdict fingerprint does not match (x2)"):
+        if text not in lines:
+            failures.append(f"case 1: the refusal does not hold the line {text!r}: {stale.stderr.strip()}")
+    if len(set(lines)) != len(lines):
+        failures.append(f"case 1: a line of the refusal appears twice: {stale.stderr.strip()}")
+    if any("; " in line for line in lines if not line.startswith("next: ")):
+        failures.append(f"case 1: the refusal still joins messages with a semicolon: {stale.stderr.strip()}")
+    hint_lines = [line for line in lines if line.startswith("next: ")]
+    if len(hint_lines) != 1 or "worktree.observed" not in hint_lines[0] or '"auto"' not in hint_lines[0]:
+        failures.append(f"case 1: the refusal does not carry one next: line naming worktree.observed and \"auto\": {stale.stderr.strip()}")
+    # Case 2 - the same rules, no more and no fewer: what the refusal names is exactly what the module's own `validate_state` returns for the autofilled candidate.
+    predecessor = module._load(state_path)
+    autofilled = stale_candidate()
+    module._autofill(autofilled, state_path, repo)
+    expected = module.validate_state(autofilled, state_path, module._legacy_findings(predecessor), datetime.now().astimezone(), module._existing_stamps(predecessor), module._existing_roles(predecessor))
+    if not expected or distinct(stale.stderr) != set(expected):
+        failures.append(f"case 2: the distinct messages of the refusal are {sorted(distinct(stale.stderr))}, not the validator's {sorted(set(expected))}")
+    fixed = stale_candidate()
+    fixed["worktree"]["observed"] = "auto"
+    write(candidate_path, fixed)
+    result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+    if result.returncode != 0:
+        failures.append(f"case 1: the same candidate with observed written \"auto\" was refused: {result.stderr.strip()}")
+
+    # Case 5 - `validate` prints each distinct message once, and `reconcile` returns the same strings with no hint in them.
+    invalid = state_path.parent / "invalid-state.json"
+    broken = current()
+    broken["latest_verification"] = [dict(verification, command=f"check {index}", round=1, worktree_fingerprint="0" * 64) for index in range(3)]
+    write(invalid, broken)
+    validated = run(repo, "validate", str(invalid))
+    reconciled = run(repo, "reconcile", str(invalid))
+    mismatch = "Verification does not match the current worktree fingerprint"
+    validate_lines = validated.stderr.splitlines()
+    if validated.returncode != 1 or f"{mismatch} (x3)" not in validate_lines or len(set(validate_lines)) != len(validate_lines):
+        failures.append(f"case 5: validate exited {validated.returncode} with stderr {validated.stderr.strip()!r}, expected exit 1 and {mismatch!r} once with (x3)")
+    try:
+        reconciled_errors = json.loads(reconciled.stdout)["errors"]
+    except (ValueError, KeyError):
+        reconciled_errors = None
+    if reconciled.returncode != 1 or reconciled_errors != validate_lines:
+        failures.append(f"case 5: reconcile exited {reconciled.returncode} with errors {reconciled_errors!r}, expected the strings validate printed: {validate_lines!r}")
+    if "next:" in reconciled.stdout:
+        failures.append(f"case 5: reconcile's errors hold hint text: {reconciled.stdout.strip()}")
+
+    # Case 3 - the plan moves under the run: the first refusal says to `amend`, and once the run has been amended an older candidate says to rebuild, without telling the lead to amend a second time.
+    plan = Path(tmp) / "refusal-text-plan.md"
+    plan.write_text("the plan as the run started\n")
+    context = lane("input", plan)
+    if context is None:
+        return
+    repo, state_path, candidate_path, current, must = context
+
+    def copied(revision):
+        state = current()
+        state["revision"] = revision
+        state["worktree"]["observed"] = "auto"
+        state["next_action"] = "carry on"
+        return state
+
+    plan.write_text("the plan after the owner edited it\n")
+    write(candidate_path, copied("auto"))
+    moved = run(repo, "checkpoint", str(state_path), str(candidate_path))
+    moved_hints = [line for line in moved.stderr.splitlines() if line.startswith("next: ")]
+    if moved.returncode != 1 or "Candidate input hash does not match" not in moved.stderr or len(moved_hints) != 1 or "amend --reason" not in moved_hints[0] or "retry from the amended state" not in moved_hints[0]:
+        failures.append(f"case 3: a candidate copied under an edited plan exited {moved.returncode} with stderr {moved.stderr.strip()!r}, expected the hash refusal and one next: line naming amend --reason and to retry from the amended state")
+    old_candidates = {}
+    for label, revision in (("auto", "auto"), ("literal", current()["revision"])):
+        old = state_path.parent / f"old-{label}.json"
+        write(old, copied(revision))
+        old_candidates[label] = old
+    amended = run(repo, "amend", str(state_path), "--reason", "owner ruling moved the plan")
+    if amended.returncode != 0:
+        failures.append(f"case 3: the amendment was refused: {amended.stderr.strip()}")
+    for label, old in old_candidates.items():
+        stale_old = run(repo, "checkpoint", str(state_path), str(old))
+        old_hints = [line for line in stale_old.stderr.splitlines() if line.startswith("next: ")]
+        if stale_old.returncode != 1 or len(old_hints) != 1 or "rebuild the candidate from the current state" not in old_hints[0] or '"revision": "auto"' not in old_hints[0] or "copy `input`" in old_hints[0] or "amend" in old_hints[0]:
+            failures.append(f"case 3: the {label}-revision candidate built before the amendment exited {stale_old.returncode} with stderr {stale_old.stderr.strip()!r}, expected one next: line to rebuild the candidate from the current state with \"revision\": \"auto\", not to patch it, and none to amend")
+    # The transition route names each message on a line of its own: the old literal-revision candidate fails both the revision and the input identity, and no line holds both.
+    literal = run(repo, "checkpoint", str(state_path), str(old_candidates["literal"]))
+    literal_lines = literal.stderr.splitlines()
+    revision_line = "Candidate revision does not match the current predecessor"
+    identity_lines = [line for line in literal_lines if line.startswith("Transition cannot change input identity")]
+    if revision_line not in literal_lines or len(identity_lines) != 1 or any(revision_line in line and "Transition cannot change input identity" in line for line in literal_lines):
+        failures.append(f"case 3: the literal-revision candidate's refusal does not hold the revision message and the input identity message on lines of their own: {literal.stderr.strip()!r}")
+    rebuilt = current()
+    rebuilt["revision"] = "auto"
+    rebuilt["worktree"]["observed"] = "auto"
+    rebuilt["next_action"] = "carry on"
+    write(candidate_path, rebuilt)
+    result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+    if result.returncode != 0:
+        failures.append(f"case 3: a candidate rebuilt from the amended state was refused: {result.stderr.strip()}")
+
+    # The revision alone: a literal revision that is the predecessor's own, over an input that has not moved, is refused for the revision and says so, with nothing to amend.
+    revision_only = copied(current()["revision"])
+    write(candidate_path, revision_only)
+    result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+    revision_hints = [line for line in result.stderr.splitlines() if line.startswith("next: ")]
+    if result.returncode != 1 or "Candidate revision does not match the current predecessor" not in result.stderr or len(revision_hints) != 1 or "rebuild the candidate from the current state" not in revision_hints[0] or '"revision": "auto"' not in revision_hints[0] or "copy `input`" in revision_hints[0] or "amend" in revision_hints[0]:
+        failures.append(f"case 3: a literal revision over an unchanged input exited {result.returncode} with stderr {result.stderr.strip()!r}, expected the revision refusal and one next: line to rebuild the candidate from the current state with \"revision\": \"auto\"")
+
+    # Case 4 - no hint without its cause: a candidate refused for an unrelated reason carries none, and a single message with no hint is that message and a newline.
+    before = state_path.read_bytes()
+    unrelated = current()
+    unrelated["revision"] = "auto"
+    unrelated["worktree"]["observed"] = "auto"
+    unrelated["tasks"][0]["status"] = "bogus"
+    write(candidate_path, unrelated)
+    result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+    predecessor = module._load(state_path)
+    autofilled = copy.deepcopy(unrelated)
+    module._autofill(autofilled, state_path, repo)
+    messages = module.validate_state(autofilled, state_path, module._legacy_findings(predecessor), datetime.now().astimezone(), module._existing_stamps(predecessor), module._existing_roles(predecessor))
+    if result.returncode != 1 or len(messages) != 1 or result.stderr != messages[0] + "\n":
+        failures.append(f"case 4: an unknown task status exited {result.returncode} with stderr {result.stderr!r}, expected exactly the validator's one message {messages!r} and a newline")
+    if "next:" in result.stderr or state_path.read_bytes() != before:
+        failures.append(f"case 4: an unrelated refusal carries a hint or changed the saved state: {result.stderr.strip()}")
+
+    # The citation route names each message on a line of its own: two findings newly written at run level that quote an instruction file that does not exist are refused once each, never on one line.
+    two = current()
+    two["revision"] = "auto"
+    two["worktree"]["observed"] = "auto"
+    two["unresolved_findings"] = [finding("critic", "minor", "instruction: no-such-file.md: a clause", claim="first"), finding("critic", "minor", "instruction: no-such-file.md: a clause", claim="second")]
+    write(candidate_path, two)
+    result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+    cited = [line for line in result.stderr.splitlines() if "references/review-contract.md" in line]
+    if result.returncode != 1 or len(cited) != 2 or not cited[0].startswith("unresolved_findings finding 0 blocks") or not cited[1].startswith("unresolved_findings finding 1 blocks") or any("finding 0" in line and "finding 1" in line for line in cited):
+        failures.append(f"citation route: two findings quoting a missing instruction file exited {result.returncode} with stderr {result.stderr.strip()!r}, expected two lines, one per finding")
+
+    # Case 4b - the same refusal for a candidate that is current in every field a hint reads: the saved `observed` over an unchanged tree, the next revision written as a number, and the input as saved. Nothing about it is stale, so no hint may be shown.
+    before = state_path.read_bytes()
+    current_literal = current()
+    current_literal["revision"] += 1
+    current_literal["tasks"][0]["status"] = "bogus"
+    write(candidate_path, current_literal)
+    result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+    predecessor = module._load(state_path)
+    autofilled = copy.deepcopy(current_literal)
+    module._autofill(autofilled, state_path, repo)
+    messages = module.validate_state(autofilled, state_path, module._legacy_findings(predecessor), datetime.now().astimezone(), module._existing_stamps(predecessor), module._existing_roles(predecessor))
+    if result.returncode != 1 or len(messages) != 1 or result.stderr != messages[0] + "\n":
+        failures.append(f"case 4b: a current candidate with a literal observed and revision and an unknown task status exited {result.returncode} with stderr {result.stderr!r}, expected exactly the validator's one message {messages!r} and a newline")
+    if "next:" in result.stderr or state_path.read_bytes() != before:
+        failures.append(f"case 4b: a current candidate carries a hint or changed the saved state: {result.stderr.strip()}")
+
+    # A command that appends a cause sentence keeps it on the message line, after the messages and before any hint, so every line from the first `next: ` on starts with `next: `.
+    def hint_tail(label, stderr, sentence, message):
+        lines = stderr.splitlines()
+        first = next((index for index, line in enumerate(lines) if line.startswith("next: ")), None)
+        if first is None or first == 0 or any(not line.startswith("next: ") for line in lines[first:]):
+            failures.append(f"{label}: the refusal has no next: line, or a line after the first one that does not start with next: : {stderr.strip()!r}")
+        elif not lines[first - 1].startswith(message) or sentence not in lines[first - 1] or any(sentence in line for line in lines[first:]):
+            failures.append(f"{label}: the cause sentence is not on the last message line: {stderr.strip()!r}")
+
+    review_plan = Path(tmp) / "refusal-text-review-plan.md"
+    review_plan.write_text("the plan as the review run started\n")
+    rv = _ReviewRun(tmp, "refusal-text-review", plan=review_plan)
+    if rv.ok:
+        rv.reach("rv-a")
+        rv.edit("rv-a", "the tree moved after submit")
+        review_plan.write_text("the plan after the owner edited it under review\n")
+        before = rv.state_path.read_bytes()
+        result = rv.review("rv-a", [_rv_lane("critic")])
+        if result.returncode != 1 or rv.state_path.read_bytes() != before or "The tree changed after submit" not in result.stderr or "Review verdict fingerprint does not match" not in result.stderr:
+            failures.append(f"review route: a review over a moved tree and an edited plan exited {result.returncode} with stderr {result.stderr.strip()!r}, expected exit 1, the messages and the cause sentence")
+        hint_tail("review route", result.stderr, "The tree changed after submit", "Accepted task requires a fresh independent PASS or REVISE")
+        if not any("amend --reason" in line for line in result.stderr.splitlines() if line.startswith("next: ")):
+            failures.append(f"review route: the refusal does not hint at amend --reason: {result.stderr.strip()!r}")
+
+    # `reconfirm` reaches a hint the same way: the plan is edited again after `amend`, and a PASS over the role's standing finding is refused with its cause sentence.
+    confirm_plan = Path(tmp) / "refusal-text-reconfirm-plan.md"
+    confirm_plan.write_text("the plan as the reconfirm run started\n")
+    context = lane("reconfirm", confirm_plan)
+    if context is not None:
+        repo, state_path, candidate_path, current, must = context
+        must("dispatching rt-task", set_status("rt-task", "implementing"))
+        must("verifying rt-task", set_status("rt-task", "verifying", latest_verification=[verification]))
+        must("reviewing rt-task", set_status("rt-task", "reviewing"))
+        must("accepting rt-task", set_status("rt-task", "accepted", acceptance={"round": 1, "worktree_fingerprint": "auto", "reviewers": [split_verdict("rt-task", "PASS", 1)]}, unresolved_findings=[finding("architect", "minor", None)]))
+        confirm_plan.write_text("the plan as the owner amended it\n")
+        amended = run(repo, "amend", str(state_path), "--reason", "owner ruling")
+        if amended.returncode != 0:
+            failures.append(f"reconfirm route: the amendment was refused: {amended.stderr.strip()}")
+        confirm_plan.write_text("the plan after the owner edited it again\n")
+        lanes_path = state_path.parent / "reconfirm-lanes.json"
+        write(lanes_path, [{"task_id": "rt-task", "role": "architect", "verdict": "PASS", "fresh": True, "independent": True, "input_sha256": current()["input"]["sha256"], "findings": []}])
+        before = state_path.read_bytes()
+        result = run(repo, "reconfirm", str(state_path), "--lanes", str(lanes_path))
+        if result.returncode != 1 or state_path.read_bytes() != before or "a lane that saw it must answer REVISE" not in result.stderr:
+            failures.append(f"reconfirm route: a PASS over a standing finding under an edited plan exited {result.returncode} with stderr {result.stderr.strip()!r}, expected exit 1 and the cause sentence")
+        hint_tail("reconfirm route", result.stderr, "a lane that saw it must answer REVISE", "architect returned PASS over its own recorded finding")
+
+    # `close` collapses a repeated message the same way: a saved state that already fails once per verification entry is refused with the count and the messages on lines of their own.
+    context = lane("closing")
+    if context is not None:
+        repo, state_path, candidate_path, current, must = context
+        broken = current()
+        broken["latest_verification"] = [dict(verification, command=f"check {index}", round=1, worktree_fingerprint="0" * 64) for index in range(3)]
+        write(state_path, broken)
+        result = run(repo, "close", str(state_path))
+        closing_lines = result.stderr.splitlines()
+        if result.returncode != 1 or not any(line.endswith("Verification does not match the current worktree fingerprint (x3)") for line in closing_lines) or len(set(closing_lines)) != len(closing_lines):
+            failures.append(f"close: a saved state failing once per verification entry exited {result.returncode} with stderr {result.stderr.strip()!r}, expected exit 1 and the message once with (x3) on a line of its own")
+        if "next:" in result.stderr:
+            failures.append(f"close: the refusal carries a hint: {result.stderr.strip()!r}")
+        # On a moved tree the cause sentence follows the messages, which stay on lines of their own: the repeated message once with its count, then the sentence on the last message line.
+        (repo / "moved-after-save.txt").write_text("the tree moved after the state was saved\n")
+        before = state_path.read_bytes()
+        result = run(repo, "close", str(state_path))
+        moved_lines = result.stderr.splitlines()
+        repeated = "Previous state is invalid: Verification does not match the current worktree fingerprint (x3)"
+        if result.returncode != 1 or state_path.read_bytes() != before or repeated not in moved_lines or len(set(moved_lines)) != len(moved_lines):
+            failures.append(f"close on a moved tree: a saved state failing once per verification entry exited {result.returncode} with stderr {result.stderr.strip()!r}, expected exit 1 and {repeated!r} on a line of its own")
+        if len(moved_lines) < 2 or moved_lines[:-1] != closing_lines[:-1] or not moved_lines[-1].startswith(closing_lines[-1] + ". The tree no longer matches") or any("; " in line for line in moved_lines[:-1]) or any("The tree no longer matches" in line for line in moved_lines[:-1]):
+            failures.append(f"close on a moved tree: the cause sentence does not end the last message line, after the same messages on lines of their own as without it: {result.stderr.strip()!r}")
+
+    # The hints are for a nonterminal candidate only: a completed one whose input differs from the saved input would otherwise be told to rebuild from the current state, which no refusal of a receipt ever asks.
+    context = lane("guard")
+    if context is not None:
+        repo, state_path, candidate_path, current, must = context
+        saved = current()
+        receipt = copy.deepcopy(saved)
+        receipt["lifecycle"] = "completed"
+        receipt["input"] = dict(saved["input"], sha256="0" * 64)
+        stale_hints = module._refusal_hints(state_path, receipt, None, saved["revision"])
+        if stale_hints != []:
+            failures.append(f"guard: a completed candidate over a different input was given hints: {stale_hints!r}")
+        receipt["lifecycle"] = "active"
+        if not module._refusal_hints(state_path, receipt, None, saved["revision"]):
+            failures.append("guard: the same candidate left nonterminal was given no hint, so the completed case above proves nothing")
+
+    # Case 6 is every existing assertion of `close-refusal-cause`, `close` and `review-routes`, which this section leaves unchanged and which run beside it.
+
+
 # ---------------------------------------------------------------------------
 # Section registry and CLI driver -- `--list` prints the section names below in the order they run; `--only <name>[,<name>...]` runs just those sections together with whatever earlier ones the declared dependency map names (a shared fixture an earlier section built -- the first run's own checkpoint chain, or the split run's -- is rebuilt exactly as it would be on a full run); neither flag runs every section in order exactly as running this file always has.
 
@@ -7117,6 +7472,7 @@ SECTIONS = [
     ("flow-pointer", (), _section_flow_pointer),
     ("flow-validation", (), _section_flow_validation),
     ("default-run-path", (), _section_default_run_path),
+    ("refusal-text", (), _section_refusal_text),
 ]
 SECTION_NAMES = [name for name, _, _ in SECTIONS]
 SECTION_DEPS = {name: deps for name, deps, _ in SECTIONS}

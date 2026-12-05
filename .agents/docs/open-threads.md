@@ -256,6 +256,19 @@ The adversarial gate of the allow-list change (task-005 of `tier-source-and-smal
 
 Fixes the lane suggested: compare with `casefold()`, flag `ocs` as the last word after `xargs` and any bare `ocs` whose next word is not literal, keep a heredoc body when its command is a shell or `source`, parse a heredoc terminator with quote removal, strip backslash-newline before tokenizing, skip `--` after `-c`, refuse once the recursion depth is exceeded, and match glob or brace tokens against the three names with `fnmatch`. The guard is a speed bump for a worker that is not trying to evade it and not a containment boundary, which the docstring should say plainly once any of this lands.
 
+## ralplan and fsd print what the lead already has, and nobody has audited their callers — raised 2026-12-05
+
+`state-output-economy` cut `ocs state execute`'s output to what the lead acts on: refusals name each message once with a hint for a known cause, successes no longer echo the state path the caller passed, `reconcile` and `check-worktree` print one line, and `--help` is a short index that `SKILL.md` no longer injects. The ralplan and fsd state scripts have the same costs and were left alone, because neither shares execute's code path: each has its own `main`, its own `"; "` joins and its own path prints, and fsd imports none of execute's messages or its `main`.
+
+- ralplan (`plugin/skills/ralplan/scripts/state.py`): a 1.1 KB `--help` injection in its `SKILL.md`, a path echo after each command, and two `"; "` joins.
+- fsd (`plugin/skills/fsd/scripts/state.py`): about ten path echoes and five `"; "` joins, and a 2.5 KB `--help`.
+
+fsd's stdout is read far more widely than execute's: `continue` prints the successor's path and `start` the minted one, and `check-fsd-state` and `check-fsd-hooks` parse both. Quieting fsd needs its own audit of every caller first, the way execute's was (a repository search for each reader, then each pin).
+
+An open question for whoever takes it: should the two share execute's refusal formatter (`_collapsed` and `_refusal_text` in `plugin/skills/execute/scripts/state.py`) through a small common module, or copy it? Sharing adds a fourth import edge between the state scripts, and copying risks the three drifting apart.
+
+**Reopen when** an owner or a measured transcript names ralplan or fsd output cost, or the next time either script's `main` is edited.
+
 ## best-practices 개정판 대조에서 나온 후속 작업 — 2026-12-01 제기
 
 2026-10월 말에 전면 재작성된 Claude Code best-practices를 하네스와 대조했다. 결과는 `.agents/docs/research/261201-best-practices-update.md`에 있다. 항목 1은 닫혀 `closed-threads.md`로 옮겼다. 번호는 그 문서의 항목 번호다. fsd Stop 훅 건(항목 6)도 닫혀 `.agents/docs/skills/fsd/closed.md`로 옮겼다.

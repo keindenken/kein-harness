@@ -174,7 +174,7 @@ T1 adds a standalone section `refusal-text` to `check-execute-state` (in `SECTIO
 - D3, D4 and D5 hold.
 - `state-schema.md` line 31 says that `start` prints the state path and that the other per-run commands print nothing on stdout on success.
 - Lines 43 and 51 still describe the JSON correctly.
-- No other repository file quotes the changed text. `docs/en` and `docs/ko` are left untouched, because neither quotes these outputs (`grep -rn 'occupying_state\|required_action\|state path' docs README.md README.ko.md` prints nothing today).
+- No other repository file quotes the changed text. `docs/en` and `docs/ko` are left untouched by this task, because neither quotes these outputs (`grep -rn 'occupying_state\|required_action\|state path' docs README.md README.ko.md` prints nothing today). T3's removal of the injection is what makes `docs/en/reference/cli.md:144` and `docs/ko/reference/cli.md:144` false, and those two lines are corrected in the same change (see T3).
 
 **Pins that move in `check-execute-state`.** Each still fails when the behaviour it pins breaks:
 
@@ -213,7 +213,7 @@ New assertions in an existing standalone section, `submit` or `withdraw`, whiche
 - A new assertion in `legacy-commands` bounds the top-level help: `len(stdout)` is at most 1,500 under `COLUMNS=80`, the width argparse uses for the lead. The same section still checks every usage tail and argument help string.
 - `SKILL.md` no longer injects `--help`, and its References line points to `state-schema.md`'s command index and to per-command `--help`.
 - `open-threads.md` holds one entry for D7, with a "Reopen when" line: when an owner or a measured transcript names ralplan or fsd output cost, or the next edit of either `main`.
-- `docs/en` and `docs/ko` are not touched. Neither quotes the help text.
+- `docs/en` and `docs/ko` do not quote the help text, and the one thing they say about it changes: `docs/en/reference/cli.md:144` and `docs/ko/reference/cli.md:144` say that the `execute` and `ralplan` skills embed `ocs state <workflow> --help` when they load, which stops being true of `execute` here, so both lines are changed in the same commit to say that only the `ralplan` skill does. Nothing else in `docs/`, `README.md` or `README.ko.md` is touched. (Factual correction made at the final audit: the plan's Evidence did not look at `cli.md:144`, which describes the injection rather than quoting the help.)
 
 **verification_path:**
 
