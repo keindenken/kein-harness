@@ -12,10 +12,10 @@ What is refused:
 
 This is a speed bump with named holes, not a boundary:
 
-- An ancestor search, `grep -r` from Bash over a root that holds the reports, or an `rg` run with a flag that shows hidden directories, or a Grep whose root does. The subagent roles measured so far had no Grep tool, Bash `grep -r` from the repository root reached a filed report, and a default `rg` found nothing in the same run; `rg` with such a flag was not measured. A wildcard or brace inside the directory name of a Glob or Grep pattern, `lane-report*` or `{lane-reports,x}`, is the same hole, and so is the directory spelled in another case on a case-insensitive volume.
+- An ancestor search, `grep -r` from Bash over a root that holds the reports, or an `rg` run with a flag that shows hidden directories, or a Grep whose root does. The subagent roles measured so far had no Grep tool, Bash `grep -r` from the repository root reached a filed report, and a default `rg` found nothing in the same run; `rg` with such a flag was not measured. A wildcard or brace inside the directory name of a Glob or Grep pattern, `lane-report*` or `{lane-reports,x}`, or of a Bash path, `cat runs/*/lane-*/round-1/*`, is the same hole, and so is the directory spelled in another case on a case-insensitive volume.
 - A path the shell assembles at run time, and a bare `lane-reports` word, as in `cd lane-reports` after a `cd` into the run directory. Refusing the bare word would also refuse every reviewer command that searches for it, `grep -n "lane-reports" <file>` included.
 - A heredoc body that a shell or an interpreter runs, `python3 - <<'EOF'` with a script that opens a report: the body is dropped before the test, because a reviewer's own `file-report` call carries the report in one. A `<<X` inside a comment drops the lines after it the same way, as `spawn-guard.py` reads it.
-- MCP file tools, which the matcher does not reach.
+- MCP file tools, and a shell command run through another built-in tool such as Monitor, which the matcher does not reach.
 - A Codex lane, which no Claude hook reaches.
 
 Exit 2 blocks the call and hands the reason to the model that made it. An unreadable payload exits 0.
@@ -89,8 +89,8 @@ def main() -> int:
         return 0
     print(
         f"Refused: {what}. A review lane works blind of the other lanes' reports, so a reviewer does not read what another lane filed, and does not reopen a lane. "
-        "File your own report with the command in your package and make the line it prints your final message; the lead reads the reports it needs. "
-        "Everything else in the repository is open to you, including the plan, the run's state.json and the round's findings file.",
+        "File your own report with the command in your package, when it names one, and make the line it prints your final message; the lead reads the reports it needs. "
+        "Everything else you were given to review stays open to you.",
         file=sys.stderr,
     )
     return 2

@@ -93,7 +93,9 @@ _SUPERSEDED = ".superseded-"
 
 def encode_component(name: str) -> str:
     """One path component for a name that may hold `/` or `:`, so a task id `api/auth` or a lane key `critic@claude:advisory` is a single file or directory name."""
-    return urllib.parse.quote(str(name), safe="@-._")
+    encoded = urllib.parse.quote(str(name), safe="@-._")
+    # `.` and `..` would name the directory itself or its parent, outside the reports directory.
+    return encoded.replace(".", "%2E") if encoded in (".", "..") else encoded
 
 
 def reports_dir(run_dir: Path) -> Path:

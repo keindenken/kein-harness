@@ -7569,6 +7569,14 @@ def _section_lane_reports(tmp):
     if not (_lr_dir(rv, "api%2Fauth") / "code-reviewer.json").is_file():
         failures.append(f"{here}: the report of the task api/auth did not land under the one component api%2Fauth: {sorted(str(p.relative_to(rv.state_path.parent)) for p in (rv.state_path.parent / 'lane-reports').rglob('*'))}")
 
+    # 1b. One name is one path component: a slash and a dot-only name are encoded, so no task id reaches outside the reports directory.
+    spec = importlib.util.spec_from_file_location("_check_lane_reports", ROOT / "libexec" / "lib" / "lane_reports.py")
+    shared = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(shared)
+    got = [shared.encode_component(name) for name in ("api/auth", "..", ".", "a.b", "critic@codex:advisory")]
+    if got != ["api%2Fauth", "%2E%2E", "%2E", "a.b", "critic@codex%3Aadvisory"]:
+        failures.append(f"{here}: encode_component gave {got}, expected api%2Fauth, %2E%2E, %2E, a.b and critic@codex%3Aadvisory")
+
     # 2. Refusals, each with the shared validator's words, each leaving no file. The lane is the verifier, so nothing here is a duplicate.
     ok = _lr_body(rv, "t-1")
     _lr_refused(rv, "a confidence of high", "t-1", "verifier", {**ok, "verdict": "REVISE", "findings": [_rv_finding("c", "minor", confidence="high")]}, "a rung from 1 to 5")

@@ -55,12 +55,16 @@ Read from this working directory when the skill loaded; `ocs state-dir` answers 
 Each reviewer lane files its own report. The package carries the exact line, with the state path written out:
 
 ```sh
-ocs state execute file-report <state.json> <task-id> --role <role>   # the report JSON on stdin
+ocs state execute file-report <state.json> <task-id> --role <role> <<'EOF'
+<the report JSON>
+EOF
 ```
+
+The report goes in as a quoted heredoc, or with `--file <path>`. A report piped from a quoted string is tested by the guard like any command, and one that names `reopen-lane` or a reports path in its text is refused.
 
 The lane's final message is the one line it prints, `<role> <VERDICT> critical=<n>/<b> important=<n>/<b> minor=<n>/<b>`, where `<b>` is how many of that severity block, and nothing else. The line carries counts and no claim; a report's path follows from the layout in state-schema.md. A refusal that names a shape or a coherence error is fixed in the report and the report is filed again. A refusal that says the worktree changed since the lane read it is not fixed by changing the fingerprint or by copying it from `state.json`: the lane read another tree than the round holds, so it makes the refusal its final message and you dispatch the lane again. `reopen-lane <task-id> --role <role>` moves a filed report aside when the lane is to be run again. A lane that cannot file, a codex lane or a malformed response, is filed by you through the same command; reconfirm lanes and final-audit lanes do not file, and return their text as before.
 
-Lanes now write to disk, so blindness between them rests on `hooks/lane-guard.py` and on your care: the hook refuses a reviewer subagent's Read, Grep, Glob or Bash call that names a filed report, and it is a speed bump with named holes, listed in the hook's own docstring: an ancestor search, a wildcard or another case in the directory name, a path the shell assembles at run time, a bare `lane-reports` word, a heredoc body a shell or interpreter runs, MCP file tools and a Codex lane. Hand an Executor the paths of the reports it needs; the executor and the planner are the roles the hook lets through.
+Lanes now write to disk, so blindness between them rests on `hooks/lane-guard.py` and on your care: the hook refuses a reviewer subagent's Read, Grep, Glob or Bash call that names a filed report, and it is a speed bump with named holes, listed in the hook's own docstring: an ancestor search, a wildcard or another case in the directory name, in a Bash path as well as a pattern, a path the shell assembles at run time, a bare `lane-reports` word, a heredoc body a shell or interpreter runs, MCP file tools, a shell command run through another built-in tool such as Monitor, and a Codex lane. Hand an Executor the paths of the reports it needs; the executor and the planner are the roles the hook lets through.
 
 ## Finalization
 

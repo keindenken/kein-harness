@@ -912,6 +912,21 @@ FST="$WORK/fr-tenx/state.json"; FDIR=$(dirname "$FST")/lane-reports/round-1
 filing critic@codex /dev/null --file "$WORK/fr10-response.txt"
 { [ "$status" -eq 0 ] && [ "$(cat "$WORK/out")" = "critic@codex PASS findings=0 blocking=0" ]; } || fail "filed reports: a Codex response with its own run's hash exited $status and printed '$(cat "$WORK/out")': $(cat "$WORK/err")"
 
+# 11. An advisory lane that does not file is skipped, and one that files lands at the encoded name.
+fr_start eleven architect@claude,critic@claude,critic@codex:advisory
+fr_report "$WORK/fr11-arch.json" PASS "$FHASH" "[]"
+filing architect@claude "$WORK/fr11-arch.json"
+[ "$status" -eq 0 ] || fail "filed reports: the architect's report beside an advisory lane was refused: $(cat "$WORK/err")"
+filing critic@claude "$WORK/fr11-arch.json"
+[ "$status" -eq 0 ] || fail "filed reports: the critic's report beside an advisory lane was refused: $(cat "$WORK/err")"
+fr_plan "$FPLAN" "Approved — filed" "$FBODY"
+status=0; $CMD approve "$FST" >/dev/null 2>"$WORK/err" || status=$?
+[ "$status" -eq 0 ] || fail "filed reports: a bare approve with the blocking lane filed and the advisory lane not was refused ($status): $(cat "$WORK/err")"
+fr_start elevenb architect@claude,critic@claude,critic@codex:advisory
+fr_report "$WORK/fr11-adv.json" PASS "$FHASH" "[]"
+filing critic@codex:advisory "$WORK/fr11-adv.json"
+{ [ "$status" -eq 0 ] && [ -f "$FDIR/critic@codex%3Aadvisory.json" ]; } || fail "filed reports: the advisory lane's report exited $status and did not land at critic@codex%3Aadvisory.json: $(cat "$WORK/err"); $(ls "$FDIR" | tr '\n' ' ')"
+
 # --- approved plans ---
 
 # `abort` names the plan in its receipt, `approved` answers whether a plan's latest ralplan run approved its current text, and `toss.sh --execute` refuses a plan that is not. Each case builds its own plan file and run directory, named explicitly, so a run id carries no time.

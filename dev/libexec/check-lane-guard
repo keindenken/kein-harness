@@ -42,6 +42,9 @@ refuse() {
   if [ "$rc" -ne 2 ]; then printf 'check-lane-guard: %s exited %s, not 2\n' "$label" "$rc" >&2; failures=$((failures + 1))
   elif ! grep -q '^Refused: .*review' "$ERRF" || ! grep -q 'File your own report' "$ERRF"; then
     printf 'check-lane-guard: %s was refused with no reason on stderr: %s\n' "$label" "$(cat "$ERRF")" >&2; failures=$((failures + 1))
+  elif grep -qi 'state.json\|findings file' "$ERRF"; then
+    # A blind lane that was just refused a read is not pointed at the other places earlier rounds' findings sit.
+    printf 'check-lane-guard: %s was refused with text that names where earlier findings are kept: %s\n' "$label" "$(cat "$ERRF")" >&2; failures=$((failures + 1))
   fi
 }
 allow() { label=$1; shift; rc=$(status "$@"); [ "$rc" -eq 0 ] || { printf 'check-lane-guard: %s exited %s, not 0\n' "$label" "$rc" >&2; failures=$((failures + 1)); }; }
@@ -166,6 +169,8 @@ allow "a reviewer's command ending in a comment that opens a heredoc (hole: the 
 cat $REPORT
 X"
 allow "a reviewer's Glob with a wildcard inside the directory name (hole)" sub kein:critic Glob pattern '.agents/kein/runs/*/lane-report*/**'
+allow "a reviewer's cat over a wildcard inside the directory name of a Bash path (hole)" sub kein:critic Bash command 'cat .agents/kein/runs/ralplan/r/lane-*/round-1/*'
+allow "a reviewer's shell command run through the Monitor tool (hole: the matcher does not reach it)" sub kein:critic Monitor command "cat $REPORT"
 allow "a reviewer's Read with the directory in another case (hole)" sub kein:critic Read file_path "$RUNS/ralplan/r/Lane-Reports/round-1/critic@claude.json"
 
 # An unreadable payload is not a refusal.
