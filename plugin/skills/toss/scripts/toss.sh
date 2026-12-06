@@ -145,6 +145,21 @@ handle=$(printf '%s' "$launched" | json_field result.outcome.handle) || die "orc
 [ -n "$handle" ] || handle=$(printf '%s' "$launched" | json_field result.launch.outcome.handle)
 prompt_outcome=$(printf '%s' "$launched" | json_field result.prompt.outcome)
 
+# `orca worktree create` opens a blank shell tab, `Terminal <n>`, that nothing uses once the agent has its own. Close only that: a tab with another title may be a setup hook still running (an install), and the agent's own tab is never touched. Best effort, so a failure here never fails the toss.
+if [ "$here" -eq 0 ] && [ -n "$handle" ]; then
+  blanks=$(orca terminal list --worktree "path:$wt_path" --json 2>/dev/null | python3 -c 'import json, re, sys
+try:
+    rows = json.load(sys.stdin)["result"]["terminals"]
+except Exception:
+    rows = []
+for row in rows:
+    if row.get("handle") != sys.argv[1] and not row.get("agentIdentity") and re.fullmatch(r"Terminal \d+", row.get("title") or ""):
+        print(row["handle"])' "$handle") || blanks=
+  for blank in $blanks; do
+    orca terminal close --terminal "$blank" --tab >/dev/null 2>&1 || :
+  done
+fi
+
 printf 'mode: %s\n' "$mode"
 printf 'model: %s\n' "$model"
 printf 'worktree: %s\n' "$wt_path"
