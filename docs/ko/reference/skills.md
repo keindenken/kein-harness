@@ -219,7 +219,9 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 각 리뷰 레인은 `ocs state ralplan file-report`로 자기 보고서를 직접 제출하고, 리드는 레인마다 한 줄, `<lane key> <VERDICT> findings=<n> blocking=<b>`만 읽습니다. `block`, `approve`, `fix`는 그 라운드의 제출된 보고서를 직접 가져가므로 레인의 말을 다시 옮겨 적는 일이 없습니다. `approve --deferrals`와 `fix --fixed`는 발견을 `<lane key>#<index>`로 가리키고, Planner에게는 보고서의 경로를 넘깁니다. `reopen-lane`은 레인의 보고서를 옆으로 치워 그 레인을 다시 돌릴 수 있게 합니다. `lane-guard` 훅은 리뷰어 서브에이전트가 다른 레인이 제출한 것을 읽지 못하게 하지만, 이름 붙은 구멍이 있는 속도 방지턱이며 구멍은 설정 레퍼런스에 있고 Codex 레인은 그 밖에 있습니다.
 
-`plans/<slug>.md`와 `runs/ralplan/` 아래의 런 상태를 쓰며, 각 런이 제출받은 보고서는 그 아래 `lane-reports/`에 있습니다.
+`close` 뒤에 승인된 계획의 기계적인 편집은 새 런 대신 `ocs state ralplan amend <state.json> --reason <text>`로 기록합니다. 기계적이라는 것은 결정, scope 항목, 태스크, 수락 기준, 증거 주장 어느 것도 바꾸지 않는다는 뜻이며, 같은 글이 이제 있는 곳으로 인용을 다시 가리키는 것이 흔한 경우입니다. 이를 판단하는 것은 리드이고, diff를 읽고 정합니다. 영수증의 리뷰 해시가 편집된 본문을 따라가고 `{at, reason, from, to}` 항목이 `amendments`에 더해지며 `amendments/<k>-before.md`, `<k>-after.md`, `<k>.diff`가 런 옆에 남으므로, `ocs state ralplan approved`와 `toss --execute`가 편집된 계획을 받아들이고 나중에 읽는 사람은 편집이 사유만큼 작았는지 확인할 수 있습니다. `--planner lead` 런에서는 리드가 자기 편집의 유일한 독자가 되므로 거부하고, 기계적이지 않은 편집은 새 런의 새 라운드가 필요합니다. 기계적인 편집을 재검토하려고 연 런을 어떤 레인도 보고서를 내기 전에 중단했다면 승인은 취소되지 않습니다.
+
+`plans/<slug>.md`와 `runs/ralplan/` 아래의 런 상태를 쓰며, 각 런이 제출받은 보고서는 그 아래 `lane-reports/`에 있습니다. 닫힌 런 옆에는 `approved-plan.md`와 `amendments/`가 남습니다.
 
 ## research
 
@@ -261,7 +263,7 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 `--model`은 모델 별칭이나 모델 id를 받고, 콜론 뒤에 effort를 받습니다. `opus:high`, `sonnet:medium`, `claude-opus-5-5:high`, `opus`처럼 씁니다. 콜론을 빼면 세션은 기본 effort를 씁니다.
 
-`--execute`는 ralplan 런이 이름을 올렸지만 승인하지 않은 계획을 거부합니다. exit 2로 끝나고, 거부 메시지가 그 런을 가리키며, Orca에는 아무것도 요청하기 전에 일어납니다. 열려 있는 런, 가장 최근 런이 중단된 경우, 계획이 더는 갖지 않은 본문에 대한 승인이 해당합니다(`Status` 줄만 바뀐 것은 본문이 바뀐 것으로 보지 않습니다). 현재 본문을 나중에 승인했다면 통과합니다. 런은 토스하는 셸에서 `ocs state-dir runs/ralplan`이 찾는 것이고, 상태는 바이트로 읽습니다. 바이트를 읽을 수 없는 run root나 상태는 거부하고, JSON 객체로 파싱되지 않는 상태는 그 바이트에 계획의 파일 이름이 (그대로든 JSON 이스케이프된 형태든) 들어 있을 때만 거부하며 그렇지 않으면 stderr에 알림을 남기고 건너뜁니다. 파싱은 되지만 검증에 실패하는 상태는 그 계획을 가리킬 때만 거부합니다. 어떤 런도 이름을 올리지 않은 계획은 통과하고, 영수증에 `plan`이 생기기 전에 쓰인 중단 영수증은 보이지 않습니다. 덮어쓰는 옵션은 없습니다. `/kein:ralplan`을 승인까지 돌리거나 `--fsd`로 토스하세요. 그 뒤에서 답하는 쿼리가 `ocs state ralplan approved <plan.md>`이며, 어떤 런 상태도 바꾸지 않습니다(run root가 없으면 `ocs state-dir`처럼 빈 디렉터리를 만듭니다).
+`--execute`는 ralplan 런이 이름을 올렸지만 승인하지 않은 계획을 거부합니다. exit 2로 끝나고, 거부 메시지가 그 런을 가리키며, Orca에는 아무것도 요청하기 전에 일어납니다. 열려 있는 런, 가장 최근 런이 중단된 경우, 계획이 더는 갖지 않은 본문에 대한 승인이 해당합니다(`Status` 줄만 바뀐 것은 본문이 바뀐 것으로 보지 않습니다). 어떤 레인도 검토하지 않은 중단 런은 영수증에 `unreviewed`가 붙으며 앞선 승인을 취소하지 않습니다. 재검토 런을 열었다가 레인이 보고서를 내기 전에 중단하면 계획은 승인된 채로 남고, 레인이 보고서를 낸 런이나 라운드가 지적을 기록한 런은 그대로 승인을 대체합니다. 현재 본문을 나중에 승인했다면 통과합니다. 런은 토스하는 셸에서 `ocs state-dir runs/ralplan`이 찾는 것이고, 상태는 바이트로 읽습니다. 바이트를 읽을 수 없는 run root나 상태는 거부하고, JSON 객체로 파싱되지 않는 상태는 그 바이트에 계획의 파일 이름이 (그대로든 JSON 이스케이프된 형태든) 들어 있을 때만 거부하며 그렇지 않으면 stderr에 알림을 남기고 건너뜁니다. 파싱은 되지만 검증에 실패하는 상태는 그 계획을 가리킬 때만 거부합니다. 어떤 런도 이름을 올리지 않은 계획은 통과하고, 영수증에 `plan`이 생기기 전에 쓰인 중단 영수증은 보이지 않습니다. 덮어쓰는 옵션은 없습니다. `/kein:ralplan`을 승인까지 돌리거나, 기계적인 편집은 `ocs state ralplan amend`로 기록하거나(거부 메시지가 그 명령을 알려 줍니다), `--fsd`로 토스하세요. 그 뒤에서 답하는 쿼리가 `ocs state ralplan approved <plan.md>`이며, 어떤 런 상태도 바꾸지 않습니다(run root가 없으면 `ocs state-dir`처럼 빈 디렉터리를 만듭니다).
 
 Orca가 설치되어 실행 중이어야 합니다. 전체가 스크립트 하나 `scripts/toss.sh`로 처리됩니다. 이 스크립트는 먼저 Orca를 확인한 뒤 `orca worktree create`로 이 체크아웃의 브랜치의 하위 워크트리를 만들고(Orca의 부모 계보이며, 그 브랜치의 마지막 커밋에서 시작합니다), 문서를 그곳의 같은 리포지토리 상대 경로로 복사하고(커밋하지 않은 문서는 그대로는 없을 것입니다), 고른 모델과 한 줄 프롬프트로 Claude 세션을 시작합니다. `--fsd`에서 런의 플래그는 프롬프트가 아니라, 문서를 복사하기 전에 문서의 `fsd-flags:` 줄에 써서 복사본이 그것을 담게 합니다. 시작된 세션은 경로만 보기 때문입니다. `--execute`에서는 플래그가 프롬프트의 명령 뒤에 붙고, 플래그가 executor를 지정하지 않으면 `--executor lead`가 더해집니다. `--fsd`에 아이디어만 주면 먼저 아이디어를 `requirements/YYMMDD-<slug>.md`에 씁니다.
 

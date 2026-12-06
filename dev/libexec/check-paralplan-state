@@ -741,6 +741,32 @@ def section_toss_approval():
         fail("an ignored plan's toss did not record its review hash")
     if len(env.calls()) != 3:
         fail(f"a toss made {len(env.calls())} orca calls, expected status, worktree create and agent launch: {env.calls()}")
+    # An aborted run no lane reviewed does not revoke the approval before it, the same as `ralplan approved` reads it. The abort leaves the plan reading Draft, so the lead sets the Status line back to the one the approval wrote and the plan stands as committed. A run a lane filed on still supersedes.
+    replanned = {}
+    for slug in ("unreviewed", "reviewed"):
+        line = f"- **scope:** `plugin/{slug}/y.py`"
+        body = scoped("T1", line)
+        plan = replanned[slug] = planned(env, slug, line)
+        time.sleep(1.1)
+        write_plan(plan, "Draft", body)
+        again = ralplan_run(env, f"{slug}-again", plan)
+        if slug == "reviewed":
+            write_plan(plan, "In Review", body)
+            must("ralplan open the re-review", env.rp("open", str(again)))
+            file_report(env, again, plan)
+        must(f"ralplan abort the re-review of {slug}", env.rp("abort", str(again), "--reason", "check"))
+        write_plan(plan, "Approved", body)
+    if line_for(env, "unreviewed").split(" ")[1] != "approved":
+        fail(f"an approved plan followed by an unreviewed abort did not read `approved`: {line_for(env, 'unreviewed')}")
+    if line_for(env, "reviewed").split(" ")[1] != "aborted":
+        fail(f"an approved plan followed by a reviewed abort did not read `aborted`: {line_for(env, 'reviewed')}")
+    refused(env, "toss over an approved plan then a reviewed abort", "reviewed", 2, "aborted")
+    before = len(env.calls())
+    must("toss over an approved plan then an unreviewed abort", env.pl("toss", "unreviewed"))
+    if len(env.calls()) != before + 3:
+        fail(f"a toss of an approved plan after an unreviewed abort made {len(env.calls()) - before} orca calls, expected 3")
+    if slot_of(env, "unreviewed")["toss"]["review_sha256"] != review_hash(replanned["unreviewed"]):
+        fail("the toss after an unreviewed abort did not record the plan's review hash")
 
 
 def section_toss_basic():

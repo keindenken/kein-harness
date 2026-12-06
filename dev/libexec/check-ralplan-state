@@ -211,7 +211,7 @@ help_norm() { status=0; COLUMNS=1000 NO_COLOR=1 $CMD "$@" --help >"$WORK/help.ou
 help_norm
 cp "$WORK/help.norm" "$WORK/help.top"
 if [ "$status" -ne 0 ] || [ -s "$WORK/err" ]; then fail "--help exited $status with stderr: $(cat "$WORK/err")"; fi
-want_names=$(printf '%s\n' validate-plan reconcile checkpoint start open block revised approve fix close abort file-report reopen-lane approved | sort | tr '\n' ' ')
+want_names=$(printf '%s\n' validate-plan reconcile checkpoint start open block revised approve fix close abort file-report reopen-lane approved amend | sort | tr '\n' ' ')
 got_names=$(grep -o '{[^{}]*}' "$WORK/help.top" | tr -d '{}' | while read -r group; do printf '%s\n' "$group" | tr ',' '\n' | sort | tr '\n' ' '; printf '\n'; done | sort -u || true)
 [ "$got_names" = "$want_names" ] || fail "--help lists the names '$got_names' in its usage and choices lines, expected '$want_names' in each"
 # The list is held whole as well as row by row, so a row added for a command that has none, or text added to the list, shows: with each known row taken out of the list section, which runs from the last choices group to `options:` or `optional arguments:` whichever the Python version prints, nothing may remain.
@@ -237,6 +237,7 @@ approve|record every blocking lane's verdict at the current review hash, and wha
 fix|after approval, record REVISE findings corrected in the plan without another round|[-h] [--findings FINDINGS] [--fixed LANE#INDEX] [--next NEXT_ACTION] destination
 close|compact an approved run to its receipt|[-h] destination
 abort|compact to an aborted receipt|[-h] --reason REASON destination
+amend|after close, record a mechanical edit to the approved plan with its reason, the text before and after, and their diff|[-h] --reason REASON [--before BEFORE] destination
 approved|exit 0 when the plan's latest ralplan run approved its current text or no run names it, else exit 1 with one line saying why|[-h] [--run-root RUN_ROOT] plan
 file-report|a review lane files its report: validated, written beside the run, one summary line printed|[-h] --lane LANE [--file REPORT_FILE] destination
 reopen-lane|move a lane's filed report aside so the lane can file again|[-h] --lane LANE destination
@@ -271,6 +272,8 @@ file-report|the lane's roster key, e.g. critic@claude
 file-report|read the report from this file, a JSON object or text holding one fenced json block; default stdin
 reopen-lane|the lane's roster key
 approved|the directory holding the ralplan run directories; default `ocs state-dir runs/ralplan`
+amend|what moved and why; the lead read the diff and it changes no decision, scope, task, acceptance or evidence
+amend|the approved text, when the run directory holds none; checked against the receipt's review hash
 EOF
 
 # --- flow pointer ---
@@ -876,7 +879,7 @@ fr_start sevenc architect@claude,critic@claude
 printf '[{"lane":"critic@claude","claim":"c","evidence":"e","impact":"i","required_correction":"r","blocking":"architecture"}]\n' > "$WORK/fr7-findings.json"
 $CMD block "$FST" --findings "$WORK/fr7-findings.json" >/dev/null 2>"$WORK/err" || fail "filed reports: block --findings over a round with nothing filed was refused: $(cat "$WORK/err")"
 
-# 8. Concurrency: two filings of one lane overlap, so both have passed any existence check before either links; exactly one wins.
+# 8. Concurrency: two filings of one lane through the command take the run lock one after the other, so the second waits out the first's pause and is then refused; the no-clobber write itself is held to an overlap in the next block.
 fr_start eight architect@claude,critic@claude
 fr_report "$WORK/fr8-a.json" PASS "$FHASH" "[]"
 fr_report "$WORK/fr8-b.json" REVISE "$FHASH" "[$(fr_find b0 $FR_NONE)]"
@@ -885,12 +888,29 @@ T0=$(date +%s)
 sleep 0.5
 ( rc=0; KEIN_LANE_REPORT_TEST_PAUSE=2 $CMD file-report "$FST" --lane critic@claude <"$WORK/fr8-b.json" >"$WORK/fr8-b.out" 2>"$WORK/fr8-b.err" || rc=$?; echo $rc > "$WORK/fr8-b.rc" ) &
 wait
-[ $(( $(date +%s) - T0 )) -ge 2 ] || fail "filed reports: the two filings finished in under two seconds, so the test-only pause did not hold them apart"
+[ $(( $(date +%s) - T0 )) -ge 4 ] || fail "filed reports: the two filings finished in under four seconds, so the second did not wait for the run lock the first held through its pause"
 rcs="$(cat "$WORK/fr8-a.rc") $(cat "$WORK/fr8-b.rc")"
 case $rcs in "0 1" | "1 0") ;; *) fail "filed reports: two overlapping filings exited '$rcs', expected one success and one refusal" ;; esac
 [ "$(ls "$FDIR" | grep -c '^critic@claude\.json$')" -eq 1 ] && [ "$(ls -A "$FDIR" | wc -l)" -eq 1 ] || fail "filed reports: overlapping filings left $(ls -A "$FDIR" | tr '\n' ' ') instead of exactly one report"
 loser_err="$WORK/fr8-a.err"; [ "$(cat "$WORK/fr8-a.rc")" = 1 ] || loser_err="$WORK/fr8-b.err"
 grep -qF 'critic@claude.json' "$loser_err" || fail "filed reports: the refused overlapping filing does not name the existing report: $(cat "$loser_err")"
+
+# 8b. The no-clobber write: two processes call `write_new` on one name while each holds its temporary file, so both have passed any existence check before either links; exactly one wins.
+WN="$WORK/wn"; mkdir -p "$WN"
+wn_write() { python3 -c 'import sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+import lane_reports
+try:
+    lane_reports.write_new(Path(sys.argv[2]), sys.argv[3])
+except lane_reports.ReportExists:
+    sys.exit(1)' "$KEIN_ROOT/libexec/lib" "$WN/one.json" "$1"; }
+( rc=0; KEIN_LANE_REPORT_TEST_PAUSE=2 wn_write a || rc=$?; echo $rc > "$WN/a.rc" ) &
+sleep 0.5
+( rc=0; KEIN_LANE_REPORT_TEST_PAUSE=2 wn_write b || rc=$?; echo $rc > "$WN/b.rc" ) &
+wait
+case "$(cat "$WN/a.rc") $(cat "$WN/b.rc")" in "0 1" | "1 0") ;; *) fail "filed reports: two overlapping write_new calls exited '$(cat "$WN/a.rc") $(cat "$WN/b.rc")', expected one success and one refusal" ;; esac
+[ "$(ls -A "$WN" | grep -c '^one\.json$')" -eq 1 ] && ! ls -A "$WN" | grep -q '^\.filing-' || fail "filed reports: overlapping write_new calls left $(ls -A "$WN" | tr '\n' ' ')"
 
 # 9. The lane guard refuses a reviewer's Read of the report case 1 wrote.
 python3 -c 'import json, sys
@@ -932,7 +952,12 @@ filing critic@codex:advisory "$WORK/fr11-adv.json"
 # `abort` names the plan in its receipt, `approved` answers whether a plan's latest ralplan run approved its current text, and `toss.sh --execute` refuses a plan that is not. Each case builds its own plan file and run directory, named explicitly, so a run id carries no time.
 AROOT="$WORK/ap-root"
 mkdir -p "$AROOT"
-# ap_run <name> <plan file> <final: active|completed|aborted> [plan body]: a ralplan run on that plan, left in that lifecycle. The plan file is written here when it is not there yet.
+# ap_run <name> <plan file> <final> [plan body]: a ralplan run on that plan, left in that lifecycle. The plan file is written here when it is not there yet.
+# `aborted` is start then abort, so no lane reviewed it and its receipt carries `unreviewed`. The other aborted finals leave a trace of a review, each of a different kind, and so supersede an earlier approval:
+#   aborted-filed     a round opened and one lane filed a report
+#   aborted-reopened  the same, then `reopen-lane`, which leaves only a superseded file
+#   aborted-blocked   a round opened and `block --findings`, with nothing filed
+#   aborted-revised   the same, then `revised`, which clears the state and leaves only the round's findings file
 ap_run() {
   aname=$1; aplan=$2; afinal=$3
   AST="$AROOT/$aname/state.json"
@@ -942,6 +967,22 @@ ap_run() {
   case $afinal in
     active) return 0 ;;
     aborted) $CMD abort "$AST" --reason "approved check" >/dev/null 2>"$WORK/err" || fail "approved plans: abort of $aname failed: $(cat "$WORK/err")" ;;
+    aborted-*)
+      fr_plan "$aplan" "In Review" "$(sed -n '$p' "$aplan")"
+      $CMD open "$AST" >/dev/null 2>"$WORK/err" || fail "approved plans: open of $aname failed: $(cat "$WORK/err")"
+      case $afinal in
+        aborted-filed|aborted-reopened)
+          fr_report "$WORK/ap-$aname-report.json" PASS "$(fr_hash "$AST")" "[]"
+          $CMD file-report "$AST" --lane architect@claude <"$WORK/ap-$aname-report.json" >/dev/null 2>"$WORK/err" || fail "approved plans: file-report of $aname failed: $(cat "$WORK/err")"
+          [ "$afinal" = aborted-filed ] || $CMD reopen-lane "$AST" --lane architect@claude >/dev/null 2>"$WORK/err" || fail "approved plans: reopen-lane of $aname failed: $(cat "$WORK/err")" ;;
+        aborted-blocked|aborted-revised)
+          $CMD block "$AST" --findings "$WORK/f.json" >/dev/null 2>"$WORK/err" || fail "approved plans: block of $aname failed: $(cat "$WORK/err")"
+          if [ "$afinal" = aborted-revised ]; then
+            fr_plan "$aplan" "In Review" "revised body of $aname"
+            $CMD revised "$AST" >/dev/null 2>"$WORK/err" || fail "approved plans: revised of $aname failed: $(cat "$WORK/err")"
+          fi ;;
+      esac
+      $CMD abort "$AST" --reason "approved check" >/dev/null 2>"$WORK/err" || fail "approved plans: abort of $aname failed: $(cat "$WORK/err")" ;;
     completed)
       fr_plan "$aplan" "In Review" "$(sed -n '$p' "$aplan")"
       $CMD open "$AST" >/dev/null 2>"$WORK/err" || fail "approved plans: open of $aname failed: $(cat "$WORK/err")"
@@ -1033,16 +1074,17 @@ ap_run zq-live "$AP2" active
 ap_expect "a live run beside an older completed receipt" 1 "zq-live" "$AP2"
 grep -qF active "$WORK/err" || fail "approved plans: the refusal for a live run does not name its lifecycle"
 # Ordering is by the receipts' stamps, and the ids are chosen to sort the other way: a stamp one second later is the later receipt.
-AP2="$WORK/ap-2-order-a.md"; ap_run y-first "$AP2" completed; sleep 1; ap_run x-second "$AP2" aborted
+# The aborted receipts that decide in the cases below, and in the tie after them, are reviewed ones (`aborted-filed`): an unreviewed one no longer supersedes a completed receipt, so the stamp ordering is shown over a run a lane read.
+AP2="$WORK/ap-2-order-a.md"; ap_run y-first "$AP2" completed; sleep 1; ap_run x-second "$AP2" aborted-filed
 ap_expect "an aborted receipt later than a completed one, ids sorting the other way" 1 "x-second" "$AP2"
 AP2="$WORK/ap-2-order-b.md"; ap_run b-first "$AP2" aborted; sleep 1; ap_run a-second "$AP2" completed
 ap_expect "a completed receipt later than an aborted one, ids sorting the other way" 0 - "$AP2"
 AP2="$WORK/ap-2-order-c.md"; ap_run m-first "$AP2" aborted; sleep 1; ap_run n-second "$AP2" completed
 ap_expect "a completed receipt later than an aborted one, ids sorting the same way" 0 - "$AP2"
-AP2="$WORK/ap-2-order-d.md"; ap_run p-first "$AP2" completed; sleep 1; ap_run q-second "$AP2" aborted
+AP2="$WORK/ap-2-order-d.md"; ap_run p-first "$AP2" completed; sleep 1; ap_run q-second "$AP2" aborted-filed
 ap_expect "an aborted receipt later than a completed one, ids sorting the same way" 1 "q-second" "$AP2"
 # A tie on the stamp is broken toward the aborted receipt, whatever the ids: the two receipts are given the same stamp by hand.
-AP2="$WORK/ap-2-tie.md"; ap_run t-aaa "$AP2" completed; ap_run t-zzz "$AP2" aborted
+AP2="$WORK/ap-2-tie.md"; ap_run t-aaa "$AP2" completed; ap_run t-zzz "$AP2" aborted-filed
 python3 - "$AROOT/t-aaa/state.json" "$AROOT/t-zzz/state.json" <<'EOF'
 import json, sys
 done, abort = (json.load(open(path)) for path in sys.argv[1:3])
@@ -1129,6 +1171,160 @@ if [ "$(id -u)" -ne 0 ]; then
   chmod 644 "$WORK/ap-lockedstate-root/r/state.json"
 fi
 
+# 2b. An aborted run no lane reviewed does not revoke an earlier approval.
+# `abort` writes `unreviewed: true` when the state holds no verdict, finding or closure, the run directory holds no round-<n>-findings.json and the lane-reports directory holds no file at all; `approved` passes over such a receipt while another terminal receipt exists. Each of the three traces of a review below keeps the abort superseding.
+unrev() { python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+raise SystemExit(0 if receipt["lifecycle"] == "aborted" and receipt.get("unreviewed") is True else 1)' "$1"; }
+no_unrev() { python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+raise SystemExit(0 if receipt["lifecycle"] == "aborted" and "unreviewed" not in receipt else 1)' "$1"; }
+# The coordinator's case: approved and closed, then a re-review run opened on the same plan and aborted before any lane filed. `start` required the plan to read Draft, and an abort leaves the file as it was.
+AP2="$WORK/ap-2b-owner.md"; ap_run uo-done "$AP2" completed; sleep 1; ap_run uo-abort "$AP2" aborted
+unrev "$AROOT/uo-abort/state.json" || fail "approved plans: an abort with no lane filed and no round recorded did not write unreviewed: true"
+grep -qx 'Status: Draft' "$AP2" || fail "approved plans: the plan does not read Status: Draft after the second run's abort, which the case relies on"
+ap_expect "an approved plan, then an unreviewed aborted run on its unchanged text" 0 - "$AP2"
+# A round opened and nothing filed or recorded is still unreviewed.
+AP2="$WORK/ap-2b-opened.md"; ap_run uq-done "$AP2" completed; sleep 1
+ap_run uq-abort "$AP2" active
+fr_plan "$AP2" "In Review" "$(sed -n '$p' "$AP2")"
+$CMD open "$AROOT/uq-abort/state.json" >/dev/null 2>"$WORK/err" || fail "approved plans: open of uq-abort failed: $(cat "$WORK/err")"
+$CMD abort "$AROOT/uq-abort/state.json" --reason r >/dev/null 2>"$WORK/err" || fail "approved plans: abort of uq-abort failed: $(cat "$WORK/err")"
+unrev "$AROOT/uq-abort/state.json" || fail "approved plans: an abort of an opened round with nothing filed did not write unreviewed: true"
+ap_expect "an approved plan, then an aborted run whose round opened and nothing was filed" 0 - "$AP2"
+# The body edited before the second run: the completed receipt still decides, and it names a changed text, not the aborted run.
+AP2="$WORK/ap-2b-edited.md"; ap_run ue-done "$AP2" completed
+fr_plan "$AP2" Approved "body edited after the approval"
+sleep 1; ap_run ue-abort "$AP2" aborted
+ap_expect "an approved plan edited, then an unreviewed aborted run" 1 "text has changed" "$AP2"
+{ grep -qF ue-done "$WORK/err" && ! grep -qF ue-abort "$WORK/err"; } || fail "approved plans: the refusal names '$(cat "$WORK/err")', expected the completed run and not the aborted one"
+# Unreviewed aborts alone refuse as an aborted run always did, and the later of two unreviewed aborts is the one named.
+AP2="$WORK/ap-2b-only.md"; ap_run un-first "$AP2" aborted; sleep 1; ap_run un-second "$AP2" aborted
+ap_expect "only unreviewed aborted runs" 1 "un-second" "$AP2"
+# Traces of a review keep the abort superseding, and its receipt carries no `unreviewed` key.
+n=0
+for final in aborted-filed aborted-reopened aborted-blocked aborted-revised; do
+  n=$((n + 1)); AP2="$WORK/ap-2b-rev$n.md"
+  ap_run "rv$n-done" "$AP2" completed; sleep 1; ap_run "rv$n-abort" "$AP2" "$final"
+  no_unrev "$AROOT/rv$n-abort/state.json" || fail "approved plans: $final: the aborted receipt carries unreviewed or is not an aborted receipt"
+  ap_expect "an approved plan, then $final" 1 "rv$n-abort" "$AP2"
+done
+# Each trace is the only one its run left: a reopened lane leaves a superseded file and no current one, and a revised round leaves its findings file with the state cleared and no reports directory at all.
+{ ls "$AROOT/rv2-abort/lane-reports/round-1" | grep -q 'superseded' && [ ! -e "$AROOT/rv2-abort/lane-reports/round-1/architect@claude.json" ]; } || fail "approved plans: aborted-reopened did not leave only a superseded file"
+{ [ -f "$AROOT/rv4-abort/round-1-findings.json" ] && [ ! -e "$AROOT/rv4-abort/lane-reports" ]; } || fail "approved plans: aborted-revised did not leave the round's findings file and nothing else"
+
+# Forgery: the flag is derived from evidence, and `checkpoint` is held to the same evidence as `abort`.
+# The receipt `abort` wrote, with `unreviewed: true`, is put over the state it was written from: a hand candidate checkpointed over the pre-abort state.
+forged() { fname=$1; fmode=$2; fvalue=$3
+  FDST="$AROOT/forge-$fname/state.json"; FPL="$WORK/ap-forge-$fname.md"
+  fr_plan "$FPL" Draft "forge body $fname"
+  $CMD start "$FDST" --plan "$FPL" --summary forge --lanes architect@claude,critic@claude >/dev/null 2>"$WORK/err" || fail "approved plans: start of forge-$fname failed: $(cat "$WORK/err")"
+  fr_plan "$FPL" "In Review" "forge body $fname"
+  $CMD open "$FDST" >/dev/null 2>"$WORK/err" || fail "approved plans: open of forge-$fname failed: $(cat "$WORK/err")"
+  case $fmode in
+    finding|closure)
+      python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+if sys.argv[3] == "finding":
+    state["findings"] = [{"lane": "critic@claude", "claim": "c", "evidence": "e", "impact": "i", "required_correction": "r", "blocking": None}]
+else:
+    state["closure"] = [{"lane": "critic@claude", "finding": "c", "disposition": "CLOSED", "evidence": "gone"}]
+json.dump(state, open(sys.argv[2], "w"))' "$FDST" "$WORK/ap-forge-$fname-hand.json" "$fmode"
+      $CMD checkpoint "$FDST" "$WORK/ap-forge-$fname-hand.json" >/dev/null 2>"$WORK/err" || fail "approved plans: hand checkpoint of forge-$fname failed: $(cat "$WORK/err")" ;;
+    filed) fr_report "$WORK/ap-forge-$fname.json" PASS "$(fr_hash "$FDST")" "[]"
+           $CMD file-report "$FDST" --lane architect@claude <"$WORK/ap-forge-$fname.json" >/dev/null 2>"$WORK/err" || fail "approved plans: file-report of forge-$fname failed: $(cat "$WORK/err")" ;;
+    verdicts) fr_plan "$FPL" "Approved — forge check" "forge body $fname"
+              $CMD approve "$FDST" >/dev/null 2>"$WORK/err" || fail "approved plans: approve of forge-$fname failed: $(cat "$WORK/err")" ;;
+  esac
+  cp "$FDST" "$WORK/ap-forge-$fname-pre.json"
+  $CMD abort "$FDST" --reason r >/dev/null 2>"$WORK/err" || fail "approved plans: abort of forge-$fname failed: $(cat "$WORK/err")"
+  case $fmode in none) ;; *) no_unrev "$FDST" || fail "approved plans: abort of forge-$fname wrote unreviewed over a run with a trace of review in $fmode" ;; esac
+  python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+value = json.loads(sys.argv[3])
+if value is None:
+    receipt.pop("unreviewed", None)
+else:
+    receipt["unreviewed"] = value
+json.dump(receipt, open(sys.argv[2], "w"))' "$FDST" "$WORK/ap-forge-$fname-candidate.json" "$fvalue"
+  cp "$WORK/ap-forge-$fname-pre.json" "$FDST"
+  cp "$FDST" "$WORK/ap-forge-$fname-bytes.json"
+  status=0; $CMD checkpoint "$FDST" "$WORK/ap-forge-$fname-candidate.json" >/dev/null 2>"$WORK/err" || status=$?
+}
+forged filed filed true
+{ [ "$status" -ne 0 ] && grep -qF 'unreviewed` needs a run no lane reviewed' "$WORK/err" && cmp -s "$WORK/ap-forge-filed-bytes.json" "$AROOT/forge-filed/state.json"; } || fail "approved plans: unreviewed: true over a run a lane filed on exited $status and said '$(cat "$WORK/err")', expected the refusal naming the evidence and the state left as it was"
+forged verdicts verdicts true
+{ [ "$status" -ne 0 ] && grep -qF 'unreviewed` needs a run no lane reviewed' "$WORK/err" && cmp -s "$WORK/ap-forge-verdicts-bytes.json" "$AROOT/forge-verdicts/state.json"; } || fail "approved plans: unreviewed: true over a run with verdicts exited $status and said '$(cat "$WORK/err")', expected the refusal naming the evidence and the state left as it was"
+# The state half of the evidence: a finding or a closure entry recorded in the state, with every verdict null and nothing on disk, is a trace of review by itself. Each is a hand checkpoint over the live state, so the run directory holds only state.json.
+for trace in finding closure; do
+  forged "$trace" "$trace" true
+  { [ "$status" -ne 0 ] && grep -qF 'unreviewed` needs a run no lane reviewed' "$WORK/err" && cmp -s "$WORK/ap-forge-$trace-bytes.json" "$AROOT/forge-$trace/state.json"; } || fail "approved plans: unreviewed: true over a run whose state holds a $trace exited $status and said '$(cat "$WORK/err")', expected the refusal naming the evidence and the state left as it was"
+  [ "$(ls "$AROOT/forge-$trace" | tr '\n' ' ')" = "state.json " ] || fail "approved plans: the $trace forgery run directory holds more than state.json: $(ls "$AROOT/forge-$trace" | tr '\n' ' ')"
+done
+# The same candidate over a run with nothing filed and no findings is accepted: `checkpoint` is held to the evidence, not forbidden the flag.
+forged bare none true
+{ [ "$status" -eq 0 ] && unrev "$AROOT/forge-bare/state.json"; } || fail "approved plans: unreviewed: true over a run with nothing filed exited $status and said '$(cat "$WORK/err")', expected it accepted"
+# The flag's value is true or absent. The field-set check no longer refuses it, so this is the value's own text.
+for bad in false '"yes"' 1; do
+  case $bad in false) bname=false ;; 1) bname=one ;; *) bname=yes ;; esac
+  forged "bad$bname" none "$bad"
+  { [ "$status" -ne 0 ] && grep -qF 'unreviewed` is present only as true' "$WORK/err"; } || fail "approved plans: unreviewed: $bad exited $status and said '$(cat "$WORK/err")', expected the refusal naming that the field is present only as true"
+done
+
+# A hand close cannot carry `amendments`: they have no texts or diff beside the run, and only `amend` after close writes those. The cycle H -> a -> H passes the chain checks, so the refusal is the transition's.
+HCP="$WORK/ap-handclose.md"; HCS="$AROOT/handclose/state.json"
+fr_plan "$HCP" Draft "handclose body"
+$CMD start "$HCS" --plan "$HCP" --summary hc --lanes architect@claude,critic@claude >/dev/null 2>"$WORK/err" || fail "approved plans: start of handclose failed: $(cat "$WORK/err")"
+fr_plan "$HCP" "In Review" "handclose body"; $CMD open "$HCS" >/dev/null 2>&1
+fr_plan "$HCP" "Approved — approved check" "handclose body"; $CMD approve "$HCS" >/dev/null 2>"$WORK/err" || fail "approved plans: approve of handclose failed: $(cat "$WORK/err")"
+cp -R "$AROOT/handclose" "$AROOT/handclose-copy"; $CMD close "$AROOT/handclose-copy/state.json" >/dev/null 2>&1
+python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+h = receipt["plan"]["review_sha256"]
+receipt["amendments"] = [{"at": "2026-01-01T00:00:00+00:00", "reason": "forged", "from": h, "to": "a" * 64}, {"at": "2026-01-01T00:00:00+00:00", "reason": "forged back", "from": "a" * 64, "to": h}]
+json.dump(receipt, open(sys.argv[2], "w"))' "$AROOT/handclose-copy/state.json" "$WORK/ap-handclose-cand.json"
+cp "$HCS" "$WORK/ap-handclose-bytes.json"
+status=0; $CMD checkpoint "$HCS" "$WORK/ap-handclose-cand.json" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -ne 0 ] && grep -qF 'must carry amendments' "$WORK/err" && cmp -s "$WORK/ap-handclose-bytes.json" "$HCS"; } || fail "approved plans: a hand close carrying amendments exited $status and said '$(cat "$WORK/err")', expected the refusal naming amendments and the state as it was"
+
+# The run lock: `file-report` and `abort` take it, so a lane that read the live state cannot link its report after `abort` decided the run was unreviewed. A process holds the lock for two seconds, and each writer must finish after it let go.
+lock_waits() {
+  lname=$1; shift
+  LD="$AROOT/lock-$lname"; mkdir -p "$LD"; rm -f "$WORK/lock-held" "$WORK/lock-released"
+  python3 -c 'import fcntl, os, sys, time
+handle = os.open(sys.argv[1], os.O_RDONLY)
+fcntl.flock(handle, fcntl.LOCK_EX)
+open(sys.argv[2], "w").write("held")
+time.sleep(2)
+open(sys.argv[3], "w").write(repr(time.time()))' "$LD" "$WORK/lock-held" "$WORK/lock-released" &
+  holder=$!
+  n=0; while [ ! -e "$WORK/lock-held" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+  "$@" >/dev/null 2>"$WORK/err" || fail "approved plans: the $lname writer under the held lock failed: $(cat "$WORK/err")"
+  python3 -c 'import sys, time
+open(sys.argv[1], "w").write(repr(time.time()))' "$WORK/lock-done"
+  wait "$holder"
+  python3 -c 'import sys
+released = float(open(sys.argv[1]).read()); done = float(open(sys.argv[2]).read())
+raise SystemExit(0 if done >= released else 1)' "$WORK/lock-released" "$WORK/lock-done" || fail "approved plans: $lname did not wait for the run lock another process held"
+}
+LKP="$WORK/ap-lock.md"; fr_plan "$LKP" Draft "lock body"
+LKS="$AROOT/lock-abort/state.json"; mkdir -p "$AROOT/lock-abort"
+$CMD start "$LKS" --plan "$LKP" --summary lk --lanes architect@claude,critic@claude >/dev/null 2>"$WORK/err" || fail "approved plans: start of lock-abort failed: $(cat "$WORK/err")"
+lock_waits abort $CMD abort "$LKS" --reason r
+LKP2="$WORK/ap-lock2.md"; fr_plan "$LKP2" Draft "lock body two"
+LKS2="$AROOT/lock-file-report/state.json"; mkdir -p "$AROOT/lock-file-report"
+$CMD start "$LKS2" --plan "$LKP2" --summary lk --lanes architect@claude,critic@claude >/dev/null 2>"$WORK/err" || fail "approved plans: start of lock-file-report failed: $(cat "$WORK/err")"
+fr_plan "$LKP2" "In Review" "lock body two"; $CMD open "$LKS2" >/dev/null 2>&1
+fr_report "$WORK/ap-lock-report.json" PASS "$(fr_hash "$LKS2")" "[]"
+lock_file_report() { $CMD file-report "$LKS2" --lane architect@claude < "$WORK/ap-lock-report.json"; }
+lock_waits file-report lock_file_report
+LKP3="$WORK/ap-lock3.md"; fr_plan "$LKP3" Draft "lock body three"
+LKS3="$AROOT/lock-checkpoint/state.json"; mkdir -p "$AROOT/lock-checkpoint"
+$CMD start "$LKS3" --plan "$LKP3" --summary lk --lanes architect@claude,critic@claude >/dev/null 2>"$WORK/err" || fail "approved plans: start of lock-checkpoint failed: $(cat "$WORK/err")"
+cp -R "$AROOT/lock-checkpoint" "$AROOT/lock-checkpoint-copy"; $CMD abort "$AROOT/lock-checkpoint-copy/state.json" --reason r >/dev/null 2>&1
+lock_checkpoint() { $CMD checkpoint "$LKS3" "$AROOT/lock-checkpoint-copy/state.json"; }
+lock_waits checkpoint lock_checkpoint
+
 # 3. toss.sh --execute, with an orca stub that records any call and fails, and the state root on a scratch repository.
 TREPO="$WORK/toss-repo"; STUB="$WORK/toss-stub"; MARK="$WORK/toss-orca-called"
 mkdir -p "$TREPO/plans" "$STUB"
@@ -1163,10 +1359,267 @@ mkdir -p "$TROOT/junk-unrelated"; printf 'not json' > "$TROOT/junk-unrelated/sta
 toss "$TP" --execute
 { [ "$status" -eq 1 ] && [ -e "$MARK" ] && grep -qF 'Orca app is not reachable' "$WORK/err" && grep -qF 'junk-unrelated/state.json cannot be parsed' "$WORK/err"; } || fail "approved plans: toss --execute over an approved plan beside an unrelated corrupt state exited $status and said '$(cat "$WORK/err")', expected the stub and the skip notice"
 rm -rf "$TROOT/junk-unrelated"
+# An approved plan followed by an aborted run no lane reviewed still passes the gate, and toss reads no Status line: the plan reads Draft here, as the abort left it.
+TP="$TREPO/plans/unrev-plan.md"; tossrun zq-tuap "$TP" completed; sleep 1; tossrun zq-tuab "$TP" aborted
+grep -qx 'Status: Draft' "$TP" || fail "approved plans: the toss plan does not read Status: Draft after the unreviewed abort"
+toss "$TP" --execute
+{ [ "$status" -eq 1 ] && [ -e "$MARK" ] && grep -qF 'Orca app is not reachable' "$WORK/err"; } || fail "approved plans: toss --execute over an approved plan then an unreviewed aborted run exited $status and said '$(cat "$WORK/err")', expected exit 1 at the orca stub"
+# The same with a reviewed abort is refused, naming that run, and orca is not called.
+TP="$TREPO/plans/reviewed-abort-plan.md"; tossrun zq-trap "$TP" completed; sleep 1; tossrun zq-trab "$TP" aborted-filed
+toss "$TP" --execute
+{ [ "$status" -eq 2 ] && grep -qF zq-trab "$WORK/err" && [ ! -e "$MARK" ]; } || fail "approved plans: toss --execute over an approved plan then a reviewed aborted run exited $status, said '$(cat "$WORK/err")' or called orca"
 # A plan whose only run is aborted is refused.
 TP="$TREPO/plans/aborted-plan.md"; tossrun zq-tabt "$TP" aborted
 toss "$TP" --execute
 { [ "$status" -eq 2 ] && grep -qF zq-tabt "$WORK/err" && [ ! -e "$MARK" ]; } || fail "approved plans: toss --execute over an aborted run's plan exited $status, said '$(cat "$WORK/err")' or called orca"
+
+# --- amend ---
+
+# `amend` records a mechanical edit to a plan after its run was approved and closed: the receipt's review hash moves to the edited text with `{at, reason, from, to}` appended to `amendments`, and the text before, the text after and a diff are left beside the run. `approved` then passes the edited plan.
+am_rhash() { python3 -c 'import hashlib, sys
+text = open(sys.argv[1]).read()
+print(hashlib.sha256("".join(l for l in text.splitlines(True) if not l.startswith("Status:")).encode()).hexdigest())' "$1"; }
+am_json() { python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+print(json.dumps(eval(sys.argv[2], {"r": receipt})))' "$1" "$2"; }
+am_edit() { fr_plan "$1" "Approved — approved check" "$2"; }
+# amc <args>: the status, stdout and stderr of one amend in $status, $WORK/out and $WORK/err.
+amc() { status=0; $CMD amend "$@" >"$WORK/out" 2>"$WORK/err" || status=$?; }
+# am_refuse <label> <state> <stderr substring> <amend flags>: exit 1, the substring on stderr, the receipt's bytes as they were and no new entry under amendments/.
+am_refuse() {
+  alabel=$1; astate=$2; aword=$3; shift 3
+  cp "$astate" "$WORK/am-bytes.json"; alist=$(ls "$(dirname "$astate")/amendments" 2>/dev/null | tr '\n' ' ')
+  amc "$astate" "$@"
+  { [ "$status" -eq 1 ] && grep -qF -e "$aword" "$WORK/err"; } || fail "amend: $alabel: exit $status, stderr '$(cat "$WORK/err")', expected exit 1 holding '$aword'"
+  cmp -s "$WORK/am-bytes.json" "$astate" || fail "amend: $alabel changed the receipt"
+  [ "$alist" = "$(ls "$(dirname "$astate")/amendments" 2>/dev/null | tr '\n' ' ')" ] || fail "amend: $alabel changed the amendments directory"
+}
+
+# 1. The happy path.
+AM1="$WORK/am-1.md"; ap_run am1 "$AM1" completed; AMS="$AROOT/am1/state.json"
+[ "$(am_rhash "$AROOT/am1/approved-plan.md")" = "$(fr_hash "$AMS")" ] || fail "amend: close did not leave approved-plan.md hashing to the receipt's review hash"
+AM1_OLD=$(fr_hash "$AMS")
+am_edit "$AM1" "line one of a repointed citation
+line two"
+# The edited plan is refused by `approved` with the amend route, the real run root and run id in the command, and the old advice for any other edit.
+ap_expect "an approved plan edited after close" 1 "the plan's text has changed since its approval: a mechanical edit is recorded with ocs state ralplan amend $AROOT/am1/state.json --reason <text>; any other edit needs ralplan again, or toss with --fsd" "$AM1"
+amc "$AMS" --reason "repoint citation"
+{ [ "$status" -eq 0 ] && [ "$(cat "$WORK/out")" = "$AROOT/am1/amendments/1.diff +2 -1" ]; } || fail "amend: the happy path exited $status and printed '$(cat "$WORK/out")', stderr '$(cat "$WORK/err")'"
+AM1_NEW=$(am_rhash "$AM1")
+python3 -c 'import hashlib, json, sys
+receipt = json.load(open(sys.argv[1]))
+old, new, artifact = sys.argv[2:5]
+entry = receipt["amendments"][0]
+ok = (len(receipt["amendments"]) == 1 and set(entry) == {"at", "reason", "from", "to"} and entry["reason"] == "repoint citation"
+      and entry["from"] == old and entry["to"] == new and receipt["plan"]["review_sha256"] == new
+      and receipt["plan"]["artifact_sha256"] == hashlib.sha256(open(artifact, "rb").read()).hexdigest())
+raise SystemExit(0 if ok else 1)' "$AMS" "$AM1_OLD" "$AM1_NEW" "$AM1" || fail "amend: the receipt does not hold one amendment from the approved hash to the edited text, with the plan's two hashes moved"
+[ "$(am_rhash "$AROOT/am1/amendments/1-before.md")" = "$AM1_OLD" ] && [ "$(am_rhash "$AROOT/am1/amendments/1-after.md")" = "$AM1_NEW" ] || fail "amend: 1-before.md and 1-after.md do not hash to from and to"
+{ grep -q '^-.*approved-plan body of' "$AROOT/am1/amendments/1.diff" && grep -qF '+line one of a repointed citation' "$AROOT/am1/amendments/1.diff"; } || fail "amend: 1.diff does not hold the removed and the added line: $(cat "$AROOT/am1/amendments/1.diff")"
+ap_expect "an approved plan after one amendment" 0 - "$AM1"
+$CMD reconcile "$AMS" >"$WORK/out" 2>&1 && grep -q '"valid": true' "$WORK/out" || fail "amend: reconcile does not report the amended receipt valid: $(cat "$WORK/out")"
+
+# 2. A second amendment chains from the first, and its before text is the first's after text.
+am_edit "$AM1" "++ a line that starts like a diff header"
+amc "$AMS" --reason "second repoint"
+{ [ "$status" -eq 0 ] && [ "$(cat "$WORK/out")" = "$AROOT/am1/amendments/2.diff +1 -2" ]; } || fail "amend: a second amendment exited $status and printed '$(cat "$WORK/out")', expected counts +1 -2 that include a content line starting with ++; stderr: $(cat "$WORK/err")"
+python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+a, b = receipt["amendments"]
+raise SystemExit(0 if b["from"] == a["to"] and receipt["plan"]["review_sha256"] == b["to"] else 1)' "$AMS" || fail "amend: the second amendment does not continue from the first"
+cmp -s "$AROOT/am1/amendments/1-after.md" "$AROOT/am1/amendments/2-before.md" || fail "amend: 2-before.md is not 1-after.md"
+ap_expect "an approved plan after two amendments" 0 - "$AM1"
+
+# 3. Composition with fix: approved over a REVISE finding, fixed, closed, then amended. The approvals stay on the first `from` of the fixes.
+AM3="$WORK/am-3.md"; AM3S="$AROOT/am3/state.json"
+fr_plan "$AM3" Draft "am3 body v0"
+$CMD start "$AM3S" --plan "$AM3" --summary am3 --lanes architect@claude,critic@claude >/dev/null 2>"$WORK/err" || fail "amend: start of am3 failed: $(cat "$WORK/err")"
+fr_plan "$AM3" "In Review" "am3 body v0"; $CMD open "$AM3S" >/dev/null 2>"$WORK/err" || fail "amend: open of am3 failed: $(cat "$WORK/err")"
+am_edit "$AM3" "am3 body v0"; $CMD approve "$AM3S" --findings "$WORK/fx-revise.json" >/dev/null 2>"$WORK/err" || fail "amend: approve of am3 failed: $(cat "$WORK/err")"
+am_edit "$AM3" "am3 body v1, the REVISE item corrected"; $CMD fix "$AM3S" --findings "$WORK/fx-revise.json" >/dev/null 2>"$WORK/err" || fail "amend: fix of am3 failed: $(cat "$WORK/err")"
+$CMD close "$AM3S" >/dev/null 2>"$WORK/err" || fail "amend: close of am3 failed: $(cat "$WORK/err")"
+am_edit "$AM3" "am3 body v2, a citation repointed"
+amc "$AM3S" --reason "repoint after the fix"
+[ "$status" -eq 0 ] || fail "amend: amending a receipt with a fix exited $status: $(cat "$WORK/err")"
+python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+digest = receipt["fixes"][0]["from"]
+ok = (all(v["plan_sha256"] == digest for v in receipt["approvals"].values()) and receipt["fixes"][-1]["to"] == receipt["amendments"][0]["from"]
+      and receipt["amendments"][-1]["to"] == receipt["plan"]["review_sha256"])
+raise SystemExit(0 if ok else 1)' "$AM3S" || fail "amend: the receipt with a fix and an amendment does not keep its approvals on the first fix's from and one chain to the plan"
+$CMD reconcile "$AM3S" >/dev/null 2>&1 || fail "amend: a receipt with a fix and an amendment does not reconcile"
+ap_expect "an approved plan with a fix and an amendment" 0 - "$AM3"
+
+# 4. Refusals: each exit 1 with the named word, the receipt as it was, and no new amendments/ entry.
+AMP="$WORK/am-4a.md"; ap_run am4a "$AMP" aborted
+am_refuse "an aborted receipt" "$AROOT/am4a/state.json" "completed receipt" --reason r
+AMP="$WORK/am-4b.md"; ap_run am4b "$AMP" active
+am_refuse "a live run" "$AROOT/am4b/state.json" "completed receipt" --reason r
+AMP="$WORK/am-4c.md"; LST="$AROOT/am4c/state.json"
+fr_plan "$AMP" Draft "am4c body"
+$CMD start "$LST" --plan "$AMP" --summary am4c --lanes architect@claude,critic@claude --planner lead >/dev/null 2>"$WORK/err" || fail "amend: start of am4c failed: $(cat "$WORK/err")"
+fr_plan "$AMP" "In Review" "am4c body"; $CMD open "$LST" >/dev/null 2>&1
+am_edit "$AMP" "am4c body"; $CMD approve "$LST" >/dev/null 2>&1; $CMD close "$LST" >/dev/null 2>"$WORK/err" || fail "amend: close of am4c failed: $(cat "$WORK/err")"
+am_edit "$AMP" "am4c body, edited"
+am_refuse "a --planner lead run" "$LST" "lead" --reason r
+# A lead-authored approval is never amended, so `approved` does not offer the route for it.
+ap_expect "an edited plan whose approval the lead wrote" 1 "run ralplan again, or toss with --fsd" "$AMP"
+! grep -qF "ocs state ralplan amend" "$WORK/err" || fail "amend: approved offers amend for a lead-authored plan: $(cat "$WORK/err")"
+AMP="$WORK/am-4d.md"; ap_run am4d "$AMP" completed; am_edit "$AMP" "am4d body, edited"
+am_refuse "a blank reason" "$AROOT/am4d/state.json" "reason" --reason "  "
+mv "$AMP" "$AMP.gone"
+am_refuse "a plan file that is gone" "$AROOT/am4d/state.json" "$AMP" --reason r
+mv "$AMP.gone" "$AMP"
+fr_plan "$AMP" Draft "am4d body, edited"
+am_refuse "a Status line that reads Draft" "$AROOT/am4d/state.json" "Approved" --reason r
+grep -qF "$AROOT/am4d/approved-plan.md" "$WORK/err" || fail "amend: the Status refusal does not name the run's approved-plan.md: $(cat "$WORK/err")"
+AMP="$WORK/am-4e.md"; ap_run am4e "$AMP" completed
+fr_plan "$AMP" "Approved — a reworded reason" "$(sed -n '$p' "$AMP")"
+am_refuse "a Status-only edit" "$AROOT/am4e/state.json" "unchanged" --reason r
+AMP="$WORK/am-4f.md"; ap_run am4f-old "$AMP" completed; sleep 1; ap_run am4f-new "$AMP" completed; am_edit "$AMP" "am4f body, edited"
+am_refuse "an older completed receipt beside a newer one" "$AROOT/am4f-old/state.json" "am4f-new" --reason r
+AMP="$WORK/am-4g.md"; ap_run am4g-done "$AMP" completed; ap_run am4g-live "$AMP" active; am_edit "$AMP" "am4g body, edited"
+am_refuse "a completed receipt beside a live run on the plan" "$AROOT/am4g-done/state.json" "am4g-live" --reason r
+
+# A plan that cannot be committed is refused before any file is written, so a failed amend leaves no orphan under amendments/.
+AMP="$WORK/am-4i.md"; ap_run am4i "$AMP" completed; fr_plan "$AMP" Approved "am4i body, edited"
+am_refuse "an Approved Status line with no reason" "$AROOT/am4i/state.json" "one-line reason" --reason r
+AMP="$WORK/am-4h.md"; ap_run am4h "$AMP" completed; am_edit "$AMP" "am4h body, edited"
+mkdir -p "$AROOT/am4h-bad"; python3 -c 'import json, sys
+json.dump({"workflow": "ralplan", "lifecycle": "weird", "plan": {"path": sys.argv[1]}}, open(sys.argv[2], "w"))' "$AMP" "$AROOT/am4h-bad/state.json"
+am_refuse "a state on the plan that does not validate" "$AROOT/am4h/state.json" "am4h-bad/state.json" --reason r
+
+# 5. The before text: an explicit --before is used first and alone, the saved copies are tried in order, and a refusal names --before.
+AMP="$WORK/am-5a.md"; ap_run am5a "$AMP" completed; am_edit "$AMP" "am5a body, edited"
+cp "$AROOT/am5a/approved-plan.md" "$WORK/am-5a-saved.md"
+rm "$AROOT/am5a/approved-plan.md"
+am_refuse "no saved copy and no --before" "$AROOT/am5a/state.json" "--before" --reason r
+fr_plan "$WORK/am-5a-other.md" Approved "a text that was never approved"
+am_refuse "a --before of another text" "$AROOT/am5a/state.json" "$(am_rhash "$WORK/am-5a-other.md")" --reason r --before "$WORK/am-5a-other.md"
+grep -qF "$(fr_hash "$AROOT/am5a/state.json")" "$WORK/err" || fail "amend: the --before refusal does not name the approved hash too: $(cat "$WORK/err")"
+amc "$AROOT/am5a/state.json" --reason r --before "$WORK/am-5a-saved.md"
+[ "$status" -eq 0 ] || fail "amend: --before of the approved text exited $status: $(cat "$WORK/err")"
+# --before wins even while a matching saved copy exists: another text is refused, not replaced by the copy.
+AMP="$WORK/am-5b.md"; ap_run am5b "$AMP" completed; am_edit "$AMP" "am5b body, edited"
+am_refuse "a --before of another text beside a matching saved copy" "$AROOT/am5b/state.json" "--before" --reason r --before "$WORK/am-5a-other.md"
+# Two amendments, then both after copies deleted: the missing copies are skipped, approved-plan.md does not match, and --before closes it.
+AMP="$WORK/am-5c.md"; ap_run am5c "$AMP" completed; AM5S="$AROOT/am5c/state.json"
+am_edit "$AMP" "am5c body, first edit"; amc "$AM5S" --reason one; [ "$status" -eq 0 ] || fail "amend: am5c first amendment failed: $(cat "$WORK/err")"
+am_edit "$AMP" "am5c body, second edit"; amc "$AM5S" --reason two; [ "$status" -eq 0 ] || fail "amend: am5c second amendment failed: $(cat "$WORK/err")"
+cp "$AROOT/am5c/amendments/2-after.md" "$WORK/am-5c-text2.md"
+rm "$AROOT/am5c/amendments/1-after.md" "$AROOT/am5c/amendments/2-after.md"
+am_edit "$AMP" "am5c body, third edit"
+am_refuse "a third amendment with the after copies gone" "$AM5S" "--before" --reason three
+amc "$AM5S" --reason three --before "$WORK/am-5c-text2.md"
+[ "$status" -eq 0 ] || fail "amend: a third amendment with --before exited $status: $(cat "$WORK/err")"
+python3 -c 'import json, sys
+a = json.load(open(sys.argv[1]))["amendments"]
+raise SystemExit(0 if len(a) == 3 and a[2]["from"] == a[1]["to"] else 1)' "$AM5S" || fail "amend: the third amendment does not start at the second's to"
+
+# 6. The coordinator's case: approved, then an unreviewed abort left the plan reading Draft. The lead restores the Status line the approval wrote and the amendment goes through.
+AMP="$WORK/am-6.md"; ap_run am6-done "$AMP" completed; sleep 1; ap_run am6-abort "$AMP" aborted
+fr_plan "$AMP" Draft "am6 body, edited"
+am_refuse "an edit over a plan an unreviewed abort left reading Draft" "$AROOT/am6-done/state.json" "approved-plan.md" --reason r
+cp "$AROOT/am6-abort/state.json" "$WORK/am-6-abort.json"
+sed -n 's/^\(Status:.*\)$/\1/p' "$AROOT/am6-done/approved-plan.md" | head -1 > "$WORK/am-6-line"
+fr_plan "$AMP" "$(sed 's/^Status: //' "$WORK/am-6-line")" "am6 body, edited"
+amc "$AROOT/am6-done/state.json" --reason "restore the line and repoint"
+[ "$status" -eq 0 ] || fail "amend: the coordinator's case exited $status after the Status line was restored: $(cat "$WORK/err")"
+ap_expect "the coordinator's plan after its Status line was restored and amended" 0 - "$AMP"
+cmp -s "$WORK/am-6-abort.json" "$AROOT/am6-abort/state.json" || fail "amend: the aborted receipt changed"
+
+# 7. The validator. A hand receipt is refused by reconcile and by approved, naming the state, with the error text each case targets.
+am_hand() {
+  hname=$1; hexpr=$2; hword=$3; hbase=${4:-$AMS}; hplan=${5:-$AM1}
+  HR="$WORK/am-hand-root-$hname"; rm -rf "$HR"; mkdir -p "$HR/r"
+  python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+exec(sys.argv[3])
+json.dump(receipt, open(sys.argv[2], "w"))' "$hbase" "$HR/r/state.json" "$hexpr"
+  status=0; $CMD reconcile "$HR/r/state.json" >"$WORK/out" 2>&1 || status=$?
+  { [ "$status" -ne 0 ] && grep -qF -e "$hword" "$WORK/out" && grep -q '"valid": false' "$WORK/out"; } || fail "amend: validator: $hname: reconcile exited $status and said '$(cat "$WORK/out")', expected invalid with '$hword'"
+  ap_expect "validator: $hname refused by approved" 1 "r/state.json" "$hplan" "$HR"
+}
+am_hand empty 'receipt["amendments"] = []' '`amendments` is present only when an amendment was recorded'
+am_hand extrakey 'receipt["amendments"][0]["x"] = 1' 'must use the exact amendment field set'
+am_hand blankreason 'receipt["amendments"][0]["reason"] = "  "' 'requires a non-empty reason'
+am_hand brokenchain 'receipt["amendments"][1]["from"] = "0" * 64' 'does not continue from the previous amendment'
+am_hand lastto 'receipt["plan"]["review_sha256"] = "1" * 64' "The last amendment must end at the plan's current review hash"
+am_hand sameends 'receipt["amendments"][0]["to"] = receipt["amendments"][0]["from"]' 'must move the review hash from one valid hash to another'
+am_hand naiveat 'receipt["amendments"][0]["at"] = "2026-01-01T00:00:00"' 'requires a timezone-aware at'
+am_hand leadamend 'receipt["planner"] = "lead"' 'a lead-authored plan carries no amendments'
+# On an active state the key is outside the resumable field set, as before: the unchanged half.
+ap_run am7live "$WORK/am-7live.md" active
+am_hand activekey 'receipt["amendments"] = [{"at": "2026-01-01T00:00:00+00:00", "reason": "r", "from": "0" * 64, "to": "1" * 64}]' 'exact resumable field set' "$AROOT/am7live/state.json" "$WORK/am-7live.md"
+
+# The checkpoint route is held to the same evidence as amend.
+am_cand() { python3 -c 'import hashlib, json, sys
+receipt = json.load(open(sys.argv[1]))
+text = open(sys.argv[3]).read()
+new = hashlib.sha256("".join(l for l in text.splitlines(True) if not l.startswith("Status:")).encode()).hexdigest()
+receipt["amendments"] = list(receipt.get("amendments", [])) + [{"at": "2026-01-01T00:00:00+00:00", "reason": "by hand", "from": receipt["plan"]["review_sha256"], "to": new}]
+receipt["plan"]["review_sha256"] = new
+receipt["plan"]["artifact_sha256"] = hashlib.sha256(open(sys.argv[3], "rb").read()).hexdigest()
+if sys.argv[4] == "rewrite":
+    receipt["amendments"][0]["reason"] = "rewritten after the fact"
+if sys.argv[4] == "path":
+    receipt["plan"]["path"] = sys.argv[3] + ".elsewhere"
+if sys.argv[4] == "findings":
+    receipt["findings"] = [{"lane": "critic@claude", "claim": "c", "evidence": "e", "impact": "i", "required_correction": "r", "blocking": None}]
+json.dump(receipt, open(sys.argv[2], "w"))' "$@"; }
+AMP="$WORK/am-7cp.md"; ap_run am7cp "$AMP" completed; CPS="$AROOT/am7cp/state.json"; cp "$AMP" "$WORK/am-7cp-approved.md"
+am_edit "$AMP" "am7cp body, edited"
+cp "$CPS" "$WORK/am-7cp-bytes.json"
+am_cand "$CPS" "$WORK/am-7cp-findings.json" "$AMP" findings
+status=0; $CMD checkpoint "$CPS" "$WORK/am-7cp-findings.json" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -ne 0 ] && grep -qF 'Terminal state cannot transition' "$WORK/err" && cmp -s "$WORK/am-7cp-bytes.json" "$CPS"; } || fail "amend: a checkpoint that appends an amendment and changes findings exited $status and said '$(cat "$WORK/err")', expected Terminal state cannot transition and the receipt as it was"
+am_cand "$CPS" "$WORK/am-7cp-plain.json" "$AMP" plain
+status=0; $CMD checkpoint "$CPS" "$WORK/am-7cp-plain.json" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -ne 0 ] && grep -qF '1-before.md' "$WORK/err" && cmp -s "$WORK/am-7cp-bytes.json" "$CPS"; } || fail "amend: a checkpoint that appends an amendment with no amendments/ files exited $status and said '$(cat "$WORK/err")', expected the missing 1-before.md and the receipt as it was"
+mkdir "$AROOT/am7cp/amendments"
+cp "$WORK/am-7cp-approved.md" "$AROOT/am7cp/amendments/1-before.md"
+fr_plan "$AROOT/am7cp/amendments/1-after.md" Approved "another text"
+: > "$AROOT/am7cp/amendments/1.diff"
+status=0; $CMD checkpoint "$CPS" "$WORK/am-7cp-plain.json" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -ne 0 ] && grep -qF "$(am_rhash "$AMP")" "$WORK/err" && cmp -s "$WORK/am-7cp-bytes.json" "$CPS"; } || fail "amend: a checkpoint whose 1-after.md holds another text exited $status and said '$(cat "$WORK/err")', expected a refusal naming the hash and the receipt as it was"
+cp "$AMP" "$AROOT/am7cp/amendments/1-after.md"
+status=0; $CMD checkpoint "$CPS" "$WORK/am-7cp-plain.json" >/dev/null 2>"$WORK/err" || status=$?
+[ "$status" -eq 0 ] || fail "amend: a checkpoint with the amendments/ files written by hand and hashing correctly exited $status and said '$(cat "$WORK/err")', expected it accepted"
+ap_expect "an approved plan after a hand-checkpointed amendment" 0 - "$AMP"
+# Over a receipt that already holds one amendment, a checkpoint that rewrites an earlier entry while appending a valid one, or that repoints the plan's path, is no amendment.
+am_edit "$AMP" "am7cp body, edited again"
+cp "$CPS" "$WORK/am-7cp-bytes.json"
+for mode in rewrite path; do
+  am_cand "$CPS" "$WORK/am-7cp-$mode.json" "$AMP" "$mode"
+  status=0; $CMD checkpoint "$CPS" "$WORK/am-7cp-$mode.json" >/dev/null 2>"$WORK/err" || status=$?
+  { [ "$status" -ne 0 ] && grep -qF 'Terminal state cannot transition' "$WORK/err" && cmp -s "$WORK/am-7cp-bytes.json" "$CPS"; } || fail "amend: a checkpoint that appends an amendment and changes its $mode exited $status and said '$(cat "$WORK/err")', expected Terminal state cannot transition and the receipt as it was"
+done
+# The evidence files one by one: a missing 1.diff, and a 1-before.md of another text.
+AMP="$WORK/am-7cq.md"; ap_run am7cq "$AMP" completed; CQS="$AROOT/am7cq/state.json"; cp "$AMP" "$WORK/am-7cq-approved.md"
+am_edit "$AMP" "am7cq body, edited"; cp "$CQS" "$WORK/am-7cq-bytes.json"
+am_cand "$CQS" "$WORK/am-7cq-plain.json" "$AMP" plain
+mkdir "$AROOT/am7cq/amendments"; cp "$WORK/am-7cq-approved.md" "$AROOT/am7cq/amendments/1-before.md"; cp "$AMP" "$AROOT/am7cq/amendments/1-after.md"
+status=0; $CMD checkpoint "$CQS" "$WORK/am-7cq-plain.json" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -ne 0 ] && grep -qF '1.diff' "$WORK/err" && cmp -s "$WORK/am-7cq-bytes.json" "$CQS"; } || fail "amend: a checkpoint with no 1.diff exited $status and said '$(cat "$WORK/err")', expected a refusal naming 1.diff and the receipt as it was"
+: > "$AROOT/am7cq/amendments/1.diff"
+fr_plan "$AROOT/am7cq/amendments/1-before.md" Approved "a text that was never approved"
+status=0; $CMD checkpoint "$CQS" "$WORK/am-7cq-plain.json" >/dev/null 2>"$WORK/err" || status=$?
+{ [ "$status" -ne 0 ] && grep -qF "$(am_rhash "$AROOT/am7cq/amendments/1-before.md")" "$WORK/err" && cmp -s "$WORK/am-7cq-bytes.json" "$CQS"; } || fail "amend: a checkpoint whose 1-before.md holds another text exited $status and said '$(cat "$WORK/err")', expected a refusal naming its hash and the receipt as it was"
+# A plan whose last line has no newline is diffed the way diff(1) does it, and amend run from inside the run directory finds its run root.
+AMP="$WORK/am-7nl.md"; ap_run am7nl "$AMP" completed
+printf '# Filed plan\n\nStatus: Approved — approved check\n\n---\n\nbody with no final newline' > "$AMP"
+(cd "$AROOT/am7nl" && $CMD amend state.json --reason "no final newline") >"$WORK/out" 2>"$WORK/err" || fail "amend: amend run from inside the run directory failed: $(cat "$WORK/err")"
+grep -qF '\ No newline at end of file' "$AROOT/am7nl/amendments/1.diff" || fail "amend: the diff of a plan with no final newline lacks the marker: $(cat "$AROOT/am7nl/amendments/1.diff")"
+
+# 8. toss: an approved plan with a body edit is refused and the refusal names amend; after amend it reaches the orca stub.
+TP="$TREPO/plans/amend-plan.md"; tossrun zq-tamd "$TP" completed
+am_edit "$TP" "amend-plan body, edited"
+toss "$TP" --execute
+{ [ "$status" -eq 2 ] && grep -qF 'run ralplan on it to approval, amend a mechanical edit, or toss it with --fsd' "$WORK/err" && [ ! -e "$MARK" ]; } || fail "amend: toss --execute over an edited approved plan exited $status and said '$(cat "$WORK/err")', expected exit 2 naming amend and no orca call"
+amc "$TROOT/zq-tamd/state.json" --reason "toss case"
+[ "$status" -eq 0 ] || fail "amend: amend of the tossed plan's receipt exited $status: $(cat "$WORK/err")"
+toss "$TP" --execute
+{ [ "$status" -eq 1 ] && [ -e "$MARK" ] && grep -qF 'Orca app is not reachable' "$WORK/err"; } || fail "amend: toss --execute over an amended plan exited $status and said '$(cat "$WORK/err")', expected exit 1 at the orca stub"
 
 if [ "$failures" -ne 0 ]; then
   printf 'check-ralplan-state: %d check(s) failed\n' "$failures" >&2
