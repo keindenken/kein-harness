@@ -1366,7 +1366,7 @@ def plan_runs(plan_path: Path, run_root: Path) -> Tuple[List[Dict[str, Any]], Op
             return matches, f"{state_path} cannot be read ({error.strerror or error}), so no ralplan run on this plan can be ruled out", notices
         try:
             payload = json.loads(raw.decode("utf-8"))
-        except ValueError:
+        except (ValueError, RecursionError):
             payload = None
         if not isinstance(payload, dict):
             if any(form in raw for form in forms):

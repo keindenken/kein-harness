@@ -1078,6 +1078,25 @@ open(sys.argv[2], "w").write(json.dumps({"plan": {"path": sys.argv[1]}})[:-2])' 
 grep -qF '\u' "$WORK/ap-named-root2/trunc/state.json" || fail "approved plans: the fixture for a non-ASCII file name does not hold the escaped form"
 ap_expect "a corrupt state that holds a non-ASCII file name only escaped" 1 "trunc/state.json" "$APK" "$WORK/ap-named-root2"
 grep -qF 'may name this plan' "$WORK/err" || fail "approved plans: the refusal for a corrupt state holding only the escaped non-ASCII file name does not say it may name the plan: $(cat "$WORK/err")"
+# A state nested deeper than the parser's stack ends in a RecursionError, which is unparsable bytes like any other: refused when it holds the plan's file name, skipped with the notice when it does not.
+mkdir -p "$WORK/ap-deep-root/deep" "$WORK/ap-deep-root2/deep"
+python3 -c 'import os, sys
+open(sys.argv[2], "w").write("[" * 200000 + os.path.basename(sys.argv[1]))' "$AP2" "$WORK/ap-deep-root/deep/state.json"
+ap_expect "a state nested past the parser's limit that holds the plan's file name" 1 "deep/state.json" "$AP2" "$WORK/ap-deep-root"
+grep -qF 'may name this plan' "$WORK/err" || fail "approved plans: the refusal for a deeply nested state naming the plan does not say it may name it: $(cat "$WORK/err")"
+grep -qF Traceback "$WORK/err" && fail "approved plans: a deeply nested state ended in a traceback"
+python3 -c 'import sys
+open(sys.argv[1], "w").write("[" * 200000)' "$WORK/ap-deep-root2/deep/state.json"
+ap_expect "a state nested past the parser's limit that does not hold the plan's file name" 0 "deep/state.json" "$AP2" "$WORK/ap-deep-root2"
+grep -qF 'skipped' "$WORK/err" || fail "approved plans: the notice for a deeply nested state does not say skipped: $(cat "$WORK/err")"
+grep -qF Traceback "$WORK/err" && fail "approved plans: a deeply nested state ended in a traceback"
+# A plan reached through a symlinked file is the same plan as the file it points to, so a truncated state holding only the real file's name may name it.
+mkdir -p "$WORK/ap-symfile" "$WORK/ap-symfile-root/trunc"
+fr_plan "$WORK/ap-symfile/real.md" Approved "a plan reached through a symlink to its file"
+ln -s real.md "$WORK/ap-symfile/link.md"
+python3 -c 'import json, sys
+open(sys.argv[2], "w").write(json.dumps({"plan": {"path": sys.argv[1]}})[:-2])' "$WORK/ap-symfile/real.md" "$WORK/ap-symfile-root/trunc/state.json"
+ap_expect "a plan reached through a symlinked file and a corrupt state holding only the real file's name" 1 "may name this plan" "$WORK/ap-symfile/link.md" "$WORK/ap-symfile-root"
 # A corrupt state that holds another plan's name does not stand in the way of a plan with an approved receipt, and the notice names it.
 APD="$WORK/ap-2-beside.md"; ap_run beside "$APD" completed
 printf '{"plan": {"path": "/elsewhere/another-plan.md"' > "$WORK/ap-named-root3/other/state.json"

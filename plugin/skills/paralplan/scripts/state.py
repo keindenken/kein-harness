@@ -389,14 +389,31 @@ def _commit(destination: Path, candidate: Dict[str, Any]) -> None:
             temporary_path.unlink()
 
 
+@contextlib.contextmanager
+def _locked(lock_path: Path):
+    """An exclusive `flock` on a file of its own, released when the block ends. The lock file is a sibling of what it guards and no part of it.
+
+    Locks are taken in one order everywhere, `toss.lock` before `board.lock`, so two commands never wait on each other.
+    """
+    Path(lock_path).parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
 def _mutate(board: Path, mutate) -> Any:
-    state = _load_board(board)
-    if state["lifecycle"] == "closed":
-        raise ValueError(f"{board} is closed and takes no write")
-    candidate = copy.deepcopy(state)
-    result = mutate(candidate)
-    _commit(board, candidate)
-    return result
+    # The whole load, validate and replace is one critical section, so two writers never both start from the same board and one of them loses its write.
+    with _locked(Path(board).parent / "board.lock"):
+        state = _load_board(board)
+        if state["lifecycle"] == "closed":
+            raise ValueError(f"{board} is closed and takes no write")
+        candidate = copy.deepcopy(state)
+        result = mutate(candidate)
+        _commit(board, candidate)
+        return result
 
 
 # ---------------------------------------------------------------------------
@@ -492,6 +509,12 @@ def start(run_root: Path, checkout: Path, slug: str, execute_flags: Optional[str
         raise ValueError("slug must be lowercase kebab words")
     if execute_flags is not None and not execute_flags.strip():
         raise ValueError("--execute-flags is empty")
+    # The check for a live board and the write of the new one are one critical section, so two parallel starts cannot both create a board.
+    with _locked(Path(run_root) / ".start.lock"):
+        return _start(run_root, checkout, slug, execute_flags)
+
+
+def _start(run_root: Path, checkout: Path, slug: str, execute_flags: Optional[str]) -> Path:
     live = _live_boards(run_root, checkout)
     if live:
         raise ValueError(f"{live[0]} is already this checkout's live paralplan board; use it, or close it first")
@@ -744,7 +767,7 @@ def status_report(board: Path, state: Dict[str, Any]) -> Tuple[List[str], List[s
     if not state["slots"]:
         lines.append("no slots")
     known = {os.path.realpath(slot["plan"]) for slot in state["slots"]}
-    for item in _unattached(ralplan_root, checkout, known):
+    for item in _unattached(ralplan_root, checkout, known, notices):
         lines.append(item)
     waiting = []
     if open_questions:
@@ -763,17 +786,24 @@ def status_report(board: Path, state: Dict[str, Any]) -> Tuple[List[str], List[s
     return lines, notices
 
 
-def _unattached(ralplan_root: Path, checkout: Path, known_plans: set) -> List[str]:
-    """One line per live ralplan run of this checkout whose plan no slot names."""
+def _unattached(ralplan_root: Path, checkout: Path, known_plans: set, notices: List[str]) -> List[str]:
+    """One line per live ralplan run of this checkout whose plan no slot names. A state that cannot be read or parsed is skipped with a notice, since it may be such a run."""
     lines: List[str] = []
     try:
         entries = sorted(Path(ralplan_root).iterdir()) if Path(ralplan_root).exists() else []
     except OSError:
         return lines
     for entry in entries:
+        state_path = entry / "state.json"
         try:
-            payload = json.loads((entry / "state.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError, RecursionError):
+            payload = json.loads(state_path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError as error:
+            notices.append(f"{state_path} cannot be read ({error.strerror or error}); skipped")
+            continue
+        except (ValueError, RecursionError):
+            notices.append(f"{state_path} cannot be parsed; skipped")
             continue
         if not isinstance(payload, dict) or payload.get("workflow") != "ralplan" or payload.get("lifecycle") not in _ralplan.NONTERMINAL_LIFECYCLES:
             continue
@@ -1079,19 +1109,9 @@ def _require_committed(checkout: Path, plan: Path) -> None:
         raise Refusal(f"{plan} is not committed and not ignored: commit the approved plan first", EXIT_INPUT)
 
 
-@contextlib.contextmanager
-def _toss_lock(board: Path):
-    """An exclusive lock on a file beside the board, held from the first step through the record: a second toss waits, then reads the board with the first one's slot executing. The file is a sibling of `state.json` and no part of the board."""
-    with open(Path(board).parent / "toss.lock", "a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
-
-
 def toss(board: Path, slug: str, owner_ruling: Optional[str], model: Optional[str]) -> str:
-    with _toss_lock(board):
+    # Held from the first step through the record: a second toss waits, then reads the board with the first one's slot executing. It is not `board.lock`, so `ask` does not wait out a whole `toss.sh`.
+    with _locked(Path(board).parent / "toss.lock"):
         return _toss(board, slug, owner_ruling, model)
 
 
@@ -1190,7 +1210,9 @@ def merged(board: Path, slug: str, commit: Optional[str]) -> str:
     if code != 0:
         raise ValueError(f"branch {toss_record['branch']} does not exist")
     tip = tip.strip()
-    runs, _ = _execute_runs(Path(toss_record["worktree"]))
+    runs, unreadable = _execute_runs(Path(toss_record["worktree"]))
+    if unreadable:
+        raise ValueError(f"slot {slug}'s worktree holds something under runs/execute that cannot be read, so nothing shows that its run ended: {unreadable[0]}")
     for state_path, lifecycle, _ in runs:
         if lifecycle in _execute.NONTERMINAL_LIFECYCLES:
             raise ValueError(f"slot {slug}'s worktree still holds the execute run {state_path.parent.name} ({lifecycle}): let it finish, or drop the slot")

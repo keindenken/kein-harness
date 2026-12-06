@@ -408,6 +408,22 @@ def section_unattached():
     after = [line for line in status_lines(env) if line.startswith("unattached:")]
     if after:
         fail(f"a terminal state is listed as unattached: {after}")
+    # A ralplan state that cannot be parsed may be a live run of this checkout, so the scan says it skipped it.
+    junk = env.ralplan_root / "260101-000001-junk" / "state.json"
+    junk.parent.mkdir(parents=True)
+    junk.write_text("not json")
+    result = env.pl("status")
+    if f"{junk} cannot be parsed; skipped" not in result.stderr:
+        fail(f"status skipped an unreadable ralplan state without a notice: {result.stderr.strip()!r}")
+    if os.geteuid() != 0:
+        junk.write_text("{}")
+        junk.chmod(0)
+        try:
+            result = env.pl("status")
+        finally:
+            junk.chmod(0o644)
+        if f"{junk} cannot be read" not in result.stderr or "skipped" not in result.stderr:
+            fail(f"status skipped a ralplan state it could not read without a notice: {result.stderr.strip()!r}")
 
 
 def section_questions():
@@ -1169,6 +1185,67 @@ def section_toss_lock():
     must("status beside the lock file", env.pl("status"))
 
 
+def parallel(env, commands, extra=None):
+    """Every command started at once in the checkout, as (exit code, stdout, stderr) in the order given."""
+    children = [subprocess.Popen([sys.executable, str(PARALPLAN), *command], cwd=str(env.repo), env=env.environ(extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for command in commands]
+    results = []
+    for child in children:
+        out, err = child.communicate()
+        results.append((child.returncode, out.strip(), err.strip()))
+    return results
+
+
+def section_board_lock():
+    count = 12
+    env = Env("board-lock")
+    must("start", env.pl("start", "--slug", "sprint"))
+    # Writers that each load the board, change it and replace it would each start from the same board, and all but one would lose its write.
+    results = parallel(env, [["add", f"slot{number}", "--plan", str(env.plan(f"slot{number}")), "--summary", "s"] for number in range(count)])
+    written = {slug for slug, (code, _, _) in zip((f"slot{number}" for number in range(count)), results) if code == 0}
+    on_board = {slot["slug"] for slot in read(env.board())["slots"]}
+    if len(written) != count or written != on_board:
+        fail(f"{count} parallel adds exited 0 for {len(written)} and left {len(on_board)} slots: {[result for result in results if result[0] != 0]}")
+    results = parallel(env, [["ask", "slot0", "--text", f"question {number}"] for number in range(count)])
+    ids = [out for code, out, _ in results if code == 0]
+    stored = [question["id"] for question in read(env.board())["questions"]]
+    if len(ids) != count or len(set(ids)) != count or sorted(ids) != sorted(stored):
+        fail(f"{count} parallel asks printed {ids} and left {stored} on the board: {[result for result in results if result[0] != 0]}")
+    results = parallel(env, [["answer", question, "--text", f"answer {question}"] for question in stored])
+    answered = [question["id"] for question in read(env.board())["questions"] if question["answer"] is not None]
+    if [code for code, _, _ in results if code != 0] or sorted(answered) != sorted(stored):
+        fail(f"{count} parallel answers left {len(answered)} stored: {[result for result in results if result[0] != 0]}")
+    # Two starts at once for one checkout: one board, and the other is refused.
+    other = Env("board-lock-start")
+    # Many finished fsd runs make the look for a nonterminal one slow, which is the part of `start` between its check for a live board and its write.
+    for number in range(3000):
+        finished = other.board_root.parent / "fsd" / f"260101-{number:06d}-done" / "state.json"
+        finished.parent.mkdir(parents=True)
+        finished.write_text(json.dumps({"workflow": "fsd", "lifecycle": "completed"}))
+    results = parallel(other, [["start", "--slug", f"run{number}"] for number in range(count)])
+    boards = [path for path in other.board_root.glob("*/state.json")]
+    if sum(1 for code, _, _ in results if code == 0) != 1 or len(boards) != 1:
+        fail(f"{count} parallel starts exited {[code for code, _, _ in results]} and left {len(boards)} boards")
+
+
+def section_merged_unreadable():
+    env = Env("merged-unreadable")
+    must("start", env.pl("start", "--slug", "sprint"))
+    planned(env, "first", "- **scope:** `m/a.py`")
+    tossed(env, "first")
+    worktree = worktree_of(env, "first")
+    (worktree / "m").mkdir()
+    (worktree / "m" / "a.py").write_text("a\n")
+    env.commit(worktree / "m" / "a.py", cwd=worktree)
+    env.git("merge", "--no-edit", "first")
+    # A state the run left half written hides whether it ended, so the merge is not recorded.
+    bad = write_ledger(worktree, "260101-000000-run", "active", raw='{"lifecycle": "act')
+    expect("merged beside a truncated execute state", env.pl("merged", "first"), 1, stderr=str(bad))
+    if slot_of(env, "first")["merged"] is not None:
+        fail("merged beside an unreadable execute state recorded a merge")
+    bad.unlink()
+    must("merged once nothing is unreadable", env.pl("merged", "first"))
+
+
 def section_toss_questions():
     env = Env("toss-questions")
     must("start", env.pl("start", "--slug", "sprint"))
@@ -1393,6 +1470,8 @@ SECTIONS = [
     ("toss-slot-gone", section_toss_slot_gone),
     ("toss-diverged", section_toss_diverged),
     ("toss-lock", section_toss_lock),
+    ("board-lock", section_board_lock),
+    ("merged-unreadable", section_merged_unreadable),
     ("toss-questions", section_toss_questions),
     ("unattached", section_unattached),
     ("questions", section_questions),
