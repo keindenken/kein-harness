@@ -145,7 +145,7 @@ handle=$(printf '%s' "$launched" | json_field result.outcome.handle) || die "orc
 [ -n "$handle" ] || handle=$(printf '%s' "$launched" | json_field result.launch.outcome.handle)
 prompt_outcome=$(printf '%s' "$launched" | json_field result.prompt.outcome)
 
-# `orca worktree create` opens a blank shell tab, `Terminal <n>`, that nothing uses once the agent has its own. Close only that: a tab with another title may be a setup hook still running (an install), and the agent's own tab is never touched. Best effort, so a failure here never fails the toss.
+# `orca worktree create` opens a blank shell tab that nothing uses once the agent has its own. Orca titles it `Terminal <n>` or the worktree's name (both seen), so close only a tab with one of those titles: a tab with another title may be a setup hook still running (an install), and the agent's own tab is never touched. Best effort, so a failure here never fails the toss.
 if [ "$here" -eq 0 ] && [ -n "$handle" ]; then
   blanks=$(orca terminal list --worktree "path:$wt_path" --json 2>/dev/null | python3 -c 'import json, re, sys
 try:
@@ -153,8 +153,8 @@ try:
 except Exception:
     rows = []
 for row in rows:
-    if row.get("handle") != sys.argv[1] and not row.get("agentIdentity") and re.fullmatch(r"Terminal \d+", row.get("title") or ""):
-        print(row["handle"])' "$handle") || blanks=
+    if row.get("handle") != sys.argv[1] and not row.get("agentIdentity") and (re.fullmatch(r"Terminal \d+", row.get("title") or "") or row.get("title") == sys.argv[2]):
+        print(row["handle"])' "$handle" "$(basename "$wt_path")") || blanks=
   for blank in $blanks; do
     orca terminal close --terminal "$blank" --tab >/dev/null 2>&1 || :
   done

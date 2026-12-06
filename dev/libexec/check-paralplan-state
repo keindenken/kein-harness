@@ -51,7 +51,7 @@ case "$1" in
     printf '{"ok":true,"result":{"outcome":{"handle":"term_%s"},"prompt":{"outcome":"sent"}}}\\n' "$(basename "$PWD")"
     ;;
   terminal)
-    [ "$2" = list ] && printf '{"ok":true,"result":{"terminals":[{"handle":"term_blank","title":"Terminal 1"},{"handle":"term_setup","title":"setup"},{"handle":"term_%s","title":"run","agentIdentity":"claude"}]}}\\n' "$(basename "$PWD")"
+    [ "$2" = list ] && printf '{"ok":true,"result":{"terminals":[{"handle":"term_blank","title":"Terminal 1"},{"handle":"term_named","title":"%s"},{"handle":"term_setup","title":"setup"},{"handle":"term_%s","title":"run","agentIdentity":"claude"}]}}\\n' "${4##*/}" "${4##*/}"
     ;;
   *) exit 1 ;;
 esac
@@ -761,8 +761,8 @@ def section_toss_basic():
         fail(f"toss made the calls {env.calls()}")
     if "--worktree id:wt-first" not in env.calls()[-1] or "--prompt /kein:execute .agents/kein/plans/first.md --executor lead" not in env.calls()[-1]:
         fail(f"toss launched with {env.calls()[-1]!r}")
-    if env.tidy_calls() != [f"terminal list --worktree path:{wanted} --json", "terminal close --terminal term_blank --tab"]:
-        fail(f"toss tidied terminals with {env.tidy_calls()}, expected a list and a close of the blank tab only")
+    if env.tidy_calls() != [f"terminal list --worktree path:{wanted} --json", "terminal close --terminal term_blank --tab", "terminal close --terminal term_named --tab"]:
+        fail(f"toss tidied terminals with {env.tidy_calls()}, expected a list and a close of the two blank tabs only")
     expect("toss of a slot already tossed", env.pl("toss", "first"), 2, stderr="already tossed")
 
     # An overlap stops the toss, the owner's ruling lets one toss through, and the ruling does not carry to the next.
