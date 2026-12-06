@@ -932,7 +932,12 @@ filing critic@codex:advisory "$WORK/fr11-adv.json"
 # `abort` names the plan in its receipt, `approved` answers whether a plan's latest ralplan run approved its current text, and `toss.sh --execute` refuses a plan that is not. Each case builds its own plan file and run directory, named explicitly, so a run id carries no time.
 AROOT="$WORK/ap-root"
 mkdir -p "$AROOT"
-# ap_run <name> <plan file> <final: active|completed|aborted> [plan body]: a ralplan run on that plan, left in that lifecycle. The plan file is written here when it is not there yet.
+# ap_run <name> <plan file> <final> [plan body]: a ralplan run on that plan, left in that lifecycle. The plan file is written here when it is not there yet.
+# `aborted` is start then abort, so no lane reviewed it and its receipt carries `unreviewed`. The other aborted finals leave a trace of a review, each of a different kind, and so supersede an earlier approval:
+#   aborted-filed     a round opened and one lane filed a report
+#   aborted-reopened  the same, then `reopen-lane`, which leaves only a superseded file
+#   aborted-blocked   a round opened and `block --findings`, with nothing filed
+#   aborted-revised   the same, then `revised`, which clears the state and leaves only the round's findings file
 ap_run() {
   aname=$1; aplan=$2; afinal=$3
   AST="$AROOT/$aname/state.json"
@@ -942,6 +947,22 @@ ap_run() {
   case $afinal in
     active) return 0 ;;
     aborted) $CMD abort "$AST" --reason "approved check" >/dev/null 2>"$WORK/err" || fail "approved plans: abort of $aname failed: $(cat "$WORK/err")" ;;
+    aborted-*)
+      fr_plan "$aplan" "In Review" "$(sed -n '$p' "$aplan")"
+      $CMD open "$AST" >/dev/null 2>"$WORK/err" || fail "approved plans: open of $aname failed: $(cat "$WORK/err")"
+      case $afinal in
+        aborted-filed|aborted-reopened)
+          fr_report "$WORK/ap-$aname-report.json" PASS "$(fr_hash "$AST")" "[]"
+          $CMD file-report "$AST" --lane architect@claude <"$WORK/ap-$aname-report.json" >/dev/null 2>"$WORK/err" || fail "approved plans: file-report of $aname failed: $(cat "$WORK/err")"
+          [ "$afinal" = aborted-filed ] || $CMD reopen-lane "$AST" --lane architect@claude >/dev/null 2>"$WORK/err" || fail "approved plans: reopen-lane of $aname failed: $(cat "$WORK/err")" ;;
+        aborted-blocked|aborted-revised)
+          $CMD block "$AST" --findings "$WORK/f.json" >/dev/null 2>"$WORK/err" || fail "approved plans: block of $aname failed: $(cat "$WORK/err")"
+          if [ "$afinal" = aborted-revised ]; then
+            fr_plan "$aplan" "In Review" "revised body of $aname"
+            $CMD revised "$AST" >/dev/null 2>"$WORK/err" || fail "approved plans: revised of $aname failed: $(cat "$WORK/err")"
+          fi ;;
+      esac
+      $CMD abort "$AST" --reason "approved check" >/dev/null 2>"$WORK/err" || fail "approved plans: abort of $aname failed: $(cat "$WORK/err")" ;;
     completed)
       fr_plan "$aplan" "In Review" "$(sed -n '$p' "$aplan")"
       $CMD open "$AST" >/dev/null 2>"$WORK/err" || fail "approved plans: open of $aname failed: $(cat "$WORK/err")"
@@ -1033,16 +1054,17 @@ ap_run zq-live "$AP2" active
 ap_expect "a live run beside an older completed receipt" 1 "zq-live" "$AP2"
 grep -qF active "$WORK/err" || fail "approved plans: the refusal for a live run does not name its lifecycle"
 # Ordering is by the receipts' stamps, and the ids are chosen to sort the other way: a stamp one second later is the later receipt.
-AP2="$WORK/ap-2-order-a.md"; ap_run y-first "$AP2" completed; sleep 1; ap_run x-second "$AP2" aborted
+# The aborted receipts that decide in the cases below, and in the tie after them, are reviewed ones (`aborted-filed`): an unreviewed one no longer supersedes a completed receipt, so the stamp ordering is shown over a run a lane read.
+AP2="$WORK/ap-2-order-a.md"; ap_run y-first "$AP2" completed; sleep 1; ap_run x-second "$AP2" aborted-filed
 ap_expect "an aborted receipt later than a completed one, ids sorting the other way" 1 "x-second" "$AP2"
 AP2="$WORK/ap-2-order-b.md"; ap_run b-first "$AP2" aborted; sleep 1; ap_run a-second "$AP2" completed
 ap_expect "a completed receipt later than an aborted one, ids sorting the other way" 0 - "$AP2"
 AP2="$WORK/ap-2-order-c.md"; ap_run m-first "$AP2" aborted; sleep 1; ap_run n-second "$AP2" completed
 ap_expect "a completed receipt later than an aborted one, ids sorting the same way" 0 - "$AP2"
-AP2="$WORK/ap-2-order-d.md"; ap_run p-first "$AP2" completed; sleep 1; ap_run q-second "$AP2" aborted
+AP2="$WORK/ap-2-order-d.md"; ap_run p-first "$AP2" completed; sleep 1; ap_run q-second "$AP2" aborted-filed
 ap_expect "an aborted receipt later than a completed one, ids sorting the same way" 1 "q-second" "$AP2"
 # A tie on the stamp is broken toward the aborted receipt, whatever the ids: the two receipts are given the same stamp by hand.
-AP2="$WORK/ap-2-tie.md"; ap_run t-aaa "$AP2" completed; ap_run t-zzz "$AP2" aborted
+AP2="$WORK/ap-2-tie.md"; ap_run t-aaa "$AP2" completed; ap_run t-zzz "$AP2" aborted-filed
 python3 - "$AROOT/t-aaa/state.json" "$AROOT/t-zzz/state.json" <<'EOF'
 import json, sys
 done, abort = (json.load(open(path)) for path in sys.argv[1:3])
@@ -1129,6 +1151,106 @@ if [ "$(id -u)" -ne 0 ]; then
   chmod 644 "$WORK/ap-lockedstate-root/r/state.json"
 fi
 
+# 2b. An aborted run no lane reviewed does not revoke an earlier approval.
+# `abort` writes `unreviewed: true` when the state holds no verdict, finding or closure, the run directory holds no round-<n>-findings.json and the lane-reports directory holds no file at all; `approved` passes over such a receipt while another terminal receipt exists. Each of the three traces of a review below keeps the abort superseding.
+unrev() { python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+raise SystemExit(0 if receipt["lifecycle"] == "aborted" and receipt.get("unreviewed") is True else 1)' "$1"; }
+no_unrev() { python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+raise SystemExit(0 if receipt["lifecycle"] == "aborted" and "unreviewed" not in receipt else 1)' "$1"; }
+# The coordinator's case: approved and closed, then a re-review run opened on the same plan and aborted before any lane filed. `start` required the plan to read Draft, and an abort leaves the file as it was.
+AP2="$WORK/ap-2b-owner.md"; ap_run uo-done "$AP2" completed; sleep 1; ap_run uo-abort "$AP2" aborted
+unrev "$AROOT/uo-abort/state.json" || fail "approved plans: an abort with no lane filed and no round recorded did not write unreviewed: true"
+grep -qx 'Status: Draft' "$AP2" || fail "approved plans: the plan does not read Status: Draft after the second run's abort, which the case relies on"
+ap_expect "an approved plan, then an unreviewed aborted run on its unchanged text" 0 - "$AP2"
+# A round opened and nothing filed or recorded is still unreviewed.
+AP2="$WORK/ap-2b-opened.md"; ap_run uq-done "$AP2" completed; sleep 1
+ap_run uq-abort "$AP2" active
+fr_plan "$AP2" "In Review" "$(sed -n '$p' "$AP2")"
+$CMD open "$AROOT/uq-abort/state.json" >/dev/null 2>"$WORK/err" || fail "approved plans: open of uq-abort failed: $(cat "$WORK/err")"
+$CMD abort "$AROOT/uq-abort/state.json" --reason r >/dev/null 2>"$WORK/err" || fail "approved plans: abort of uq-abort failed: $(cat "$WORK/err")"
+unrev "$AROOT/uq-abort/state.json" || fail "approved plans: an abort of an opened round with nothing filed did not write unreviewed: true"
+ap_expect "an approved plan, then an aborted run whose round opened and nothing was filed" 0 - "$AP2"
+# The body edited before the second run: the completed receipt still decides, and it names a changed text, not the aborted run.
+AP2="$WORK/ap-2b-edited.md"; ap_run ue-done "$AP2" completed
+fr_plan "$AP2" Approved "body edited after the approval"
+sleep 1; ap_run ue-abort "$AP2" aborted
+ap_expect "an approved plan edited, then an unreviewed aborted run" 1 "text has changed" "$AP2"
+{ grep -qF ue-done "$WORK/err" && ! grep -qF ue-abort "$WORK/err"; } || fail "approved plans: the refusal names '$(cat "$WORK/err")', expected the completed run and not the aborted one"
+# Unreviewed aborts alone refuse as an aborted run always did, and the later of two unreviewed aborts is the one named.
+AP2="$WORK/ap-2b-only.md"; ap_run un-first "$AP2" aborted; sleep 1; ap_run un-second "$AP2" aborted
+ap_expect "only unreviewed aborted runs" 1 "un-second" "$AP2"
+# Traces of a review keep the abort superseding, and its receipt carries no `unreviewed` key.
+n=0
+for final in aborted-filed aborted-reopened aborted-blocked aborted-revised; do
+  n=$((n + 1)); AP2="$WORK/ap-2b-rev$n.md"
+  ap_run "rv$n-done" "$AP2" completed; sleep 1; ap_run "rv$n-abort" "$AP2" "$final"
+  no_unrev "$AROOT/rv$n-abort/state.json" || fail "approved plans: $final: the aborted receipt carries unreviewed or is not an aborted receipt"
+  ap_expect "an approved plan, then $final" 1 "rv$n-abort" "$AP2"
+done
+# Each trace is the only one its run left: a reopened lane leaves a superseded file and no current one, and a revised round leaves its findings file with the state cleared and no reports directory at all.
+{ ls "$AROOT/rv2-abort/lane-reports/round-1" | grep -q 'superseded' && [ ! -e "$AROOT/rv2-abort/lane-reports/round-1/architect@claude.json" ]; } || fail "approved plans: aborted-reopened did not leave only a superseded file"
+{ [ -f "$AROOT/rv4-abort/round-1-findings.json" ] && [ ! -e "$AROOT/rv4-abort/lane-reports" ]; } || fail "approved plans: aborted-revised did not leave the round's findings file and nothing else"
+
+# Forgery: the flag is derived from evidence, and `checkpoint` is held to the same evidence as `abort`.
+# The receipt `abort` wrote, with `unreviewed: true`, is put over the state it was written from: a hand candidate checkpointed over the pre-abort state.
+forged() { fname=$1; fmode=$2; fvalue=$3
+  FDST="$AROOT/forge-$fname/state.json"; FPL="$WORK/ap-forge-$fname.md"
+  fr_plan "$FPL" Draft "forge body $fname"
+  $CMD start "$FDST" --plan "$FPL" --summary forge --lanes architect@claude,critic@claude >/dev/null 2>"$WORK/err" || fail "approved plans: start of forge-$fname failed: $(cat "$WORK/err")"
+  fr_plan "$FPL" "In Review" "forge body $fname"
+  $CMD open "$FDST" >/dev/null 2>"$WORK/err" || fail "approved plans: open of forge-$fname failed: $(cat "$WORK/err")"
+  case $fmode in
+    finding|closure)
+      python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+if sys.argv[3] == "finding":
+    state["findings"] = [{"lane": "critic@claude", "claim": "c", "evidence": "e", "impact": "i", "required_correction": "r", "blocking": None}]
+else:
+    state["closure"] = [{"lane": "critic@claude", "finding": "c", "disposition": "CLOSED", "evidence": "gone"}]
+json.dump(state, open(sys.argv[2], "w"))' "$FDST" "$WORK/ap-forge-$fname-hand.json" "$fmode"
+      $CMD checkpoint "$FDST" "$WORK/ap-forge-$fname-hand.json" >/dev/null 2>"$WORK/err" || fail "approved plans: hand checkpoint of forge-$fname failed: $(cat "$WORK/err")" ;;
+    filed) fr_report "$WORK/ap-forge-$fname.json" PASS "$(fr_hash "$FDST")" "[]"
+           $CMD file-report "$FDST" --lane architect@claude <"$WORK/ap-forge-$fname.json" >/dev/null 2>"$WORK/err" || fail "approved plans: file-report of forge-$fname failed: $(cat "$WORK/err")" ;;
+    verdicts) fr_plan "$FPL" "Approved — forge check" "forge body $fname"
+              $CMD approve "$FDST" >/dev/null 2>"$WORK/err" || fail "approved plans: approve of forge-$fname failed: $(cat "$WORK/err")" ;;
+  esac
+  cp "$FDST" "$WORK/ap-forge-$fname-pre.json"
+  $CMD abort "$FDST" --reason r >/dev/null 2>"$WORK/err" || fail "approved plans: abort of forge-$fname failed: $(cat "$WORK/err")"
+  case $fmode in none) ;; *) no_unrev "$FDST" || fail "approved plans: abort of forge-$fname wrote unreviewed over a run with a trace of review in $fmode" ;; esac
+  python3 -c 'import json, sys
+receipt = json.load(open(sys.argv[1]))
+value = json.loads(sys.argv[3])
+if value is None:
+    receipt.pop("unreviewed", None)
+else:
+    receipt["unreviewed"] = value
+json.dump(receipt, open(sys.argv[2], "w"))' "$FDST" "$WORK/ap-forge-$fname-candidate.json" "$fvalue"
+  cp "$WORK/ap-forge-$fname-pre.json" "$FDST"
+  cp "$FDST" "$WORK/ap-forge-$fname-bytes.json"
+  status=0; $CMD checkpoint "$FDST" "$WORK/ap-forge-$fname-candidate.json" >/dev/null 2>"$WORK/err" || status=$?
+}
+forged filed filed true
+{ [ "$status" -ne 0 ] && grep -qF 'unreviewed` needs a run no lane reviewed' "$WORK/err" && cmp -s "$WORK/ap-forge-filed-bytes.json" "$AROOT/forge-filed/state.json"; } || fail "approved plans: unreviewed: true over a run a lane filed on exited $status and said '$(cat "$WORK/err")', expected the refusal naming the evidence and the state left as it was"
+forged verdicts verdicts true
+{ [ "$status" -ne 0 ] && grep -qF 'unreviewed` needs a run no lane reviewed' "$WORK/err" && cmp -s "$WORK/ap-forge-verdicts-bytes.json" "$AROOT/forge-verdicts/state.json"; } || fail "approved plans: unreviewed: true over a run with verdicts exited $status and said '$(cat "$WORK/err")', expected the refusal naming the evidence and the state left as it was"
+# The state half of the evidence: a finding or a closure entry recorded in the state, with every verdict null and nothing on disk, is a trace of review by itself. Each is a hand checkpoint over the live state, so the run directory holds only state.json.
+for trace in finding closure; do
+  forged "$trace" "$trace" true
+  { [ "$status" -ne 0 ] && grep -qF 'unreviewed` needs a run no lane reviewed' "$WORK/err" && cmp -s "$WORK/ap-forge-$trace-bytes.json" "$AROOT/forge-$trace/state.json"; } || fail "approved plans: unreviewed: true over a run whose state holds a $trace exited $status and said '$(cat "$WORK/err")', expected the refusal naming the evidence and the state left as it was"
+  [ "$(ls "$AROOT/forge-$trace" | tr '\n' ' ')" = "state.json " ] || fail "approved plans: the $trace forgery run directory holds more than state.json: $(ls "$AROOT/forge-$trace" | tr '\n' ' ')"
+done
+# The same candidate over a run with nothing filed and no findings is accepted: `checkpoint` is held to the evidence, not forbidden the flag.
+forged bare none true
+{ [ "$status" -eq 0 ] && unrev "$AROOT/forge-bare/state.json"; } || fail "approved plans: unreviewed: true over a run with nothing filed exited $status and said '$(cat "$WORK/err")', expected it accepted"
+# The flag's value is true or absent. The field-set check no longer refuses it, so this is the value's own text.
+for bad in false '"yes"' 1; do
+  case $bad in false) bname=false ;; 1) bname=one ;; *) bname=yes ;; esac
+  forged "bad$bname" none "$bad"
+  { [ "$status" -ne 0 ] && grep -qF 'unreviewed` is present only as true' "$WORK/err"; } || fail "approved plans: unreviewed: $bad exited $status and said '$(cat "$WORK/err")', expected the refusal naming that the field is present only as true"
+done
+
 # 3. toss.sh --execute, with an orca stub that records any call and fails, and the state root on a scratch repository.
 TREPO="$WORK/toss-repo"; STUB="$WORK/toss-stub"; MARK="$WORK/toss-orca-called"
 mkdir -p "$TREPO/plans" "$STUB"
@@ -1163,6 +1285,15 @@ mkdir -p "$TROOT/junk-unrelated"; printf 'not json' > "$TROOT/junk-unrelated/sta
 toss "$TP" --execute
 { [ "$status" -eq 1 ] && [ -e "$MARK" ] && grep -qF 'Orca app is not reachable' "$WORK/err" && grep -qF 'junk-unrelated/state.json cannot be parsed' "$WORK/err"; } || fail "approved plans: toss --execute over an approved plan beside an unrelated corrupt state exited $status and said '$(cat "$WORK/err")', expected the stub and the skip notice"
 rm -rf "$TROOT/junk-unrelated"
+# An approved plan followed by an aborted run no lane reviewed still passes the gate, and toss reads no Status line: the plan reads Draft here, as the abort left it.
+TP="$TREPO/plans/unrev-plan.md"; tossrun zq-tuap "$TP" completed; sleep 1; tossrun zq-tuab "$TP" aborted
+grep -qx 'Status: Draft' "$TP" || fail "approved plans: the toss plan does not read Status: Draft after the unreviewed abort"
+toss "$TP" --execute
+{ [ "$status" -eq 1 ] && [ -e "$MARK" ] && grep -qF 'Orca app is not reachable' "$WORK/err"; } || fail "approved plans: toss --execute over an approved plan then an unreviewed aborted run exited $status and said '$(cat "$WORK/err")', expected exit 1 at the orca stub"
+# The same with a reviewed abort is refused, naming that run, and orca is not called.
+TP="$TREPO/plans/reviewed-abort-plan.md"; tossrun zq-trap "$TP" completed; sleep 1; tossrun zq-trab "$TP" aborted-filed
+toss "$TP" --execute
+{ [ "$status" -eq 2 ] && grep -qF zq-trab "$WORK/err" && [ ! -e "$MARK" ]; } || fail "approved plans: toss --execute over an approved plan then a reviewed aborted run exited $status, said '$(cat "$WORK/err")' or called orca"
 # A plan whose only run is aborted is refused.
 TP="$TREPO/plans/aborted-plan.md"; tossrun zq-tabt "$TP" aborted
 toss "$TP" --execute

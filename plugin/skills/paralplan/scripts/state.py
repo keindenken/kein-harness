@@ -682,16 +682,6 @@ def questions_report(state: Dict[str, Any]) -> List[str]:
     return lines or ["no open or undelivered questions"]
 
 
-def _latest_terminal(matches: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """The latest receipt among `matches` by its own stamp, an aborted one winning a tie, as `approved` reads them."""
-    terminal = []
-    for item in matches:
-        stamp = item.get("completed_at") if item.get("lifecycle") == "completed" else item.get("aborted_at")
-        if item.get("lifecycle") in _ralplan.TERMINAL_LIFECYCLES and _valid_timestamp(stamp):
-            terminal.append((datetime.fromisoformat(stamp), item.get("lifecycle") == "aborted", item))
-    return max(terminal, key=lambda entry: entry[:2])[2] if terminal else None
-
-
 def _ralplan_view(slot: Dict[str, Any], ralplan_root: Path, checkout: Path) -> Tuple[str, str, Optional[str], List[str]]:
     """The slot's ralplan stage, its detail, the state path (relative to the checkout) of the run that decided it, and notices."""
     plan = Path(slot["plan"])
@@ -719,7 +709,7 @@ def _ralplan_view(slot: Dict[str, Any], ralplan_root: Path, checkout: Path) -> T
         if phase == "revising":
             return "revising", f"r{number}", where(item), notices
         return "drafting", "" if phase == "drafting" else str(phase), where(item), notices
-    latest = _latest_terminal(matches)
+    latest = _ralplan.decisive_receipt(matches)
     if latest is None:
         return "drafting", "", None, notices
     if latest["lifecycle"] == "aborted":
@@ -1082,7 +1072,7 @@ def _require_approved(plan: Path, ralplan_root: Path) -> None:
         raise Refusal(f"{plan} cannot be read ({error})", EXIT_INPUT)
     if problem is not None:
         raise Refusal(problem, EXIT_INPUT)
-    latest = _latest_terminal(matches)
+    latest = _ralplan.decisive_receipt(matches)
     if latest is None or latest.get("lifecycle") != "completed":
         raise Refusal(f"no completed ralplan run names {plan}", EXIT_INPUT)
 

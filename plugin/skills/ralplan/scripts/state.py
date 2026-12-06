@@ -108,7 +108,8 @@ ABORTED_FIELDS = frozenset({
     "reason",
 })
 # `plan` names the artifact the run was reviewing, copied from the state `abort` compacts, so `approved` can tell an aborted run from no run. A receipt written before it has none and stays invisible to `approved`.
-ABORTED_OPTIONAL = frozenset({"flow", "plan"})
+# `unreviewed` is present only as true: no lane reviewed the run and no round recorded anything, which `abort` derives from the state and the run directory and `_commit` re-derives on every route, so `approved` does not let such a receipt displace an earlier approval.
+ABORTED_OPTIONAL = frozenset({"flow", "plan", "unreviewed"})
 ABORTED_PLAN_FIELDS = frozenset({"path", "review_sha256"})
 PLAN_FIELDS = frozenset({"path", "artifact_sha256", "review_sha256", "status"})
 COMPLETED_PLAN_FIELDS = frozenset({"path", "artifact_sha256", "review_sha256"})
@@ -503,6 +504,31 @@ def _reviewed_findings(payload: Dict[str, Any]) -> List[Any]:
     return findings + fixed
 
 
+UNREVIEWED_REFUSAL = "`unreviewed` needs a run no lane reviewed: a verdict, a finding, a closure, a recorded round or a filed report stands over this one"
+
+
+def _state_unreviewed(state: Dict[str, Any]) -> bool:
+    """Whether the saved state holds no verdict, no finding and no closure: nothing a lane said stands in it."""
+    verdicts = state.get("verdicts")
+    return (
+        isinstance(verdicts, dict)
+        and all(value is None for value in verdicts.values())
+        and state.get("findings") == []
+        and state.get("closure") == []
+    )
+
+
+def _run_dir_unreviewed(run_dir: Path) -> bool:
+    """Whether the run directory holds no round's findings file and no file at all under its lane-reports directory, a superseded one included.
+
+    A round the lead blocked leaves `round-<n>-findings.json`, and a lane that filed leaves a report even after `reopen-lane` moves it aside; the state forgets both once `revised` or `open` clears it, so only the directory still says the run was reviewed.
+    """
+    if any(run_dir.glob("round-*-findings.json")):
+        return False
+    reports = _lane_reports.reports_dir(run_dir)
+    return not (reports.exists() and any(not path.is_dir() for path in reports.rglob("*")))
+
+
 def validate_state(payload: Any) -> List[str]:
     if not isinstance(payload, dict):
         return ["State must be a JSON object"]
@@ -605,6 +631,8 @@ def validate_state(payload: Any) -> List[str]:
                     errors.append("Aborted receipt plan requires a path")
                 if not _valid_hash(plan.get("review_sha256")):
                     errors.append("Aborted receipt plan requires a valid review_sha256")
+        if "unreviewed" in payload and payload["unreviewed"] is not True:
+            errors.append("`unreviewed` is present only as true")
         if not _valid_timestamp(payload.get("aborted_at")):
             errors.append("Aborted receipt requires timezone-aware aborted_at")
         if not isinstance(payload.get("reason"), str) or not payload["reason"]:
@@ -639,6 +667,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
     if previous.get("lifecycle") in TERMINAL_LIFECYCLES:
         errors.append("Terminal state cannot transition")
         return errors
+    if candidate.get("lifecycle") == "aborted" and candidate.get("unreviewed") is True and not _state_unreviewed(previous):
+        errors.append(UNREVIEWED_REFUSAL)
     if previous.get("flow") != candidate.get("flow"):
         errors.append("Transition cannot change flow")
     if candidate.get("lifecycle") in NONTERMINAL_LIFECYCLES:
@@ -868,6 +898,8 @@ def _commit(destination: Path, candidate: Dict[str, Any]) -> None:
     errors = validate_transition(previous, candidate)
     if errors:
         raise ValueError("; ".join(errors))
+    if candidate["lifecycle"] == "aborted" and candidate.get("unreviewed") is True and not _run_dir_unreviewed(destination.parent):
+        raise ValueError(UNREVIEWED_REFUSAL)
     if candidate["lifecycle"] in NONTERMINAL_LIFECYCLES | {"completed"}:
         plan_path = Path(candidate["plan"]["path"])
         plan_errors = validate_plan(plan_path)
@@ -1316,6 +1348,9 @@ def abort(destination: Path, reason: str) -> None:
     plan = state.get("plan")
     if isinstance(plan, dict) and plan.get("path") and plan.get("review_sha256"):
         receipt["plan"] = {"path": plan["path"], "review_sha256": plan["review_sha256"]}
+    # Derived, never asked: a flag the caller passed would be the lead's word with nothing under it.
+    if _state_unreviewed(state) and _run_dir_unreviewed(destination.parent):
+        receipt["unreviewed"] = True
     _commit(destination, receipt)
 
 
@@ -1384,10 +1419,26 @@ def plan_runs(plan_path: Path, run_root: Path) -> Tuple[List[Dict[str, Any]], Op
     return matches, None, notices
 
 
+def decisive_receipt(matches: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The terminal receipt that decides a plan among `matches`, the validated states that name it, or None when none is terminal.
+
+    It is the latest by the timezone-aware stamp each lifecycle requires, because a run id does not always carry a time, and an aborted receipt wins a tie on the stamp. A receipt aborted with `unreviewed` is passed over while any other terminal receipt exists, because no lane read that run and it has nothing to say against an earlier approval; when every terminal receipt is such an abort, the latest of them decides, and it refuses like any aborted run.
+    """
+    terminal = []
+    for item in matches:
+        stamp = item.get("completed_at") if item.get("lifecycle") == "completed" else item.get("aborted_at")
+        if item.get("lifecycle") in TERMINAL_LIFECYCLES and _valid_timestamp(stamp):
+            terminal.append((datetime.fromisoformat(stamp), item))
+    if not terminal:
+        return None
+    standing = [pair for pair in terminal if not (pair[1]["lifecycle"] == "aborted" and pair[1].get("unreviewed") is True)]
+    return max(standing or terminal, key=lambda pair: (pair[0], pair[1]["lifecycle"] == "aborted"))[1]
+
+
 def approved(plan_path: Path, run_root: Path) -> Optional[str]:
     """None when the plan may be executed as an approved one, else one line saying which run stands in the way and why.
 
-    A plan no ralplan run names is not refused: nothing reviewed it and nothing is open. `plan_runs` says which states are read and which are refused or skipped, and a skipped state is noticed on stderr. Any nonterminal run is a review still open. Otherwise the latest terminal receipt decides, by the timezone-aware stamp each lifecycle requires, because a run id does not always carry a time, and an aborted receipt wins a tie on the stamp: it must be `completed` at the plan's current review hash.
+    A plan no ralplan run names is not refused: nothing reviewed it and nothing is open. `plan_runs` says which states are read and which are refused or skipped, and a skipped state is noticed on stderr. Any nonterminal run is a review still open. Otherwise `decisive_receipt` picks the receipt that decides: it must be `completed` at the plan's current review hash.
     """
     matches, refusal, notices = plan_runs(plan_path, run_root)
     for notice in notices:
@@ -1398,14 +1449,9 @@ def approved(plan_path: Path, run_root: Path) -> Optional[str]:
     if live:
         item = live[0]
         return f"{item.get('run_id')} is a ralplan run on this plan that is {item.get('lifecycle')}: its review is still open, so the plan is not approved"
-    terminal = []
-    for item in matches:
-        stamp = item.get("completed_at") if item.get("lifecycle") == "completed" else item.get("aborted_at")
-        if item.get("lifecycle") in TERMINAL_LIFECYCLES and _valid_timestamp(stamp):
-            terminal.append((datetime.fromisoformat(stamp), item))
-    if not terminal:
+    latest = decisive_receipt(matches)
+    if latest is None:
         return None
-    latest = max(terminal, key=lambda pair: (pair[0], pair[1]["lifecycle"] == "aborted"))[1]
     if latest["lifecycle"] == "aborted":
         return f"{latest.get('run_id')} is the latest ralplan run on this plan and it is aborted, so the plan is not approved"
     if latest["plan"]["review_sha256"] != review_sha256(Path(plan_path)):
