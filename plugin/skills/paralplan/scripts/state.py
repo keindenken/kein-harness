@@ -5,12 +5,14 @@ import argparse
 import contextlib
 import copy
 from datetime import datetime
+import fcntl
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -50,6 +52,12 @@ NONTERMINAL_FSD = frozenset({"active", "paused"})
 _SKILLS_ROOT = Path(__file__).resolve().parents[2]
 _LIBEXEC = Path(__file__).resolve().parents[3] / "libexec"
 STATE_DIR_SCRIPT = _LIBEXEC / "ocs-state-dir"
+TOSS_SCRIPT = _SKILLS_ROOT / "toss" / "scripts" / "toss.sh"
+# The exit codes of the toss gate: 2 for a refusal about the slot, approval, commit or handle, 3 for a scope or footprint the owner has to rule on; toss.sh's own code otherwise.
+EXIT_INPUT = 2
+EXIT_OVERLAP = 3
+# What an execute run writes under a worktree is its own ledger and never part of what it changed.
+LEDGER_PREFIX = ".agents/kein/runs/"
 
 
 def _import_path(path: Path, name: str):
@@ -63,6 +71,8 @@ def _import_path(path: Path, name: str):
 
 # ralplan's own scan answers every question about a plan's runs, so the board imports it by path and stores nothing of what it returns.
 _ralplan = _import_path(_SKILLS_ROOT / "ralplan" / "scripts" / "state.py", "_kein_paralplan_ralplan_state")
+# execute's own reading of a scope entry and of two entries meeting, so the gate cannot drift from what `dispatch` enforces.
+_execute = _import_path(_SKILLS_ROOT / "execute" / "scripts" / "state.py", "_kein_paralplan_execute_state")
 _lane_reports = _import_path(_LIBEXEC / "lib" / "lane_reports.py", "_kein_paralplan_lane_reports")
 _flow = _import_path(_LIBEXEC / "lib" / "flow.py", "_kein_paralplan_flow")
 
@@ -86,6 +96,14 @@ def _text(value: Any) -> bool:
 
 def _one_line(text: str) -> str:
     return " ".join(text.split())
+
+
+class Refusal(ValueError):
+    """A refusal that carries its own exit code. An empty message prints nothing, for a child that already said why."""
+
+    def __init__(self, message: str, code: int):
+        super().__init__(message)
+        self.code = code
 
 
 def _exact_keys(label: str, value: Any, required: frozenset, optional: frozenset = frozenset()) -> List[str]:
@@ -767,16 +785,467 @@ def _unattached(ralplan_root: Path, checkout: Path, known_plans: set) -> List[st
             lines.append(f"unattached: {payload.get('run_id')} {named}")
     return lines
 
+# ---------------------------------------------------------------------------
+# The toss gate (D6) and the merge record. Nothing here writes the board until toss.sh has succeeded.
+
+SCOPE_LINE = re.compile(r"^\s*(?:[-*]\s+)?(?:\*\*)?scope\s*(?:\*\*)?\s*:(?:\*\*)?(.*)$", re.IGNORECASE)
+TASK_HEADING = re.compile(r"^###\s+(.*?)\s*$")
+BACKTICK_SPAN = re.compile(r"`([^`]+)`")
+
+
+def _scope_problem(entry: str) -> Optional[str]:
+    """Why an entry cannot be compared with the repository-relative paths a footprint holds, or `None`."""
+    if not entry:
+        return "is empty"
+    if os.path.isabs(entry) or entry.startswith("~"):
+        return "is an absolute path, and a footprint holds repository-relative paths"
+    if ".." in entry.replace("\\", "/").split("/"):
+        return "has a .. part, and a footprint holds paths that stay inside the repository"
+    return _execute._scope_entry_problem(entry)
+
+
+def plan_scopes(text: str) -> Tuple[List[Tuple[str, str]], List[str], bool]:
+    """The scope entries a plan's tasks declare, the problems with its scope lines, and whether it has any scope line.
+
+    A scope line is a line that, after an optional list marker and optional emphasis, starts with `scope` and a colon; its entries are its backtick spans. An entry that is not a literal path or directory is a problem and is left out of the entries. The task is the nearest preceding `###` heading.
+    """
+    entries: List[Tuple[str, str]] = []
+    problems: List[str] = []
+    seen = False
+    task = "(no task heading)"
+    for line in text.splitlines():
+        heading = TASK_HEADING.match(line)
+        if heading is not None:
+            task = _one_line(heading.group(1)) or task
+            continue
+        match = SCOPE_LINE.match(line)
+        if match is None:
+            continue
+        seen = True
+        spans = [span.strip() for span in BACKTICK_SPAN.findall(match.group(1))]
+        if not spans:
+            problems.append(f"{task} scope line names no backtick entry")
+        for span in spans:
+            problem = _scope_problem(span)
+            if problem:
+                problems.append(f"{task} scope entry {span!r} {problem}")
+            else:
+                entries.append((task, span))
+    return entries, problems, seen
+
+
+def _git(cwd: Path, *args: str) -> Tuple[int, str, str]:
+    result = subprocess.run(["git", "-C", str(cwd), *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    return result.returncode, os.fsdecode(result.stdout), os.fsdecode(result.stderr).strip()
+
+
+def _git_out(cwd: Path, *args: str) -> str:
+    code, out, err = _git(cwd, *args)
+    if code != 0:
+        raise ValueError(f"git {' '.join(args)} failed in {cwd}: {err or code}")
+    return out.strip()
+
+
+def _is_ancestor(cwd: Path, older: str, newer: str) -> bool:
+    code, _, err = _git(cwd, "merge-base", "--is-ancestor", older, newer)
+    if code not in (0, 1):
+        raise ValueError(f"git merge-base --is-ancestor failed in {cwd}: {err or code}")
+    return code == 0
+
+
+def _status_paths(out: str) -> List[str]:
+    items = out.split("\0")
+    paths: List[str] = []
+    index = 0
+    while index < len(items):
+        item = items[index]
+        index += 1
+        if len(item) < 4:
+            continue
+        paths.append(item[3:])
+        if ("R" in item[:2] or "C" in item[:2]) and index < len(items):
+            paths.append(items[index])
+            index += 1
+    return paths
+
+
+def _probe(path: Path) -> Tuple[str, str]:
+    """What `path` is, by `os.stat` so that a permission error is never read as absence: `missing`, `dir`, `file`, `other`, or `error` with a line saying why."""
+    try:
+        mode = os.stat(path).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing", ""
+    except OSError as error:
+        return "error", f"{path} cannot be read ({error.strerror or error})"
+    if stat.S_ISDIR(mode):
+        return "dir", ""
+    return ("file" if stat.S_ISREG(mode) else "other"), ""
+
+
+def _execute_runs(worktree: Path) -> Tuple[List[Tuple[Path, str, List[str]]], List[str]]:
+    """The execute runs under a worktree as (state path, lifecycle, scopes of every task) triples, and a line for each path or state that cannot be read.
+
+    Only an absent path is no run. A directory or state file git or the filesystem refuses to show, or one that is not what an execute run leaves, hides what it holds and is a line of its own.
+    """
+    runs: List[Tuple[Path, str, List[str]]] = []
+    problems: List[str] = []
+    directory = Path(worktree) / ".agents" / "kein" / "runs" / "execute"
+    kind, message = _probe(directory)
+    if kind == "missing":
+        return runs, problems
+    if kind != "dir":
+        return runs, [message or f"{directory} is not a directory"]
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError as error:
+        return runs, [f"{directory} cannot be listed ({error.strerror or error})"]
+    for name in names:
+        state_path = directory / name / "state.json"
+        kind, message = _probe(state_path)
+        if kind == "missing":
+            continue
+        if kind != "file":
+            problems.append(message or f"{state_path} is not a file")
+            continue
+        try:
+            payload = json.loads(state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError) as error:
+            problems.append(f"{state_path} cannot be read as an execute state ({error})")
+            continue
+        if not isinstance(payload, dict):
+            problems.append(f"{state_path} is not an execute state: it is not a JSON object")
+            continue
+        lifecycle = payload.get("lifecycle")
+        if lifecycle in _execute.TERMINAL_LIFECYCLES:
+            runs.append((state_path, lifecycle, []))
+            continue
+        tasks = payload.get("tasks")
+        valid = lifecycle in _execute.NONTERMINAL_LIFECYCLES and isinstance(tasks, list) and all(
+            isinstance(task, dict) and isinstance(task.get("scope"), list) and all(isinstance(item, str) for item in task["scope"]) for task in tasks
+        )
+        if not valid:
+            problems.append(f"{state_path} is not an execute state whose task scopes can be read")
+            continue
+        runs.append((state_path, lifecycle, [item for task in tasks for item in task["scope"]]))
+    return runs, problems
+
+
+def _footprint(checkout: Path, worktree: Path, base: str, tip: str, scopes: List[str]) -> Tuple[List[str], List[str]]:
+    """What an executing worktree has written or may write: its declared scopes, the scopes of its live execute runs, the files its branch changed since `base`, and what `git status` reports in it."""
+    paths = list(scopes)
+    problems: List[str] = []
+    runs, run_problems = _execute_runs(worktree)
+    problems.extend(run_problems)
+    for _, lifecycle, run_scopes in runs:
+        if lifecycle in _execute.NONTERMINAL_LIFECYCLES:
+            paths.extend(run_scopes)
+    code, out, err = _git(checkout, "diff", "--name-only", "--no-renames", "-z", f"{base}...{tip}")
+    if code != 0:
+        problems.append(f"git cannot diff {base}...{tip} for {worktree} ({err or code})")
+    else:
+        paths.extend(item for item in out.split("\0") if item)
+    code, out, err = _git(worktree, "status", "--porcelain", "-z", "-uall")
+    if code != 0:
+        problems.append(f"git cannot report the status of {worktree} ({err or code})")
+    else:
+        paths.extend(_status_paths(out))
+    return [path for path in paths if not path.startswith(LEDGER_PREFIX)], problems
+
+
+def _worktrees(checkout: Path) -> Tuple[List[Dict[str, str]], Optional[str]]:
+    code, out, err = _git(checkout, "worktree", "list", "--porcelain")
+    if code != 0:
+        return [], f"git cannot list the worktrees of {checkout} ({err or code}), so nothing shows that none is executing"
+    found: List[Dict[str, str]] = []
+    for block in out.split("\n\n"):
+        record: Dict[str, str] = {}
+        for line in block.splitlines():
+            key, _, value = line.partition(" ")
+            record[key] = value
+        if "worktree" in record:
+            found.append(record)
+    return found, None
+
+
+def _executing_footprints(state: Dict[str, Any], checkout: Path) -> Tuple[List[Tuple[str, List[str]]], List[str]]:
+    """The footprint of everything executing, labelled by slot or worktree path, and what could not be read.
+
+    An executing slot has a toss that is neither merged nor dropped. An outside worktree is any other worktree of the repository, not this checkout and not a slot's, that holds a live execute run, or a completed one while its branch has commits this checkout's HEAD lacks.
+    """
+    sources: List[Tuple[str, List[str]]] = []
+    problems: List[str] = []
+    known = {os.path.realpath(str(checkout))}
+    for slot in state["slots"]:
+        toss_record = slot["toss"]
+        if toss_record is None:
+            continue
+        known.add(os.path.realpath(toss_record["worktree"]))
+        if slot["merged"] is not None or slot["dropped"] is not None:
+            continue
+        code, tip, err = _git(checkout, "rev-parse", "--verify", "--quiet", f"refs/heads/{toss_record['branch']}^{{commit}}")
+        if code != 0:
+            problems.append(f"slot {slot['slug']}: branch {toss_record['branch']} cannot be read ({err or 'it does not exist'})")
+            continue
+        paths, found = _footprint(checkout, Path(toss_record["worktree"]), toss_record["base_commit"], tip.strip(), toss_record["scopes"])
+        sources.append((slot["slug"], paths))
+        problems.extend(f"slot {slot['slug']}: {item}" for item in found)
+    records, listing_problem = _worktrees(checkout)
+    if listing_problem is not None:
+        problems.append(listing_problem)
+    for record in records:
+        path = record["worktree"]
+        if os.path.realpath(path) in known or "bare" in record:
+            continue
+        kind, message = _probe(Path(path))
+        if kind == "error":
+            # A directory the filesystem refuses to show is not a gone one: it may hold a live run that cannot be read, however the worktree list marks it.
+            problems.append(f"worktree {message}, so nothing shows that it holds no execute run")
+            continue
+        if kind != "dir":
+            # A worktree whose directory is gone can no longer be asked what it ran, so its branch is all that is left to ask.
+            tip = record.get("HEAD", "")
+            code, count, err = _git(checkout, "rev-list", "--count", f"HEAD..{tip}") if tip else (1, "", "no HEAD")
+            if code != 0:
+                problems.append(f"worktree {path} is gone and git cannot tell whether its branch is merged ({err or code})")
+            elif int(count.strip() or 0) > 0:
+                problems.append(f"worktree {path} is gone but its branch has commits this checkout lacks, so what it ran is unknown: merge it, or run `git worktree prune` once it is not needed")
+            continue
+        runs, run_problems = _execute_runs(Path(path))
+        problems.extend(run_problems)
+        live = any(lifecycle in _execute.NONTERMINAL_LIFECYCLES for _, lifecycle, _ in runs)
+        completed = any(lifecycle == "completed" for _, lifecycle, _ in runs)
+        if not live and not completed:
+            continue
+        tip = record.get("HEAD", "")
+        if not tip:
+            problems.append(f"worktree {path} has no HEAD git can read")
+            continue
+        if not live:
+            code, count, err = _git(checkout, "rev-list", "--count", f"HEAD..{tip}")
+            if code != 0:
+                problems.append(f"git cannot tell whether the branch of {path} is merged ({err or code})")
+                continue
+            if int(count.strip() or 0) == 0:
+                continue
+        code, base, err = _git(checkout, "merge-base", "HEAD", tip)
+        if code != 0:
+            problems.append(f"git cannot find where the branch of {path} left HEAD ({err or code})")
+            continue
+        paths, found = _footprint(checkout, Path(path), base.strip(), tip, [])
+        sources.append((path, paths))
+        problems.extend(found)
+    return sources, problems
+
+
+def _require_approved(plan: Path, ralplan_root: Path) -> None:
+    matches, refusal, notices = _ralplan.plan_runs(plan, ralplan_root)
+    for notice in notices:
+        _notice(notice)
+    if refusal is not None:
+        raise Refusal(refusal, EXIT_INPUT)
+    if not matches:
+        raise Refusal(f"no ralplan run names {plan}: run ralplan on it to approval first", EXIT_INPUT)
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            problem = _ralplan.approved(plan, ralplan_root)
+    except (OSError, UnicodeError) as error:
+        raise Refusal(f"{plan} cannot be read ({error})", EXIT_INPUT)
+    if problem is not None:
+        raise Refusal(problem, EXIT_INPUT)
+    latest = _latest_terminal(matches)
+    if latest is None or latest.get("lifecycle") != "completed":
+        raise Refusal(f"no completed ralplan run names {plan}", EXIT_INPUT)
+
+
+def _relative_to_checkout(checkout: Path, plan: Path) -> str:
+    real = os.path.realpath(plan)
+    root = os.path.realpath(checkout)
+    return os.path.relpath(real, root) if real.startswith(root + os.sep) else real
+
+
+def _require_committed(checkout: Path, plan: Path) -> None:
+    target = _relative_to_checkout(checkout, plan)
+    code, _, _ = _git(checkout, "ls-files", "--error-unmatch", "--", target)
+    if code == 0:
+        code, out, err = _git(checkout, "status", "--porcelain", "--", target)
+        if code != 0:
+            raise Refusal(f"git cannot report the status of {plan} ({err or code})", EXIT_INPUT)
+        if out.strip():
+            raise Refusal(f"{plan} is tracked and has uncommitted changes: commit the approved plan first", EXIT_INPUT)
+        return
+    # An ignored plan is accepted: toss.sh copies the document into the worktree, the board records which text was tossed, and a file git ignores is never part of a merge.
+    code, _, _ = _git(checkout, "check-ignore", "-q", "--", target)
+    if code != 0:
+        raise Refusal(f"{plan} is not committed and not ignored: commit the approved plan first", EXIT_INPUT)
+
+
+@contextlib.contextmanager
+def _toss_lock(board: Path):
+    """An exclusive lock on a file beside the board, held from the first step through the record: a second toss waits, then reads the board with the first one's slot executing. The file is a sibling of `state.json` and no part of the board."""
+    with open(Path(board).parent / "toss.lock", "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+def toss(board: Path, slug: str, owner_ruling: Optional[str], model: Optional[str]) -> str:
+    with _toss_lock(board):
+        return _toss(board, slug, owner_ruling, model)
+
+
+def _toss(board: Path, slug: str, owner_ruling: Optional[str], model: Optional[str]) -> str:
+    state = _load_board(board)
+    if state["lifecycle"] == "closed":
+        raise ValueError(f"{board} is closed and takes no write")
+    checkout = Path(state["worktree"])
+    slot = _slot(state, slug)
+    # 1. The slot is still to be tossed, and a handle exists for the run to report back to.
+    for key, word in (("dropped", "dropped"), ("merged", "merged"), ("toss", "tossed")):
+        if slot[key] is not None:
+            raise Refusal(f"slot {slug} is already {word}", EXIT_INPUT)
+    if owner_ruling is not None and not owner_ruling.strip():
+        raise Refusal("--owner-ruling is empty", EXIT_INPUT)
+    if not os.environ.get("ORCA_TERMINAL_HANDLE"):
+        raise Refusal("ORCA_TERMINAL_HANDLE is not set: without it the tossed run has nowhere to report, and the merge step would never learn it ended", EXIT_INPUT)
+    plan = Path(slot["plan"])
+    ralplan_root = Path(os.path.abspath(board)).parents[2] / "ralplan"
+    # 2. A completed ralplan run approved the plan's current text.
+    _require_approved(plan, ralplan_root)
+    # 3. The plan is committed, or ignored.
+    _require_committed(checkout, plan)
+    # 4. Every scope line of the plan is readable.
+    try:
+        entries, problems, seen = plan_scopes(plan.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError) as error:
+        raise Refusal(f"{plan} cannot be read ({error})", EXIT_INPUT)
+    if not seen:
+        problems.append("the plan has no scope line")
+    # 5. No scope meets the footprint of anything executing. It is computed even when step 4 stopped, so that one refusal shows everything a single ruling would override.
+    sources, unreadable = _executing_footprints(state, checkout)
+    refusals = [f"{slug} {problem}" for problem in problems]
+    refusals += [f"{slug} cannot rule out an overlap: {item}" for item in unreadable]
+    for task, entry in entries:
+        for label, paths in sources:
+            for other in paths:
+                if _execute._scopes_collide(entry, other):
+                    refusals.append(f"{slug} {task} {entry} meets {label} {other}")
+    refusals = list(dict.fromkeys(refusals))
+    if refusals and owner_ruling is None:
+        raise Refusal("\n".join(refusals), EXIT_OVERLAP)
+    for line in refusals:
+        _notice(f"owner ruling over: {line}")
+    # What the plan did not say is not known to be nothing: a slot whose scope lines were missing or unreadable is recorded as the whole tree, so it meets every later plan until it is merged or dropped.
+    scopes = [entry for _, entry in entries] + (["."] if problems else [])
+    # 6. toss.sh; the board stays as it is unless it succeeds.
+    base_commit = _git_out(checkout, "rev-parse", "HEAD")
+    command = ["sh", str(TOSS_SCRIPT), str(plan), "--execute", "--name", slug]
+    if state["execute_flags"] is not None:
+        command += ["--flags", state["execute_flags"]]
+    if model is not None:
+        command += ["--model", model]
+    sys.stderr.flush()
+    result = subprocess.run(command, cwd=str(checkout), stdout=subprocess.PIPE, text=True, check=False)
+    if result.returncode != 0:
+        raise Refusal("", result.returncode)
+    fields = dict(line.split(": ", 1) for line in result.stdout.splitlines() if ": " in line)
+    worktree, handle = fields.get("worktree", ""), fields.get("handle", "")
+    if not worktree or not handle:
+        raise ValueError(f"toss.sh succeeded but printed no worktree or handle; the board is unchanged: {result.stdout.strip()}")
+    # 7. Record it.
+    code, branch, err = _git(Path(worktree), "branch", "--show-current")
+    if code != 0 or not branch.strip():
+        raise ValueError(f"toss.sh launched {handle} in {worktree}, but its branch cannot be read ({err or 'detached'}); the board is unchanged")
+    record = {
+        "worktree": worktree,
+        "branch": branch.strip(),
+        "base_commit": base_commit,
+        "handle": handle,
+        "review_sha256": _ralplan.review_sha256(plan),
+        "scopes": scopes,
+        "owner_ruling": owner_ruling,
+        "tossed_at": _now(),
+    }
+
+    def mutate(candidate: Dict[str, Any]) -> str:
+        _slot(candidate, slug)["toss"] = record
+        return f"{slug} tossed worktree={worktree} handle={handle}"
+
+    return _mutate(board, mutate)
+
+
+def merged(board: Path, slug: str, commit: Optional[str]) -> str:
+    state = _load_board(board)
+    checkout = Path(state["worktree"])
+    slot = _slot(state, slug)
+    toss_record = slot["toss"]
+    if toss_record is None:
+        raise ValueError(f"slot {slug} was never tossed")
+    if slot["merged"] is not None:
+        raise ValueError(f"slot {slug} is already merged")
+    if slot["dropped"] is not None:
+        raise ValueError(f"slot {slug} is dropped")
+    code, tip, _ = _git(checkout, "rev-parse", "--verify", "--quiet", f"refs/heads/{toss_record['branch']}^{{commit}}")
+    if code != 0:
+        raise ValueError(f"branch {toss_record['branch']} does not exist")
+    tip = tip.strip()
+    runs, _ = _execute_runs(Path(toss_record["worktree"]))
+    for state_path, lifecycle, _ in runs:
+        if lifecycle in _execute.NONTERMINAL_LIFECYCLES:
+            raise ValueError(f"slot {slug}'s worktree still holds the execute run {state_path.parent.name} ({lifecycle}): let it finish, or drop the slot")
+    if _is_ancestor(checkout, tip, toss_record["base_commit"]):
+        raise ValueError(f"branch {toss_record['branch']} has no commit beyond base_commit {toss_record['base_commit'][:12]} (its tip is that commit or behind it): the run committed nothing")
+    if commit is None:
+        if not _is_ancestor(checkout, tip, "HEAD"):
+            raise ValueError(f"branch {toss_record['branch']} is not an ancestor of HEAD: merge it first, or name the squash commit with --commit")
+        recorded = tip
+    else:
+        code, full, _ = _git(checkout, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}")
+        if code != 0:
+            raise ValueError(f"{commit} is not a commit")
+        recorded = full.strip()
+        if not _is_ancestor(checkout, recorded, "HEAD"):
+            raise ValueError(f"{commit} is not in this checkout's HEAD history")
+        if _is_ancestor(checkout, recorded, toss_record["base_commit"]):
+            raise ValueError(f"{commit} is the slot's base_commit or an ancestor of it, so it cannot carry the merge")
+        # A guard against a wrong commit, not a proof: the commit must change at least one file the branch changed.
+        code, branch_out, err = _git(checkout, "diff", "--name-only", "--no-renames", "-z", f"{toss_record['base_commit']}...{tip}")
+        if code != 0:
+            raise ValueError(f"git cannot diff the branch {toss_record['branch']} ({err or code})")
+        code, commit_out, err = _git(checkout, "diff", "--name-only", "--no-renames", "-z", f"{recorded}^", recorded)
+        if code != 0:
+            raise ValueError(f"git cannot diff {commit} ({err or code})")
+        branch_paths = {item for item in branch_out.split("\0") if item}
+        if branch_paths and not branch_paths & {item for item in commit_out.split("\0") if item}:
+            raise ValueError(f"{commit} changes none of the files branch {toss_record['branch']} changed since base_commit, so it does not carry that branch")
+
+    def mutate(candidate: Dict[str, Any]) -> str:
+        _slot(candidate, slug)["merged"] = {"commit": recorded, "at": _now()}
+        return f"{slug} merged commit={recorded}"
+
+    return _mutate(board, mutate)
+
 
 # ---------------------------------------------------------------------------
 
 
+class _Parser(argparse.ArgumentParser):
+    """No abbreviated options, so a quoted command line that truncates an option is refused rather than read as the longer one."""
+
+    def __init__(self, *args: Any, **kwargs: Any):
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
+
+
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ocs state paralplan")
+    parser = _Parser(prog="ocs state paralplan")
     commands = parser.add_subparsers(dest="command", required=True)
 
     def operands(sub, usage: str) -> None:
-        sub.add_argument("operands", nargs="+", metavar="operand", help=usage)
+        # `[board] <slug>` as two positionals, so argparse itself refuses none and a third operand.
+        sub.add_argument("first", metavar="operand", help=usage)
+        sub.add_argument("second", nargs="?", default=None, metavar="operand")
 
     start_parser = commands.add_parser("start", help="open this checkout's board; prints its path")
     start_parser.add_argument("--slug", required=True, help="board slug, lowercase kebab words")
@@ -813,6 +1282,15 @@ def build_parser() -> argparse.ArgumentParser:
     status_parser = commands.add_parser("status", help="one line per slot, unattached runs, and what waits on the owner and on the lead")
     status_parser.add_argument("board", nargs="?", type=Path, default=None)
 
+    toss_parser = commands.add_parser("toss", help="toss an approved plan to execute in a new worktree, once the gate passes")
+    operands(toss_parser, "[board] <slug>")
+    toss_parser.add_argument("--owner-ruling", default=None, dest="owner_ruling", help="the owner's words ruling on what the gate stopped on, stored on this toss only")
+    toss_parser.add_argument("--model", default=None, help="the session's model[:effort], passed to toss.sh")
+
+    merged_parser = commands.add_parser("merged", help="record that a tossed slot's branch is in this checkout's history")
+    operands(merged_parser, "[board] <slug>")
+    merged_parser.add_argument("--commit", default=None, help="for a squash merge, the commit on this branch that carries it")
+
     drop_parser = commands.add_parser("drop", help="take a slot off the board, tossed or not, unless it merged")
     operands(drop_parser, "[board] <slug>")
     drop_parser.add_argument("--reason", required=True)
@@ -842,7 +1320,8 @@ def _run(args: argparse.Namespace) -> int:
             _notice(notice)
         print("\n".join(lines))
         return 0
-    given, (target,) = _split_operands(args.operands, 1, f"ocs state paralplan {command} [board] <{'Q<n>' if command == 'answer' else 'slug'}> ...")
+    operands = [args.first] + ([args.second] if args.second is not None else [])
+    given, (target,) = _split_operands(operands, 1, f"ocs state paralplan {command} [board] <{'Q<n>' if command == 'answer' else 'slug'}> ...")
     if command == "answer":
         if QUESTION_ID_PATTERN.fullmatch(target) is None:
             raise ValueError(f"{target} is not a question id; ids read Q<n>")
@@ -865,6 +1344,10 @@ def _run(args: argparse.Namespace) -> int:
         print(answer(board, target, args.text))
     elif command == "deliver":
         print(deliver(board, target))
+    elif command == "toss":
+        print(toss(board, target, args.owner_ruling, args.model))
+    elif command == "merged":
+        print(merged(board, target, args.commit))
     else:
         print(drop(board, target, args.reason))
     return 0
@@ -874,6 +1357,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return _run(args)
+    except Refusal as refusal:
+        if str(refusal):
+            print(refusal, file=sys.stderr)
+        return refusal.code
     except (OSError, UnicodeError, ValueError, RecursionError) as error:
         print(error, file=sys.stderr)
         return 1
