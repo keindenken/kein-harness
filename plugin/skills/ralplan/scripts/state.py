@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 from datetime import datetime
 import difflib
+import fcntl
 import hashlib
 import importlib.util
 import json
@@ -111,7 +113,7 @@ ABORTED_FIELDS = frozenset({
     "reason",
 })
 # `plan` names the artifact the run was reviewing, copied from the state `abort` compacts, so `approved` can tell an aborted run from no run. A receipt written before it has none and stays invisible to `approved`.
-# `unreviewed` is present only as true: no lane reviewed the run and no round recorded anything, which `abort` derives from the state and the run directory and `_commit` re-derives on every route, so `approved` does not let such a receipt displace an earlier approval.
+# `unreviewed` is present only as true: no lane reviewed the run and no round recorded anything, which `abort` derives from the state and the run directory and `validate_transition` and `_commit` re-derive on every route, so `approved` does not let such a receipt displace an earlier approval.
 ABORTED_OPTIONAL = frozenset({"flow", "plan", "unreviewed"})
 ABORTED_PLAN_FIELDS = frozenset({"path", "review_sha256"})
 PLAN_FIELDS = frozenset({"path", "artifact_sha256", "review_sha256", "status"})
@@ -908,7 +910,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             errors.append("Completion requires an Approved previous state")
         if candidate.get("plan", {}).get("review_sha256") != previous_plan.get("review_sha256"):
             errors.append("Completion receipt must retain the approved review hash")
-        for key in ("fixes", "primed", "round", "planner"):
+        # `amendments` is in the list although no state holds it: a receipt closed with one would have no texts or diff beside the run, and only `amend` after close writes them.
+        for key in ("fixes", "primed", "round", "planner", "amendments"):
             if previous.get(key) != candidate.get(key):
                 errors.append(f"Completion receipt must carry {key} as the approved state held it")
     return errors
@@ -970,7 +973,37 @@ def checkpoint(destination: Path, candidate_path: Path) -> None:
     _commit(destination, _load_json(candidate_path))
 
 
+_HELD_LOCKS: set = set()
+
+
+@contextlib.contextmanager
+def _run_lock(run_dir: Path):
+    """Serialise what reads a run's filed reports against what ends the run on them.
+
+    `file-report` holds it from its read of the state through the link of its report, and `abort` and any route to an aborted receipt hold it from the evidence check through the replace of `state.json`. Without it a lane that read the live state before the replace could link its report after the check, leaving a receipt marked `unreviewed` beside a filed report. Held per process, so the nested call of one writer by another does not wait on itself.
+    """
+    key = os.path.abspath(run_dir)
+    if key in _HELD_LOCKS:
+        yield
+        return
+    with open(os.path.join(key, ".lock"), "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        _HELD_LOCKS.add(key)
+        try:
+            yield
+        finally:
+            _HELD_LOCKS.discard(key)
+
+
 def _commit(destination: Path, candidate: Dict[str, Any]) -> None:
+    if candidate.get("lifecycle") == "aborted" and destination.parent.is_dir():
+        with _run_lock(destination.parent):
+            _commit_locked(destination, candidate)
+        return
+    _commit_locked(destination, candidate)
+
+
+def _commit_locked(destination: Path, candidate: Dict[str, Any]) -> None:
     previous = _load_json(destination) if destination.exists() else None
     errors = validate_transition(previous, candidate)
     if errors:
@@ -1142,6 +1175,11 @@ def _lane_of(state: Dict[str, Any], lane: str) -> str:
 
 
 def file_report(destination: Path, lane: str, text: str) -> str:
+    with _run_lock(destination.parent):
+        return _file_report(destination, lane, text)
+
+
+def _file_report(destination: Path, lane: str, text: str) -> str:
     """Validate a lane's report with the validators `block` and `approve` run, write it beside the run, and return the one summary line.
 
     Nothing here reads or writes `state.json` for writing, so concurrent lanes never contend for a state write. The lane's words are stored as written, with `lane` filled in; a deferral is the lead's disposition and is refused here.
@@ -1413,7 +1451,7 @@ def _amendment_standing_errors(destination: Path, receipt: Dict[str, Any]) -> Li
         return [f"{plan_path} cannot be read ({error})"]
     if status != "Approved":
         return [
-            f"the plan's Status reads `{status or 'no valid line'}`, and an amendment follows an Approved plan: set the line back to the one in {destination.parent / APPROVED_PLAN} "
+            f"the plan's Status reads `{status or 'no valid line'}`, and an amendment follows an Approved plan: set the line back to the one the approval wrote, which {destination.parent / APPROVED_PLAN} holds for a run closed after this command existed, "
             "when every later run on the plan is an unreviewed abort, since that approval still stands, and otherwise the approval no longer stands and the plan needs ralplan again"
         ]
     matches, refusal, _ = plan_runs(plan_path, destination.parent.parent)
@@ -1483,6 +1521,9 @@ def amend(destination: Path, reason: str, before_path: Optional[Path]) -> str:
     if standing:
         raise ValueError("; ".join(standing))
     approved_hash = state["plan"]["review_sha256"]
+    plan_errors = validate_plan(plan_path)
+    if plan_errors:
+        raise ValueError("; ".join(plan_errors))
     after_text = plan_path.read_text()
     after_hash = _text_review_sha256(after_text)
     if after_hash == approved_hash:
@@ -1561,6 +1602,11 @@ def complete(destination: Path) -> None:
 
 
 def abort(destination: Path, reason: str) -> None:
+    with _run_lock(destination.parent):
+        _abort(destination, reason)
+
+
+def _abort(destination: Path, reason: str) -> None:
     state = _load_json(destination)
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
         raise ValueError("Terminal state cannot transition")
@@ -1684,7 +1730,12 @@ def approved(plan_path: Path, run_root: Path) -> Optional[str]:
     if latest["lifecycle"] == "aborted":
         return f"{latest.get('run_id')} is the latest ralplan run on this plan and it is aborted, so the plan is not approved"
     if latest["plan"]["review_sha256"] != review_sha256(Path(plan_path)):
-        return f"{latest.get('run_id')} is the latest ralplan run on this plan and it is completed, but the plan's text has changed since its approval: a mechanical edit is recorded with ocs state ralplan amend {Path(run_root) / str(latest.get('run_id')) / 'state.json'} --reason <text>; any other edit needs ralplan again, or toss with --fsd"
+        # A lead-authored plan is never amended, so the route that is offered for any other is not offered for it.
+        route = (
+            "run ralplan again, or toss with --fsd" if latest.get("planner") == "lead"
+            else f"a mechanical edit is recorded with ocs state ralplan amend {Path(run_root) / str(latest.get('run_id')) / 'state.json'} --reason <text>; any other edit needs ralplan again, or toss with --fsd"
+        )
+        return f"{latest.get('run_id')} is the latest ralplan run on this plan and it is completed, but the plan's text has changed since its approval: {route}"
     return None
 
 
