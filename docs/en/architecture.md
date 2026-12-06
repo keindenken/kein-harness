@@ -129,8 +129,8 @@ The reason for opt-in over opt-out is that a globally live harness reaches proje
 To validate the manifests:
 
 ```sh
-claude plugin validate plugin --strict
-claude plugin validate plugin-findings --strict
+claude plugin validate plugin
+claude plugin validate plugin-findings
 ```
 
 ## The bridge CLI

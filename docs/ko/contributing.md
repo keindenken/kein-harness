@@ -103,11 +103,13 @@ eval 런 디렉터리는 허브의 `../eval/`에 만들어지며 리포지토리
 ## 검증
 
 ```sh
-claude plugin validate plugin --strict            # kein manifest
-claude plugin validate plugin-findings --strict   # kein-findings manifest
+claude plugin validate plugin                     # kein manifest
+claude plugin validate plugin-findings            # kein-findings manifest
 dev/kein-dev check-agents                         # rendered agents match the role library
 dev/kein-dev check-findings                       # findings checker and kein-findings tree
 ```
+
+매니페스트는 `--strict` 없이 검증합니다. `--strict`가 더하는 경고는 claude.ai 게시 요건(`bin/`에 파일을 두지 않을 것, 아이콘, 개인정보 처리방침 URL)이고, 이 플러그인은 `ocs`를 일부러 `bin/`에 두며 marketplace로 설치되므로 `--strict`는 어느 트리에서나 실패합니다.
 
 바꾼 것을 다루는 `check-*` 명령을 실행하십시오.
 

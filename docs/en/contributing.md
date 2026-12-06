@@ -103,11 +103,13 @@ Nothing else should set them. The derived roots `KEIN_REPO_ROOT` and `KEIN_DEV_R
 ## Validation
 
 ```sh
-claude plugin validate plugin --strict            # kein manifest
-claude plugin validate plugin-findings --strict   # kein-findings manifest
+claude plugin validate plugin                     # kein manifest
+claude plugin validate plugin-findings            # kein-findings manifest
 dev/kein-dev check-agents                         # rendered agents match the role library
 dev/kein-dev check-findings                       # findings checker and kein-findings tree
 ```
+
+The manifests are validated without `--strict`. Its extra warnings are about publishing on claude.ai (no files in `bin/`, an icon, a privacy policy URL); this plugin ships `ocs` in `bin/` on purpose and is installed from its marketplace, so `--strict` would fail on every tree.
 
 Run the `check-*` commands that cover what you changed.
 

@@ -17,8 +17,8 @@ jobs:
         with:
           node-version: 22
       - run: npm install -g @anthropic-ai/claude-code
-      - run: claude plugin validate plugin --strict
-      - run: claude plugin validate plugin-findings --strict
+      - run: claude plugin validate plugin
+      - run: claude plugin validate plugin-findings
 
   checks:
     runs-on: ${{ matrix.os }}

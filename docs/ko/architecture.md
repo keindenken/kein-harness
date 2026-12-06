@@ -129,8 +129,8 @@ claude plugin install kein@kein --scope user
 매니페스트를 검증하려면 다음을 실행합니다.
 
 ```sh
-claude plugin validate plugin --strict
-claude plugin validate plugin-findings --strict
+claude plugin validate plugin
+claude plugin validate plugin-findings
 ```
 
 ## 브리지 CLI
