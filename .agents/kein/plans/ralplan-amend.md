@@ -1,6 +1,6 @@
 # A mechanical edit to an approved plan, recorded on its closed ralplan run: `ocs state ralplan amend`, and an aborted run no lane reviewed no longer revokes an approval
 
-Status: Draft — executable once T1's gate passes (`plan_runs` from `.agents/kein/plans/parallel-ralplan.md` T1 is on `dev`); the two open questions below do not block it
+Status: Approved — the lead (Claude Opus 5.5), over architect@claude and critic@claude REVISE at round 1, 2026-12-06
 
 ## Outcome
 
@@ -14,7 +14,7 @@ Non-goals:
 
 - No change to `fix`, to the review rounds, or to what a completed receipt means for a plan with no amendment.
 - No amend on an aborted receipt or a live run; no change of the plan's path.
-- No edit to anything `.agents/kein/plans/parallel-ralplan.md` creates (`plugin/skills/paralplan/`, `dev/libexec/check-paralplan-state`), except the one bounded fixture change T1's second gate allows.
+- No edit to anything `.agents/kein/plans/parallel-ralplan.md` creates (`plugin/skills/paralplan/`, `dev/libexec/check-paralplan-state`), except the bounded changes T1's paralplan gates allow: one call routed through `decisive_receipt` with its case, and reviewed-abort fixtures.
 
 ## Evidence
 
@@ -50,16 +50,22 @@ approvals' hash == fixes[0].from → … → fixes[-1].to == amendments[0].from 
 - A new `_validate_amendments(amendments, current)` mirrors execute's: exact field set, chain, last `to` equal to `plan.review_sha256`.
 - `amendments` is refused on a nonterminal state, and on a receipt whose `planner` is `lead` ("a lead-authored plan carries no amendments").
 - `validate_transition` allows exactly one transition out of `completed`: into `completed`, with every key equal except `plan.artifact_sha256`, `plan.review_sha256` and `amendments`. `amendments` grows by exactly one entry, whose `from` is the previous `plan.review_sha256` and whose `to` is the candidate's. Everything else stays `Terminal state cannot transition`.
+- `_commit` holds that transition to its evidence on every route, `amend` and `checkpoint` alike, the way A5 holds `unreviewed`. It calls one helper, `_amendment_evidence_errors(destination, previous, candidate)`, and refuses the commit when that helper returns anything. With k the new entry's 1-based index, the helper requires:
+  - `<run dir>/amendments/<k>-before.md` and `<k>-after.md` exist, and their review hashes equal the entry's `from` and `to`;
+  - `<k>.diff` exists;
+  - the plan's `Status` reads `Approved` (A3);
+  - the receipt is decisive for its plan (A4's last refusal but one).
+  The `amend` command writes the files first and then commits through the same `_commit`, so it has no check of its own that `checkpoint` skips. A recorded amendment therefore always has its texts and diff beside the run.
 
 Why move `plan.review_sha256` rather than keep it and teach `approved` to read `amendments[-1].to`: `approved` already compares `plan.review_sha256`, and so does parallel-ralplan's paralplan `toss` step 2. Moving the hash makes both accept an amended plan with no edit to either. It also gives `plan.review_sha256` one meaning, "the text this receipt vouches for", which `fixes` already gave it. Rejected: a separate `amendments`-aware comparison. Every reader of the receipt would need it, and one of those readers belongs to the other plan.
 
-**A2 — Where the "before" text comes from.** From now on `close` writes the artifact as it stands to `<run dir>/approved-plan.md` before committing the receipt; its review hash is the receipt's `plan.review_sha256`. `amend` takes the before text from, in order:
+**A2 — Where the "before" text comes from.** From now on `close` writes the artifact as it stands to `<run dir>/approved-plan.md` before committing the receipt; its review hash is the receipt's `plan.review_sha256`. `amend` takes the before text as follows:
 
-1. `<run dir>/amendments/<k-1>-after.md` when amendments exist;
-2. `<run dir>/approved-plan.md`;
-3. `--before <file>`, for a receipt closed before this change or one whose saved copy is gone.
+- An explicit `--before <file>` is used first, and only that file. Its review hash must equal the receipt's current `plan.review_sha256`. A mismatch is refused, naming both hashes, and the saved copies are not consulted in its place.
+- Without `--before`, the saved copies are tried in order: `<run dir>/amendments/<k-1>-after.md` when amendments exist, then `<run dir>/approved-plan.md`. A copy that is missing, or whose review hash is not the receipt's current `plan.review_sha256`, is skipped. `approved-plan.md` hashes to `amendments[0].from`, so after the first amendment it never matches.
+- When no saved copy matches, the refusal names `--before`. It says the approved text is usually recoverable with `git show <commit>:<plan path>`, or from the latest `amendments/<k>-after.md`.
 
-Whichever it takes, its review hash must equal the receipt's current `plan.review_sha256`. Any file is acceptable because the hash, not its source, is the check. A mismatch is refused, naming both hashes. With no usable source and no `--before`, the refusal names `--before` and says the approved text is usually recoverable with `git show <commit>:<plan path>`. `approve` saves nothing: a `fix` may still move the text before `close`, and `close` is where the receipt's hash is fixed.
+Any file is acceptable for `--before` because the hash, not the source, is the check. `approve` saves nothing: a `fix` may still move the text before `close`, and `close` is where the receipt's hash is fixed.
 
 `amend` writes `<run dir>/amendments/<k>-before.md`, `<k>-after.md` and `<k>.diff` (`difflib.unified_diff` of the two full texts, labels `<run_id>@<from[:12]>` and `<run_id>@<to[:12]>`), k counting from 1, then commits the receipt. It prints the diff's path and its `+<added> -<removed>` line counts on one stdout line. A commit that fails leaves the files, and the retry overwrites them, since k is the same. The receipt does not list these paths, because the layout fixes them.
 
@@ -69,7 +75,16 @@ Whichever it takes, its review hash must equal the receipt's current `plan.revie
 - `plan-gate.md` forbids the body from narrating its own drafts.
 - The record of the edit lives in the receipt and the run directory.
 
-A plan whose Status was set back to `Draft` or `In Review` is refused: that edit says the approval no longer stands.
+A plan whose Status reads `Draft` or `In Review` is refused. Such a line has two possible causes, and the line alone cannot tell them apart:
+
+- The approval was withdrawn.
+- A re-review run left it there. `start` requires the artifact to read `Draft` and `open` requires `In Review`, and an aborted run leaves the file as it was (A5).
+
+So the lead, not `amend`, settles which one it is. After an unreviewed abort, A5's selection keeps the earlier approval standing. The lead then restores the Status line to the one the approval wrote, which `<run dir>/approved-plan.md` holds, before `amend` or toss. A Status-only change does not move the review hash, so restoring the line is not an edit to record.
+
+The refusal says this. It names the line in the decisive receipt's `approved-plan.md` and says to set it back when every later run on the plan is an unreviewed abort, and otherwise that the approval no longer stands.
+
+Rejected: letting `amend` accept `Draft` or `In Review` when the only later runs are unreviewed aborts. The plan would then execute under a Status line that says no gate approved it, and the next reader of the file would get the wrong answer to the one question the line exists to answer.
 
 **A4 — Refusals, each exit 1 with one line and the receipt's bytes unchanged:**
 
@@ -77,10 +92,12 @@ A plan whose Status was set back to `Draft` or `In Review` is refused: that edit
 - `planner` is `lead`, with the same reason `fix` gives: the author would be the only reader of its own edit;
 - `--reason` blank after stripping;
 - the receipt's `plan.path` is not a file;
-- the plan's `Status` is not `Approved`;
+- the plan's `Status` is not `Approved` (A3; the refusal names the line to restore);
 - the review hash equals `plan.review_sha256` ("plan unchanged; nothing to amend");
 - the receipt is not the run that decides the plan: `plan_runs` over the receipt's run root (the state path's grandparent) returns a refusal, a nonterminal run on the plan, or a decisive receipt (A5) with another `run_id`. The line names that run;
-- no before text, or a `--before` whose hash is not the approved one (A2).
+- no saved copy matches and no `--before` was given, or a `--before` whose hash is not the approved one (A2).
+
+The Status, decisive-run and audit-file checks live in `_amendment_evidence_errors` (A1), so `checkpoint` meets the same refusals.
 
 **A5 — An aborted run that no lane reviewed.** `abort` adds `unreviewed: true` to the receipt exactly when all of these hold:
 
@@ -104,13 +121,15 @@ The flag is derived from evidence only the state machine sees. It cannot hide a 
 
 A receipt aborted before this change carries no flag and still supersedes. That is the safe direction, and its recovery is unchanged.
 
+An unreviewed abort leaves the plan's Status line at `Draft`, or at `In Review` if a round was opened, because `start` and `open` require those words and `abort` does not touch the file. `approved` does not read the Status line, so it passes once the earlier approval decides. Restoring the line is the lead's step (A3, A6).
+
 **A6 — What the skills tell the lead.** In `plugin/skills/ralplan/SKILL.md`, after step 7, a short "After close" paragraph says:
 
 - An edit to an approved plan after `close` is recorded with `amend` when it is mechanical: it changes no decision, scope entry, task, acceptance criterion or evidence claim. A citation repointed to where the same text now lives, a fixed link or a typo qualifies.
 - Anything else, a scope path included, needs a new round on a new run.
 - The lead judges, reading the diff before `amend`, and only on a run whose plan it did not write. Under `--planner lead`, every post-close edit is a new round.
 - The reason says what moved and why. The stored diff lets anyone check later that the edit was as small as its reason says.
-- Do not open a ralplan run to re-review a mechanical edit. If one was opened and aborted before any lane filed, the earlier approval still stands (A5).
+- Do not open a ralplan run to re-review a mechanical edit. If one was opened and aborted before any lane filed, the earlier approval still stands (A5). Set the Status line back to the one in that approval's `approved-plan.md`, then `amend`.
 
 `plugin/skills/toss/SKILL.md` and the `approved` refusal line name `amend` as the route for a mechanical edit.
 
@@ -131,9 +150,19 @@ Order: T1, then T2. T2 builds on T1's `decisive_receipt` and its check fixtures.
 - Alternate path: if `plan_runs` is absent, stop before any edit and report that this plan waits on parallel-ralplan T1. Do not build on today's `approved`.
 - Unexpected result: `plan_runs` exists, but it does not return the matching payloads with their `run_id` and `lifecycle`, or `approved` does not use it. Stop and return the plan for replanning of A4 and A5's use of it.
 
+**Gate — paralplan's toss approval step follows the same selection.**
+
+- Claim: paralplan's `toss` decides approval through ralplan's `approved` (or `decisive_receipt`), so A5 reaches it without an edit.
+- Evidence method: on `dev`, check whether `plugin/skills/paralplan/scripts/state.py` exists. If it does, read the function behind D6 step 2 of `.agents/kein/plans/parallel-ralplan.md` and note whether it calls `approved`, or picks "the latest terminal receipt" from `plan_runs` itself.
+- Alternate paths:
+  - It calls `approved`: nothing more is needed.
+  - It picks the receipt itself: add `plugin/skills/paralplan/scripts/state.py` and `dev/libexec/check-paralplan-state` to T1's scope for exactly two changes. Its selection becomes one call to `decisive_receipt`. One `check-paralplan-state` case runs the owner's scenario (completed, then an unreviewed abort) and shows `toss` passing step 2. It fails before the change.
+  - The file is absent (paralplan's T3 has not landed): add `.agents/docs/open-threads.md` to T1's scope, with one entry saying that paralplan's toss approval step must use `decisive_receipt` and why. Add one sentence to the toss text T1 edits in `docs/{en,ko}/reference/skills.md` saying the same until it does.
+- Unexpected result: the step exists but reads neither `plan_runs` nor `approved`. Stop and report.
+
 **Gate — paralplan's own check over an unreviewed abort.**
 
-- Claim: no case in `dev/libexec/check-paralplan-state`, if that file exists on `dev`, depends on an unreviewed aborted run superseding an earlier completed one.
+- Claim: no case in `dev/libexec/check-paralplan-state`, if that file exists on `dev`, depends on an unreviewed aborted run superseding an earlier completed one. This gate cannot see a divergence between paralplan's `status` and `toss`; the gate above covers that.
 - Evidence method: after T1's code change, run `dev/kein-dev check-paralplan-state`.
 - Alternate path: exit 0, or the file is absent, and T1 needs nothing more. If the only failures are cases whose aborted fixture follows a completed run with no lane filed, add `dev/libexec/check-paralplan-state` to T1's scope. Change only those fixtures, filing one lane report before the abort, so they stay reviewed aborts. Name the cases in the commit message.
 - Unexpected result: any other failure. Stop and report it; do not edit `plugin/skills/paralplan/`.
@@ -151,22 +180,22 @@ Pins that move in "approved plans":
 - "an aborted receipt later than a completed one, ids sorting the other way" (`x-second`), "... the same way" (`q-second`) and the tie case (`t-zzz`) are built with `ap_run ... aborted`, which is now unreviewed. Each would pass, so `ap_run` gains a final `aborted-filed`: `open`, one `file-report` PASS, then `abort`. These three cases use it and keep exit 1 naming the aborted run. This proves the stamp ordering still holds for a reviewed abort.
 - "the only run is aborted" (`zq-abt`) and the toss case "A plan whose only run is aborted" stay on unreviewed aborts and keep exit 1. This is the "no completed receipt before it" half of A5.
 
-New cases. Each must fail against the `dev` commit the first gate observed, or prove the unchanged half:
+New cases. Each is marked RED (it fails against the `dev` commit the first gate observed) or unchanged half (it passes there too and pins behaviour the change must keep). A refusal case asserts the exact error text it targets, so it cannot pass on an older, unrelated refusal:
 
-1. The coordinator's case. `ap_run` completed, `sleep 1`, `start` a second run on the same plan, `abort` it without opening a round. The receipt carries `unreviewed: true`, and `approved` exits 0 with empty stderr. Before the change: exit 1 "is aborted".
-2. The same with the body edited before the second run. `approved` exits 1 with "text has changed", naming the completed run, not the aborted one.
-3. Reviewed aborts keep superseding. Each of the following, aborted after a completed run, gives exit 1 naming the aborted run, and its receipt has no `unreviewed` key:
+1. RED, the coordinator's case. `ap_run` completed, `sleep 1`, `start` a second run on the same plan, `abort` it without opening a round. The plan file reads `Status: Draft` after the abort; the case asserts that line, since `start` required it. The receipt carries `unreviewed: true`, and `approved` exits 0 with empty stderr. Before the change: exit 1 "is aborted".
+2. RED. The same with the body edited before the second run. `approved` exits 1 with "text has changed", naming the completed run, not the aborted one.
+3. Unchanged half. Reviewed aborts keep superseding. Each of the following, aborted after a completed run, gives exit 1 naming the aborted run, and its receipt has no `unreviewed` key:
    - one lane filed;
    - a filed report then `reopen-lane`, leaving only a superseded file;
    - `block --findings` with nothing filed.
-4. Forgery refused. A hand candidate that adds `unreviewed: true` to the receipt of case 3's first run, checkpointed over its pre-abort state, is refused, and the file keeps its bytes. The same candidate over a run with nothing filed and no findings is accepted, which proves `checkpoint` is held to the evidence rather than forbidden.
-5. `unreviewed: false`, or `"yes"`, on a hand aborted receipt is refused by `validate_state`.
-6. toss. An approved plan followed by an unreviewed aborted run reaches the orca stub (exit 1, Orca advice). Followed by a reviewed aborted run (`aborted-filed`), it exits 2 naming that run with no orca call.
+4. RED for the acceptance half. Forgery refused. A hand candidate that adds `unreviewed: true` to the receipt of case 3's first run, checkpointed over its pre-abort state, is refused, and the file keeps its bytes. The same candidate over a run with nothing filed and no findings is accepted, which proves `checkpoint` is held to the evidence rather than forbidden.
+5. Refusal half of case 1's acceptance. `unreviewed: false`, or `"yes"`, on a hand aborted receipt is refused by `validate_state` with "`unreviewed` is present only as true". Before the change the field-set error refuses it instead, so the case asserts the new text rather than only a refusal. The forgery in case 4 asserts its own text too: "`unreviewed` needs a run no lane reviewed" (the executor may word it, but the case pins the wording it chooses).
+6. RED. toss. An approved plan followed by an unreviewed aborted run reaches the orca stub (exit 1, Orca advice), with the plan reading `Status: Draft` as case 1 left it. That shows toss reads no Status line. Followed by a reviewed aborted run (`aborted-filed`), it exits 2 naming that run with no orca call.
 
 Doc check:
 
 - `grep -n "unreviewed" plugin/skills/ralplan/references/state-schema.md plugin/skills/toss/SKILL.md docs/en/reference/skills.md docs/ko/reference/skills.md` prints at least one line per file.
-- `git diff --stat` touches no path outside this task's scope, plus `dev/libexec/check-paralplan-state` only under the second gate's alternate path.
+- `git diff --stat` touches no path outside this task's scope, except the paths a gate's alternate path adds.
 
 Rationale: the coordinator's live case, and the selection T2's `amend` needs in order to know which receipt is decisive.
 
@@ -198,7 +227,7 @@ Verification path: `dev/kein-dev check-ralplan-state`, `dev/kein-dev check-fsd-f
 
 Pins that move: `want_names` gains `amend`, and the two help heredocs gain the row, usage and two argument lines above. The `approved` row is unchanged.
 
-New cases, in a `--- amend ---` block after "approved plans", reusing `ap_run` and `fr_plan`. Each must fail against T1's commit: `amend` is an invalid choice there, so exit 2.
+New cases, in a `--- amend ---` block after "approved plans", reusing `ap_run` and `fr_plan`. Every case that runs `amend` is RED against T1's commit, where `amend` is an invalid choice (exit 2). Case 7's hand receipts and checkpoints do not run `amend`. T1's validator already refuses them on its field-set check, so each asserts the new error text it targets, and is RED only on that text.
 
 1. Happy path, and what it must prove:
    - `ap_run` completed leaves `approved-plan.md`, whose review hash equals the receipt's.
@@ -213,24 +242,35 @@ New cases, in a `--- amend ---` block after "approved plans", reusing `ap_run` a
    - a `--planner lead` run closed and edited (`lead`);
    - `--reason "  "` (`reason`);
    - the plan file removed (its path);
-   - Status set to `Draft` with a body edit (`Approved`);
+   - Status set to `Draft` with a body edit (`Approved`, and the refusal names `approved-plan.md`);
    - a Status-only edit (`unchanged`);
    - an older completed receipt beside a newer completed one (names the newer `run_id`);
    - a completed receipt beside a live run on the same plan (names the live run).
-5. Before text:
+5. Before text (A2's precedence):
    - With `approved-plan.md` deleted, `amend` without `--before` is refused naming `--before`.
-   - `--before` of a different text is refused, naming both hashes.
+   - `--before` of a different text is refused, naming both hashes, even while a matching saved copy exists.
    - `--before` of the saved copy is accepted.
-6. The coordinator's case closes. After T1 case 1's unreviewed abort, an edited plan is amended on the completed receipt (exit 0), and `approved` exits 0.
-7. Validator. Hand receipts, each refused by `reconcile` (valid false) and by `approved` naming the state:
-   - `amendments: []`;
-   - an entry with an extra key;
-   - a blank reason;
-   - a broken chain (`from` not the previous `to`);
-   - a last `to` not equal to `plan.review_sha256`;
-   - `amendments` on a `planner: lead` receipt;
-   - `amendments` on an active state.
-   A `checkpoint` that appends a valid amendment and also changes `findings` is refused with `Terminal state cannot transition`.
+   - Two amends, then `1-after.md` and `2-after.md` deleted, then a third edit. `amend` without `--before` skips the missing copies, finds that `approved-plan.md` does not match, and is refused naming `--before`. `amend --before <a copy of the text at amendments[1].to>` then succeeds, and `amendments[2].from` equals `amendments[1].to`.
+6. The coordinator's case closes. Start from T1 case 1's state: a completed receipt, then an unreviewed abort, with the plan reading `Status: Draft`.
+   - Edit one body line and run `amend` on the completed receipt: refused (A3), the stderr naming `approved-plan.md`, and the receipt byte-identical.
+   - Restore the Status line to the one in that run's `approved-plan.md` and run `amend` again: exit 0.
+   - `approved` exits 0, and the aborted receipt is unchanged.
+7. Validator. Hand receipts, each refused by `reconcile` (valid false) and by `approved` naming the state, with the error text in parentheses asserted:
+   - `amendments: []` ("`amendments` is present only when an amendment was recorded");
+   - an entry with an extra key ("must use the exact amendment field set");
+   - a blank reason ("requires a non-empty reason");
+   - a broken chain, `from` not the previous `to` ("does not continue from the previous amendment");
+   - a last `to` not equal to `plan.review_sha256` ("The last amendment must end at the plan's current review hash");
+   - `amendments` on a `planner: lead` receipt ("a lead-authored plan carries no amendments");
+   - `amendments` on an active state (the existing "exact resumable field set" error; unchanged half).
+
+   The executor may word these texts differently, but each case pins the wording `state.py` uses.
+
+   Checkpoint route (A1):
+   - A `checkpoint` that appends a valid amendment and also changes `findings` is refused with `Terminal state cannot transition`.
+   - A `checkpoint` that appends only a valid amendment, with the plan edited and no `amendments/` files, is refused naming the missing `1-before.md`, and the receipt stays byte-identical.
+   - The same candidate, with `1-before.md`, `1-after.md` and `1.diff` written by hand and hashing correctly, is accepted.
+   - The same candidate with `1-after.md` holding another text is refused naming the hash.
 8. toss. An approved plan with a body edit exits 2, and stderr holds `amend`. After `amend` it reaches the orca stub (exit 1, Orca advice).
 
 Doc check:
@@ -243,13 +283,16 @@ Rationale: the owner's requirement. The docs are in the task whose behaviour the
 
 ## Risks
 
-- **An amend hides a substantive edit.** Mitigation: the lead judges only plans it did not write. The receipt records the reason, and the run directory holds both texts and the diff for later audit. A6 names what is not mechanical. Residual: a lead who misjudges is caught only by a later reader of the diff.
+- **An amend hides a substantive edit.** Mitigation: the lead judges only plans it did not write. The receipt records the reason. `_commit` refuses any amendment, by `amend` or `checkpoint`, whose before and after texts and diff are not beside the run with matching hashes (A1, T2 case 7). A6 names what is not mechanical. Residual: a lead who misjudges is caught only by a later reader of the diff.
 - **The unreviewed flag lets a lead escape a review.** Mitigation: the flag is derived from verdicts, findings, closure and files on disk, and checked on every route to an aborted receipt (T1 cases 3 and 4). Residual: a lane that saw the text but never filed, a Codex lane whose output the lead read and did not file, leaves no trace. That run counts as unreviewed. Filing is already the skill's rule for every lane.
 - **Concurrent plan drift.** parallel-ralplan's T1 rewrites the same function and the same doc paragraphs. Mitigation: T1's first gate, and building on `plan_runs` rather than today's `approved`.
-- **paralplan's `toss` disagrees with `approved` on an unreviewed abort.** If paralplan re-implements "the latest terminal receipt" instead of calling `approved`, it still refuses the coordinator's case. That is the safe direction. See Open Questions.
-- Rollback: both tasks are additive. Reverting them leaves receipts carrying `amendments` or `unreviewed`, which the old validator refuses, so a revert must also re-run ralplan on any plan amended in between.
+- **paralplan's `toss` disagrees with `approved` on an unreviewed abort.** Its `status` would then call the plan approved while its `toss` refuses it. Mitigation: T1's paralplan gate reads the landed toss step. If the step picks the receipt itself, T1 routes it through `decisive_receipt` with a failing-first case. If the step has not landed, T1 records the requirement in `.agents/docs/open-threads.md` and the toss docs.
+- **Rollback.** The old validator refuses any receipt carrying `amendments` or `unreviewed`. `approved` returns at the first invalid state that names the plan, before it looks at any other run, so another ralplan run would not clear the refusal. Before or with a revert, every such receipt under each run root must be rewritten to the old shape, or its run directory moved out of the run root:
+  - On a completed receipt, drop `amendments` and set `plan.review_sha256` back to `amendments[0].from`. Set `plan.artifact_sha256` to the hash of `approved-plan.md`, or of `amendments/1-before.md` when that is the text at `amendments[0].from`. The plan file itself then no longer matches, and the plan needs a new round or a revert of its text.
+  - On an aborted receipt, drop `unreviewed`. It then supersedes again, as it did before T1.
+
+  fsd imports the same validator (`plugin/skills/fsd/scripts/state.py`), so an unconverted receipt joined to an fsd run also reads as invalid there.
 
 ## Open Questions
 
-- **Should paralplan's `toss` approval step use `decisive_receipt`?** If parallel-ralplan's code calls `approved`, it inherits A5 and nothing is needed. If it re-implements the selection, paralplan refuses a plan that `/kein:toss --execute` accepts. That is safe but inconsistent. The fix is one call in `plugin/skills/paralplan/scripts/state.py`, scope this plan does not take.
 - **Should `fix` also save its before and after texts?** A fix is reviewed only by the lead's reading of a diff, like an amend, and today leaves no text behind. Doing so would make every post-approval move auditable the same way. It is outside the owner's requirement.
