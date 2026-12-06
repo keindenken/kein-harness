@@ -1,0 +1,624 @@
+#!/usr/bin/env python3
+#: Drive the paralplan board through real ralplan runs in scratch git repositories and fail if any invariant stops holding; --list prints its sections and --only <name>[,<name>...] runs just those.
+#
+# The board stores only what no ralplan state holds, so most of what it prints is read from ralplan states this check drives with `ocs state ralplan` itself: start, open, file-report, abort, approve and close.
+# Every section builds its own scratch repository and state root, so `--only` never needs a dependency to name, and nothing here needs Orca.
+# Nothing here weakens a case to make it pass; a failure means `state.py` is wrong, not the fixture.
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(os.environ["KEIN_ROOT"])
+PARALPLAN = ROOT / "skills" / "paralplan" / "scripts" / "state.py"
+RALPLAN = ROOT / "skills" / "ralplan" / "scripts" / "state.py"
+SCRIPT_NAME = "check-paralplan-state"
+LANES = "architect@claude,critic@claude"
+failures = []
+SCRATCH = Path(tempfile.mkdtemp(prefix="check-paralplan-"))
+
+
+def fail(message):
+    failures.append(message)
+
+
+def _git(repo, *args):
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+class Env:
+    """A scratch git repository whose `.agents/kein` is the state root, as it is in a real checkout."""
+
+    def __init__(self, name):
+        self.base = SCRATCH / name
+        self.repo = self.base / "repo"
+        self.repo.mkdir(parents=True)
+        self.init(self.repo)
+        self.board_root = self.repo / ".agents" / "kein" / "runs" / "paralplan"
+        self.ralplan_root = self.repo / ".agents" / "kein" / "runs" / "ralplan"
+        self.plans = self.repo / ".agents" / "kein" / "plans"
+        self.plans.mkdir(parents=True)
+
+    @staticmethod
+    def init(repo):
+        repo.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True)
+        _git(repo, "config", "user.email", "check@example.invalid")
+        _git(repo, "config", "user.name", "check")
+        (repo / "README.md").write_text("hello\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-qm", "first")
+
+    def environ(self):
+        env = dict(os.environ)
+        env["KEIN_STATE_ROOT"] = str(self.repo)
+        env.pop("CLAUDE_PROJECT_DIR", None)
+        return env
+
+    def run(self, script, args, cwd=None):
+        return subprocess.run([sys.executable, str(script), *args], cwd=str(cwd or self.repo), env=self.environ(), capture_output=True, text=True)
+
+    def pl(self, *args, cwd=None):
+        return self.run(PARALPLAN, args, cwd)
+
+    def rp(self, *args, cwd=None):
+        return self.run(RALPLAN, args, cwd)
+
+    def plan(self, name, status="Draft", body="body"):
+        path = self.plans / f"{name}.md"
+        write_plan(path, status, body)
+        return path
+
+    def board(self):
+        boards = sorted(self.board_root.glob("*/state.json"))
+        return boards[-1]
+
+
+def write_plan(path, status, body):
+    line = status if status == "In Review" else f"{status} — reason"
+    Path(path).write_text(f"# Check plan\n\nStatus: {line}\n\n---\n\n{body}\n")
+
+
+def review_hash(path):
+    lines = [line for line in Path(path).read_text().splitlines(True) if not line.startswith("Status:")]
+    return hashlib.sha256("".join(lines).encode("utf-8")).hexdigest()
+
+
+def expect(label, result, code, stderr=None, stdout=None):
+    if (result.returncode == 0) != (code == 0) or (code and result.returncode != code):
+        fail(f"{label}: exit {result.returncode}, expected {code}; stderr: {result.stderr.strip()}")
+    if stderr is not None and stderr not in result.stderr:
+        fail(f"{label}: stderr {result.stderr.strip()!r} does not hold {stderr!r}")
+    if stdout is not None and stdout not in result.stdout:
+        fail(f"{label}: stdout {result.stdout.strip()!r} does not hold {stdout!r}")
+    if "Traceback" in result.stderr or "Traceback" in result.stdout:
+        fail(f"{label}: printed a traceback: {result.stderr.strip()}")
+    return result
+
+
+def must(label, result):
+    return expect(label, result, 0)
+
+
+def read(path):
+    return json.loads(Path(path).read_text())
+
+
+def lines(result):
+    return result.stdout.strip().splitlines()
+
+
+def rel(env, state_path):
+    return os.path.relpath(Path(state_path).resolve(), env.repo.resolve())
+
+
+def ralplan_run(env, slug, plan, cwd=None, lanes=LANES, extra=()):
+    result = must(f"ralplan start {slug}", env.rp("start", "--run-root", str(env.ralplan_root), "--slug", slug, "--plan", str(plan), "--summary", slug, "--lanes", lanes, "--no-flow", *extra, cwd=cwd))
+    return Path(result.stdout.strip())
+
+
+BLOCKING = {"claim": "c", "evidence": "e", "impact": "i", "required_correction": "r", "blocking": "architecture"}
+
+
+def file_report(env, state, plan, lane="critic@claude", verdict="PASS", findings=()):
+    report = Path(state).parent / f"{lane.replace(':', '_')}-report.json"
+    report.write_text(json.dumps({"verdict": verdict, "plan_sha256": review_hash(plan), "findings": list(findings), "uncertainty": []}))
+    must(f"file-report {lane}", env.rp("file-report", str(state), "--lane", lane, "--file", str(report)))
+
+
+def line_for(env, slug, *extra):
+    """The slot's own status line, so a case names the one slot it is about."""
+    found = [line for line in status_lines(env, *extra) if line.split(" ", 1)[0] == slug]
+    if len(found) != 1:
+        fail(f"status holds {len(found)} lines for {slug}")
+        return ""
+    return found[0]
+
+
+def approved_run(env, slug, plan):
+    """A ralplan run on `plan` taken to its completed receipt, the plan left `Approved`."""
+    write_plan(plan, "Draft", plan.read_text().splitlines()[-1])
+    state = ralplan_run(env, slug, plan)
+    body = plan.read_text().splitlines()[-1]
+    write_plan(plan, "In Review", body)
+    must(f"ralplan open {slug}", env.rp("open", str(state)))
+    write_plan(plan, "Approved", body)
+    must(f"ralplan approve {slug}", env.rp("approve", str(state)))
+    must(f"ralplan close {slug}", env.rp("close", str(state)))
+    return state
+
+
+def load_module():
+    spec = importlib.util.spec_from_file_location("_check_paralplan_state", PARALPLAN)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def status_lines(env, *extra):
+    return lines(must("status", env.pl("status", *extra)))
+
+
+# ---------------------------------------------------------------------------
+
+
+def section_one_board_per_checkout():
+    env = Env("one-board")
+    first = must("start", env.pl("start", "--slug", "sprint"))
+    path = Path(first.stdout.strip())
+    if not path.is_file() or read(path)["worktree"] != str(env.repo.resolve()):
+        fail(f"start did not print a board whose worktree is the checkout's top level: {first.stdout.strip()}")
+    if len(lines(first)) != 1:
+        fail("start printed more than one line")
+    expect("a second start for the checkout", env.pl("start", "--slug", "again"), 1, stderr=str(path))
+    expect("a slug that is not lowercase kebab words", env.pl("start", "--slug", "Not_Kebab", cwd=env.repo), 1)
+
+    # A board of another checkout under the same state root does not block, and the pathless form does not resolve it.
+    other = env.base / "other"
+    Env.init(other)
+    must("start in another checkout", env.pl("start", "--slug", "elsewhere", cwd=other))
+    must("add in this checkout", env.pl("add", "mine", "--plan", str(env.plan("mine")), "--summary", "s"))
+    must("add in the other checkout", env.pl("add", "theirs", "--plan", str(other / "theirs.md"), "--summary", "s", cwd=other))
+    boards = {read(p)["worktree"]: [slot["slug"] for slot in read(p)["slots"]] for p in env.board_root.glob("*/state.json")}
+    if boards != {str(env.repo.resolve()): ["mine"], str(other.resolve()): ["theirs"]}:
+        fail(f"the pathless form resolved the wrong board: {boards}")
+
+    # A nonterminal fsd run of the checkout refuses a board; another checkout's does not, and a terminal one does not.
+    third = Env("fsd-beside")
+    fsd_dir = third.repo / ".agents" / "kein" / "runs" / "fsd" / "261206-000000-x"
+    fsd_dir.mkdir(parents=True)
+    fsd_state = {"workflow": "fsd", "run_id": "261206-000000-x", "lifecycle": "active", "worktree": str(third.repo.resolve())}
+    (fsd_dir / "state.json").write_text(json.dumps(fsd_state))
+    expect("start beside a nonterminal fsd run", third.pl("start", "--slug", "sprint"), 1, stderr="261206-000000-x")
+    fsd_state["lifecycle"] = "completed"
+    (fsd_dir / "state.json").write_text(json.dumps(fsd_state))
+    must("start beside a completed fsd run", third.pl("start", "--slug", "sprint"))
+    fourth = Env("fsd-elsewhere")
+    fsd_dir = fourth.repo / ".agents" / "kein" / "runs" / "fsd" / "261206-000000-x"
+    fsd_dir.mkdir(parents=True)
+    (fsd_dir / "state.json").write_text(json.dumps({"workflow": "fsd", "run_id": "261206-000000-x", "lifecycle": "active", "worktree": str(other.resolve())}))
+    must("start beside another checkout's fsd run", fourth.pl("start", "--slug", "sprint"))
+
+
+def section_ralplan_stages():
+    env = Env("stages")
+    must("start", env.pl("start", "--slug", "sprint"))
+    plan = env.plan("boundary")
+    must("add", env.pl("add", "boundary", "--plan", str(plan), "--summary", "s"))
+    if status_lines(env) != ["boundary drafting run=none"]:
+        fail(f"a slot with no ralplan run did not read `drafting run=none`: {status_lines(env)}")
+
+    state = ralplan_run(env, "first", plan)
+    write_plan(plan, "In Review", "body")
+    must("ralplan open", env.rp("open", str(state)))
+    file_report(env, state, plan)
+    board = env.board()
+    before = board.read_bytes()
+    expected = f"boundary reviewing r1 filed 1/2 run={rel(env, state)}"
+    if status_lines(env) != [expected]:
+        fail(f"a slot after one filed report did not read {expected!r}: {status_lines(env)}")
+    if board.read_bytes() != before:
+        fail("status changed the board file, so something ralplan-side was written to it")
+
+    must("ralplan abort", env.rp("abort", str(state), "--reason", "check"))
+    if status_lines(env) != [f"boundary aborted run={rel(env, state)}"]:
+        fail(f"a slot whose latest run aborted did not read `aborted`: {status_lines(env)}")
+
+    # Receipts are stamped to the second, and an aborted receipt wins a tie, so the approval has to land later.
+    time.sleep(1.1)
+    second = approved_run(env, "second", plan)
+    result = status_lines(env)
+    if result != [f"boundary approved run={rel(env, second)}", "owner: toss: boundary"]:
+        fail(f"a slot whose latest run approved the current text did not read `approved`: {result}")
+    write_plan(plan, "Approved", "a different body")
+    result = status_lines(env)
+    if result[:1] != [f"boundary stale-approval run={rel(env, second)}"]:
+        fail(f"a plan changed after its approval did not read `stale-approval`: {result}")
+    if any(line.startswith("owner:") for line in result):
+        fail(f"a stale approval was offered for toss: {result}")
+
+    # A dropped slot reads `dropped` over the approved run behind it, and an approved plan that was dropped is no longer offered for toss.
+    write_plan(plan, "Approved", "body")
+    if status_lines(env)[0] != f"boundary approved run={rel(env, second)}":
+        fail(f"restoring the approved text did not read `approved` again: {status_lines(env)}")
+    must("drop an approved slot", env.pl("drop", "boundary", "--reason", "superseded"))
+    result = status_lines(env)
+    if result != [f"boundary dropped run={rel(env, second)}"]:
+        fail(f"a dropped slot over an approved run did not read exactly `boundary dropped run=<path>` with no owner line: {result}")
+
+
+def section_live_phases():
+    env = Env("live-phases")
+    must("start", env.pl("start", "--slug", "sprint"))
+    plan = env.plan("alpha")
+    must("add alpha", env.pl("add", "alpha", "--plan", str(plan), "--summary", "s"))
+    # Three lanes, so a denominator of 3 can only come from the state's own roster.
+    state = ralplan_run(env, "alpha", plan, lanes="architect@claude,critic@claude,critic@codex:advisory")
+    run = rel(env, state)
+    write_plan(plan, "In Review", "body")
+    must("ralplan open", env.rp("open", str(state)))
+    if line_for(env, "alpha") != f"alpha reviewing r1 filed 0/3 run={run}":
+        fail(f"a three-lane round with nothing filed did not read `filed 0/3`: {line_for(env, 'alpha')}")
+    file_report(env, state, plan, "architect@claude")
+    if line_for(env, "alpha") != f"alpha reviewing r1 filed 1/3 run={run}":
+        fail(f"one filed report in a three-lane round did not read `filed 1/3`: {line_for(env, 'alpha')}")
+    # A reopened lane's report is moved aside, and the moved file is not a filed report.
+    must("ralplan reopen-lane", env.rp("reopen-lane", str(state), "--lane", "architect@claude"))
+    round_dir = state.parent / "lane-reports" / "round-1"
+    if len(list(round_dir.iterdir())) < 1:
+        fail("reopen-lane left no superseded file, so the case proves nothing about superseding")
+    if line_for(env, "alpha") != f"alpha reviewing r1 filed 0/3 run={run}":
+        fail(f"a reopened lane still counted as filed: {line_for(env, 'alpha')}")
+    file_report(env, state, plan, "architect@claude")
+    file_report(env, state, plan, "critic@claude", "BLOCK", [BLOCKING])
+    file_report(env, state, plan, "critic@codex:advisory")
+    if line_for(env, "alpha") != f"alpha reviewing r1 filed 3/3 run={run}":
+        fail(f"a fully filed three-lane round did not read `filed 3/3`: {line_for(env, 'alpha')}")
+
+    must("ralplan block", env.rp("block", str(state)))
+    if line_for(env, "alpha") != f"alpha revising r1 run={run}":
+        fail(f"a blocked round did not read `revising r1`: {line_for(env, 'alpha')}")
+    write_plan(plan, "In Review", "body, revised")
+    must("ralplan revised", env.rp("revised", str(state)))
+    if line_for(env, "alpha") != f"alpha drafting drafted run={run}":
+        fail(f"a revised run did not read `drafting drafted`: {line_for(env, 'alpha')}")
+    must("ralplan open round 2", env.rp("open", str(state)))
+    if line_for(env, "alpha") != f"alpha reviewing r2 filed 0/3 run={run}":
+        fail(f"round 2 did not read `reviewing r2 filed 0/3`: {line_for(env, 'alpha')}")
+
+    # Phases and lifecycles `ralplan` reaches only by a hand-written checkpoint, as check-ralplan-state drives them.
+    def checkpoint(label, **changes):
+        candidate = read(state)
+        candidate.update(changes)
+        path = state.parent / "candidate.json"
+        path.write_text(json.dumps(candidate))
+        must(f"checkpoint {label}", env.rp("checkpoint", str(state), str(path)))
+
+    checkpoint("interrupted phase", phase="interrupted")
+    if line_for(env, "alpha") != f"alpha blocked r2 interrupted run={run}":
+        fail(f"an interrupted phase did not read `blocked r2 interrupted`: {line_for(env, 'alpha')}")
+    checkpoint("blocked lifecycle", phase="drafted", lifecycle="blocked")
+    if line_for(env, "alpha") != f"alpha blocked r2 run={run}":
+        fail(f"a blocked lifecycle did not read `blocked r2`: {line_for(env, 'alpha')}")
+
+    # Reaching the round bound stops the run in the `blocked` phase.
+    other = env.plan("beta")
+    must("add beta", env.pl("add", "beta", "--plan", str(other), "--summary", "s"))
+    bound = ralplan_run(env, "beta", other, extra=("--max-rounds", "1"))
+    write_plan(other, "In Review", "body")
+    must("ralplan open", env.rp("open", str(bound)))
+    file_report(env, bound, other, "architect@claude")
+    file_report(env, bound, other, "critic@claude", "BLOCK", [BLOCKING])
+    write_plan(other, "Draft", "body")
+    must("ralplan block at the bound", env.rp("block", str(bound)))
+    if line_for(env, "beta") != f"beta blocked r1 run={rel(env, bound)}":
+        fail(f"a run stopped at its round bound did not read `blocked r1`: {line_for(env, 'beta')}")
+
+
+def section_unattached():
+    env = Env("unattached")
+    must("start", env.pl("start", "--slug", "sprint"))
+    must("add", env.pl("add", "listed", "--plan", str(env.plan("listed")), "--summary", "s"))
+    stray = env.plan("stray")
+    state = ralplan_run(env, "stray", stray)
+    other = env.base / "other"
+    Env.init(other)
+    foreign = other / "foreign.md"
+    write_plan(foreign, "Draft", "body")
+    ralplan_run(env, "foreign", foreign, cwd=other)
+    result = status_lines(env)
+    wanted = f"unattached: {read(state)['run_id']} {stray}"
+    unattached = [line for line in result if line.startswith("unattached:")]
+    if unattached != [wanted]:
+        fail(f"status listed {unattached}, expected only {[wanted]}")
+    if result[0] != "listed drafting run=none":
+        fail(f"the listed slot's line is wrong: {result[0]}")
+    # Once the stray run ends it is no longer a live run of the checkout.
+    must("ralplan abort stray", env.rp("abort", str(state), "--reason", "check"))
+    after = [line for line in status_lines(env) if line.startswith("unattached:")]
+    if after:
+        fail(f"an aborted run is still listed as unattached: {after}")
+    # A receipt that carries working_directory anyway is still not a live run.
+    receipt = env.ralplan_root / "260101-000000-receipt" / "state.json"
+    receipt.parent.mkdir(parents=True)
+    receipt.write_text(json.dumps({"workflow": "ralplan", "run_id": "260101-000000-receipt", "lifecycle": "aborted", "working_directory": str(env.repo), "plan": {"path": str(stray), "review_sha256": "0" * 64}}))
+    after = [line for line in status_lines(env) if line.startswith("unattached:")]
+    if after:
+        fail(f"a terminal state is listed as unattached: {after}")
+
+
+def section_questions():
+    env = Env("questions")
+    must("start", env.pl("start", "--slug", "sprint"))
+    for slug in ("alpha", "beta"):
+        must(f"add {slug}", env.pl("add", slug, "--plan", str(env.plan(slug)), "--summary", "s"))
+    asked = must("ask", env.pl("ask", "alpha", "--text", "Which   store?"))
+    if asked.stdout.strip() != "Q1":
+        fail(f"ask printed {asked.stdout.strip()!r}, expected Q1")
+    result = status_lines(env)
+    if result[0] != "alpha question Q1 run=none" or result[1] != "beta drafting run=none" or "owner: Q1" not in result:
+        fail(f"an asked slot did not read `question`: {result}")
+    if status_lines(env) != result:
+        fail("an open question did not stay `question` across two reads")
+    expect("ask on an unknown slot", env.pl("ask", "gamma", "--text", "x"), 1, stderr="gamma")
+    must("second ask", env.pl("ask", "beta", "--text", "Which port?"))
+    expect("answer on an unknown id", env.pl("answer", "Q9", "--text", "x"), 1, stderr="Q9")
+    expect("answer on something that is not an id", env.pl("answer", "alpha", "--text", "x"), 1)
+    expect("deliver before any answer", env.pl("deliver", "alpha"), 1)
+    must("answer Q1", env.pl("answer", "Q1", "--text", "  postgres, verbatim  "))
+    if read(env.board())["questions"][0]["answer"] != "  postgres, verbatim  ":
+        fail("answer did not record the owner's words verbatim")
+    expect("a second answer to one question", env.pl("answer", "Q1", "--text", "mysql"), 1, stderr="already")
+    result = status_lines(env)
+    if result[0] != "alpha answered Q1 run=none" or "lead: Q1 (alpha)" not in result or "owner: Q2" not in result:
+        fail(f"an answered slot did not read `answered` with a lead line: {result}")
+    grouped = lines(must("questions", env.pl("questions")))
+    if grouped != ["open", "beta", "  Q2 Which port?", "answered, not delivered", "alpha", "  Q1 Which store? => postgres, verbatim"]:
+        fail(f"questions did not list open ones before answered ones, grouped by slug: {grouped}")
+    delivered = must("deliver", env.pl("deliver", "alpha"))
+    if delivered.stdout.strip() != "Q1":
+        fail(f"deliver printed {delivered.stdout.strip()!r}")
+    result = status_lines(env)
+    if result[0] != "alpha drafting run=none" or any(line.startswith("lead:") for line in result):
+        fail(f"a delivered slot did not return to its ralplan stage: {result}")
+    expect("a second deliver with nothing answered", env.pl("deliver", "alpha"), 1)
+    expect("deliver on a slot with only an open question", env.pl("deliver", "beta"), 1)
+    # A dropped slot waits on nobody: its open question leaves every list.
+    must("drop beta", env.pl("drop", "beta", "--reason", "gone"))
+    if any(line.startswith("owner:") for line in status_lines(env)):
+        fail("a dropped slot's open question still waits on the owner")
+    expect("ask on a dropped slot", env.pl("ask", "beta", "--text", "x"), 1, stderr="beta")
+
+    # The question and the answer outrank a live ralplan run, and the slot returns to the run's stage once delivered.
+    gamma = env.plan("gamma")
+    must("add gamma", env.pl("add", "gamma", "--plan", str(gamma), "--summary", "s"))
+    state = ralplan_run(env, "gamma", gamma)
+    write_plan(gamma, "In Review", "body")
+    must("ralplan open", env.rp("open", str(state)))
+    file_report(env, state, gamma)
+    reviewing = f"gamma reviewing r1 filed 1/2 run={rel(env, state)}"
+    if line_for(env, "gamma") != reviewing:
+        fail(f"the slot over a live run did not read {reviewing!r}: {line_for(env, 'gamma')}")
+    if must("ask over a live run", env.pl("ask", "gamma", "--text", "which?")).stdout.strip() != "Q3":
+        fail("the third question was not Q3")
+    if line_for(env, "gamma") != f"gamma question Q3 run={rel(env, state)}":
+        fail(f"a question did not outrank the live run: {line_for(env, 'gamma')}")
+    must("answer over a live run", env.pl("answer", "Q3", "--text", "this"))
+    result = status_lines(env)
+    if f"gamma answered Q3 run={rel(env, state)}" not in result or "lead: Q3 (gamma)" not in result:
+        fail(f"an answer did not outrank the live run: {result}")
+    must("deliver over a live run", env.pl("deliver", "gamma"))
+    if line_for(env, "gamma") != reviewing:
+        fail(f"a delivered slot did not return to the live run's stage: {line_for(env, 'gamma')}")
+
+
+def section_planner():
+    env = Env("planner")
+    must("start", env.pl("start", "--slug", "sprint"))
+    must("add", env.pl("add", "alpha", "--plan", str(env.plan("alpha")), "--input", str(env.repo / "README.md")))
+    slot = lambda: read(env.board())["slots"][0]
+    must("planner --agent", env.pl("planner", "alpha", "--agent", "planner-1"))
+    if slot()["planner"] != {"kind": "agent", "handle": "planner-1"}:
+        fail(f"--agent recorded {slot()['planner']}")
+    run_dir = env.base / "codex-run"
+    must("planner --codex", env.pl("planner", "alpha", "--codex", str(run_dir)))
+    if slot()["planner"] != {"kind": "codex", "handle": str(run_dir)}:
+        fail(f"--codex recorded {slot()['planner']}")
+    must("planner --lead", env.pl("planner", "alpha", "--lead"))
+    if slot()["planner"] != {"kind": "lead", "handle": None}:
+        fail(f"--lead recorded {slot()['planner']}")
+    must("planner --agent again", env.pl("planner", "alpha", "--agent", "planner-2"))
+    if slot()["planner"] != {"kind": "agent", "handle": "planner-2"}:
+        fail(f"a second planner did not replace the first: {slot()['planner']}")
+    expect("planner with no kind", env.pl("planner", "alpha"), 2)
+    expect("planner with two kinds", env.pl("planner", "alpha", "--agent", "x", "--lead"), 2)
+    expect("planner on an unknown slot", env.pl("planner", "beta", "--lead"), 1, stderr="beta")
+    expect("add with neither input nor summary", env.pl("add", "beta", "--plan", str(env.plan("beta"))), 2)
+    expect("add with a requirements path that is no file", env.pl("add", "beta", "--plan", str(env.plan("beta")), "--input", str(env.base / "missing.md")), 1)
+    expect("add of the same slug twice", env.pl("add", "alpha", "--plan", str(env.plan("beta")), "--summary", "s"), 1, stderr="alpha")
+    expect("add of the same plan twice", env.pl("add", "beta", "--plan", str(env.plan("alpha")), "--summary", "s"), 1, stderr="same plan")
+    expect("add of a slug that is not kebab words", env.pl("add", "Beta_1", "--plan", str(env.plan("beta")), "--summary", "s"), 1)
+
+
+def section_close():
+    env = Env("close")
+    must("start", env.pl("start", "--slug", "sprint"))
+    must("add", env.pl("add", "alpha", "--plan", str(env.plan("alpha")), "--summary", "s"))
+    board = env.board()
+    expect("close with a slot neither merged nor dropped", env.pl("close"), 1, stderr="alpha")
+    must("drop", env.pl("drop", "alpha", "--reason", "not needed"))
+    expect("a second drop", env.pl("drop", "alpha", "--reason", "again"), 1)
+    closed = must("close", env.pl("close"))
+    if closed.stdout.strip() != str(board) or read(board)["lifecycle"] != "closed" or "closed_at" not in read(board):
+        fail(f"close did not close the board: {closed.stdout.strip()}")
+    before = board.read_bytes()
+    for label, args in (
+        ("add", ("add", str(board), "beta", "--plan", str(env.plan("beta")), "--summary", "s")),
+        ("ask", ("ask", str(board), "alpha", "--text", "x")),
+        ("planner", ("planner", str(board), "alpha", "--lead")),
+        ("drop", ("drop", str(board), "alpha", "--reason", "x")),
+        ("close", ("close", str(board))),
+    ):
+        expect(f"{label} on a closed board", env.pl(*args), 1, stderr="closed")
+    if board.read_bytes() != before:
+        fail("a refused write changed the closed board")
+    expect("a pathless command once the board is closed", env.pl("status"), 1, stderr="no live paralplan board")
+    must("status of a closed board by path", env.pl("status", str(board)))
+    # A new board may start once the first is closed.
+    # A value that starts with `--` has to be written with `=`, or argparse reads it as an option.
+    must("start after close", env.pl("start", "--slug", "next", "--execute-flags=--fsd"))
+    if read(env.board())["execute_flags"] != "--fsd":
+        fail(f"--execute-flags=--fsd stored {read(env.board())['execute_flags']!r}")
+
+
+def section_one_home():
+    env = Env("one-home")
+    must("start", env.pl("start", "--slug", "sprint"))
+    plan = env.plan("alpha")
+    must("add", env.pl("add", "alpha", "--plan", str(plan), "--summary", "s"))
+    must("ask", env.pl("ask", "alpha", "--text", "q"))
+    board = env.board()
+    good = read(board)
+    module = load_module()
+    if module.validate_state(good):
+        fail(f"a board the commands wrote does not validate: {module.validate_state(good)}")
+
+    def broken(label, mutate, reason):
+        candidate = json.loads(json.dumps(good))
+        mutate(candidate)
+        errors = module.validate_state(candidate)
+        if not errors or not any(reason in error for error in errors):
+            fail(f"validate_state did not refuse {label} with {reason!r}: {errors}")
+        path = env.base / "hand-written" / "state.json"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(candidate))
+        expect(f"status of a board with {label}", env.pl("status", str(path)), 1)
+
+    # One home: nothing a ralplan state says may be written on the board.
+    broken("a phase on a slot", lambda b: b["slots"][0].update(phase="reviewing"), "phase")
+    broken("a round on a slot", lambda b: b["slots"][0].update(round=2), "round")
+    broken("a key the board does not define", lambda b: b.update(approved=True), "approved")
+    broken("a duplicate slug", lambda b: b["slots"].append(json.loads(json.dumps(b["slots"][0]))), "alpha")
+    broken("a question naming an unknown slug", lambda b: b["questions"][0].update(slug="nowhere"), "nowhere")
+    broken("a delivery without an answer", lambda b: b["questions"][0].update(delivered_at="2099-01-01T00:00:00+00:00"), "without an answer")
+    broken("an answer without its time", lambda b: b["questions"][0].update(answer="a"), "together")
+
+    def answered_before_asked(b):
+        b["questions"][0].update(answer="a", answered_at="2000-01-01T00:00:00+00:00")
+
+    broken("an answer stamped before the question", answered_before_asked, "out of order")
+
+    def delivered_before_answered(b):
+        b["questions"][0].update(answer="a", answered_at="2030-01-01T00:00:00+00:00", delivered_at="2029-01-01T00:00:00+00:00")
+        b["questions"][0]["asked_at"] = "2028-01-01T00:00:00+00:00"
+
+    broken("a delivery stamped before its answer", delivered_before_answered, "out of order")
+    broken("a merge with no toss", lambda b: b["slots"][0].update(merged={"commit": "a" * 40, "at": "2026-01-01T00:00:00+00:00"}), "without a toss")
+    broken("a closed board with an open slot", lambda b: b.update(lifecycle="closed", closed_at="2026-01-01T00:00:00+00:00"), "neither merged nor dropped")
+    broken("a planner of an unknown kind", lambda b: b["slots"][0].update(planner={"kind": "robot", "handle": "x"}), "planner")
+    broken("a malformed toss", lambda b: b["slots"][0].update(toss={"worktree": "/x"}), "toss")
+
+    # A write to a closed board is refused by the transition rule itself, not only by the commands.
+    closed = json.loads(json.dumps(good))
+    closed["slots"][0]["dropped"] = {"reason": "r", "at": "2026-01-01T00:00:00+00:00"}
+    closed.update(lifecycle="closed", closed_at="2026-01-01T00:00:00+00:00")
+    if module.validate_state(closed):
+        fail(f"a closed board with every slot dropped does not validate: {module.validate_state(closed)}")
+    if not module.validate_transition(closed, closed):
+        fail("validate_transition accepted a write over a closed board")
+    # Written-once fields do not change.
+    answered = json.loads(json.dumps(good))
+    answered["questions"][0].update(answer="a", answered_at=answered["questions"][0]["asked_at"])
+    changed = json.loads(json.dumps(answered))
+    changed["questions"][0]["answer"] = "b"
+    if module.validate_transition(good, answered) or not module.validate_transition(answered, changed):
+        fail("an answer is not written exactly once")
+
+    # A slot whose ralplan states the scan cannot read shows `unreadable` with the scan's reason, not a traceback.
+    corrupt = env.ralplan_root / "260101-000000-corrupt" / "state.json"
+    corrupt.parent.mkdir(parents=True)
+    corrupt.write_text('{"plan": {"path": "' + str(plan))
+    # While the slot asks, the board's own stage wins, and the line still says the ralplan states could not be read.
+    first = must("status over an unreadable ralplan state", env.pl("status")).stdout.splitlines()[0]
+    if not first.startswith("alpha question Q1") or not first.endswith("run=unreadable"):
+        fail(f"a question over an unreadable ralplan state did not read `question` with run=unreadable: {first!r}")
+    must("answer", env.pl("answer", "Q1", "--text", "a"))
+    must("deliver", env.pl("deliver", "alpha"))
+    first = must("status over an unreadable ralplan state", env.pl("status")).stdout.splitlines()[0]
+    if not first.startswith("alpha unreadable ") or "may name this plan" not in first or not first.endswith("run=none"):
+        fail(f"a slot over an unreadable ralplan state did not read `unreadable` with the scan's reason: {first!r}")
+
+
+def section_parser():
+    module = load_module()
+    parser = module.build_parser()
+    for words in (["start", "--slug", "s"], ["add", "s", "--plan", "p.md", "--input", "r.md"], ["planner", "s", "--lead"], ["ask", "s", "--text", "t"],
+                  ["answer", "Q1", "--text", "t"], ["deliver", "s"], ["questions"], ["status"], ["drop", "s", "--reason", "r"], ["close"]):
+        try:
+            parser.parse_args(words)
+        except SystemExit:
+            fail(f"build_parser refused a line the commands accept: {words}")
+    for words in (["status", "--nope"], ["add", "s", "--plan", "p.md", "--inputs", "r.md"], ["nonesuch"]):
+        stderr, sys.stderr = sys.stderr, open(os.devnull, "w")
+        try:
+            parser.parse_args(words)
+            fail(f"build_parser accepted {words}")
+        except SystemExit as error:
+            if error.code != 2:
+                fail(f"build_parser exited {error.code} for {words}, expected 2")
+        finally:
+            sys.stderr.close()
+            sys.stderr = stderr
+
+
+SECTIONS = [
+    ("one-board-per-checkout", section_one_board_per_checkout),
+    ("ralplan-stages", section_ralplan_stages),
+    ("live-phases", section_live_phases),
+    ("unattached", section_unattached),
+    ("questions", section_questions),
+    ("planner", section_planner),
+    ("close", section_close),
+    ("one-home", section_one_home),
+    ("parser", section_parser),
+]
+
+
+def main():
+    argv = sys.argv[1:]
+    names = [name for name, _ in SECTIONS]
+    if argv == ["--list"]:
+        print("\n".join(names))
+        return
+    if len(argv) == 2 and argv[0] == "--only":
+        wanted = [name.strip() for name in argv[1].split(",") if name.strip()]
+        unknown = [name for name in wanted if name not in names]
+        if not wanted or unknown:
+            print(f"{SCRIPT_NAME}: unknown section(s) {', '.join(unknown) or '(none named)'}; valid: {', '.join(names)}", file=sys.stderr)
+            raise SystemExit(1)
+        names = [name for name in names if name in wanted]
+    elif argv:
+        print(f"{SCRIPT_NAME}: usage: {SCRIPT_NAME} [--list | --only <name>[,<name>...]]", file=sys.stderr)
+        raise SystemExit(2)
+    try:
+        for name, function in SECTIONS:
+            if name in names:
+                function()
+    finally:
+        shutil.rmtree(SCRATCH, ignore_errors=True)
+    if failures:
+        for message in failures:
+            print(f"{SCRIPT_NAME}: {message}", file=sys.stderr)
+        raise SystemExit(1)
+    print(f"{SCRIPT_NAME}: ran {', '.join(names)}; one board per checkout, the ralplan stages read from ralplan state, unattached runs, the question channel, Planner handles, close and a closed board, and the one-home refusals all hold")
+
+
+if __name__ == "__main__":
+    main()
