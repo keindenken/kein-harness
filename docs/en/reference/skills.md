@@ -2,7 +2,7 @@
 
 **English** | [한국어](../../ko/reference/skills.md)
 
-The harness ships twenty skills: nineteen in the `kein` plugin (`plugin/skills/`) and one in the `kein-findings` plugin (`plugin-findings/skills/`). This page lists each one with how to invoke it, what it does, and what it writes. For the commands the skills call, see the [CLI reference](cli.md). For the roles they dispatch, see the [agents reference](agents.md).
+The harness ships twenty-one skills: twenty in the `kein` plugin (`plugin/skills/`) and one in the `kein-findings` plugin (`plugin-findings/skills/`). This page lists each one with how to invoke it, what it does, and what it writes. For the commands the skills call, see the [CLI reference](cli.md). For the roles they dispatch, see the [agents reference](agents.md).
 
 A skill is invoked as `/<plugin>:<name>`, so the `kein` skills are `/kein:<name>` and the findings skill is `/kein-findings:findings`. Two kinds of skill exist. A model-invocable skill can be loaded by Claude on its own when its `description` matches the work. A user-only skill sets `disable-model-invocation: true` in its frontmatter, so it runs only when you type its slash command.
 
@@ -25,6 +25,7 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 | [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | model or user | `AGENTS.md` and `CLAUDE.md`; with `--check`, nothing |
 | [interview](#interview) | `/kein:interview` | `[idea or problem to clarify]` | model or user | a ledger under `runs/interview/`, and `requirements/YYMMDD-<slug>.md` |
 | [onboard](#onboard) | `/kein:onboard` | `[status \| apply \| remove] [--step python\|rules\|hud] [--hud-segments LIST]` | user only | four places on the machine; see below |
+| [paralplan](#paralplan) | `/kein:paralplan` | `[<requirements path \| topic> ...] [--reviewer claude\|codex[,...]] [--planner codex\|lead] [--primed] [--max-rounds <n>] [--execute '<flags>']` | user only | board state under `runs/paralplan/`, `requirements/YYMMDD-<slug>.md` for each topic, and what the runs it starts write (`plans/<slug>.md`, `runs/ralplan/`, the worktrees it tosses to) |
 | [ping](#ping) | `/kein:ping` | none | user only | nothing |
 | [plan](#plan) | `/kein:plan` | `<what to plan> [--planner codex\|lead]` | model or user | `plans/<slug>.md` |
 | [ralplan](#ralplan) | `/kein:ralplan` | `[what to plan] [--reviewer claude\|codex] [--planner codex\|lead] [--primed] [--max-rounds <n>]` | model or user | `plans/<slug>.md`, and run state under `runs/ralplan/` |
@@ -175,6 +176,22 @@ It writes four places, and `~/.claude/settings.json` is never one of them. `<con
 | `~/.orca/agent-hooks/claude-statusline.sh` | a block prepended in front of Orca's own relay |
 
 The last file is Orca's, and Orca rewrites it at every launch. The plugin's `UserPromptSubmit` hook puts the block back within one message, so the HUD appears at the next prompt after `apply`.
+
+## paralplan
+
+`/kein:paralplan [<requirements path | topic> ...] [--reviewer claude|codex[,...]] [--planner codex|lead] [--primed] [--max-rounds <n>] [--execute '<flags>']` (user only)
+
+Several `/kein:ralplan` runs from one lead. The lead stays the one judge of every run: paralplan adds a board and a gate, and no second decision-maker. The board, kept by `ocs state paralplan`, holds only what no ralplan state holds: which plans belong to it, the owner's questions and answers, the Planner handle of each plan, and each toss and merge. A run's lifecycle, phase, round, filed lanes and approval are read from its ralplan state every time `status` runs, so a run cancelled or restarted elsewhere shows on the next `status` with nothing to resynchronise. The skill is user-only because it tosses plans to write-capable sessions in new worktrees, which only you can otherwise start.
+
+A positional argument that names an existing file is a requirements document. Any other positional argument is a topic, which the lead first writes to `requirements/YYMMDD-<slug>.md`. With no argument it resumes the live board of the checkout, and with arguments while a board is live it adds them to that board. The ralplan flags apply to every run the invocation starts, and `--execute '<flags>'` is stored on the board and passed to every toss as execute's flags. There is at most one live board per checkout, and a board is not started while an fsd run of the checkout is live.
+
+Each run starts through the ralplan skill, unchanged. The skill outranks four lines of ralplan and `/kein:plan` and no others: the plan path, in both skills, is the one `paralplan add` printed, `start` gets `--input <requirements path>` and `--no-flow` so a run cannot join an fsd run, and ralplan's and `/kein:plan`'s "Ask the user immediately" lines are replaced by recording the question with `paralplan ask` and putting it to you at the next batch. The brief the lead hands the Planner asks for a `- **scope:**` line of literal paths on each task; a plan without a readable one reaches you at the toss gate.
+
+The lead asks you when no slot has a step the lead can take, meaning every plan waits on lanes, a Planner, a tossed run or you, and it puts every open question in one message numbered `Q<n>` and grouped by plan. With one plan this is ralplan's own rule. Each answer is recorded verbatim, and delivered to the plan's Planner (a subagent by SendMessage, a Codex Planner by `ocs team codex --resume`, the lead by editing the plan, a tossed run by `orca orchestration send`) with the instruction to write it into the plan as an owner ruling. The board marks it delivered, so a compaction loses no answer, and at worst an answer is sent twice.
+
+An approved plan is tossed only once you have confirmed that plan in the conversation, batched with the questions, and the plan is committed first, by you or at your word, since the lead does not commit on its own. `ocs state paralplan toss` then checks that a completed ralplan run holds the plan's current text, that the plan is committed (or ignored), that `ORCA_TERMINAL_HANDLE` is set so the run can report back, and that the plan's task scopes meet no plan still executing, whether tossed from the board or running in another worktree of the repository. It refuses with exit 2 for the first three and exit 3 for an overlap or a scope or execute state it cannot read, and then runs `toss --execute` and records the worktree, branch and handle. When the exit is 1 and the message says `toss.sh` launched a handle, a worker is already running without a record on the board, so the lead does not toss that plan again and drops the slot or asks you. Your words on an overlap go in `--owner-ruling` and apply to that one toss. When a tossed run reports it is complete, the lead merges its branch into this checkout's branch, stops and asks you on a conflict, then records the merge with `paralplan merged`. The lead starts more than four runs in flight only when you ask.
+
+It writes the board under `runs/paralplan/`, `requirements/YYMMDD-<slug>.md` for each topic, and whatever the runs it starts write. The commands and the gate are in `plugin/skills/paralplan/references/state-schema.md`.
 
 ## ping
 

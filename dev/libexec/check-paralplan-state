@@ -1318,6 +1318,59 @@ def section_skill_lines():
         fail(f"SKILL.md quotes a command line the script does not parse: {problem}")
 
 
+def skill_text_failures(text, sources):
+    """What `SKILL.md` must carry beyond its command lines: the user-only frontmatter, the argument hint, the two At entry embeds, and every override sentence it quotes, verbatim from the ralplan or plan skill in `sources`."""
+    problems = []
+    parts = text.split("---\n", 2)
+    frontmatter = parts[1] if text.startswith("---\n") and len(parts) == 3 else ""
+    frontmatter_lines = [line.strip() for line in frontmatter.splitlines()]
+    if "disable-model-invocation: true" not in frontmatter_lines:
+        problems.append("the frontmatter has no `disable-model-invocation: true` line")
+    if not any(line.startswith("argument-hint:") for line in frontmatter_lines):
+        problems.append("the frontmatter has no `argument-hint:` line")
+    for embed in ("!`ocs state-dir runs/paralplan", "!`ocs state paralplan status 2>&1"):
+        if embed not in text:
+            problems.append(f"the At entry block does not embed {embed[2:]}")
+    section = re.search(r"^## What this skill outranks\n(.*?)(?=^## |\Z)", text, re.S | re.M)
+    if section is None:
+        problems.append("there is no `What this skill outranks` section")
+        return problems
+    quotes = re.findall(r'"([^"\n]+)"', section.group(1))
+    if len(quotes) < 4 or sum(1 for quote in quotes if quote.startswith("Ask the user immediately")) < 2:
+        problems.append(f"the `What this skill outranks` section quotes {len(quotes)} sentences; it must quote at least four, two of them the `Ask the user immediately` lines")
+    for quote in quotes:
+        if not any(quote in source for source in sources):
+            problems.append(f"the quoted override sentence is in neither the ralplan nor the plan skill: {quote!r}")
+    return problems
+
+
+def section_skill_text():
+    skill = ROOT / "skills" / "paralplan" / "SKILL.md"
+    sources = [(ROOT / "skills" / name / "SKILL.md").read_text() for name in ("ralplan", "plan")]
+    good = (
+        "---\nname: x\nargument-hint: \"[a]\"\ndisable-model-invocation: true\n---\n\n## At entry\n\n- !`ocs state-dir runs/paralplan 2>&1`\n- !`ocs state paralplan status 2>&1 || true`\n\n## What this skill outranks\n\n"
+        "- \"Ask the user immediately only when an answer materially changes the plan.\"\n"
+        "- \"Ask the user immediately only when an answer is necessary for the next approval or materially changes a review.\"\n"
+        "- \"Default the plan to `<ocs state-dir plans>/<slug>.md`;\"\n- \"Compute both hashes and checkpoint only once it has.\"\n"
+    )
+    if skill_text_failures(good, sources):
+        fail(f"a valid skill text did not pass: {skill_text_failures(good, sources)}")
+    for label, mutated in (
+        ("a missing user-only line", good.replace("disable-model-invocation: true\n", "")),
+        ("a missing argument hint", good.replace("argument-hint: \"[a]\"\n", "")),
+        ("a changed embed", good.replace("runs/paralplan 2>&1", "runs/x 2>&1")),
+        ("a rewritten quoted sentence", good.replace("materially changes the plan.", "materially changes the design.")),
+        ("a missing section", good.replace("## What this skill outranks", "## Elsewhere")),
+    ):
+        if not skill_text_failures(mutated, sources):
+            fail(f"the skill-text check accepted {label}")
+    if not skill.exists():
+        print(f"{SCRIPT_NAME}: note: {skill} does not exist yet; its text is not checked", file=sys.stderr)
+        return
+    for problem in skill_text_failures(skill.read_text(), sources):
+        fail(f"SKILL.md: {problem}")
+
+
 SECTIONS = [
     ("one-board-per-checkout", section_one_board_per_checkout),
     ("ralplan-stages", section_ralplan_stages),
@@ -1348,6 +1401,7 @@ SECTIONS = [
     ("one-home", section_one_home),
     ("parser", section_parser),
     ("skill-lines", section_skill_lines),
+    ("skill-text", section_skill_text),
 ]
 
 

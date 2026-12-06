@@ -32,7 +32,7 @@ The environment variables `KEIN_LEAD_PROMPT` and `KEIN_WORKER_PROMPT` replace a 
 
 ## Skills and agents
 
-A **skill** is a flow the lead follows, started as `/kein:<name>` or picked up by the model when its description matches. A skill runs in the lead's own session. Some skills, such as `/kein:cancel`, `/kein:fsd`, `/kein:toss`, `/kein:generate-verify-skill`, `/kein:handoff`, `/kein:onboard`, `/kein:ping` and `/kein:review`, are never started by the model on its own; you type them.
+A **skill** is a flow the lead follows, started as `/kein:<name>` or picked up by the model when its description matches. A skill runs in the lead's own session. Some skills, such as `/kein:cancel`, `/kein:fsd`, `/kein:paralplan`, `/kein:toss`, `/kein:generate-verify-skill`, `/kein:handoff`, `/kein:onboard`, `/kein:ping` and `/kein:review`, are never started by the model on its own; you type them.
 
 An **agent** (a role) is a subagent definition with a fixed job, reached as `kein:<role>`: `kein:executor`, `kein:critic` and so on. Skills dispatch agents. For example, `/kein:execute` dispatches an executor to implement a task and separate reviewers to check it, and `/kein:ralplan` dispatches a planner, then an architect and a critic to review the plan.
 
@@ -62,7 +62,7 @@ The harness writes what it produces under `.agents/kein/` in the project, resolv
 
 | Subdirectory | Holds | Kept? |
 | :--- | :--- | :--- |
-| `runs/` | Run state: interview ledgers, ralplan, execute and fsd state, `ocs ask --trace` records, `ocs team` run directories | Transient. Worth adding to the project's `.gitignore` |
+| `runs/` | Run state: interview ledgers, ralplan, execute, fsd and paralplan state, `ocs ask --trace` records, `ocs team` run directories | Transient. Worth adding to the project's `.gitignore` |
 | `requirements/` | Approved requirements documents from `/kein:interview` | Yes |
 | `plans/` | Implementation plans from `/kein:plan` and `/kein:ralplan` | Yes |
 | `handoff/` | Documents from `/kein:handoff` | Yes |

@@ -91,6 +91,23 @@ Execute는 계획 또는 범위가 정해진 작업 브리프를 받습니다. �
 
 Orca가 설치되어 실행 중이어야 합니다. 세션은 `orca agent launch`로 시작하며 Orca의 오케스트레이션 설정은 필요하지 않습니다. Orca가 `ready`인지는 `ocs doctor`가 알려 줍니다. `--fsd`에 아이디어만 주면 먼저 그것을 요구사항 파일로 씁니다.
 
+## paralplan: 여러 계획을 한꺼번에
+
+```
+/kein:paralplan .agents/kein/requirements/260101-export-json.md .agents/kein/requirements/260101-import-csv.md
+/kein:paralplan "retry policy for the uploader" --reviewer claude,codex --execute '--primed'
+```
+
+`/kein:paralplan`에서는 리드 한 명이 `/kein:ralplan` 런 여러 개를 함께 진행하므로, 서로 독립적인 문서를 차례로 하지 않고 동시에 계획합니다. 파일을 가리키는 위치 인자는 요구사항 문서이고, 그 밖의 위치 인자는 주제이며 리드가 먼저 `.agents/kein/requirements/`에 씁니다. 각 런은 ralplan 스킬을 그대로 통해 시작하므로, 런은 `/kein:ralplan` 하나를 돌릴 때와 똑같이 판정되고 모든 런의 판정자는 여전히 리드 하나입니다. ralplan 플래그는 모든 런에 적용되고, `--execute '<flags>'`는 보드에 저장되어 모든 toss에 execute의 플래그로 전달됩니다.
+
+`ocs state paralplan`이 `.agents/kein/runs/paralplan/` 아래에 두는 보드에는 어떤 ralplan 런도 갖고 있지 않은 것만 있습니다. 어떤 계획이 보드에 속하는지, 사용자의 질문과 답, 계획마다의 Planner 핸들, 각 toss와 병합입니다. 런의 단계, 라운드, 승인 같은 나머지는 `ocs state paralplan status`를 실행할 때마다 ralplan 런에서 읽습니다. 컴팩션 뒤나 새 세션에서는 인자 없이 `/kein:paralplan`을 입력하면 그 출력에서 보드를 이어 갑니다.
+
+계획의 질문이 열려 있는 동안 리드는 그 계획을 진행시키지 않고, 다른 계획은 계속 갑니다. 리드가 밟을 수 있는 단계가 어떤 계획에도 없을 때, 곧 모두 리뷰어, 플래너, toss된 런 또는 사용자를 기다릴 때, 리드는 열린 질문을 모두 `Q<n>`으로 번호를 매겨 계획별로 묶어 한 메시지로 묻고, toss할 준비가 된 승인된 계획도 함께 보여 줍니다. 각 답은 말한 그대로 기록되어 그 계획의 플래너에게 전달되며, 답을 오너의 판단으로 계획에 쓰라는 지시가 함께 갑니다.
+
+승인된 계획은 사용자가 확인한 것만 toss됩니다. 그러면 `ocs state paralplan toss`는 완료된 ralplan 런이 현재 텍스트를 승인하지 않았거나 커밋되지 않은 계획을 거부하고, 작업 범위가 아직 실행 중인 계획, 곧 이 보드에서 실행 중이거나 저장소의 다른 워크트리에서 실행 중인 계획과 겹치는 계획도 거부합니다(종료 코드 3). 범위는 리드가 플래너에게 작업마다 쓰도록 요구한 리터럴 경로의 `- **scope:**` 줄에서 읽습니다. 겹침에 대해 사용자가 한 말은 그 toss 한 번에만 붙습니다. toss된 런이 완료를 보고하면 리드가 그 브랜치를 이 체크아웃의 브랜치에 병합하고 `ocs state paralplan merged`로 기록하며, 병합 충돌이 나면 멈추고 사용자에게 묻습니다. [레퍼런스의 paralplan](../reference/skills.md#paralplan)을 참고하십시오.
+
+`/kein:paralplan`은 사용자만 시작할 수 있고, 리드는 사용자가 요청할 때만 런을 네 개보다 많이 동시에 진행합니다.
+
 ## handoff: 대화를 다른 에이전트에 넘기기
 
 ```
@@ -131,6 +148,7 @@ Orca가 설치되어 실행 중이어야 합니다. 세션은 `orca agent launch
 | 요구사항이 있고, 접근 방식에 이견이 있거나 틀리면 비용이 크다 | `/kein:ralplan`, 그다음 `/kein:execute` |
 | 작고 범위가 정해진 변경 | `/kein:execute "<brief>"` |
 | 자리를 비운 동안 만들어 두었으면 하는 아이디어 | `/kein:fsd` |
+| 각각 승인된 계획이 필요한 문서 여러 개를 동시에 | `/kein:paralplan` |
 | 격리된 워크트리에서 만들 문서 | `/kein:toss` |
 | 새 세션이나 다른 벤더의 에이전트에서 이어갈 작업 | `/kein:handoff` |
 | 외부 출처가 필요한 질문 | `/kein:research` |

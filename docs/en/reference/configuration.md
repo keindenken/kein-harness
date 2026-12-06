@@ -84,7 +84,7 @@ Claude Code matches a plugin's MCP server against the user's and the project's b
 
 | Path | Written by | Kept? |
 | :--- | :--- | :--- |
-| `runs/` | state machines and lanes: `runs/interview/`, `runs/ralplan/`, `runs/execute/`, `runs/fsd/`, `runs/cancel/` (the waiver lock's one-shot token), `runs/ask/` (with `--trace`), `runs/team/`; each ralplan and execute run holds its filed review reports under `lane-reports/` | Transient. Worth adding to a project's `.gitignore`. |
+| `runs/` | state machines and lanes: `runs/interview/`, `runs/ralplan/`, `runs/execute/`, `runs/fsd/`, `runs/paralplan/`, `runs/cancel/` (the waiver lock's one-shot token), `runs/ask/` (with `--trace`), `runs/team/`; each ralplan and execute run holds its filed review reports under `lane-reports/` | Transient. Worth adding to a project's `.gitignore`. |
 | `requirements/` | `/kein:interview` | Record. Files are `YYMMDD-<slug>.md`. |
 | `plans/` | `/kein:plan`, `/kein:ralplan` | Record. |
 | `research/` | `/kein:research` | Record. |

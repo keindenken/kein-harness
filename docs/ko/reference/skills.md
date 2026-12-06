@@ -2,7 +2,7 @@
 
 [English](../../en/reference/skills.md) | **한국어**
 
-하네스는 스킬 스무 개를 제공합니다. `kein` 플러그인에 열아홉 개(`plugin/skills/`), `kein-findings` 플러그인에 한 개(`plugin-findings/skills/`)가 있습니다. 이 페이지는 각 스킬을 어떻게 호출하는지, 무엇을 하는지, 무엇을 쓰는지 정리합니다. 스킬이 호출하는 명령은 [CLI 레퍼런스](cli.md)를, 스킬이 디스패치하는 역할은 [에이전트 레퍼런스](agents.md)를 참고하십시오.
+하네스는 스킬 스물한 개를 제공합니다. `kein` 플러그인에 스무 개(`plugin/skills/`), `kein-findings` 플러그인에 한 개(`plugin-findings/skills/`)가 있습니다. 이 페이지는 각 스킬을 어떻게 호출하는지, 무엇을 하는지, 무엇을 쓰는지 정리합니다. 스킬이 호출하는 명령은 [CLI 레퍼런스](cli.md)를, 스킬이 디스패치하는 역할은 [에이전트 레퍼런스](agents.md)를 참고하십시오.
 
 스킬은 `/<plugin>:<name>` 형태로 호출합니다. 그래서 `kein` 스킬은 `/kein:<name>`이고 findings 스킬은 `/kein-findings:findings`입니다. 스킬에는 두 종류가 있습니다. 모델 호출 가능 스킬은 `description`이 작업과 맞으면 Claude가 스스로 불러올 수 있습니다. 사용자 전용 스킬은 frontmatter에 `disable-model-invocation: true`를 설정하므로, 사용자가 슬래시 명령을 직접 입력할 때만 실행됩니다.
 
@@ -25,6 +25,7 @@
 | [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | 모델 또는 사용자 | `AGENTS.md`와 `CLAUDE.md`. `--check`일 때는 없음 |
 | [interview](#interview) | `/kein:interview` | `[idea or problem to clarify]` | 모델 또는 사용자 | `runs/interview/` 아래의 원장, 그리고 `requirements/YYMMDD-<slug>.md` |
 | [onboard](#onboard) | `/kein:onboard` | `[status \| apply \| remove] [--step python\|rules\|hud] [--hud-segments LIST]` | 사용자 전용 | 머신의 네 곳. 아래를 참고하십시오 |
+| [paralplan](#paralplan) | `/kein:paralplan` | `[<requirements path \| topic> ...] [--reviewer claude\|codex[,...]] [--planner codex\|lead] [--primed] [--max-rounds <n>] [--execute '<flags>']` | 사용자 전용 | `runs/paralplan/` 아래의 보드 상태, 주제마다 `requirements/YYMMDD-<slug>.md`, 그리고 시작한 런들이 쓰는 것(`plans/<slug>.md`, `runs/ralplan/`, toss한 워크트리) |
 | [ping](#ping) | `/kein:ping` | 없음 | 사용자 전용 | 없음 |
 | [plan](#plan) | `/kein:plan` | `<what to plan> [--planner codex\|lead]` | 모델 또는 사용자 | `plans/<slug>.md` |
 | [ralplan](#ralplan) | `/kein:ralplan` | `[what to plan] [--reviewer claude\|codex] [--planner codex\|lead] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `plans/<slug>.md`, 그리고 `runs/ralplan/` 아래의 런 상태 |
@@ -175,6 +176,22 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 | `~/.orca/agent-hooks/claude-statusline.sh` | Orca 자체 릴레이 앞에 덧붙인 블록 |
 
 마지막 파일은 Orca의 것이며 Orca는 실행할 때마다 이것을 다시 씁니다. 플러그인의 `UserPromptSubmit` 훅이 메시지 한 번 안에 블록을 되돌려 놓으므로, HUD는 `apply` 다음 프롬프트에 나타납니다.
+
+## paralplan
+
+`/kein:paralplan [<requirements path | topic> ...] [--reviewer claude|codex[,...]] [--planner codex|lead] [--primed] [--max-rounds <n>] [--execute '<flags>']` (사용자 전용)
+
+리드 한 명이 `/kein:ralplan` 런 여러 개를 함께 진행합니다. 모든 런의 판정자는 여전히 리드 하나입니다. paralplan은 보드와 게이트를 더할 뿐, 두 번째 결정자를 두지 않습니다. `ocs state paralplan`이 관리하는 보드에는 다른 어떤 ralplan 상태에도 없는 것만 있습니다. 어떤 계획이 보드에 속하는지, 오너의 질문과 답, 계획마다의 Planner 핸들, 그리고 각 toss와 병합입니다. 런의 라이프사이클, 단계, 라운드, 제출된 레인, 승인은 `status`를 실행할 때마다 그 런의 ralplan 상태에서 읽으므로, 다른 곳에서 취소되거나 다시 시작된 런도 다음 `status`에 그대로 나타나며 따로 맞출 것이 없습니다. 이 스킬이 사용자 전용인 것은 쓰기 가능한 세션을 새 워크트리에 toss하는데, 그런 세션은 원래 사용자만 시작할 수 있기 때문입니다.
+
+기존 파일을 가리키는 위치 인자는 요구사항 문서입니다. 그 밖의 위치 인자는 주제이며, 리드가 먼저 `requirements/YYMMDD-<slug>.md`로 씁니다. 인자가 없으면 이 체크아웃의 살아 있는 보드를 이어 가고, 보드가 살아 있는데 인자를 주면 그 보드에 더합니다. ralplan 플래그는 이 호출이 시작하는 모든 런에 적용되고, `--execute '<flags>'`는 보드에 저장되어 모든 toss에 execute의 플래그로 전달됩니다. 체크아웃마다 살아 있는 보드는 최대 하나이며, 이 체크아웃의 fsd 런이 살아 있는 동안에는 보드를 시작하지 않습니다.
+
+각 런은 ralplan 스킬을 그대로 통해 시작합니다. 이 스킬이 우선하는 것은 ralplan과 `/kein:plan`의 네 줄뿐입니다. 계획 경로는 두 스킬 모두에서 `paralplan add`가 출력한 경로이고, `start`에는 `--input <requirements path>`와 `--no-flow`가 붙어 런이 fsd 런에 합류하지 못하며, ralplan과 `/kein:plan`의 "Ask the user immediately" 줄은 `paralplan ask`로 질문을 기록하고 다음 배치에서 사용자에게 묻는 것으로 바뀝니다. 리드가 Planner에게 넘기는 브리프는 작업마다 리터럴 경로를 담은 `- **scope:**` 줄을 요구하며, 읽을 수 있는 줄이 없는 계획은 toss 게이트에서 사용자에게 올라옵니다.
+
+리드는 리드가 밟을 수 있는 단계가 어떤 슬롯에도 없을 때, 곧 모든 계획이 레인, Planner, toss된 런 또는 사용자를 기다릴 때 사용자에게 묻고, 열린 질문을 `Q<n>`으로 번호를 매겨 계획별로 묶어 한 메시지로 전합니다. 계획이 하나면 ralplan 자체의 규칙과 같습니다. 각 답은 그대로 기록되고, 그 계획의 Planner에게 전달됩니다(서브에이전트는 SendMessage, Codex Planner는 `ocs team codex --resume`, 리드는 계획을 직접 고쳐서, toss된 런은 `orca orchestration send`). 이때 답을 오너의 판단으로 계획에 쓰라는 지시를 함께 보냅니다. 보드에 전달 여부가 기록되므로 컴팩션으로 답을 잃는 일은 없고, 잘못되어도 답이 두 번 전달되는 정도입니다.
+
+승인된 계획은 사용자가 대화에서 확인한 것만 toss되며, 확인은 질문과 함께 한 배치로 받으며, 계획은 그 전에 사용자가 커밋하거나 커밋하라고 말해야 합니다. 리드는 스스로 커밋하지 않습니다. 그러면 `ocs state paralplan toss`가 완료된 ralplan 런이 계획의 현재 텍스트를 담고 있는지, 계획이 커밋되었는지(또는 git이 무시하는 파일인지), 런이 결과를 보고할 수 있도록 `ORCA_TERMINAL_HANDLE`이 설정되어 있는지, 그리고 계획의 작업 범위가 아직 실행 중인 계획, 곧 보드에서 toss되었거나 저장소의 다른 워크트리에서 실행 중인 계획과 겹치지 않는지 확인합니다. 앞의 셋은 종료 코드 2로, 겹침이나 읽을 수 없는 범위 또는 execute 상태는 종료 코드 3으로 거부하며, 통과하면 `toss --execute`를 실행하고 워크트리, 브랜치, 핸들을 기록합니다. 종료 코드가 1이고 메시지가 `toss.sh`가 핸들을 띄웠다고 하면 보드에 기록 없이 워커가 이미 돌고 있는 것이므로, 리드는 그 계획을 다시 toss하지 않고 슬롯을 drop하거나 사용자에게 묻습니다. 겹침에 대한 사용자의 말은 `--owner-ruling`에 넣으며 그 toss 한 번에만 적용됩니다. toss된 런이 완료를 보고하면 리드가 그 브랜치를 이 체크아웃의 브랜치에 병합하고, 충돌이 나면 멈추고 사용자에게 묻고, 그다음 `paralplan merged`로 병합을 기록합니다. 리드는 사용자가 요청할 때만 런을 네 개보다 많이 동시에 진행합니다.
+
+`runs/paralplan/` 아래의 보드, 주제마다 `requirements/YYMMDD-<slug>.md`, 그리고 시작한 런들이 쓰는 것을 씁니다. 명령과 게이트는 `plugin/skills/paralplan/references/state-schema.md`에 있습니다.
 
 ## ping
 

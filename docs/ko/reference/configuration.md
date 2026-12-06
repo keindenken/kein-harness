@@ -84,7 +84,7 @@ Claude Code는 플러그인의 MCP 서버를 사용자와 프로젝트의 것과
 
 | 경로 | 쓰는 주체 | 보존 여부 |
 | :--- | :--- | :--- |
-| `runs/` | 상태 머신과 레인: `runs/interview/`, `runs/ralplan/`, `runs/execute/`, `runs/fsd/`, `runs/cancel/`(waiver 잠금의 일회용 토큰), `runs/ask/`(`--trace`일 때), `runs/team/`. ralplan과 execute의 각 런은 제출된 리뷰 보고서를 `lane-reports/` 아래에 둡니다 | 임시. 프로젝트의 `.gitignore`에 추가할 만합니다. |
+| `runs/` | 상태 머신과 레인: `runs/interview/`, `runs/ralplan/`, `runs/execute/`, `runs/fsd/`, `runs/paralplan/`, `runs/cancel/`(waiver 잠금의 일회용 토큰), `runs/ask/`(`--trace`일 때), `runs/team/`. ralplan과 execute의 각 런은 제출된 리뷰 보고서를 `lane-reports/` 아래에 둡니다 | 임시. 프로젝트의 `.gitignore`에 추가할 만합니다. |
 | `requirements/` | `/kein:interview` | 기록. 파일은 `YYMMDD-<slug>.md`입니다. |
 | `plans/` | `/kein:plan`, `/kein:ralplan` | 기록. |
 | `research/` | `/kein:research` | 기록. |
