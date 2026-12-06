@@ -879,7 +879,7 @@ fr_start sevenc architect@claude,critic@claude
 printf '[{"lane":"critic@claude","claim":"c","evidence":"e","impact":"i","required_correction":"r","blocking":"architecture"}]\n' > "$WORK/fr7-findings.json"
 $CMD block "$FST" --findings "$WORK/fr7-findings.json" >/dev/null 2>"$WORK/err" || fail "filed reports: block --findings over a round with nothing filed was refused: $(cat "$WORK/err")"
 
-# 8. Concurrency: two filings of one lane overlap, so both have passed any existence check before either links; exactly one wins.
+# 8. Concurrency: two filings of one lane through the command take the run lock one after the other, so the second waits out the first's pause and is then refused; the no-clobber write itself is held to an overlap in the next block.
 fr_start eight architect@claude,critic@claude
 fr_report "$WORK/fr8-a.json" PASS "$FHASH" "[]"
 fr_report "$WORK/fr8-b.json" REVISE "$FHASH" "[$(fr_find b0 $FR_NONE)]"
@@ -888,12 +888,29 @@ T0=$(date +%s)
 sleep 0.5
 ( rc=0; KEIN_LANE_REPORT_TEST_PAUSE=2 $CMD file-report "$FST" --lane critic@claude <"$WORK/fr8-b.json" >"$WORK/fr8-b.out" 2>"$WORK/fr8-b.err" || rc=$?; echo $rc > "$WORK/fr8-b.rc" ) &
 wait
-[ $(( $(date +%s) - T0 )) -ge 2 ] || fail "filed reports: the two filings finished in under two seconds, so the test-only pause did not hold them apart"
+[ $(( $(date +%s) - T0 )) -ge 4 ] || fail "filed reports: the two filings finished in under four seconds, so the second did not wait for the run lock the first held through its pause"
 rcs="$(cat "$WORK/fr8-a.rc") $(cat "$WORK/fr8-b.rc")"
 case $rcs in "0 1" | "1 0") ;; *) fail "filed reports: two overlapping filings exited '$rcs', expected one success and one refusal" ;; esac
 [ "$(ls "$FDIR" | grep -c '^critic@claude\.json$')" -eq 1 ] && [ "$(ls -A "$FDIR" | wc -l)" -eq 1 ] || fail "filed reports: overlapping filings left $(ls -A "$FDIR" | tr '\n' ' ') instead of exactly one report"
 loser_err="$WORK/fr8-a.err"; [ "$(cat "$WORK/fr8-a.rc")" = 1 ] || loser_err="$WORK/fr8-b.err"
 grep -qF 'critic@claude.json' "$loser_err" || fail "filed reports: the refused overlapping filing does not name the existing report: $(cat "$loser_err")"
+
+# 8b. The no-clobber write: two processes call `write_new` on one name while each holds its temporary file, so both have passed any existence check before either links; exactly one wins.
+WN="$WORK/wn"; mkdir -p "$WN"
+wn_write() { python3 -c 'import sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+import lane_reports
+try:
+    lane_reports.write_new(Path(sys.argv[2]), sys.argv[3])
+except lane_reports.ReportExists:
+    sys.exit(1)' "$KEIN_ROOT/libexec/lib" "$WN/one.json" "$1"; }
+( rc=0; KEIN_LANE_REPORT_TEST_PAUSE=2 wn_write a || rc=$?; echo $rc > "$WN/a.rc" ) &
+sleep 0.5
+( rc=0; KEIN_LANE_REPORT_TEST_PAUSE=2 wn_write b || rc=$?; echo $rc > "$WN/b.rc" ) &
+wait
+case "$(cat "$WN/a.rc") $(cat "$WN/b.rc")" in "0 1" | "1 0") ;; *) fail "filed reports: two overlapping write_new calls exited '$(cat "$WN/a.rc") $(cat "$WN/b.rc")', expected one success and one refusal" ;; esac
+[ "$(ls -A "$WN" | grep -c '^one\.json$')" -eq 1 ] && ! ls -A "$WN" | grep -q '^\.filing-' || fail "filed reports: overlapping write_new calls left $(ls -A "$WN" | tr '\n' ' ')"
 
 # 9. The lane guard refuses a reviewer's Read of the report case 1 wrote.
 python3 -c 'import json, sys
@@ -1275,7 +1292,7 @@ lock_waits() {
   lname=$1; shift
   LD="$AROOT/lock-$lname"; mkdir -p "$LD"; rm -f "$WORK/lock-held" "$WORK/lock-released"
   python3 -c 'import fcntl, os, sys, time
-handle = open(os.path.join(sys.argv[1], ".lock"), "a")
+handle = os.open(sys.argv[1], os.O_RDONLY)
 fcntl.flock(handle, fcntl.LOCK_EX)
 open(sys.argv[2], "w").write("held")
 time.sleep(2)
@@ -1301,6 +1318,12 @@ fr_plan "$LKP2" "In Review" "lock body two"; $CMD open "$LKS2" >/dev/null 2>&1
 fr_report "$WORK/ap-lock-report.json" PASS "$(fr_hash "$LKS2")" "[]"
 lock_file_report() { $CMD file-report "$LKS2" --lane architect@claude < "$WORK/ap-lock-report.json"; }
 lock_waits file-report lock_file_report
+LKP3="$WORK/ap-lock3.md"; fr_plan "$LKP3" Draft "lock body three"
+LKS3="$AROOT/lock-checkpoint/state.json"; mkdir -p "$AROOT/lock-checkpoint"
+$CMD start "$LKS3" --plan "$LKP3" --summary lk --lanes architect@claude,critic@claude >/dev/null 2>"$WORK/err" || fail "approved plans: start of lock-checkpoint failed: $(cat "$WORK/err")"
+cp -R "$AROOT/lock-checkpoint" "$AROOT/lock-checkpoint-copy"; $CMD abort "$AROOT/lock-checkpoint-copy/state.json" --reason r >/dev/null 2>&1
+lock_checkpoint() { $CMD checkpoint "$LKS3" "$AROOT/lock-checkpoint-copy/state.json"; }
+lock_waits checkpoint lock_checkpoint
 
 # 3. toss.sh --execute, with an orca stub that records any call and fails, and the state root on a scratch repository.
 TREPO="$WORK/toss-repo"; STUB="$WORK/toss-stub"; MARK="$WORK/toss-orca-called"

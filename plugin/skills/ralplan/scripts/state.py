@@ -980,19 +980,22 @@ _HELD_LOCKS: set = set()
 def _run_lock(run_dir: Path):
     """Serialise what reads a run's filed reports against what ends the run on them.
 
-    `file-report` holds it from its read of the state through the link of its report, and `abort` and any route to an aborted receipt hold it from the evidence check through the replace of `state.json`. Without it a lane that read the live state before the replace could link its report after the check, leaving a receipt marked `unreviewed` beside a filed report. Held per process, so the nested call of one writer by another does not wait on itself.
+    `file-report` holds it from its read of the state through the link of its report, and `abort` and any route to an aborted receipt hold it from the evidence check through the replace of `state.json`. Without it a lane that read the live state before the replace could link its report after the check, leaving a receipt marked `unreviewed` beside a filed report. The lock is an `flock` on the run directory itself, so it creates no file and a wrong path fails with the directory's own error. Held per process, so the nested call of one writer by another does not wait on itself.
     """
     key = os.path.abspath(run_dir)
     if key in _HELD_LOCKS:
         yield
         return
-    with open(os.path.join(key, ".lock"), "a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+    descriptor = os.open(key, os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
         _HELD_LOCKS.add(key)
         try:
             yield
         finally:
             _HELD_LOCKS.discard(key)
+    finally:
+        os.close(descriptor)
 
 
 def _commit(destination: Path, candidate: Dict[str, Any]) -> None:
