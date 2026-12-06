@@ -91,6 +91,23 @@ The run reports back to this session: when it finishes, or pauses on a question,
 
 It needs Orca installed and running; it launches the session with `orca agent launch` and does not need Orca's orchestration setting. `ocs doctor` tells you whether Orca is `ready`. If you give `--fsd` only an idea, it first writes it into a requirements file.
 
+## paralplan: several plans at once
+
+```
+/kein:paralplan .agents/kein/requirements/260101-export-json.md .agents/kein/requirements/260101-import-csv.md
+/kein:paralplan "retry policy for the uploader" --reviewer claude,codex --execute '--primed'
+```
+
+`/kein:paralplan` runs several `/kein:ralplan` runs from one lead, so independent documents are planned at the same time instead of one after another. A positional argument that names a file is a requirements document, and any other positional argument is a topic that the lead writes to `.agents/kein/requirements/` first. Each run starts through the ralplan skill unchanged, so a run is judged exactly as a single `/kein:ralplan` run is, and the lead is still the one judge of every one of them. The ralplan flags apply to every run, and `--execute '<flags>'` is kept on the board and given to every toss as execute's flags.
+
+The board, which `ocs state paralplan` keeps under `.agents/kein/runs/paralplan/`, holds only what no ralplan run holds: which plans belong to it, your questions and answers, each plan's Planner handle, and each toss and merge. Everything else, such as a run's phase, round and approval, is read from the ralplan runs each time `ocs state paralplan status` runs. After a compaction or in a new session, typing `/kein:paralplan` with no argument resumes the board from that output.
+
+While a plan's question is open the lead does not advance that plan, and the other plans go on. When the lead has no step it can take on any plan, meaning each waits on reviewers, a planner, a tossed run or you, the lead puts every open question to you in one message, numbered `Q<n>` and grouped by plan, together with the approved plans that are ready to toss. Each answer is recorded as you gave it and sent to that plan's planner with the instruction to write it into the plan as an owner ruling.
+
+An approved plan is tossed only once you have confirmed that plan. `ocs state paralplan toss` then refuses a plan that no completed ralplan run approved in its current text or that is not committed, and refuses (exit 3) a plan whose task scopes meet a plan that is still executing, in this board or in another worktree of the repository. The scopes come from `- **scope:**` lines of literal paths that the lead asks the planner to write on each task. What you say about an overlap goes with that one toss. When a tossed run reports it is complete, the lead merges its branch into this checkout's branch and records it with `ocs state paralplan merged`; on a merge conflict it stops and asks you. See [paralplan in the reference](../reference/skills.md#paralplan).
+
+Only you can start `/kein:paralplan`, and the lead starts more than four runs in flight only when you ask.
+
 ## handoff: pass the conversation to another agent
 
 ```
@@ -131,6 +148,7 @@ Three skills help when you maintain the instructions that agents read.
 | Requirements, and the approach is contested or costly to get wrong | `/kein:ralplan`, then `/kein:execute` |
 | A small, bounded change | `/kein:execute "<brief>"` |
 | An idea you want built while you are away | `/kein:fsd` |
+| Several documents that each need an approved plan at the same time | `/kein:paralplan` |
 | A document to build in an isolated worktree | `/kein:toss` |
 | Work to continue in a new session or another vendor's agent | `/kein:handoff` |
 | A question that needs outside sources | `/kein:research` |

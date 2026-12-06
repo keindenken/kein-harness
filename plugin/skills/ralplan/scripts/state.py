@@ -1331,38 +1331,69 @@ def _default_run_root() -> Path:
     return Path(answer)
 
 
-def approved(plan_path: Path, run_root: Path) -> Optional[str]:
-    """None when the plan may be executed as an approved one, else one line saying which run stands in the way and why.
+def _plan_name_forms(plan_path: Path) -> List[bytes]:
+    names = {os.path.basename(os.path.abspath(plan_path)), os.path.basename(os.path.realpath(plan_path))}
+    forms = set()
+    for name in names:
+        if not name:
+            continue
+        forms.add(name.encode("utf-8", "surrogateescape"))
+        forms.add(json.dumps(name)[1:-1].encode("ascii"))
+    return sorted(forms)
 
-    A plan no ralplan run names is not refused: nothing reviewed it and nothing is open. A run root or a state that cannot be read is refused, because it may hold the run that stands in the way. Any nonterminal run is a review still open. Otherwise the latest terminal receipt decides, by the timezone-aware stamp each lifecycle requires, because a run id does not always carry a time, and an aborted receipt wins a tie on the stamp: it must be `completed` at the plan's current review hash.
+
+def plan_runs(plan_path: Path, run_root: Path) -> Tuple[List[Dict[str, Any]], Optional[str], List[str]]:
+    """The ralplan states under `run_root` that name the plan, a refusal when a state stands in the way of ruling on it, and notices for states skipped.
+
+    A run root or a state whose bytes cannot be read is refused, because nothing shows that it does not name the plan. A state whose bytes read but do not parse as a JSON object is refused only when its bytes hold the plan's file name, raw or as `json.dumps` escapes it, and is otherwise skipped with a notice. A parsed object that names the plan and fails `validate_state` is refused, and one that does not name the plan is skipped without a notice.
     """
     wanted = os.path.realpath(plan_path)
     matches: List[Dict[str, Any]] = []
+    notices: List[str] = []
     root = Path(run_root)
     try:
         entries = sorted(root.iterdir()) if root.exists() else []
     except OSError as error:
-        return f"{root} cannot be read ({error.strerror or error}), so no ralplan run on this plan can be ruled out"
+        return matches, f"{root} cannot be read ({error.strerror or error}), so no ralplan run on this plan can be ruled out", notices
+    forms = _plan_name_forms(plan_path)
     for entry in entries:
         state_path = entry / "state.json"
         try:
-            payload = json.loads(state_path.read_text())
-        except FileNotFoundError:
+            raw = state_path.read_bytes()
+        except (FileNotFoundError, NotADirectoryError):
             continue
-        except NotADirectoryError:
-            continue
-        except (OSError, ValueError) as error:
-            return f"{state_path} cannot be read ({getattr(error, 'strerror', None) or error}), so no ralplan run on this plan can be ruled out"
+        except OSError as error:
+            return matches, f"{state_path} cannot be read ({error.strerror or error}), so no ralplan run on this plan can be ruled out", notices
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (ValueError, RecursionError):
+            payload = None
         if not isinstance(payload, dict):
-            return f"{state_path} is not a run state, so no ralplan run on this plan can be ruled out"
+            if any(form in raw for form in forms):
+                return matches, f"{state_path} cannot be parsed as a run state and may name this plan, so the plan cannot be ruled approved: repair or remove it", notices
+            notices.append(f"{state_path} cannot be parsed and does not mention {os.path.basename(os.path.abspath(plan_path))}; skipped")
+            continue
         plan = payload.get("plan")
         named = plan.get("path") if isinstance(plan, dict) else None
         if payload.get("workflow") != "ralplan" or not isinstance(named, str) or os.path.realpath(named) != wanted:
             continue
         problems = validate_state(payload)
         if problems:
-            return f"{state_path} is a ralplan state on this plan that does not validate ({problems[0]}), so the plan cannot be ruled approved"
+            return matches, f"{state_path} is a ralplan state on this plan that does not validate ({problems[0]}), so the plan cannot be ruled approved", notices
         matches.append(payload)
+    return matches, None, notices
+
+
+def approved(plan_path: Path, run_root: Path) -> Optional[str]:
+    """None when the plan may be executed as an approved one, else one line saying which run stands in the way and why.
+
+    A plan no ralplan run names is not refused: nothing reviewed it and nothing is open. `plan_runs` says which states are read and which are refused or skipped, and a skipped state is noticed on stderr. Any nonterminal run is a review still open. Otherwise the latest terminal receipt decides, by the timezone-aware stamp each lifecycle requires, because a run id does not always carry a time, and an aborted receipt wins a tie on the stamp: it must be `completed` at the plan's current review hash.
+    """
+    matches, refusal, notices = plan_runs(plan_path, run_root)
+    for notice in notices:
+        print(notice, file=sys.stderr)
+    if refusal is not None:
+        return refusal
     live = [item for item in matches if item.get("lifecycle") in NONTERMINAL_LIFECYCLES]
     if live:
         item = live[0]
