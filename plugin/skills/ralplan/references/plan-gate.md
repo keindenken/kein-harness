@@ -8,7 +8,7 @@ What RALPLAN adds to the artifact the `/plan` skill produces. The artifact itsel
 
 - `Draft` while no gate is open over the artifact: before the first round, and for a terminal unapproved plan.
 - `In Review` for the length of an open run, including while Planner is revising between rounds.
-- `Approved` after every blocking lane has returned a verdict on the review-content SHA-256 it read with no blocking ground left standing. That hash is the current one unless a `fix` has since moved it (see Two hashes).
+- `Approved` after every blocking lane has returned a verdict on the review-content SHA-256 it read with no blocking ground left standing. That hash is the current one unless a `fix` before `close`, or an `amend` after it, has since moved it (see Two hashes).
 
 The field answers one question — is a gate running over this artifact — so a reader who opens the plan cold gets that answer without reconstructing the round history.
 
@@ -28,7 +28,7 @@ A fresh lane reads this artifact from its path, and [review-contract.md](review-
 
 State records the exact artifact SHA-256 and a review-content SHA-256 that excludes only the `Status` line.
 
-A status-only transition changes the artifact hash and leaves the review hash stable, so it does not invalidate a review. Every other content change changes the review hash and invalidates every verdict, with one exception: a `fix` after approval moves the review hash and keeps the verdicts, bound to the hash the lanes read, and records the move. Hashes are the authority on drift; a transcript is not.
+A status-only transition changes the artifact hash and leaves the review hash stable, so it does not invalidate a review. Every other content change changes the review hash and invalidates every verdict, with one exception: a `fix` after approval moves the review hash and keeps the verdicts, bound to the hash the lanes read, and records the move. `amend` is the same move after `close`: the receipt's review hash follows the edited text, the move is an entry in `amendments`, and the texts before and after sit beside the run. Hashes are the authority on drift; a transcript is not.
 
 ## Evidence Gates under approval
 

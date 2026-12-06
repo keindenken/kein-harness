@@ -65,9 +65,9 @@ fi
 printf '%s\n' "$name" | grep -Eq '^[A-Za-z0-9._-]+$' || die "bad worktree name: $name" 2
 
 here_dir=$(cd "$(dirname "$0")" && pwd -P)
-# A plan goes to `--execute` only once a ralplan run approved its current text: an aborted run, an open one and a text edited since approval are each refused here, before Orca is asked for anything. The runs are the ones `ocs state-dir runs/ralplan` finds from this shell, which is where the session that planned it ran ralplan. A plan no ralplan run names passes, and `--fsd` runs its own review. There is no override: to execute such a plan, run ralplan to approval or toss it with `--fsd`.
+# A plan goes to `--execute` only once a ralplan run approved its current text: an aborted run, an open one and a text edited since approval are each refused here, before Orca is asked for anything. The runs are the ones `ocs state-dir runs/ralplan` finds from this shell, which is where the session that planned it ran ralplan. A plan no ralplan run names passes, and `--fsd` runs its own review. There is no override: to execute such a plan, run ralplan to approval, record a mechanical edit with `amend`, or toss it with `--fsd`.
 if [ "$mode" = execute ]; then
-  python3 "$here_dir/../../ralplan/scripts/state.py" approved "$abs" || die "$rel is not an approved plan: run ralplan on it to approval, or toss it with --fsd" 2
+  python3 "$here_dir/../../ralplan/scripts/state.py" approved "$abs" || die "$rel is not an approved plan: run ralplan on it to approval, amend a mechanical edit, or toss it with --fsd" 2
 fi
 # shellcheck source=/dev/null
 . "$here_dir/../../../libexec/lib/orca-preflight.sh"

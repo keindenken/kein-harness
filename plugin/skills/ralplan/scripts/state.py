@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import copy
 from datetime import datetime
+import difflib
 import hashlib
 import importlib.util
 import json
@@ -97,8 +98,10 @@ COMPLETED_FIELDS = frozenset({
 # `flow` is the pointer to the fsd run this run joined, written once at `start` and carried unchanged into every receipt.
 # `planner` is present only as `lead`, fixed at `start` and carried into the receipt: the lead wrote the plan itself, so a blocking lane's deferral needs that lane's agreement and no fix follows approval.
 NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "fixes", "flow", "planner"})
-COMPLETED_OPTIONAL = frozenset({"primed", "fixes", "round", "flow", "planner"})
+# `amendments` is what `amend` appends after close: a mechanical edit to the approved plan, each `{at, reason, from, to}`, chained like `fixes` and ending at `plan.review_sha256`. The texts and diff each one moved between are beside the run.
+COMPLETED_OPTIONAL = frozenset({"primed", "fixes", "round", "flow", "planner", "amendments"})
 FIX_FIELDS = frozenset({"from", "to", "findings"})
+AMENDMENT_FIELDS = frozenset({"at", "reason", "from", "to"})
 ABORTED_FIELDS = frozenset({
     "schema_version",
     "workflow",
@@ -487,11 +490,51 @@ def _validate_fixes(fixes: Any, current: str) -> List[str]:
     return errors
 
 
+def _validate_amendments(amendments: Any, current: str) -> List[str]:
+    """A mechanical edit after close, recorded once per edit: each entry moved the review hash from `from` to `to`.
+
+    The entries chain, and the last one ends at the plan as it stands. The chain continues the one `fixes` ends: the first `from` is the text the receipt was closed over.
+    """
+    if not isinstance(amendments, list):
+        return ["`amendments` must be a list"]
+    if amendments == []:
+        return ["`amendments` is present only when an amendment was recorded"]
+    errors: List[str] = []
+    expected_from = None
+    for index, item in enumerate(amendments):
+        if not isinstance(item, dict) or set(item) != AMENDMENT_FIELDS:
+            errors.append(f"Amendment {index} must use the exact amendment field set")
+            continue
+        if not _valid_timestamp(item.get("at")):
+            errors.append(f"Amendment {index} requires a timezone-aware at")
+        if not isinstance(item.get("reason"), str) or not item["reason"].strip():
+            errors.append(f"Amendment {index} requires a non-empty reason")
+        if not _valid_hash(item.get("from")) or not _valid_hash(item.get("to")) or item["from"] == item["to"]:
+            errors.append(f"Amendment {index} must move the review hash from one valid hash to another")
+        if expected_from is not None and item.get("from") != expected_from:
+            errors.append(f"Amendment {index} does not continue from the previous amendment")
+        expected_from = item.get("to")
+    if expected_from != current:
+        errors.append("The last amendment must end at the plan's current review hash")
+    return errors
+
+
+def _amendments_start(payload: Dict[str, Any]) -> Optional[str]:
+    """Where the first amendment began, which is where the fixes end: the text the receipt was closed over."""
+    amendments = payload.get("amendments")
+    if isinstance(amendments, list) and amendments and isinstance(amendments[0], dict):
+        return amendments[0].get("from", "")
+    return None
+
+
 def _approved_digest(payload: Dict[str, Any]) -> str:
-    """The review hash the lanes' verdicts bind to: the text before the first fix, or the plan as it stands."""
+    """The review hash the lanes' verdicts bind to: the text before the first fix, else before the first amendment, or the plan as it stands."""
     fixes = payload.get("fixes")
     if isinstance(fixes, list) and fixes and isinstance(fixes[0], dict):
         return fixes[0].get("from", "")
+    started = _amendments_start(payload)
+    if started is not None:
+        return started
     plan = payload.get("plan") if isinstance(payload.get("plan"), dict) else {}
     return plan.get("review_sha256", "")
 
@@ -603,8 +646,14 @@ def validate_state(payload: Any) -> List[str]:
             errors.append("Completed receipt requires timezone-aware completed_at")
         errors.extend(_validate_plan_record(payload.get("plan"), completed=True))
         plan = payload.get("plan") if isinstance(payload.get("plan"), dict) else {}
+        if "amendments" in payload:
+            if payload.get("planner") == "lead":
+                errors.append("a lead-authored plan carries no amendments")
+            errors.extend(_validate_amendments(payload["amendments"], plan.get("review_sha256", "")))
         if "fixes" in payload:
-            errors.extend(_validate_fixes(payload.get("fixes"), plan.get("review_sha256", "")))
+            # The fixes end where the amendments begin: the lanes and the lead read the text up to there, and an amendment is the lead's own edit after it.
+            fixes_end = _amendments_start(payload)
+            errors.extend(_validate_fixes(payload.get("fixes"), fixes_end if fixes_end is not None else plan.get("review_sha256", "")))
         digest = _approved_digest(payload)
         approvals = payload.get("approvals")
         if not _blocking_pass(approvals, digest):
@@ -642,6 +691,32 @@ def validate_state(payload: Any) -> List[str]:
     return errors
 
 
+def _is_amendment(previous: Dict[str, Any], candidate: Dict[str, Any]) -> bool:
+    """Whether `candidate` is `previous` with exactly one amendment added: every key equal but the plan's two hashes and `amendments`, which grows by one entry running from the old review hash to the new."""
+    if previous.get("lifecycle") != "completed" or candidate.get("lifecycle") != "completed":
+        return False
+    before, after = previous.get("plan"), candidate.get("plan")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    if set(candidate) - {"amendments"} != set(previous) - {"amendments"}:
+        return False
+    if any(previous[key] != candidate[key] for key in previous if key not in ("plan", "amendments")):
+        return False
+    if set(before) != set(after) or before.get("path") != after.get("path"):
+        return False
+    old = previous.get("amendments", [])
+    new = candidate.get("amendments")
+    return (
+        isinstance(old, list)
+        and isinstance(new, list)
+        and len(new) == len(old) + 1
+        and new[:-1] == old
+        and isinstance(new[-1], dict)
+        and new[-1].get("from") == before.get("review_sha256")
+        and new[-1].get("to") == after.get("review_sha256")
+    )
+
+
 def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str, Any]) -> List[str]:
     errors = validate_state(candidate)
     if previous is None:
@@ -665,7 +740,9 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         if previous.get(key) != candidate.get(key):
             errors.append(f"Transition cannot change {key}")
     if previous.get("lifecycle") in TERMINAL_LIFECYCLES:
-        errors.append("Terminal state cannot transition")
+        # The one transition out of a receipt: a completed one into a completed one, with the text and one more amendment moved and nothing else. The texts and diff beside the run are `_commit`'s to check.
+        if not _is_amendment(previous, candidate):
+            errors.append("Terminal state cannot transition")
         return errors
     if candidate.get("lifecycle") == "aborted" and candidate.get("unreviewed") is True and not _state_unreviewed(previous):
         errors.append(UNREVIEWED_REFUSAL)
@@ -900,6 +977,11 @@ def _commit(destination: Path, candidate: Dict[str, Any]) -> None:
         raise ValueError("; ".join(errors))
     if candidate["lifecycle"] == "aborted" and candidate.get("unreviewed") is True and not _run_dir_unreviewed(destination.parent):
         raise ValueError(UNREVIEWED_REFUSAL)
+    if previous is not None and previous.get("lifecycle") == "completed" and candidate["lifecycle"] == "completed":
+        # `validate_transition` let only an amendment through, so what is left is the evidence it leaves beside the run, on every route to it.
+        evidence = _amendment_evidence_errors(destination, previous, candidate)
+        if evidence:
+            raise ValueError("; ".join(evidence))
     if candidate["lifecycle"] in NONTERMINAL_LIFECYCLES | {"completed"}:
         plan_path = Path(candidate["plan"]["path"])
         plan_errors = validate_plan(plan_path)
@@ -1310,6 +1392,149 @@ def fix(destination: Path, findings_path: Optional[Path], next_action: Optional[
     _advance(destination, mutate, next_action, "compact to the completed receipt")
 
 
+APPROVED_PLAN = "approved-plan.md"
+AMENDMENTS_DIR = "amendments"
+
+
+def _text_review_sha256(text: str) -> str:
+    return hashlib.sha256(review_text(text).encode("utf-8")).hexdigest()
+
+
+def _amendment_standing_errors(destination: Path, receipt: Dict[str, Any]) -> List[str]:
+    """Why this receipt is not one whose plan may be amended now: the plan's Status line, or another run deciding the plan.
+
+    The Status line is not touched by an amendment and must already read `Approved`: the review hash leaves it out, so setting it is not an edit to record. A plan left reading `Draft` or `In Review` has either lost its approval or had a re-review run abort over it, and only the lead can tell which.
+    """
+    destination = Path(os.path.abspath(destination))
+    plan_path = Path(receipt["plan"]["path"])
+    try:
+        status = parse_plan_text(plan_path.read_text())["status"]
+    except (OSError, UnicodeError) as error:
+        return [f"{plan_path} cannot be read ({error})"]
+    if status != "Approved":
+        return [
+            f"the plan's Status reads `{status or 'no valid line'}`, and an amendment follows an Approved plan: set the line back to the one in {destination.parent / APPROVED_PLAN} "
+            "when every later run on the plan is an unreviewed abort, since that approval still stands, and otherwise the approval no longer stands and the plan needs ralplan again"
+        ]
+    matches, refusal, _ = plan_runs(plan_path, destination.parent.parent)
+    if refusal is not None:
+        return [refusal]
+    live = [item for item in matches if item.get("lifecycle") in NONTERMINAL_LIFECYCLES]
+    if live:
+        return [f"{live[0].get('run_id')} is a ralplan run on this plan that is {live[0].get('lifecycle')}: its review is still open, so an amendment does not apply"]
+    decisive = decisive_receipt(matches)
+    if decisive is None or decisive.get("run_id") != receipt.get("run_id"):
+        other = decisive.get("run_id") if decisive is not None else "no run"
+        return [f"{other} is the run that decides this plan, not {receipt.get('run_id')}: amend that receipt, or run ralplan again"]
+    return []
+
+
+def _amendment_evidence_errors(destination: Path, previous: Dict[str, Any], candidate: Dict[str, Any]) -> List[str]:
+    """What an amendment leaves beside the run, on every route to it, and the standing it needs.
+
+    The newest entry's number `k` names `amendments/<k>-before.md`, `<k>-after.md` and `<k>.diff`; the two texts must hash to the entry's `from` and `to`. `amend` writes them and then commits, and `checkpoint` is held to the same, so a recorded amendment always has its texts and diff.
+    """
+    destination = Path(os.path.abspath(destination))
+    entries = candidate.get("amendments")
+    if not isinstance(entries, list) or not entries or not isinstance(entries[-1], dict):
+        return ["an amendment needs an amendments entry"]
+    entry = entries[-1]
+    number = len(entries)
+    directory = destination.parent / AMENDMENTS_DIR
+    errors: List[str] = []
+    for suffix, key in (("before", "from"), ("after", "to")):
+        path = directory / f"{number}-{suffix}.md"
+        try:
+            text = path.read_text()
+        except FileNotFoundError:
+            errors.append(f"amendment {number} needs {path}")
+            continue
+        except (OSError, UnicodeError) as error:
+            errors.append(f"amendment {number}: {path} cannot be read ({error})")
+            continue
+        if _text_review_sha256(text) != entry.get(key):
+            errors.append(f"amendment {number}: {path} hashes to {_text_review_sha256(text)}, not the entry's `{key}` {entry.get(key)}")
+    if not (directory / f"{number}.diff").is_file():
+        errors.append(f"amendment {number} needs {directory / f'{number}.diff'}")
+    return errors + _amendment_standing_errors(destination, candidate)
+
+
+def amend(destination: Path, reason: str, before_path: Optional[Path]) -> str:
+    """Record a mechanical edit to the approved plan on its closed run, and return the line to print.
+
+    The lead judged that the edit changes no decision, scope, task, acceptance criterion or evidence claim; this command records that judgement with its reason and keeps the text before, the text after and their diff beside the run. Nothing here reads the diff, which is why `--planner lead` is refused: the author would be the only reader of its own edit.
+    """
+    destination = Path(os.path.abspath(destination))
+    state = _load_json(destination)
+    errors = validate_state(state)
+    if errors:
+        raise ValueError(f"amend needs a valid completed receipt; this state does not validate ({errors[0]})")
+    if state.get("lifecycle") != "completed":
+        hint = "a live run takes `fix` after approval, or a new round" if state.get("lifecycle") in NONTERMINAL_LIFECYCLES else "an aborted run approved nothing"
+        raise ValueError(f"amend needs a completed receipt; this run is {state.get('lifecycle')} ({hint})")
+    if state.get("planner") == "lead":
+        raise ValueError("--planner lead carries the plan as the lead wrote it; a lead-authored plan is not amended after approval, since the author would be the only reader of its own edit: an edit after close needs a new round on a new run")
+    if not reason.strip():
+        raise ValueError("--reason is blank: say what moved and why")
+    plan_path = Path(state["plan"]["path"])
+    if not plan_path.is_file():
+        raise ValueError(f"the plan at {plan_path} is not a file")
+    standing = _amendment_standing_errors(destination, state)
+    if standing:
+        raise ValueError("; ".join(standing))
+    approved_hash = state["plan"]["review_sha256"]
+    after_text = plan_path.read_text()
+    after_hash = _text_review_sha256(after_text)
+    if after_hash == approved_hash:
+        raise ValueError("plan unchanged; nothing to amend")
+    run_dir = destination.parent
+    directory = run_dir / AMENDMENTS_DIR
+    existing = state.get("amendments", [])
+    number = len(existing) + 1
+    before_text = None
+    if before_path is not None:
+        # An explicit file is used first and alone: the saved copies are not consulted in its place.
+        before_text = Path(before_path).read_text()
+        if _text_review_sha256(before_text) != approved_hash:
+            raise ValueError(f"--before {before_path} hashes to {_text_review_sha256(before_text)}, not the approved review hash {approved_hash}")
+    else:
+        candidates = ([directory / f"{number - 1}-after.md"] if existing else []) + [run_dir / APPROVED_PLAN]
+        for saved in candidates:
+            try:
+                text = saved.read_text()
+            except (OSError, UnicodeError):
+                continue
+            if _text_review_sha256(text) == approved_hash:
+                before_text = text
+                break
+        if before_text is None:
+            raise ValueError(
+                f"no saved copy of the approved text (review hash {approved_hash}) is beside the run: pass it with --before <file>; "
+                f"it is usually recoverable with `git show <commit>:{plan_path}`, or from the latest {directory}/<k>-after.md"
+            )
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = state.get("run_id")
+    diff = list(difflib.unified_diff(
+        before_text.splitlines(keepends=True), after_text.splitlines(keepends=True),
+        fromfile=f"{stamp}@{approved_hash[:12]}", tofile=f"{stamp}@{after_hash[:12]}",
+    ))
+    (directory / f"{number}-before.md").write_text(before_text)
+    (directory / f"{number}-after.md").write_text(after_text)
+    diff_path = directory / f"{number}.diff"
+    # A last line with no newline is marked the way diff(1) marks it, so an edit that only adds or removes the final newline is not recorded as two identical lines.
+    diff_path.write_text("".join(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n" for line in diff))
+    candidate = copy.deepcopy(state)
+    candidate["plan"]["artifact_sha256"] = sha256_file(plan_path)
+    candidate["plan"]["review_sha256"] = after_hash
+    candidate["amendments"] = list(existing) + [{"at": _now(), "reason": reason.strip(), "from": approved_hash, "to": after_hash}]
+    _commit(destination, candidate)
+    # The first two lines are the file headers; a content line may itself start with `--` or `++`.
+    body = diff[2:]
+    added = sum(1 for line in body if line.startswith("+"))
+    removed = sum(1 for line in body if line.startswith("-"))
+    return f"{diff_path} +{added} -{removed}"
+
+
 def complete(destination: Path) -> None:
     state = _load_json(destination)
     plan = state.get("plan", {})
@@ -1328,6 +1553,10 @@ def complete(destination: Path) -> None:
             receipt[key] = copy.deepcopy(state[key])
     # The round the plan was approved at: the one piece of the run's account the artifact no longer carries.
     receipt["round"] = state.get("round")
+    # The text this receipt vouches for, so a later `amend` has its before text without a git lookup. A `fix` may still move the text before this point, which is why `approve` saves nothing.
+    plan_path = Path(plan["path"]) if isinstance(plan.get("path"), str) else None
+    if plan_path is not None and plan_path.is_file():
+        (destination.parent / APPROVED_PLAN).write_text(plan_path.read_text())
     _commit(destination, receipt)
 
 
@@ -1455,7 +1684,7 @@ def approved(plan_path: Path, run_root: Path) -> Optional[str]:
     if latest["lifecycle"] == "aborted":
         return f"{latest.get('run_id')} is the latest ralplan run on this plan and it is aborted, so the plan is not approved"
     if latest["plan"]["review_sha256"] != review_sha256(Path(plan_path)):
-        return f"{latest.get('run_id')} is the latest ralplan run on this plan and it is completed, but the plan's text has changed since its approval: run ralplan again, or toss with --fsd"
+        return f"{latest.get('run_id')} is the latest ralplan run on this plan and it is completed, but the plan's text has changed since its approval: a mechanical edit is recorded with ocs state ralplan amend {Path(run_root) / str(latest.get('run_id')) / 'state.json'} --reason <text>; any other edit needs ralplan again, or toss with --fsd"
     return None
 
 
@@ -1561,6 +1790,11 @@ def main() -> int:
                             help="a finding of the approving round's filed reports the correction answered; repeatable")
     fix_parser.add_argument("--next", dest="next_action", default=None)
 
+    amend_parser = subparsers.add_parser("amend", help="after close, record a mechanical edit to the approved plan with its reason, the text before and after, and their diff")
+    amend_parser.add_argument("destination", type=Path)
+    amend_parser.add_argument("--reason", required=True, help="what moved and why; the lead read the diff and it changes no decision, scope, task, acceptance or evidence")
+    amend_parser.add_argument("--before", type=Path, default=None, help="the approved text, when the run directory holds none; checked against the receipt's review hash")
+
     approved_parser = subparsers.add_parser("approved", help="exit 0 when the plan's latest ralplan run approved its current text or no run names it, else exit 1 with one line saying why")
     approved_parser.add_argument("plan", type=Path)
     approved_parser.add_argument("--run-root", type=Path, default=None, help="the directory holding the ralplan run directories; default `ocs state-dir runs/ralplan`")
@@ -1584,7 +1818,7 @@ def main() -> int:
     abort_parser.add_argument("--reason", required=True)
 
     args = parser.parse_args()
-    builders = {"start", "open", "block", "revised", "approve", "fix", "close", "abort", "file-report", "reopen-lane"}
+    builders = {"start", "open", "block", "revised", "approve", "fix", "close", "abort", "file-report", "reopen-lane", "amend"}
     if args.command in builders:
         try:
             if args.command == "start":
@@ -1616,6 +1850,8 @@ def main() -> int:
                 print(file_report(args.destination, args.lane, text))
             elif args.command == "reopen-lane":
                 reopen_lane(args.destination, args.lane)
+            elif args.command == "amend":
+                print(amend(args.destination, args.reason, args.before))
             elif args.command == "close":
                 complete(args.destination)
             else:
