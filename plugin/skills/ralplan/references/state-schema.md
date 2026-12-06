@@ -62,6 +62,8 @@ ocs state ralplan abort   <state.json> --reason <text>
 ocs state ralplan approved <plan.md> [--run-root <run-root>]  # exit 0, or exit 1 with one line naming the run that stands in the way; changes no run state
 ```
 
+`approved` reads each `state.json` under the run root by its bytes. A run root or a state whose bytes cannot be read is refused; a state whose bytes do not parse as a JSON object is refused only when they hold the plan's file name (raw or as JSON escapes it) and is otherwise skipped with a notice on stderr, `<state> cannot be parsed and does not mention <file name>; skipped`; a state that parses and fails validation is refused only when it names the plan.
+
 `<run-root>` is the output of `ocs state-dir runs/ralplan`. `start` mints `<run-root>/<YYMMDD-HHMMSS>-<slug>/state.json` and prints that path; every later command takes it, and a lead that lost it finds it in that directory. The round is the state's own count, advanced by `open`; both hashes and `Status` are read from the plan, never supplied.
 
 `--next <text>` overrides `next_action` on every command above but `close` and `abort`.

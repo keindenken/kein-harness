@@ -956,7 +956,14 @@ ap_expect() {
   status=0; $CMD approved "$aplan" --run-root "$aroot" >"$WORK/out" 2>"$WORK/err" || status=$?
   [ "$status" -eq "$awant" ] || fail "approved plans: $alabel: exit $status, expected $awant; stderr: $(cat "$WORK/err")"
   [ "$asub" = - ] || grep -qF -e "$asub" "$WORK/err" || fail "approved plans: $alabel: stderr '$(cat "$WORK/err")' does not hold '$asub'"
-  [ "$awant" -ne 0 ] || [ ! -s "$WORK/err" ] || fail "approved plans: $alabel: an approved plan printed on stderr: $(cat "$WORK/err")"
+  # An approved plan prints nothing, except the notice for an unparsable state that does not mention it: that line alone is allowed on exit 0, and only where the case names it.
+  if [ "$awant" -eq 0 ]; then
+    if [ "$asub" = - ]; then
+      [ ! -s "$WORK/err" ] || fail "approved plans: $alabel: an approved plan printed on stderr: $(cat "$WORK/err")"
+    else
+      ! grep -vE 'cannot be parsed and does not mention .*; skipped$' "$WORK/err" | grep -q . || fail "approved plans: $alabel: stderr holds more than the skip notice: $(cat "$WORK/err")"
+    fi
+  fi
 }
 
 # 1. The aborted receipt names the plan.
@@ -1048,15 +1055,43 @@ mkdir -p "$WORK/ap-real"; ln -s "$WORK/ap-real" "$WORK/ap-link"
 AP2="$WORK/ap-real/ap-2-link.md"; ap_run linked "$AP2" aborted
 ap_expect "a plan reached through a symlinked directory" 1 "aborted" "$WORK/ap-link/ap-2-link.md"
 
-# A run root or a state that cannot be read may hold the run that stands in the way, so it is refused, not skipped.
+# A run root or a state whose bytes cannot be read may hold the run that stands in the way, so it is refused, not skipped. A state whose bytes read but do not parse as a JSON object is refused only when it holds the plan's file name, and is otherwise skipped with a notice.
 AP2="$WORK/ap-2-closed.md"; fr_plan "$AP2" Approved "no run is known to name this"
 ap_expect "a run root that does not exist" 0 - "$AP2" "$WORK/ap-no-such-root"
 mkdir -p "$WORK/ap-bad-root/junk" "$WORK/ap-list-root/junk" "$WORK/ap-locked-root/r" "$WORK/ap-lockedstate-root/r"
 printf 'not json' > "$WORK/ap-bad-root/junk/state.json"
-ap_expect "a state that is not JSON" 1 "junk/state.json" "$AP2" "$WORK/ap-bad-root"
+ap_expect "a state that is not JSON and does not mention the plan" 0 "junk/state.json" "$AP2" "$WORK/ap-bad-root"
+grep -qF 'skipped' "$WORK/err" || fail "approved plans: the notice for a skipped state does not say skipped: $(cat "$WORK/err")"
 printf '[]' > "$WORK/ap-list-root/junk/state.json"
-ap_expect "a state that is a JSON list" 1 "junk/state.json" "$AP2" "$WORK/ap-list-root"
+ap_expect "a state that is a JSON list and does not mention the plan" 0 "junk/state.json" "$AP2" "$WORK/ap-list-root"
 grep -qF Traceback "$WORK/err" && fail "approved plans: a state that is a JSON list ended in a traceback"
+# A state that cannot be parsed and holds the plan's file name may be this plan's run: refused, naming the state.
+mkdir -p "$WORK/ap-named-root/trunc" "$WORK/ap-named-root2/trunc" "$WORK/ap-named-root3/other" "$WORK/ap-named-root4/other"
+python3 -c 'import json, sys
+open(sys.argv[2], "w").write(json.dumps({"plan": {"path": sys.argv[1]}})[:-2])' "$AP2" "$WORK/ap-named-root/trunc/state.json"
+ap_expect "a corrupt state that holds the plan's file name" 1 "trunc/state.json" "$AP2" "$WORK/ap-named-root"
+grep -qF 'may name this plan' "$WORK/err" || fail "approved plans: the refusal for a corrupt state naming the plan does not say it may name it: $(cat "$WORK/err")"
+# The same with a file name that is not ASCII, held only in its \uXXXX form, which is how a state writes it.
+APK="$WORK/ap-2-한글.md"; fr_plan "$APK" Approved "a plan whose file name is Korean"
+python3 -c 'import json, sys
+open(sys.argv[2], "w").write(json.dumps({"plan": {"path": sys.argv[1]}})[:-2])' "$APK" "$WORK/ap-named-root2/trunc/state.json"
+grep -qF '\u' "$WORK/ap-named-root2/trunc/state.json" || fail "approved plans: the fixture for a non-ASCII file name does not hold the escaped form"
+ap_expect "a corrupt state that holds a non-ASCII file name only escaped" 1 "trunc/state.json" "$APK" "$WORK/ap-named-root2"
+grep -qF 'may name this plan' "$WORK/err" || fail "approved plans: the refusal for a corrupt state holding only the escaped non-ASCII file name does not say it may name the plan: $(cat "$WORK/err")"
+# A corrupt state that holds another plan's name does not stand in the way of a plan with an approved receipt, and the notice names it.
+APD="$WORK/ap-2-beside.md"; ap_run beside "$APD" completed
+printf '{"plan": {"path": "/elsewhere/another-plan.md"' > "$WORK/ap-named-root3/other/state.json"
+cp -R "$AROOT/beside" "$WORK/ap-named-root3/beside"
+ap_expect "a corrupt state of another plan beside an approved receipt" 0 "other/state.json" "$APD" "$WORK/ap-named-root3"
+# The skip does not hide a real refusal: a live run on the plan beside the same corrupt state is still named.
+printf '{"plan": {"path": "/elsewhere/another-plan.md"' > "$WORK/ap-named-root4/other/state.json"
+cp -R "$AROOT/zq-live" "$WORK/ap-named-root4/zq-live"
+ap_expect "a corrupt state of another plan beside a live run on this plan" 1 "zq-live" "$WORK/ap-2-live.md" "$WORK/ap-named-root4"
+# A JSON-object state on another plan that fails validation stays skipped, with no notice.
+mkdir -p "$WORK/ap-other-invalid/bad"
+python3 -c 'import json, sys
+json.dump({"workflow": "ralplan", "lifecycle": "weird", "plan": {"path": "/elsewhere/another-plan.md"}}, open(sys.argv[1], "w"))' "$WORK/ap-other-invalid/bad/state.json"
+ap_expect "an invalid state on another plan" 0 - "$AP2" "$WORK/ap-other-invalid"
 # A state that names this plan but does not validate cannot rule the plan approved, and ends in a line, not a traceback.
 mkdir -p "$WORK/ap-invalid-root/bad-lc" "$WORK/ap-invalid-root2/bad-done"
 python3 -c 'import json, sys
@@ -1104,6 +1139,11 @@ toss "$TP" --fsd
 TP="$TREPO/plans/approved-plan.md"; tossrun zq-tapd "$TP" completed
 toss "$TP" --execute
 { [ "$status" -eq 1 ] && [ -e "$MARK" ] && grep -qF 'Orca app is not reachable' "$WORK/err"; } || fail "approved plans: toss --execute over an approved plan exited $status and said '$(cat "$WORK/err")', expected exit 1 at the orca stub"
+# An unrelated corrupt state under the run root no longer refuses every plan: the approved plan reaches the stub, and the skip notice is passed through.
+mkdir -p "$TROOT/junk-unrelated"; printf 'not json' > "$TROOT/junk-unrelated/state.json"
+toss "$TP" --execute
+{ [ "$status" -eq 1 ] && [ -e "$MARK" ] && grep -qF 'Orca app is not reachable' "$WORK/err" && grep -qF 'junk-unrelated/state.json cannot be parsed' "$WORK/err"; } || fail "approved plans: toss --execute over an approved plan beside an unrelated corrupt state exited $status and said '$(cat "$WORK/err")', expected the stub and the skip notice"
+rm -rf "$TROOT/junk-unrelated"
 # A plan whose only run is aborted is refused.
 TP="$TREPO/plans/aborted-plan.md"; tossrun zq-tabt "$TP" aborted
 toss "$TP" --execute
