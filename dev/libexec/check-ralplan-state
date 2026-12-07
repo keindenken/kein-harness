@@ -204,6 +204,18 @@ if grep -q 'legacy' "$WORK/out" "$WORK/err"; then fail "validate-plan printed a 
 capture reconcile "$ST"
 if grep -q 'legacy' "$WORK/out" "$WORK/err"; then fail "reconcile printed a legacy notice"; fi
 
+# `reconcile` prints one JSON line with the same five keys, whether the state is live or a terminal receipt; the exit status is not what is held here, since a live run over a rewritten plan reports a mismatch.
+rc_one_line() {
+  label=$1; shift
+  capture reconcile "$@"
+  python3 -c 'import json, sys
+text = open(sys.argv[1]).read()
+keys = {"errors", "input_hash_matches", "plan_hash_matches", "required_action", "valid"}
+raise SystemExit(0 if text.endswith("\n") and text.count("\n") == 1 and set(json.loads(text)) == keys else 1)' "$WORK/out" || fail "reconcile on $label did not print exactly one line holding exactly the five keys: $(cat "$WORK/out")"
+}
+rc_one_line "a terminal receipt" "$ST"
+rc_one_line "a live state" "$ST4"
+
 # The surface: the list, the usage line and the choices line name every command, each command keeps its row and its own `--help`.
 # It is compared as words, never as a layout: every run of whitespace is collapsed to one space, so argparse's wrapping, columns and heading wording, which differ between Python versions, are not what is held, and the width is set far past any help text so that argparse has nothing to wrap, hyphenated words included.
 # The status of one `--help` is left in $status, its normalized stdout in $WORK/help.norm and its stderr in $WORK/err.

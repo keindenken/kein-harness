@@ -1948,7 +1948,7 @@ def main() -> int:
             result = reconcile(args.path)
         except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
             result = {"valid": False, "errors": [str(error)]}
-        print(json.dumps(result, indent=2, sort_keys=True))
+        print(json.dumps(result, sort_keys=True))
         return 0 if result.get("valid") and result.get("plan_hash_matches") and result.get("input_hash_matches") else 1
     else:
         try:
