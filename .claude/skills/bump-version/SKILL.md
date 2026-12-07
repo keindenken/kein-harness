@@ -2,6 +2,7 @@
 name: bump-version
 description: Update this repo's plugin.json and marketplace.json versions together, commit, push, tag, and publish a GitHub release with notes. Use when the user asks to bump, update, or release a new version of the kein plugin or marketplace manifest.
 argument-hint: "New version, e.g. 0.0.2"
+disable-model-invocation: true
 ---
 
 # Bump version
