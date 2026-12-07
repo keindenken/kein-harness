@@ -78,6 +78,6 @@ When an official round numbered 5 or higher resolves with a standing BLOCK:
 5. From that round's `reviewing` phase, run `ocs state ralplan approve <state> --deferrals <file>` with every standing ground deferred (`--findings <file>` only for a round nothing was filed in). The deferrals are in the findings `approve` records, which the ralplan receipt carries, and the parked stories are in this flow's questions; the approving `Status` line names neither.
 6. After `ocs state execute start`, park the tasks normalized from those stories, then run `ocs state fsd guard <state>`.
 
-`ralplan` wants a deferred ground's `Caught by` in the plan's pre-mortem. Here it goes in the finding's `deferral.caught_by`, which the receipt carries, and in the retrospective instead, because revising the plan moves the review hash and reopens the round, which is the loop this exit exists to break.
+A deferred ground's `Caught by` goes in the finding's `deferral.caught_by`, which the receipt carries, as in `ralplan`, and in the retrospective too.
 
 A ground whose correction would edit AGENTS.md follows the AGENTS.md rule above. It never becomes a task.

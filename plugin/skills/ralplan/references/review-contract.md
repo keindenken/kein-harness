@@ -64,7 +64,7 @@ A `BLOCK` is answered by a revision or by a deferral, and a deferral is the lead
   Caught by: <the story, gate, or execution round that surfaces it instead>
 ```
 
-`Caught by` is what keeps this from being a word. It is the plan template's own field, so a deferral that cannot name a catcher is a `Residual`, which the pre-mortem already requires writing down in a section every later lane reads. **The escape hatch costs a line in the artifact rather than a line in the ledger.**
+`Caught by` is what keeps this from being a word: `approve` refuses a deferral without one, so a ground with no honest catcher is answered by a revision, which records it in the pre-mortem as a `Residual` if the risk is accepted, adding the section if the plan has none. The catcher lives on the deferral in the receipt, not in the plan, because an edit to the plan after the lanes read it moves the review hash the approval stands over.
 
 What it is for: a defect the plan cannot settle and execution can, because the evidence does not exist until the code does. What it is not for: a round the lead would rather not run. The distinction is testable at the point of writing — if the required correction is something Planner could do now, deferring it defers work rather than evidence.
 

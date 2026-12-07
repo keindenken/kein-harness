@@ -12,7 +12,7 @@ What RALPLAN adds to the artifact the `/plan` skill produces. The artifact itsel
 
 The field answers one question — is a gate running over this artifact — so a reader who opens the plan cold gets that answer without reconstructing the round history.
 
-That question is not "did every lane find nothing". An approved plan may stand over findings: a `REVISE` item, which is real and does not make execution unsafe, and a `BLOCK` item whose ground the lead overruled and deferred. Both are recorded against the run and survive into the completed receipt, and a deferred one additionally owes the plan's pre-mortem the `Caught by` it named. A `REVISE` item corrected after approval leaves that list and is recorded as a fix instead. What `Approved` asserts is that nothing blocking is standing unanswered, which is a smaller claim than the status used to make and the only one the gate ever established.
+That question is not "did every lane find nothing". An approved plan may stand over findings: a `REVISE` item, which is real and does not make execution unsafe, and a `BLOCK` item whose ground the lead overruled and deferred. Both are recorded against the run and survive into the completed receipt, and a deferred one additionally carries, in its deferral, the `Caught by` it named. A `REVISE` item corrected after approval leaves that list and is recorded as a fix instead. What `Approved` asserts is that nothing blocking is standing unanswered, which is a smaller claim than the status used to make and the only one the gate ever established.
 
 Where a run is *inside* a round is `phase`, which lives in state rather than in artifact prose, and it is what the transition rules are enforced on.
 

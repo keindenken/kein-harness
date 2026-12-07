@@ -283,8 +283,8 @@ An open question for whoever takes it: should the two share execute's refusal fo
 
 **Reopen when** 위 항목 중 하나를 집는다. 집은 항목은 그 결과와 함께 `closed-threads.md`로 옮기고, 여기에는 남은 번호만 둔다.
 
-## toss's blank-tab cleanup is unconfirmed on a live toss and unmeasured beside a setup hook — raised 2026-12-08
+## toss's blank-tab cleanup is unmeasured beside a setup hook — raised 2026-12-08
 
-`plugin/skills/toss/scripts/toss.sh` closes a tab in the new worktree only when it is not the agent's own, carries no `agentIdentity`, and is titled `Terminal <n>` or the worktree's basename. The basename case was added after a live toss showed Orca titling the blank tab that way; the widened match has not been seen on a live toss since. In a repository with an Orca setup hook (an install), the setup tab's title was never measured: if Orca titles it with the worktree's name too, toss closes a running install.
+`plugin/skills/toss/scripts/toss.sh` closes a tab in the new worktree only when it is not the agent's own, carries no `agentIdentity`, and is titled `Terminal <n>` or the worktree's basename. The basename case was added after a live toss showed Orca titling the blank tab that way, and the 2026-12-08 toss of `ralplan-output-economy` confirmed it: only the agent's tab was left. In a repository with an Orca setup hook (an install), the setup tab's title was never measured: if Orca titles it with the worktree's name too, toss closes a running install.
 
 **Reopen when** the next live toss leaves a blank tab open, or before tossing into a repository that has a setup hook: read `orca terminal list --worktree path:<wt> --json` right after `orca worktree create` there and check the setup tab's title.
