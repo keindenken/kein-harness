@@ -280,3 +280,7 @@ Closed 2026-12-05: `onboard.sh` now reads a rules link that names a sibling vers
 Closed 2026-12-05: `spawn-guard.py` now allows a flagged Bash command that is a plain read by an allow-list grammar, so a worker can `cat`, `grep` or `sed -n 1,80p` an `ocs` script, and `check-spawn-guard` carries the allow cases and the refuse cases the gate raised. The gate also found that a plain double-quoted substitution and a bare mid-word `#` hid a dispatch from the flagging itself, and both are closed here; a double-quoted substitution that an earlier stray quote shifts is listed in the open thread on the spawn guard's flagging.
 
 The `spawn-guard` refuses any Bash command naming `ocs-ask`/`ocs-team` by basename, so a worker's `cat plugin/libexec/ocs-ask` is refused; both docs writers and one reviewer hit it while reading the scripts.
+
+## best-practices item 4: `bump-version` had no `disable-model-invocation` — closed 2026-12-08
+
+Closed 2026-12-08: `.claude/skills/bump-version/SKILL.md` now sets `disable-model-invocation: true`, the owner's decision, since the skill pushes `main` and publishes a release and only ever runs when the owner invokes it. Raised in `.agents/docs/research/261201-best-practices-update.md` item 4.

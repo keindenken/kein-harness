@@ -275,7 +275,6 @@ An open question for whoever takes it: should the two share execute's refusal fo
 
 - 근거가 확정돼 결정만 남은 것:
   - 3: 이 리포에 `.claude/settings.json`이 없다. 렌더 결과에 대한 deny, 렌더 자동화 훅, main 커밋 거절이 후보다.
-  - 4: `bump-version`에 `disable-model-invocation`이 없다. 오너 결정.
 - 프로브나 측정이 먼저인 것:
   - 5: 가드 훅에 `onFailure: "block"`을 붙일지, 그리고 strict validate가 받아주는지.
   - 8: eval의 `--max-budget-usd` 백스톱.
@@ -283,3 +282,9 @@ An open question for whoever takes it: should the two share execute's refusal fo
 - 판정이 필요한 것: 9. 역할 라이브러리를 서브에이전트의 네 가지 이득(병렬, 출력 격리, 안 본 리뷰어, 도구 제한)으로 다시 보는 일. `/kein:deliberate`의 몫이다.
 
 **Reopen when** 위 항목 중 하나를 집는다. 집은 항목은 그 결과와 함께 `closed-threads.md`로 옮기고, 여기에는 남은 번호만 둔다.
+
+## toss's blank-tab cleanup is unconfirmed on a live toss and unmeasured beside a setup hook — raised 2026-12-08
+
+`plugin/skills/toss/scripts/toss.sh` closes a tab in the new worktree only when it is not the agent's own, carries no `agentIdentity`, and is titled `Terminal <n>` or the worktree's basename. The basename case was added after a live toss showed Orca titling the blank tab that way; the widened match has not been seen on a live toss since. In a repository with an Orca setup hook (an install), the setup tab's title was never measured: if Orca titles it with the worktree's name too, toss closes a running install.
+
+**Reopen when** the next live toss leaves a blank tab open, or before tossing into a repository that has a setup hook: read `orca terminal list --worktree path:<wt> --json` right after `orca worktree create` there and check the setup tab's title.
