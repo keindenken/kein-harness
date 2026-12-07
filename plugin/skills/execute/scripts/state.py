@@ -43,6 +43,21 @@ def _load_lane_reports():
 
 _lane_reports = _load_lane_reports()
 
+
+def _load_refusal():
+    path = Path(__file__).resolve().parents[3] / "libexec" / "lib" / "refusal.py"
+    spec = importlib.util.spec_from_file_location("_kein_execute_refusal", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_refusal = _load_refusal()
+_collapsed = _refusal.collapsed
+_refusal_text = _refusal.refusal_text
+
 SCHEMA_VERSION = 1
 TASK_STATUSES = frozenset({"pending", "implementing", "verifying", "reviewing", "correcting", "accepted", "parked", "withdrawn"})
 WRITE_ACTIVE_STATUSES = frozenset({"implementing", "verifying", "reviewing", "correcting"})
@@ -1970,25 +1985,6 @@ def _claimed_state(descriptor: int) -> Optional[Path]:
     os.lseek(descriptor, 0, os.SEEK_SET)
     value = os.read(descriptor, 65536).decode("utf-8").strip()
     return Path(value).resolve() if value else None
-
-
-def _collapsed(messages: List[str]) -> List[str]:
-    """Each distinct message once, in first-seen order, and a message seen n > 1 times with the suffix ` (xN)`.
-    One stale field in a candidate fails once per entry that repeats it, and the count carries the same information as the repeats do."""
-    counts: Dict[str, int] = {}
-    for message in messages:
-        counts[message] = counts.get(message, 0) + 1
-    return [message if count == 1 else f"{message} (x{count})" for message, count in counts.items()]
-
-
-def _refusal_text(messages: List[str], hints: Sequence[str] = (), after: str = "") -> str:
-    """How a multi-message refusal reads: the distinct messages on a line each, then one `next: ` line per hint.
-    `after` is a cause sentence a command adds to the refusal, and it ends the last message line, where it stood when the messages were joined with `; `, so no hint line ever reads as part of it.
-    A single message with no hint and no `after` comes out unchanged, which `close` relies on when it compares a refusal with `FINGERPRINT_MISMATCH`."""
-    lines = _collapsed(messages)
-    if lines:
-        lines[-1] += after
-    return "\n".join([*lines, *(f"next: {hint}" for hint in hints)])
 
 
 class Refusal(ValueError):

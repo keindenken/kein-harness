@@ -44,6 +44,21 @@ def _load_lane_reports():
 
 _lane_reports = _load_lane_reports()
 
+
+def _load_refusal():
+    path = Path(__file__).resolve().parents[3] / "libexec" / "lib" / "refusal.py"
+    spec = importlib.util.spec_from_file_location("_kein_ralplan_refusal", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_refusal = _load_refusal()
+_collapsed = _refusal.collapsed
+_refusal_text = _refusal.refusal_text
+
 SCHEMA_VERSION = 1
 PLAN_STATUSES = frozenset({"Draft", "In Review", "Approved"})
 # Case and inner spacing are the author's; the stored value is not. Parsing folds a written
@@ -930,7 +945,7 @@ def reconcile(state_path: Path) -> Dict[str, Any]:
     if errors:
         return {
             "valid": False,
-            "errors": errors,
+            "errors": _collapsed(errors),
             "plan_hash_matches": False,
             "input_hash_matches": False,
             "required_action": "repair the invalid saved state before resuming",
@@ -1010,19 +1025,19 @@ def _commit_locked(destination: Path, candidate: Dict[str, Any]) -> None:
     previous = _load_json(destination) if destination.exists() else None
     errors = validate_transition(previous, candidate)
     if errors:
-        raise ValueError("; ".join(errors))
+        raise ValueError(_refusal_text(errors))
     if candidate["lifecycle"] == "aborted" and candidate.get("unreviewed") is True and not _run_dir_unreviewed(destination.parent):
         raise ValueError(UNREVIEWED_REFUSAL)
     if previous is not None and previous.get("lifecycle") == "completed" and candidate["lifecycle"] == "completed":
         # `validate_transition` let only an amendment through, so what is left is the evidence it leaves beside the run, on every route to it.
         evidence = _amendment_evidence_errors(destination, previous, candidate)
         if evidence:
-            raise ValueError("; ".join(evidence))
+            raise ValueError(_refusal_text(evidence))
     if candidate["lifecycle"] in NONTERMINAL_LIFECYCLES | {"completed"}:
         plan_path = Path(candidate["plan"]["path"])
         plan_errors = validate_plan(plan_path)
         if plan_errors:
-            raise ValueError("; ".join(plan_errors))
+            raise ValueError(_refusal_text(plan_errors))
         if candidate["lifecycle"] in NONTERMINAL_LIFECYCLES:
             parsed = parse_plan_text(plan_path.read_text())
             if parsed["status"] != candidate["plan"]["status"]:
@@ -1213,7 +1228,7 @@ def _file_report(destination: Path, lane: str, text: str) -> str:
     if not errors:
         errors = _verdict_coherence({lane: {"verdict": report["verdict"]}}, findings)
     if errors:
-        raise ValueError("; ".join(errors))
+        raise ValueError(_refusal_text(errors))
     stored = {"lane": lane, "verdict": report["verdict"], "plan_sha256": report["plan_sha256"], "findings": findings, "uncertainty": uncertainty}
     _lane_reports.write_new(_lane_reports.report_path(_round_dir(destination, state), lane), json.dumps(stored, indent=2) + "\n")
     blocking = sum(1 for item in findings if item.get("blocking") is not None)
@@ -1522,11 +1537,11 @@ def amend(destination: Path, reason: str, before_path: Optional[Path]) -> str:
         raise ValueError(f"the plan at {plan_path} is not a file")
     standing = _amendment_standing_errors(destination, state)
     if standing:
-        raise ValueError("; ".join(standing))
+        raise ValueError(_refusal_text(standing))
     approved_hash = state["plan"]["review_sha256"]
     plan_errors = validate_plan(plan_path)
     if plan_errors:
-        raise ValueError("; ".join(plan_errors))
+        raise ValueError(_refusal_text(plan_errors))
     after_text = plan_path.read_text()
     after_hash = _text_review_sha256(after_text)
     if after_hash == approved_hash:
@@ -1943,7 +1958,7 @@ def main() -> int:
             print(error, file=sys.stderr)
             return 1
     if errors:
-        for error in errors:
+        for error in _collapsed(errors):
             print(error, file=sys.stderr)
         return 1
     return 0
