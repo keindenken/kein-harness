@@ -1783,14 +1783,14 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    validate_plan_parser = subparsers.add_parser("validate-plan")
+    validate_plan_parser = subparsers.add_parser("validate-plan", help="check a plan file's shape")
     validate_plan_parser.add_argument("path", type=Path)
 
-    reconcile_parser = subparsers.add_parser("reconcile")
+    reconcile_parser = subparsers.add_parser("reconcile", help="check a state against its plan and input")
     reconcile_parser.add_argument("path", type=Path)
 
     checkpoint_parser = subparsers.add_parser(
-        "checkpoint", help="promote a hand-authored candidate; the escape hatch for a state no transition names"
+        "checkpoint", help="promote a hand-authored candidate state"
     )
     checkpoint_parser.add_argument("destination", type=Path)
     checkpoint_parser.add_argument("candidate", type=Path)
@@ -1823,25 +1823,25 @@ def main() -> int:
     flow_group.add_argument("--no-flow", action="store_true", dest="no_flow", help="do not join an fsd run")
     start_parser.add_argument("--next", dest="next_action", default=None)
 
-    open_parser = subparsers.add_parser("open", help="open the next official round")
+    open_parser = subparsers.add_parser("open", help="open the next round")
     open_parser.add_argument("destination", type=Path)
     open_parser.add_argument("--lanes", default=None, help="a new roster for this round; a blocking role may change vendor here and may not leave")
     open_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",
                              help="raise the run's round bound, to continue past it")
     open_parser.add_argument("--next", dest="next_action", default=None)
 
-    block_parser = subparsers.add_parser("block", help="record the round's consolidated findings and return to Planner")
+    block_parser = subparsers.add_parser("block", help="record the round's findings; back to Planner")
     block_parser.add_argument("destination", type=Path)
     block_parser.add_argument("--findings", type=Path, default=None, help="JSON array of findings; omit to take the round's filed reports")
     block_parser.add_argument("--next", dest="next_action", default=None)
 
-    revised_parser = subparsers.add_parser("revised", help="Planner's revision has landed; clears the findings")
+    revised_parser = subparsers.add_parser("revised", help="Planner's revision landed; clears findings")
     revised_parser.add_argument("destination", type=Path)
     revised_parser.add_argument("--closure", type=Path, default=None, dest="closure",
                                 help="JSON array of per-item closure dispositions from a primed reader; omit to record none")
     revised_parser.add_argument("--next", dest="next_action", default=None)
 
-    approve_parser = subparsers.add_parser("approve", help="record every blocking lane's verdict at the current review hash, and what the plan stands over")
+    approve_parser = subparsers.add_parser("approve", help="record verdicts and what the plan stands over")
     approve_parser.add_argument("destination", type=Path)
     approve_parser.add_argument("--findings", type=Path, default=None,
                                 help="JSON array of the findings the approved plan stands over; omit to take the round's filed reports")
@@ -1851,7 +1851,7 @@ def main() -> int:
                                 help="override one lane; repeatable. Blocking lanes are otherwise derived from --findings; advisory lanes stay unset unless named here")
     approve_parser.add_argument("--next", dest="next_action", default=None)
 
-    fix_parser = subparsers.add_parser("fix", help="after approval, record REVISE findings corrected in the plan without another round")
+    fix_parser = subparsers.add_parser("fix", help="after approval, record REVISE findings fixed")
     fix_parser.add_argument("destination", type=Path)
     fix_parser.add_argument("--findings", type=Path, default=None,
                             help="JSON array of the approved findings the correction answered, exactly as approval recorded them")
@@ -1859,22 +1859,22 @@ def main() -> int:
                             help="a finding of the approving round's filed reports the correction answered; repeatable")
     fix_parser.add_argument("--next", dest="next_action", default=None)
 
-    amend_parser = subparsers.add_parser("amend", help="after close, record a mechanical edit to the approved plan with its reason, the text before and after, and their diff")
+    amend_parser = subparsers.add_parser("amend", help="after close, record an edit to the approved plan")
     amend_parser.add_argument("destination", type=Path)
     amend_parser.add_argument("--reason", required=True, help="what moved and why; the lead read the diff and it changes no decision, scope, task, acceptance or evidence")
     amend_parser.add_argument("--before", type=Path, default=None, help="the approved text, when the run directory holds none; checked against the receipt's review hash")
 
-    approved_parser = subparsers.add_parser("approved", help="exit 0 when the plan's latest ralplan run approved its current text or no run names it, else exit 1 with one line saying why")
+    approved_parser = subparsers.add_parser("approved", help="exit 0 unless a run stands in the plan's way")
     approved_parser.add_argument("plan", type=Path)
     approved_parser.add_argument("--run-root", type=Path, default=None, help="the directory holding the ralplan run directories; default `ocs state-dir runs/ralplan`")
 
-    file_parser = subparsers.add_parser("file-report", help="a review lane files its report: validated, written beside the run, one summary line printed")
+    file_parser = subparsers.add_parser("file-report", help="a review lane files its report")
     file_parser.add_argument("destination", type=Path)
     file_parser.add_argument("--lane", required=True, help="the lane's roster key, e.g. critic@claude")
     file_parser.add_argument("--file", type=Path, default=None, dest="report_file",
                              help="read the report from this file, a JSON object or text holding one fenced json block; default stdin")
 
-    reopen_parser = subparsers.add_parser("reopen-lane", help="move a lane's filed report aside so the lane can file again")
+    reopen_parser = subparsers.add_parser("reopen-lane", help="move a lane's filed report aside")
     reopen_parser.add_argument("destination", type=Path)
     reopen_parser.add_argument("--lane", required=True, help="the lane's roster key")
 

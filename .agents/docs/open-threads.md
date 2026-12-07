@@ -256,18 +256,15 @@ The adversarial gate of the allow-list change (task-005 of `tier-source-and-smal
 
 Fixes the lane suggested: compare with `casefold()`, flag `ocs` as the last word after `xargs` and any bare `ocs` whose next word is not literal, keep a heredoc body when its command is a shell or `source`, parse a heredoc terminator with quote removal, strip backslash-newline before tokenizing, skip `--` after `-c`, refuse once the recursion depth is exceeded, and match glob or brace tokens against the three names with `fnmatch`. The guard is a speed bump for a worker that is not trying to evade it and not a containment boundary, which the docstring should say plainly once any of this lands.
 
-## ralplan and fsd print what the lead already has, and nobody has audited their callers — raised 2026-12-05
+## fsd prints what the lead already has, and nobody has audited its callers — raised 2026-12-05
 
-`state-output-economy` cut `ocs state execute`'s output to what the lead acts on: refusals name each message once with a hint for a known cause, successes no longer echo the state path the caller passed, `reconcile` and `check-worktree` print one line, and `--help` is a short index that `SKILL.md` no longer injects. The ralplan and fsd state scripts have the same costs and were left alone, because neither shares execute's code path: each has its own `main`, its own `"; "` joins and its own path prints, and fsd imports none of execute's messages or its `main`.
+`state-output-economy` cut `ocs state execute`'s output to what the lead acts on, and `ralplan-output-economy` did the same for `ocs state ralplan` (see `closed-threads.md`). fsd (`plugin/skills/fsd/scripts/state.py`) has the same costs and was left alone: about ten path echoes, five `"; "` joins, and a 2.5 KB `--help`. It has its own `main`, its own joins and its own path prints.
 
-- ralplan (`plugin/skills/ralplan/scripts/state.py`): a 1.1 KB `--help` injection in its `SKILL.md`, a path echo after each command, and two `"; "` joins.
-- fsd (`plugin/skills/fsd/scripts/state.py`): about ten path echoes and five `"; "` joins, and a 2.5 KB `--help`.
+fsd's stdout is read far more widely than execute's: `continue` prints the successor's path and `start` the minted one, and `check-fsd-state` and `check-fsd-hooks` parse both. Quieting fsd needs its own audit of every caller first, the way execute's and ralplan's were (a repository search for each reader, then each pin).
 
-fsd's stdout is read far more widely than execute's: `continue` prints the successor's path and `start` the minted one, and `check-fsd-state` and `check-fsd-hooks` parse both. Quieting fsd needs its own audit of every caller first, the way execute's was (a repository search for each reader, then each pin).
+The share-or-copy question for the refusal formatter is settled: the formatter lives in `plugin/libexec/lib/refusal.py`, which execute and ralplan both load by path, so fsd loads the same module rather than importing another state script or copying it.
 
-An open question for whoever takes it: should the two share execute's refusal formatter (`_collapsed` and `_refusal_text` in `plugin/skills/execute/scripts/state.py`) through a small common module, or copy it? Sharing adds a fourth import edge between the state scripts, and copying risks the three drifting apart.
-
-**Reopen when** an owner or a measured transcript names ralplan or fsd output cost, or the next time either script's `main` is edited.
+**Reopen when** an owner or a measured transcript names fsd output cost, or the next time its script's `main` is edited.
 
 ## best-practices 개정판 대조에서 나온 후속 작업 — 2026-12-01 제기
 

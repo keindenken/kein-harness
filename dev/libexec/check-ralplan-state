@@ -228,7 +228,7 @@ got_names=$(grep -o '{[^{}]*}' "$WORK/help.top" | tr -d '{}' | while read -r gro
 [ "$got_names" = "$want_names" ] || fail "--help lists the names '$got_names' in its usage and choices lines, expected '$want_names' in each"
 # The list is held whole as well as row by row, so a row added for a command that has none, or text added to the list, shows: with each known row taken out of the list section, which runs from the last choices group to `options:` or `optional arguments:` whichever the Python version prints, nothing may remain.
 listing=$(sed -e 's/^.*}//' -e 's/ options:.*$//' -e 's/ optional arguments:.*$//' "$WORK/help.top")
-# One line per command: its row in the command list (empty for a command with no `help`, which has no row), then the tail of its own usage line.
+# One line per command: its row in the command list, then the tail of its own usage line.
 while IFS='|' read -r name row usage; do
   if [ -n "$row" ]; then
     if ! grep -qF -e " $name $row " "$WORK/help.top"; then fail "--help has no row for $name saying '$row'"; fi
@@ -238,23 +238,35 @@ while IFS='|' read -r name row usage; do
   if [ "$status" -ne 0 ] || [ -s "$WORK/err" ]; then fail "$name --help exited $status with stderr: $(cat "$WORK/err")"; fi
   case $(cat "$WORK/help.norm") in "usage: state.py $name $usage "*) ;; *) fail "$name --help does not open with the usage line '$name $usage': $(cat "$WORK/help.norm")" ;; esac
 done <<'EOF'
-validate-plan||[-h] path
-reconcile||[-h] path
-checkpoint|promote a hand-authored candidate; the escape hatch for a state no transition names|[-h] destination candidate
+validate-plan|check a plan file's shape|[-h] path
+reconcile|check a state against its plan and input|[-h] path
+checkpoint|promote a hand-authored candidate state|[-h] destination candidate
 start|first checkpoint of a run|[-h] [--run-root RUN_ROOT] [--slug SLUG] --plan PLAN --summary SUMMARY --lanes LANES [--input REFERENCE] [--working-directory WORKING_DIRECTORY] [--repository REPOSITORY] [--primed] [--max-rounds MAX_ROUNDS] [--planner {lead}] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]
-open|open the next official round|[-h] [--lanes LANES] [--max-rounds MAX_ROUNDS] [--next NEXT_ACTION] destination
-block|record the round's consolidated findings and return to Planner|[-h] [--findings FINDINGS] [--next NEXT_ACTION] destination
-revised|Planner's revision has landed; clears the findings|[-h] [--closure CLOSURE] [--next NEXT_ACTION] destination
-approve|record every blocking lane's verdict at the current review hash, and what the plan stands over|[-h] [--findings FINDINGS] [--deferrals DEFERRALS] [--verdict LANE=VERDICT] [--next NEXT_ACTION] destination
-fix|after approval, record REVISE findings corrected in the plan without another round|[-h] [--findings FINDINGS] [--fixed LANE#INDEX] [--next NEXT_ACTION] destination
+open|open the next round|[-h] [--lanes LANES] [--max-rounds MAX_ROUNDS] [--next NEXT_ACTION] destination
+block|record the round's findings; back to Planner|[-h] [--findings FINDINGS] [--next NEXT_ACTION] destination
+revised|Planner's revision landed; clears findings|[-h] [--closure CLOSURE] [--next NEXT_ACTION] destination
+approve|record verdicts and what the plan stands over|[-h] [--findings FINDINGS] [--deferrals DEFERRALS] [--verdict LANE=VERDICT] [--next NEXT_ACTION] destination
+fix|after approval, record REVISE findings fixed|[-h] [--findings FINDINGS] [--fixed LANE#INDEX] [--next NEXT_ACTION] destination
 close|compact an approved run to its receipt|[-h] destination
 abort|compact to an aborted receipt|[-h] --reason REASON destination
-amend|after close, record a mechanical edit to the approved plan with its reason, the text before and after, and their diff|[-h] --reason REASON [--before BEFORE] destination
-approved|exit 0 when the plan's latest ralplan run approved its current text or no run names it, else exit 1 with one line saying why|[-h] [--run-root RUN_ROOT] plan
-file-report|a review lane files its report: validated, written beside the run, one summary line printed|[-h] --lane LANE [--file REPORT_FILE] destination
-reopen-lane|move a lane's filed report aside so the lane can file again|[-h] --lane LANE destination
+amend|after close, record an edit to the approved plan|[-h] --reason REASON [--before BEFORE] destination
+approved|exit 0 unless a run stands in the plan's way|[-h] [--run-root RUN_ROOT] plan
+file-report|a review lane files its report|[-h] --lane LANE [--file REPORT_FILE] destination
+reopen-lane|move a lane's filed report aside|[-h] --lane LANE destination
 EOF
 case $listing in *[!\ ]*) fail "--help's command list holds more than the rows of the table above, left over:$listing" ;; esac
+# The top-level help is a short index: at 80 columns it is at most 1500 bytes, execute's bound, and every command has a row of its own that fits on one line.
+# A row that fits on one line at 80 columns is at most 54 characters, argparse's width of 78 less its help column of 24, so the wrap check is the row-length bound, and it is stricter than the 56 the plan names.
+# It is measured under the default `python3` and under `/usr/bin/python3` when that is a different interpreter, because argparse lays the list out differently between versions.
+for interpreter in python3 /usr/bin/python3; do
+  command -v "$interpreter" >/dev/null 2>&1 || continue
+  COLUMNS=80 NO_COLOR=1 $interpreter "${KEIN_ROOT:?}/skills/ralplan/scripts/state.py" --help >"$WORK/help80.out" 2>/dev/null || fail "--help under $interpreter exited nonzero"
+  size=$(wc -c <"$WORK/help80.out" | tr -d ' ')
+  [ "$size" -le 1500 ] || fail "--help under $interpreter is $size bytes at 80 columns, over the 1500 the index is held to"
+  rows=$(grep -c '^    [a-z]' "$WORK/help80.out" || true)
+  [ "$rows" -eq 15 ] || fail "--help under $interpreter has $rows command rows at 80 columns, expected one line for each of the 15 commands"
+  if grep -q '^                        [^ ]' "$WORK/help80.out"; then fail "--help under $interpreter wraps a command row at 80 columns"; fi
+done
 # One line per argument that has a help text: the command, then the text.
 while IFS='|' read -r name text; do
   help_norm "$name"
