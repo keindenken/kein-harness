@@ -28,3 +28,7 @@ The plan is `.agents/kein/plans/ralplan-amend.md`; these are what its residuals 
 **A hand `checkpoint` can still reach `unreviewed`.** `abort` derives the flag from the run's verdicts, findings and files, and `checkpoint` is refused it when the state it replaces shows a review, but a lead that first checkpoints the verdicts away and then aborts leaves nothing the derivation sees; `state-schema.md` names this as the lead's own act. **Reopen when** a receipt is found `unreviewed` over a run whose transcript shows a filed report.
 
 **The plan's rollback note is wrong about fsd.** Its Risks section says fsd imports the receipt validator, so an unconverted receipt would read as invalid there. fsd imports only `validate_plan_text`, `parse_plan_text` and `NONTERMINAL_LIFECYCLES` from ralplan's module, so a rollback needs to convert receipts for `approved` and toss only. Kept here rather than amended into the executed plan, for whoever reverts it.
+
+## Carried from `ralplan-output-economy`'s final audit — raised 2026-12-08
+
+Two `REVISE` findings were carried rather than fixed. Four of the six former `"; "` join sites in `plugin/skills/ralplan/scripts/state.py` have no multi-message case in `check-ralplan-state`, so a restored join there would pass; a static `grep` for `'"; ".join'` in the check would close it. And a comment says `/usr/bin/python3` is measured only when it differs from the default `python3`. **Reopen when** a refusal from one of those sites is next seen joined, or `check-ralplan-state`'s refusal block is next edited.
