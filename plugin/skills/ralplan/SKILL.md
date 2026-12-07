@@ -22,13 +22,11 @@ Read from this working directory when the skill loaded; `ocs state-dir` answers 
 - `ocs state-dir plans` → !`ocs state-dir plans 2>&1`
 - `ocs state-dir runs/ralplan` → !`ocs state-dir runs/ralplan 2>&1`
 
-!`ocs state ralplan --help 2>&1`
-
 ## Required Files
 
 Read each before the point its line names:
 
-- [state-schema.md](references/state-schema.md) before creating or resuming a run.
+- [state-schema.md](references/state-schema.md) before creating or resuming a run. Its "Driving the run" block is the command index, with each command's operands, and `ocs state ralplan <command> --help` gives one command's flags.
 - [plan-gate.md](references/plan-gate.md) before setting a status or computing a hash. The artifact's own contract arrives with the `/plan` invocation; this covers only what the gate adds to it.
 - [review-contract.md](references/review-contract.md) before assembling each official review package.
 - [lanes.md](references/lanes.md) only when the invocation names a vendor for a lane or a Planner other than `kein:planner` — `--reviewer codex`, `--reviewer claude,codex`, `--planner codex`, `--planner lead` — or the run's state holds `planner`, since a resumed run keeps the mode it started with.

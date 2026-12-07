@@ -49,18 +49,21 @@ Allowed nonterminal phases are `initializing`, `drafting`, `drafted`, `reviewing
 ## Driving the run
 
 ```sh
+ocs state ralplan validate-plan <plan.md>       # the artifact's shape alone
+ocs state ralplan reconcile <state.json>         # recompute the hashes on disk and print the exact next action, as one JSON line
+ocs state ralplan checkpoint <state.json> <candidate.json>  # promote a hand-authored state for a shape no command writes
 ocs state ralplan start   --run-root <run-root> --slug <slug> --plan <path> --summary <text> --lanes architect@claude,critic@claude [--input <path>] [--primed] [--max-rounds <n>] [--planner lead] [--flow <fsd state.json> | --no-flow]
 ocs state ralplan open    <state.json> [--lanes <roster>] [--max-rounds <higher>] # the next official round; a blocking role may change vendor here
 ocs state ralplan file-report  <state.json> --lane <lane key> [--file <path>]  # a review lane files its report; prints one summary line
 ocs state ralplan reopen-lane  <state.json> --lane <lane key>                  # move that lane's report aside so it can file again
 ocs state ralplan block   <state.json> [--findings <file>]  # the round's consolidated findings; omitted, the round's filed reports
-ocs state ralplan revised <state.json> [--closure <file>] # Planner's revision landed; omitting --closure clears it
+ocs state ralplan revised <state.json> [--closure <file>] # Planner's revision landed; clears the findings, and the closure unless --closure is given
 ocs state ralplan approve <state.json> [--findings <file> | --deferrals <file>] [--verdict <lane>=<verdict>] # every blocking lane answered this hash
 ocs state ralplan fix     <state.json> (--findings <file> | --fixed <lane key>#<index> [--fixed ...])  # after approval: REVISE findings corrected in the text, no new round
 ocs state ralplan close   <state.json>                    # compact to the receipt
 ocs state ralplan abort   <state.json> --reason <text>
 ocs state ralplan amend   <state.json> --reason <text> [--before <file>]  # after close: a mechanical edit to the approved plan, recorded with its texts and diff
-ocs state ralplan approved <plan.md> [--run-root <run-root>]  # exit 0, or exit 1 with one line naming the run that stands in the way; changes no run state
+ocs state ralplan approved <plan.md> [--run-root <run-root>]  # exit 0 when the plan's latest run approved its current text or no run names the plan, else exit 1 with one line naming the run that stands in the way; changes no run state
 ```
 
 `approved` reads each `state.json` under the run root by its bytes. A run root or a state whose bytes cannot be read is refused; a state whose bytes do not parse as a JSON object is refused only when they hold the plan's file name (raw or as JSON escapes it) and is otherwise skipped with a notice on stderr, `<state> cannot be parsed and does not mention <file name>; skipped`; a state that parses and fails validation is refused only when it names the plan.

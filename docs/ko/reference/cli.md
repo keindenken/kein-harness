@@ -141,7 +141,7 @@ ocs home-run [--hook]
 ocs state <workflow> <args...>
 ```
 
-워크플로의 지속적인 런 상태를 소유하는 그 워크플로의 상태 머신을 실행합니다. `plugin/skills/<workflow>/scripts/state.py`로 디스패치하며, 없으면 `no state machine for workflow '<workflow>'`를 출력하고 1로 종료합니다. 상태 머신이 있는 워크플로는 `execute`, `ralplan`, `fsd`, `paralplan`입니다. 각각의 전이 명령은 `ocs state <workflow> --help`로 확인하며, `ralplan` 스킬만 로드될 때 이 도움말을 포함합니다. 상태 파일은 상태 디렉터리의 `runs/<workflow>/` 아래에 있습니다.
+워크플로의 지속적인 런 상태를 소유하는 그 워크플로의 상태 머신을 실행합니다. `plugin/skills/<workflow>/scripts/state.py`로 디스패치하며, 없으면 `no state machine for workflow '<workflow>'`를 출력하고 1로 종료합니다. 상태 머신이 있는 워크플로는 `execute`, `ralplan`, `fsd`, `paralplan`입니다. 각각의 전이 명령은 `ocs state <workflow> --help`로 확인하며, 로드될 때 이 도움말을 포함하는 스킬은 없습니다. 상태 파일은 상태 디렉터리의 `runs/<workflow>/` 아래에 있습니다.
 
 스킬 텍스트는 스크립트를 `ocs state`와 `ocs validate`로 호출합니다. `CLAUDE_PLUGIN_ROOT`가 Bash 도구의 환경에 없어서, 스킬에 스크립트 경로를 적으면 우연히만 해석되기 때문입니다.
 

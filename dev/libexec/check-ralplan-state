@@ -204,6 +204,18 @@ if grep -q 'legacy' "$WORK/out" "$WORK/err"; then fail "validate-plan printed a 
 capture reconcile "$ST"
 if grep -q 'legacy' "$WORK/out" "$WORK/err"; then fail "reconcile printed a legacy notice"; fi
 
+# `reconcile` prints one JSON line with the same five keys, whether the state is live or a terminal receipt; the exit status is not what is held here, since a live run over a rewritten plan reports a mismatch.
+rc_one_line() {
+  label=$1; shift
+  capture reconcile "$@"
+  python3 -c 'import json, sys
+text = open(sys.argv[1]).read()
+keys = {"errors", "input_hash_matches", "plan_hash_matches", "required_action", "valid"}
+raise SystemExit(0 if text.endswith("\n") and text.count("\n") == 1 and set(json.loads(text)) == keys else 1)' "$WORK/out" || fail "reconcile on $label did not print exactly one line holding exactly the five keys: $(cat "$WORK/out")"
+}
+rc_one_line "a terminal receipt" "$ST"
+rc_one_line "a live state" "$ST4"
+
 # The surface: the list, the usage line and the choices line name every command, each command keeps its row and its own `--help`.
 # It is compared as words, never as a layout: every run of whitespace is collapsed to one space, so argparse's wrapping, columns and heading wording, which differ between Python versions, are not what is held, and the width is set far past any help text so that argparse has nothing to wrap, hyphenated words included.
 # The status of one `--help` is left in $status, its normalized stdout in $WORK/help.norm and its stderr in $WORK/err.
@@ -216,7 +228,7 @@ got_names=$(grep -o '{[^{}]*}' "$WORK/help.top" | tr -d '{}' | while read -r gro
 [ "$got_names" = "$want_names" ] || fail "--help lists the names '$got_names' in its usage and choices lines, expected '$want_names' in each"
 # The list is held whole as well as row by row, so a row added for a command that has none, or text added to the list, shows: with each known row taken out of the list section, which runs from the last choices group to `options:` or `optional arguments:` whichever the Python version prints, nothing may remain.
 listing=$(sed -e 's/^.*}//' -e 's/ options:.*$//' -e 's/ optional arguments:.*$//' "$WORK/help.top")
-# One line per command: its row in the command list (empty for a command with no `help`, which has no row), then the tail of its own usage line.
+# One line per command: its row in the command list, then the tail of its own usage line.
 while IFS='|' read -r name row usage; do
   if [ -n "$row" ]; then
     if ! grep -qF -e " $name $row " "$WORK/help.top"; then fail "--help has no row for $name saying '$row'"; fi
@@ -226,23 +238,35 @@ while IFS='|' read -r name row usage; do
   if [ "$status" -ne 0 ] || [ -s "$WORK/err" ]; then fail "$name --help exited $status with stderr: $(cat "$WORK/err")"; fi
   case $(cat "$WORK/help.norm") in "usage: state.py $name $usage "*) ;; *) fail "$name --help does not open with the usage line '$name $usage': $(cat "$WORK/help.norm")" ;; esac
 done <<'EOF'
-validate-plan||[-h] path
-reconcile||[-h] path
-checkpoint|promote a hand-authored candidate; the escape hatch for a state no transition names|[-h] destination candidate
+validate-plan|check a plan file's shape|[-h] path
+reconcile|check a state against its plan and input|[-h] path
+checkpoint|promote a hand-authored candidate state|[-h] destination candidate
 start|first checkpoint of a run|[-h] [--run-root RUN_ROOT] [--slug SLUG] --plan PLAN --summary SUMMARY --lanes LANES [--input REFERENCE] [--working-directory WORKING_DIRECTORY] [--repository REPOSITORY] [--primed] [--max-rounds MAX_ROUNDS] [--planner {lead}] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]
-open|open the next official round|[-h] [--lanes LANES] [--max-rounds MAX_ROUNDS] [--next NEXT_ACTION] destination
-block|record the round's consolidated findings and return to Planner|[-h] [--findings FINDINGS] [--next NEXT_ACTION] destination
-revised|Planner's revision has landed; clears the findings|[-h] [--closure CLOSURE] [--next NEXT_ACTION] destination
-approve|record every blocking lane's verdict at the current review hash, and what the plan stands over|[-h] [--findings FINDINGS] [--deferrals DEFERRALS] [--verdict LANE=VERDICT] [--next NEXT_ACTION] destination
-fix|after approval, record REVISE findings corrected in the plan without another round|[-h] [--findings FINDINGS] [--fixed LANE#INDEX] [--next NEXT_ACTION] destination
+open|open the next round|[-h] [--lanes LANES] [--max-rounds MAX_ROUNDS] [--next NEXT_ACTION] destination
+block|record the round's findings; back to Planner|[-h] [--findings FINDINGS] [--next NEXT_ACTION] destination
+revised|Planner's revision landed; clears findings|[-h] [--closure CLOSURE] [--next NEXT_ACTION] destination
+approve|record verdicts and what the plan stands over|[-h] [--findings FINDINGS] [--deferrals DEFERRALS] [--verdict LANE=VERDICT] [--next NEXT_ACTION] destination
+fix|after approval, record REVISE findings fixed|[-h] [--findings FINDINGS] [--fixed LANE#INDEX] [--next NEXT_ACTION] destination
 close|compact an approved run to its receipt|[-h] destination
 abort|compact to an aborted receipt|[-h] --reason REASON destination
-amend|after close, record a mechanical edit to the approved plan with its reason, the text before and after, and their diff|[-h] --reason REASON [--before BEFORE] destination
-approved|exit 0 when the plan's latest ralplan run approved its current text or no run names it, else exit 1 with one line saying why|[-h] [--run-root RUN_ROOT] plan
-file-report|a review lane files its report: validated, written beside the run, one summary line printed|[-h] --lane LANE [--file REPORT_FILE] destination
-reopen-lane|move a lane's filed report aside so the lane can file again|[-h] --lane LANE destination
+amend|after close, record an edit to the approved plan|[-h] --reason REASON [--before BEFORE] destination
+approved|exit 0 unless a run stands in the plan's way|[-h] [--run-root RUN_ROOT] plan
+file-report|a review lane files its report|[-h] --lane LANE [--file REPORT_FILE] destination
+reopen-lane|move a lane's filed report aside|[-h] --lane LANE destination
 EOF
 case $listing in *[!\ ]*) fail "--help's command list holds more than the rows of the table above, left over:$listing" ;; esac
+# The top-level help is a short index: at 80 columns it is at most 1500 bytes, execute's bound, and every command has a row of its own that fits on one line.
+# A row that fits on one line at 80 columns is at most 54 characters, argparse's width of 78 less its help column of 24, so the wrap check is the row-length bound, and it is stricter than the 56 the plan names.
+# It is measured under the default `python3` and under `/usr/bin/python3` when that is a different interpreter, because argparse lays the list out differently between versions.
+for interpreter in python3 /usr/bin/python3; do
+  command -v "$interpreter" >/dev/null 2>&1 || continue
+  COLUMNS=80 NO_COLOR=1 $interpreter "${KEIN_ROOT:?}/skills/ralplan/scripts/state.py" --help >"$WORK/help80.out" 2>/dev/null || fail "--help under $interpreter exited nonzero"
+  size=$(wc -c <"$WORK/help80.out" | tr -d ' ')
+  [ "$size" -le 1500 ] || fail "--help under $interpreter is $size bytes at 80 columns, over the 1500 the index is held to"
+  rows=$(grep -c '^    [a-z]' "$WORK/help80.out" || true)
+  [ "$rows" -eq 15 ] || fail "--help under $interpreter has $rows command rows at 80 columns, expected one line for each of the 15 commands"
+  if grep -q '^                        [^ ]' "$WORK/help80.out"; then fail "--help under $interpreter wraps a command row at 80 columns"; fi
+done
 # One line per argument that has a help text: the command, then the text.
 while IFS='|' read -r name text; do
   help_norm "$name"
@@ -946,6 +970,97 @@ fr_start elevenb architect@claude,critic@claude,critic@codex:advisory
 fr_report "$WORK/fr11-adv.json" PASS "$FHASH" "[]"
 filing critic@codex:advisory "$WORK/fr11-adv.json"
 { [ "$status" -eq 0 ] && [ -f "$FDIR/critic@codex%3Aadvisory.json" ]; } || fail "filed reports: the advisory lane's report exited $status and did not land at critic@codex%3Aadvisory.json: $(cat "$WORK/err"); $(ls "$FDIR" | tr '\n' ' ')"
+
+# --- refusal text ---
+
+# A refusal that holds several messages names each distinct one once, on a line of its own, through the formatter execute shares; a refusal of one message comes out as it always did.
+# `rt.py` runs the script's own functions in-process, so the expected lines are the validators' own output run through `_collapsed`, never a copy of their wording.
+# Every message ralplan's validators raise names its entry index or its lane, so no input draws the same message twice: the cases hold the one-line-per-message shape and that the join is gone, and the `(xN)` count is held once, on the shared function, by `check-execute-state --only refusal-text`.
+cat > "$WORK/rt.py" <<'PY'
+import importlib.util, json, os, sys
+root = os.environ["KEIN_ROOT"]
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+state = load("_rt_ralplan_state", os.path.join(root, "skills", "ralplan", "scripts", "state.py"))
+mode = sys.argv[1]
+if mode == "findings":
+    report = json.load(open(sys.argv[2]))
+    findings = [{"lane": sys.argv[3], **item} for item in report["findings"]]
+    print("\n".join(state._collapsed(state._validate_findings(findings))))
+elif mode == "transition":
+    previous = json.load(open(sys.argv[2]))
+    candidate = json.load(open(sys.argv[3]))
+    print("\n".join(state._collapsed(state.validate_transition(previous, candidate))))
+elif mode == "validate-state":
+    print("\n".join(state._collapsed(state.validate_state(json.load(open(sys.argv[2]))))))
+elif mode == "shared":
+    lib = os.path.realpath(os.path.join(root, "libexec", "lib", "refusal.py"))
+    ok = os.path.realpath(state._refusal.__file__) == lib and state._refusal_text is state._refusal.refusal_text and state._collapsed is state._refusal.collapsed
+    print("shared" if ok else "copied")
+PY
+
+fr_start refusal architect@claude,critic@claude
+cp "$FST" "$WORK/rt-before.json"
+fr_report "$WORK/rt-two.json" REVISE "$FHASH" "[$(fr_find c1 '"vibes"'), $(fr_find c2 '"vibes"')]"
+python3 "$WORK/rt.py" findings "$WORK/rt-two.json" critic@claude > "$WORK/rt-want.txt"
+[ "$(wc -l < "$WORK/rt-want.txt")" -ge 2 ] || fail "refusal text: the two malformed findings did not draw two distinct messages, so the case measured nothing: $(cat "$WORK/rt-want.txt")"
+ls -A "$FDIR" > "$WORK/rt-dir-before.txt" 2>/dev/null || : > "$WORK/rt-dir-before.txt"
+filing critic@claude "$WORK/rt-two.json"
+{ [ "$status" -eq 1 ] && cmp -s "$WORK/rt-want.txt" "$WORK/err"; } || fail "refusal text: file-report exited $status and stderr '$(cat "$WORK/err")' is not the collapsed validator messages, one per line: '$(cat "$WORK/rt-want.txt")'"
+grep -qF '; ' "$WORK/err" && fail "refusal text: file-report joined its messages with '; ': $(cat "$WORK/err")"
+{ ls -A "$FDIR" 2>/dev/null || :; } | cmp -s - "$WORK/rt-dir-before.txt" && cmp -s "$WORK/rt-before.json" "$FST" || fail "refusal text: the refused file-report changed the round's directory or state.json"
+
+# checkpoint: a candidate whose findings carry two malformed entries is refused with the transition's messages, one per line.
+python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+bad = {"lane": "critic@claude", "claim": "c", "evidence": "e", "impact": "i", "required_correction": "r", "blocking": "vibes"}
+state["findings"] = [dict(bad), dict(bad)]
+json.dump(state, open(sys.argv[2], "w"))' "$FST" "$WORK/rt-cand.json"
+python3 "$WORK/rt.py" transition "$FST" "$WORK/rt-cand.json" > "$WORK/rt-want.txt"
+[ "$(wc -l < "$WORK/rt-want.txt")" -ge 2 ] || fail "refusal text: the candidate drew fewer than two distinct messages, so the case measured nothing: $(cat "$WORK/rt-want.txt")"
+capture checkpoint "$FST" "$WORK/rt-cand.json"
+{ [ "$status" -eq 1 ] && cmp -s "$WORK/rt-want.txt" "$WORK/err"; } || fail "refusal text: checkpoint exited $status and stderr '$(cat "$WORK/err")' is not the collapsed transition messages, one per line: '$(cat "$WORK/rt-want.txt")'"
+cmp -s "$WORK/rt-before.json" "$FST" || fail "refusal text: the refused checkpoint moved state.json"
+
+# One message is printed as it is, with one newline, and compared whole.
+# A message that goes through the formatter (one malformed finding), a message that holds a `; ` itself (`amend` over a live run), and a message that bypasses it (a second filing) each come out byte for byte.
+fr_report "$WORK/rt-one.json" REVISE "$FHASH" "[$(fr_find c1 '"vibes"')]"
+python3 "$WORK/rt.py" findings "$WORK/rt-one.json" critic@claude > "$WORK/rt-want.txt"
+[ "$(wc -l < "$WORK/rt-want.txt")" -eq 1 ] || fail "refusal text: one malformed finding drew other than one message: $(cat "$WORK/rt-want.txt")"
+filing critic@claude "$WORK/rt-one.json"
+{ [ "$status" -eq 1 ] && cmp -s "$WORK/rt-want.txt" "$WORK/err"; } || fail "refusal text: a one-message file-report refusal exited $status and printed '$(cat "$WORK/err")', not '$(cat "$WORK/rt-want.txt")' and one newline"
+cp "$FST" "$WORK/rt-one-before.json"
+capture amend "$FST" --reason x
+printf '%s\n' 'amend needs a completed receipt; this run is active (a live run takes `fix` after approval, or a new round)' > "$WORK/rt-want.txt"
+{ [ "$status" -eq 1 ] && cmp -s "$WORK/rt-want.txt" "$WORK/err"; } || fail "refusal text: a one-message refusal holding '; ' exited $status and printed '$(cat "$WORK/err")', not '$(cat "$WORK/rt-want.txt")' and one newline"
+fr_report "$WORK/rt-clean.json" PASS "$FHASH" "[]"
+filing architect@claude "$WORK/rt-clean.json"
+[ "$status" -eq 0 ] || fail "refusal text: a clean report was refused: $(cat "$WORK/err")"
+filing architect@claude "$WORK/rt-clean.json"
+printf '%s\n' "a report is already filed at $FDIR/architect@claude.json"'; `reopen-lane` moves it aside when the lane is to be run again' > "$WORK/rt-want.txt"
+{ [ "$status" -eq 1 ] && cmp -s "$WORK/rt-want.txt" "$WORK/err"; } || fail "refusal text: a second filing exited $status and printed '$(cat "$WORK/err")', not '$(cat "$WORK/rt-want.txt")' and one newline"
+cmp -s "$WORK/rt-one-before.json" "$FST" || fail "refusal text: a refused amend or filing moved state.json"
+
+# The formatter is execute's, shared through the lib and not copied.
+[ "$(python3 "$WORK/rt.py" shared)" = shared ] || fail "refusal text: ralplan's _refusal_text and _collapsed are not the functions of libexec/lib/refusal.py"
+
+# reconcile over a state with three distinct validation errors reports them as the collapsed list, one string each.
+python3 -c 'import json, sys
+state = json.load(open(sys.argv[1]))
+state["round"] = "x"
+state["phase"] = "nowhere"
+state["findings"] = "no"
+json.dump(state, open(sys.argv[2], "w"))' "$FST" "$WORK/rt-invalid.json"
+python3 "$WORK/rt.py" validate-state "$WORK/rt-invalid.json" > "$WORK/rt-want.txt"
+[ "$(wc -l < "$WORK/rt-want.txt")" -ge 2 ] || fail "refusal text: the invalid state drew fewer than two distinct errors: $(cat "$WORK/rt-want.txt")"
+capture reconcile "$WORK/rt-invalid.json"
+python3 -c 'import json, sys
+want = open(sys.argv[2]).read().splitlines()
+raise SystemExit(0 if json.load(open(sys.argv[1]))["errors"] == want else 1)' "$WORK/out" "$WORK/rt-want.txt" || fail "refusal text: reconcile errors are not the collapsed validate_state output: $(cat "$WORK/out")"
 
 # --- approved plans ---
 

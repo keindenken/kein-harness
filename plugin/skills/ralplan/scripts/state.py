@@ -44,6 +44,21 @@ def _load_lane_reports():
 
 _lane_reports = _load_lane_reports()
 
+
+def _load_refusal():
+    path = Path(__file__).resolve().parents[3] / "libexec" / "lib" / "refusal.py"
+    spec = importlib.util.spec_from_file_location("_kein_ralplan_refusal", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_refusal = _load_refusal()
+_collapsed = _refusal.collapsed
+_refusal_text = _refusal.refusal_text
+
 SCHEMA_VERSION = 1
 PLAN_STATUSES = frozenset({"Draft", "In Review", "Approved"})
 # Case and inner spacing are the author's; the stored value is not. Parsing folds a written
@@ -930,7 +945,7 @@ def reconcile(state_path: Path) -> Dict[str, Any]:
     if errors:
         return {
             "valid": False,
-            "errors": errors,
+            "errors": _collapsed(errors),
             "plan_hash_matches": False,
             "input_hash_matches": False,
             "required_action": "repair the invalid saved state before resuming",
@@ -1010,19 +1025,19 @@ def _commit_locked(destination: Path, candidate: Dict[str, Any]) -> None:
     previous = _load_json(destination) if destination.exists() else None
     errors = validate_transition(previous, candidate)
     if errors:
-        raise ValueError("; ".join(errors))
+        raise ValueError(_refusal_text(errors))
     if candidate["lifecycle"] == "aborted" and candidate.get("unreviewed") is True and not _run_dir_unreviewed(destination.parent):
         raise ValueError(UNREVIEWED_REFUSAL)
     if previous is not None and previous.get("lifecycle") == "completed" and candidate["lifecycle"] == "completed":
         # `validate_transition` let only an amendment through, so what is left is the evidence it leaves beside the run, on every route to it.
         evidence = _amendment_evidence_errors(destination, previous, candidate)
         if evidence:
-            raise ValueError("; ".join(evidence))
+            raise ValueError(_refusal_text(evidence))
     if candidate["lifecycle"] in NONTERMINAL_LIFECYCLES | {"completed"}:
         plan_path = Path(candidate["plan"]["path"])
         plan_errors = validate_plan(plan_path)
         if plan_errors:
-            raise ValueError("; ".join(plan_errors))
+            raise ValueError(_refusal_text(plan_errors))
         if candidate["lifecycle"] in NONTERMINAL_LIFECYCLES:
             parsed = parse_plan_text(plan_path.read_text())
             if parsed["status"] != candidate["plan"]["status"]:
@@ -1213,7 +1228,7 @@ def _file_report(destination: Path, lane: str, text: str) -> str:
     if not errors:
         errors = _verdict_coherence({lane: {"verdict": report["verdict"]}}, findings)
     if errors:
-        raise ValueError("; ".join(errors))
+        raise ValueError(_refusal_text(errors))
     stored = {"lane": lane, "verdict": report["verdict"], "plan_sha256": report["plan_sha256"], "findings": findings, "uncertainty": uncertainty}
     _lane_reports.write_new(_lane_reports.report_path(_round_dir(destination, state), lane), json.dumps(stored, indent=2) + "\n")
     blocking = sum(1 for item in findings if item.get("blocking") is not None)
@@ -1522,11 +1537,11 @@ def amend(destination: Path, reason: str, before_path: Optional[Path]) -> str:
         raise ValueError(f"the plan at {plan_path} is not a file")
     standing = _amendment_standing_errors(destination, state)
     if standing:
-        raise ValueError("; ".join(standing))
+        raise ValueError(_refusal_text(standing))
     approved_hash = state["plan"]["review_sha256"]
     plan_errors = validate_plan(plan_path)
     if plan_errors:
-        raise ValueError("; ".join(plan_errors))
+        raise ValueError(_refusal_text(plan_errors))
     after_text = plan_path.read_text()
     after_hash = _text_review_sha256(after_text)
     if after_hash == approved_hash:
@@ -1768,14 +1783,14 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    validate_plan_parser = subparsers.add_parser("validate-plan")
+    validate_plan_parser = subparsers.add_parser("validate-plan", help="check a plan file's shape")
     validate_plan_parser.add_argument("path", type=Path)
 
-    reconcile_parser = subparsers.add_parser("reconcile")
+    reconcile_parser = subparsers.add_parser("reconcile", help="check a state against its plan and input")
     reconcile_parser.add_argument("path", type=Path)
 
     checkpoint_parser = subparsers.add_parser(
-        "checkpoint", help="promote a hand-authored candidate; the escape hatch for a state no transition names"
+        "checkpoint", help="promote a hand-authored candidate state"
     )
     checkpoint_parser.add_argument("destination", type=Path)
     checkpoint_parser.add_argument("candidate", type=Path)
@@ -1808,25 +1823,25 @@ def main() -> int:
     flow_group.add_argument("--no-flow", action="store_true", dest="no_flow", help="do not join an fsd run")
     start_parser.add_argument("--next", dest="next_action", default=None)
 
-    open_parser = subparsers.add_parser("open", help="open the next official round")
+    open_parser = subparsers.add_parser("open", help="open the next round")
     open_parser.add_argument("destination", type=Path)
     open_parser.add_argument("--lanes", default=None, help="a new roster for this round; a blocking role may change vendor here and may not leave")
     open_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",
                              help="raise the run's round bound, to continue past it")
     open_parser.add_argument("--next", dest="next_action", default=None)
 
-    block_parser = subparsers.add_parser("block", help="record the round's consolidated findings and return to Planner")
+    block_parser = subparsers.add_parser("block", help="record the round's findings; back to Planner")
     block_parser.add_argument("destination", type=Path)
     block_parser.add_argument("--findings", type=Path, default=None, help="JSON array of findings; omit to take the round's filed reports")
     block_parser.add_argument("--next", dest="next_action", default=None)
 
-    revised_parser = subparsers.add_parser("revised", help="Planner's revision has landed; clears the findings")
+    revised_parser = subparsers.add_parser("revised", help="Planner's revision landed; clears findings")
     revised_parser.add_argument("destination", type=Path)
     revised_parser.add_argument("--closure", type=Path, default=None, dest="closure",
                                 help="JSON array of per-item closure dispositions from a primed reader; omit to record none")
     revised_parser.add_argument("--next", dest="next_action", default=None)
 
-    approve_parser = subparsers.add_parser("approve", help="record every blocking lane's verdict at the current review hash, and what the plan stands over")
+    approve_parser = subparsers.add_parser("approve", help="record verdicts and what the plan stands over")
     approve_parser.add_argument("destination", type=Path)
     approve_parser.add_argument("--findings", type=Path, default=None,
                                 help="JSON array of the findings the approved plan stands over; omit to take the round's filed reports")
@@ -1836,7 +1851,7 @@ def main() -> int:
                                 help="override one lane; repeatable. Blocking lanes are otherwise derived from --findings; advisory lanes stay unset unless named here")
     approve_parser.add_argument("--next", dest="next_action", default=None)
 
-    fix_parser = subparsers.add_parser("fix", help="after approval, record REVISE findings corrected in the plan without another round")
+    fix_parser = subparsers.add_parser("fix", help="after approval, record REVISE findings fixed")
     fix_parser.add_argument("destination", type=Path)
     fix_parser.add_argument("--findings", type=Path, default=None,
                             help="JSON array of the approved findings the correction answered, exactly as approval recorded them")
@@ -1844,22 +1859,22 @@ def main() -> int:
                             help="a finding of the approving round's filed reports the correction answered; repeatable")
     fix_parser.add_argument("--next", dest="next_action", default=None)
 
-    amend_parser = subparsers.add_parser("amend", help="after close, record a mechanical edit to the approved plan with its reason, the text before and after, and their diff")
+    amend_parser = subparsers.add_parser("amend", help="after close, record an edit to the approved plan")
     amend_parser.add_argument("destination", type=Path)
     amend_parser.add_argument("--reason", required=True, help="what moved and why; the lead read the diff and it changes no decision, scope, task, acceptance or evidence")
     amend_parser.add_argument("--before", type=Path, default=None, help="the approved text, when the run directory holds none; checked against the receipt's review hash")
 
-    approved_parser = subparsers.add_parser("approved", help="exit 0 when the plan's latest ralplan run approved its current text or no run names it, else exit 1 with one line saying why")
+    approved_parser = subparsers.add_parser("approved", help="exit 0 unless a run stands in the plan's way")
     approved_parser.add_argument("plan", type=Path)
     approved_parser.add_argument("--run-root", type=Path, default=None, help="the directory holding the ralplan run directories; default `ocs state-dir runs/ralplan`")
 
-    file_parser = subparsers.add_parser("file-report", help="a review lane files its report: validated, written beside the run, one summary line printed")
+    file_parser = subparsers.add_parser("file-report", help="a review lane files its report")
     file_parser.add_argument("destination", type=Path)
     file_parser.add_argument("--lane", required=True, help="the lane's roster key, e.g. critic@claude")
     file_parser.add_argument("--file", type=Path, default=None, dest="report_file",
                              help="read the report from this file, a JSON object or text holding one fenced json block; default stdin")
 
-    reopen_parser = subparsers.add_parser("reopen-lane", help="move a lane's filed report aside so the lane can file again")
+    reopen_parser = subparsers.add_parser("reopen-lane", help="move a lane's filed report aside")
     reopen_parser.add_argument("destination", type=Path)
     reopen_parser.add_argument("--lane", required=True, help="the lane's roster key")
 
@@ -1933,7 +1948,7 @@ def main() -> int:
             result = reconcile(args.path)
         except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
             result = {"valid": False, "errors": [str(error)]}
-        print(json.dumps(result, indent=2, sort_keys=True))
+        print(json.dumps(result, sort_keys=True))
         return 0 if result.get("valid") and result.get("plan_hash_matches") and result.get("input_hash_matches") else 1
     else:
         try:
@@ -1943,7 +1958,7 @@ def main() -> int:
             print(error, file=sys.stderr)
             return 1
     if errors:
-        for error in errors:
+        for error in _collapsed(errors):
             print(error, file=sys.stderr)
         return 1
     return 0

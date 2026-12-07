@@ -2,6 +2,16 @@
 
 Items moved out of `.agents/docs/open-threads.md` once closed, kept verbatim with a note on what closed them.
 
+## ralplan's state script printed what the lead already has — closed 2026-12-08
+
+Closed by `.agents/kein/plans/ralplan-output-economy.md`: `ocs state ralplan` refusals name each distinct message once on its own line (` (xN)` when it repeats), `validate-plan` and `reconcile` collapse their errors the same way, `reconcile` prints one JSON line, and the top-level `--help` is a 15-row index of at most 1500 bytes that `plugin/skills/ralplan/SKILL.md` no longer injects. The ralplan half of the thread "ralplan and fsd print what the lead already has, and nobody has audited their callers" (raised 2026-12-05); the fsd half stays in `open-threads.md`.
+
+The thread's own description of its targets had moved: ralplan echoed no path after most commands, and it held six `"; "` joins, not two. The share-or-copy question was settled by moving execute's formatter into `plugin/libexec/lib/refusal.py`, which both state scripts load by path, so no state-to-state import edge was added.
+
+The ralplan half as it stood in `open-threads.md`:
+
+- ralplan (`plugin/skills/ralplan/scripts/state.py`): a 1.1 KB `--help` injection in its `SKILL.md`, a path echo after each command, and two `"; "` joins.
+
 ## The `research` skill was abandoned mid-build — closed 2026-08-29
 
 Closed 2026-08-29: the skill was written, at `plugin/skills/research/`, from the design at `.agents/docs/project/research-skill/notes.md`.
