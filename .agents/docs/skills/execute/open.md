@@ -190,3 +190,13 @@ Options, not decided: a setting, kept apart from the commands' flags, that has `
 Writes outside a task's declared scope were never tracked, before or after.
 
 **Reopen when** a lead has to retire a task whose work was reverted, or a run is found to have withdrawn one that held work.
+
+## `reconfirm` cannot record that an amendment answered a re-confirmation lane's finding — raised 2026-12-08
+
+`reconfirm` refuses a fresh lane's `PASS` while a finding of the same role stands on the task (`_verdict_coherence`, pinned by "a PASS over the role's standing finding" in `check-execute-state`'s reconfirm section). The guarded case is real: a re-confirmation lane fixes nothing, so a finding about the tree is still true after any amendment, and a `PASS` that superseded it would let a trivial amendment wash findings away. A `REVISE` lane's findings do replace its role's standing ones, inside `if lane_findings:` in `reconfirm`.
+
+What the rule cannot express is a finding about the plan's text that a later amendment changed. In descvi's `e3-v4.16-layer-lock` run, a critic re-confirmation lane returned `REVISE` on story-4 with one minor finding about the amended acceptance line, the lead amended the plan again to answer it, and a second fresh critic lane passed every task over the new input hash; `reconfirm` refused that `PASS`. The honest routes left were a lane of another role, with the critic finding carried as a stale residual, or waiting. Renaming the role in the lanes file to pass the check was denied by the auto-mode classifier, rightly: it writes a false reviewer identity.
+
+The state does not record what a finding judged. Candidates: stamp each re-confirmation finding with the `input_sha256` its lane read, and let a fresh lane of the same role over a later input hash supersede the findings stamped with an earlier one, together with that lane's earlier verdict; or give `reconfirm` an explicit disposition for a finding an amendment answered, naming the amendment. Either one has to keep a finding about the tree standing until a correction round fixes it, so a mere amendment can never clear it.
+
+**Reopen when** another run carries a finding that an amendment answered, or `reconfirm` is next edited.
