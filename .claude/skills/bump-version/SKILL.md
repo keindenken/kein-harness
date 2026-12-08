@@ -7,19 +7,13 @@ disable-model-invocation: true
 
 # Bump version
 
-Run this from a checkout of the `dev` branch, never `main`: `main` is what marketplace installs read, and a release moves it by fast-forwarding it to `dev`. Before anything else, `git fetch origin` and confirm that both `git merge-base --is-ancestor origin/main HEAD` and `git merge-base --is-ancestor origin/dev HEAD` succeed. If the first fails, `main` holds a commit `dev` lacks; if the second fails, this checkout is behind `origin/dev`. Either way stop and ask the user how to bring it in.
+Run this from a checkout of the `dev` branch, never `main`: `main` is what marketplace installs read, and a release moves it by fast-forwarding it to `dev`. If the user gave no version, ask for it before running anything.
 
-Run `./dev/kein-dev bump-version <new-version>` from the repository root, using the version the user gave. If they didn't give one, ask for it before running anything.
+[scripts/release.sh](scripts/release.sh) does the mechanical steps, in two calls around the notes you write:
 
-That command updates `plugin/.claude-plugin/plugin.json`'s `version` and `.claude-plugin/marketplace.json`'s top-level `version` and `plugins[0].version` together, and refuses to write anything if those three have already drifted apart.
-
-It only edits files. Then:
-
-1. Commit the two manifests as `chore: <new-version>`.
-2. Write the release notes (below) to `.agents/kein/runs/release-notes-<new-version>.md` (gitignored) and ask the user to confirm. The user may edit that file; re-read it after they confirm and publish the file as it is then, not your earlier text.
-3. Push `dev` (`git push origin dev`), then fast-forward `main` to it with `git push origin dev:main`. Never add `--force`: a refused push means that ref moved on the remote since the check above, so stop and tell the user which push was refused.
-4. Tag `v<new-version>` on the bump commit, push the tag, and create the GitHub release with `gh release create v<new-version> --title v<new-version> --notes-file .agents/kein/runs/release-notes-<new-version>.md`.
-5. Bring any local checkout of `main` up to the release: find it with `git worktree list` and run `git -C <that path> merge --ff-only origin/main`. Pushing `dev:main` moves only the remote ref, and an agent that starts in a stale `main` checkout reads the stale AGENTS.md.
+1. `RELEASE_TRAILER='<your commit attribution line>' sh .claude/skills/bump-version/scripts/release.sh prepare <new-version>` fetches, refuses unless this checkout holds both `origin/main` and `origin/dev`, moves the three version fields with `dev/kein-dev bump-version`, commits them as `chore: <new-version>`, and prints the range to read and the notes path. If it refuses because a ref is ahead, stop and ask the user how to bring it in.
+2. Write the release notes (below) to the printed path, `.agents/kein/runs/release-notes-<new-version>.md` (gitignored), and ask the user to confirm, unless they said to release without asking. The user may edit that file; the script publishes it as it is on disk.
+3. `sh .claude/skills/bump-version/scripts/release.sh publish <new-version>` refuses, before pushing anything, unless HEAD's subject is the bump commit's, the notes file is non-empty, `gh` is signed in, this checkout still holds both remote refs and the tag is absent or already at HEAD. It then pushes `dev`, `dev:main` and the tag `v<new-version>` in one atomic push, creates the GitHub release from the notes file, and fast-forwards every local `main` checkout. It never forces a push. When it stops, relay its message to the user; a failure after the push says to run `publish` again, which skips what is already done. A local `main` checkout it cannot move is reported with the command to run and does not fail the release.
 
 ## Release notes
 

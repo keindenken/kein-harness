@@ -122,6 +122,6 @@ dev/kein-dev check-findings                       # findings checker and kein-fi
 
 ## 릴리스
 
-버전은 `bump-version` 스킬로 올립니다. 이 스킬은 `dev/kein-dev bump-version <new-version>`을 실행하며, 그것이 `plugin/.claude-plugin/plugin.json`과 `.claude-plugin/marketplace.json`의 두 버전 필드를 함께 갱신합니다. 이 명령은 `dev`가 아닌 브랜치에서는 실행을 거부합니다. 이어서 스킬은 매니페스트를 `dev`에 `chore: <new-version>`으로 커밋하고, `dev`를 push한 뒤 `origin/main`을 그 커밋으로 fast-forward하고, bump 커밋에 `v<new-version>` 태그를 달아 GitHub release를 만듭니다. `main`에 `dev`에 없는 커밋이 있으면 fast-forward가 거부되고, 스킬은 force-push하지 않고 멈춥니다. `kein-findings` 플러그인은 `plugin-findings/.claude-plugin/plugin.json`에 자체 버전을 가지며, `bump-version`은 이것을 건드리지 않습니다.
+버전은 `bump-version` 스킬로 올립니다. 스킬의 스크립트 `.claude/skills/bump-version/scripts/release.sh`가 릴리스 노트를 사이에 두고 두 단계로 실행됩니다. `prepare <new-version>`은 `dev/kein-dev bump-version <new-version>`을 실행하며, 그것이 `plugin/.claude-plugin/plugin.json`과 `.claude-plugin/marketplace.json`의 두 버전 필드를 함께 갱신합니다. 이 명령은 `dev`가 아닌 브랜치에서는 실행을 거부합니다. 이어서 `prepare`가 매니페스트를 `dev`에 `chore: <new-version>`으로 커밋하고, `publish <new-version>`이 `dev`를 push한 뒤 `origin/main`을 그 커밋으로 fast-forward하고, bump 커밋에 `v<new-version>` 태그를 달아 GitHub release를 만듭니다. `main`에 `dev`에 없는 커밋이 있으면 fast-forward가 거부되고, 스킬은 force-push하지 않고 멈춥니다. `kein-findings` 플러그인은 `plugin-findings/.claude-plugin/plugin.json`에 자체 버전을 가지며, `bump-version`은 이것을 건드리지 않습니다.
 
 마켓플레이스 설치는 버전 문자열이 움직인 뒤에만 새 커밋을 받습니다. [버전 함정](architecture.md#버전-함정)을 참고하십시오.
