@@ -55,6 +55,10 @@
 
 `<config home>/kein/hud.json`은 `{"segments": [...]}`를 담으며, `model`, `project`, `git`, `ctx`, `5h`, `wk`의 부분집합입니다. 렌더되는 세그먼트의 순서는 고정이고 목록은 선택만 합니다. 파일이 없거나 파싱되지 않으면 모든 세그먼트가 표시됩니다. 데이터가 없는 세그먼트는 빠집니다. `onboard.sh apply --hud-segments`가 이 파일을 씁니다.
 
+### 사용량 창 기록
+
+같은 파일에 `"rate_limit_log": "<path>"`를 절대 경로나 `~/` 경로로 둘 수 있습니다. 상대 경로는 세션마다 다른 디렉터리를 기준으로 풀리므로 무시합니다. 키가 있으면 HUD는 사용량 창의 비율이 오르거나 새 창이 시작될 때마다 시각, 세션 id, 모델, 창 값을 JSON 한 줄로 그 경로에 덧붙이고, 기록한 값을 `<path>.last`에 둡니다. 한 줄에는 오른 창만 담기고, 같은 리셋 시각 안에서 더 낮은 값은 기록하지 않습니다. 세션마다 자기 마지막 응답의 창 값을 들고 있어서, 조용한 세션은 오래된 값을 다시 렌더하기 때문입니다. 이 비율은 계정 전체 값이고 어떤 훅에도 전달되지 않으므로 그 이력을 얻을 곳은 여기뿐입니다. 세션 transcript의 토큰 수와 맞춰 보면 한 작업이 플랜 한도의 몇 %를 썼는지 알 수 있습니다. 두 세션이 같은 상승을 함께 기록할 수 있고 `.last`에 잠금이 없으므로, 읽는 쪽은 창과 `resets_at`별로 가장 높은 값을 씁니다. 키가 없으면 아무것도 쓰지 않습니다. `onboard.sh`는 이 키를 설정하지 않으니 파일을 직접 고치며, `apply --hud-segments`는 이 키를 보존합니다.
+
 ### 플러그인 활성화
 
 프로젝트에서 하네스가 활성인지는 `enabledPlugins`가 정합니다. 프로젝트는 `.claude/settings.json`으로 옵트인합니다.
@@ -105,7 +109,7 @@ Claude Code는 플러그인의 MCP 서버를 사용자와 프로젝트의 것과
 | 위치 | 내용 |
 | :--- | :--- |
 | `<config home>/rules/kein-standing-prompt.md` | 플러그인의 `prompts/standing-prompt.md`에 대한 심볼릭 링크. `kein`이 켜진 곳에서만이 아니라 모든 프로젝트에서 규칙이 적용되도록 홈 수준에 둡니다. |
-| `<config home>/kein/hud.json` | 고른 HUD 세그먼트. `--hud-segments`가 주어질 때만 씁니다. |
+| `<config home>/kein/hud.json` | 고른 HUD 세그먼트(`--hud-segments`가 주어질 때만 씁니다)와, 사용자만 쓰는 선택 항목 `rate_limit_log` 경로. |
 | `<config home>/kein/onboard/` | 복구 훅을 켜는 마커 파일 `hud-enabled`, 확인된 플러그인 경로(`plugin-root`), Orca 상태 표시줄 스크립트의 백업. |
 | `~/.orca/agent-hooks/claude-statusline.sh` | Orca 자체 스크립트 앞에 덧붙인 블록으로, `# >>> kein hud wrapper >>>` 줄과 그 닫는 마커 줄 사이에 있습니다. Orca는 실행할 때마다 이 파일을 되돌리며, 마커 파일이 있는 동안 복구 훅이 다음 프롬프트에 블록을 복원합니다. |
 

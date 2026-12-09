@@ -205,7 +205,7 @@ hud_wrapped() { [ -f "$ORCA_STATUSLINE" ] && grep -q "$MARKER" "$ORCA_STATUSLINE
 
 hud_segments_now() {
   if [ -f "$HUD_CONFIG" ]; then
-    python3 -c 'import json,sys; print(",".join(json.load(open(sys.argv[1]))["segments"]))' "$HUD_CONFIG" 2>/dev/null || echo "unreadable ($HUD_CONFIG)"
+    python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print(",".join(c["segments"]) if "segments" in c else "all (no segments in "+sys.argv[1]+")")' "$HUD_CONFIG" 2>/dev/null || echo "unreadable ($HUD_CONFIG)"
   else
     echo "all (no $HUD_CONFIG)"
   fi
@@ -215,7 +215,31 @@ hud_segments_now() {
 hud_write_segments() {
   [ -n "$segments" ] || return 0
   mkdir -p "$(dirname "$HUD_CONFIG")"
-  python3 -c 'import json,sys; json.dump({"segments": [s for s in sys.argv[2].split(",") if s]}, open(sys.argv[1], "w")); open(sys.argv[1], "a").write("\n")' "$HUD_CONFIG" "$segments"
+  # Merged into what is there, so a key the user set by hand (rate_limit_log) survives a change of segments; a file that does not parse is left for the user rather than replaced, since replacing it would drop those keys.
+  hud_write_rc=0
+  python3 -c 'import json,os,sys
+try:
+    config = {}
+    if os.path.exists(sys.argv[1]):
+        try:
+            text = open(sys.argv[1]).read()
+            config = json.loads(text) if text.strip() else {}
+        except ValueError:  # UnicodeDecodeError is one too
+            sys.exit(3)
+    if not isinstance(config, dict):
+        config = {}
+    config["segments"] = [s for s in sys.argv[2].split(",") if s]
+    with open(sys.argv[1], "w") as handle:
+        json.dump(config, handle)
+        handle.write("\n")
+except OSError as error:
+    print(error, file=sys.stderr)
+    sys.exit(4)' "$HUD_CONFIG" "$segments" 2>/dev/null || hud_write_rc=$?
+  case "$hud_write_rc" in
+    0) ;;
+    3) say hud blocked "$HUD_CONFIG is not valid JSON; fix or delete it, then apply again"; return 1 ;;
+    *) say hud blocked "could not read or write $HUD_CONFIG"; return 1 ;;
+  esac
   say hud applied "segments: $segments ($HUD_CONFIG)"
 }
 
@@ -239,7 +263,7 @@ hud_apply() {
     say hud blocked "$ORCA_STATUSLINE already carries a claude-hud wrapper; remove that first"
     return 1
   fi
-  hud_write_segments
+  hud_write_segments || return 1
   if [ -f "$STATE/hud-enabled" ] && hud_wrapped; then say hud already "rendering"; return 0; fi
   mkdir -p "$STATE"
   : > "$STATE/hud-enabled"

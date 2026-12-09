@@ -11,6 +11,8 @@ What it renders, left to right:
 
 Which segments appear is the `segments` list in `<config home>/kein/hud.json`, written by `onboard.sh apply --hud-segments`. The order is fixed and the list only selects. `git` belongs to the project segment and is shown beside it, or alone when `project` is off. With no file, or one that does not parse, every segment is on.
 
+When the same file sets `rate_limit_log` to an absolute path, each rise in a usage window, and each new window, is appended there as a JSON line; see `log_rate_limits`.
+
 A segment whose data is absent is dropped, separators included. The whole line is one line:
 Claude Code will render more, but every additional element claude-hud offers is off in its
 own defaults, and the setup this replaces ran on those defaults.
@@ -39,17 +41,109 @@ BRIGHT_MAGENTA = "\x1b[95m"
 SEGMENTS = ("model", "project", "git", "ctx", "5h", "wk")
 
 
-def enabled_segments():
-    """The segments the user chose, or all of them when nothing usable says otherwise."""
+def load_config():
+    """`<config home>/kein/hud.json` as a dict, or an empty one when it is absent or unusable."""
     home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
     try:
         with open(os.path.join(home, "kein", "hud.json"), encoding="utf-8") as handle:
-            chosen = json.load(handle)["segments"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return set(SEGMENTS)
+            config = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return config if isinstance(config, dict) else {}
+
+
+def enabled_segments(config):
+    """The segments the user chose, or all of them when nothing usable says otherwise."""
+    chosen = config.get("segments")
     if not isinstance(chosen, list):
         return set(SEGMENTS)
     return {name for name in chosen if name in SEGMENTS}
+
+
+def advanced(windows, last):
+    """The windows that moved past what was last logged: a later reset, or a higher percentage before the same reset.
+
+    Each session's payload carries the windows from its own latest API response, so a session that has been quiet re-renders an older, lower reading than one that just called the model. Usage only rises within a window, so only a rise or a new window is news; anything else is a stale reading.
+    """
+    def number(value):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    moved = {}
+    for key, window in windows.items():
+        before = last.get(key) if isinstance(last, dict) else None
+        if not isinstance(before, dict):
+            moved[key] = window
+            continue
+        reset, reset_before = number(window.get("resets_at")), number(before.get("resets_at"))
+        higher = window["used_percentage"] > (number(before.get("used_percentage")) or 0)
+        if reset is not None and reset_before is not None and reset != reset_before:
+            if reset > reset_before:
+                moved[key] = window
+        elif higher:  # same reset, or a reset that is unknown on either side
+            moved[key] = window
+    return moved
+
+
+def log_rate_limits(config, data):
+    """Append one JSON line to the file `rate_limit_log` names whenever a usage window advances.
+
+    Off unless hud.json sets `rate_limit_log` to an absolute or `~/` path; a relative one would resolve against each session's directory, so it is ignored. The usage percentages are account-wide and reach no hook, only this payload, so a history of them is what lets token counts be converted into a share of the plan's limit.
+    A line carries only the windows that advanced. The logged readings sit beside the log in `<log>.last`, written before the line is appended, so a `.last` that cannot be written costs the line rather than repeating it on every render. `.last` is not locked: two sessions that update it at the same moment can leave the lower reading there, and the next render logs the higher one again. A reader therefore takes the highest percentage per window and `resets_at`.
+    Anything at either path that is not a regular file is left alone, since opening a FIFO would block the render.
+    """
+    path = config.get("rate_limit_log")
+    if not isinstance(path, str) or not path.strip():
+        return
+    path = os.path.expanduser(path.strip())
+    if not os.path.isabs(path):
+        return
+    limits = data.get("rate_limits")
+    if not isinstance(limits, dict):
+        return
+    windows = {
+        key: {"used_percentage": value.get("used_percentage"), "resets_at": value.get("resets_at")}
+        for key, value in sorted(limits.items())
+        if isinstance(value, dict) and isinstance(value.get("used_percentage"), (int, float))
+    }
+    if not windows:
+        return
+    state = path + ".last"
+    for target in (path, state):
+        if os.path.lexists(target) and not os.path.isfile(target):
+            return
+    last = {}
+    if os.path.exists(state):
+        try:
+            with open(state, encoding="utf-8") as handle:
+                last = json.load(handle)
+        except (OSError, ValueError):
+            last = {}
+    moved = advanced(windows, last)
+    if not moved:
+        return
+    merged = dict(last) if isinstance(last, dict) else {}
+    merged.update(moved)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temp = "%s.%d.tmp" % (state, os.getpid())
+    with open(temp, "w", encoding="utf-8") as handle:
+        json.dump(merged, handle, sort_keys=True)
+    os.replace(temp, state)
+    import time
+
+    record = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "session_id": data.get("session_id"),
+        "model": (data.get("model") or {}).get("id"),
+        "windows": moved,
+    }
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK, 0o644)
+    try:
+        os.write(fd, (json.dumps(record, sort_keys=True) + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
 
 
 def paint(text, colour):
@@ -179,8 +273,8 @@ def window_segment(label, window):
     return part
 
 
-def render(data):
-    on = enabled_segments()
+def render(data, config):
+    on = enabled_segments(config)
     segments = []
 
     if "model" in on:
@@ -217,7 +311,16 @@ def main():
         raw = sys.stdin.read()
         if not raw.strip():
             return ""
-        return render(json.loads(raw))
+        data = json.loads(raw)
+        config = load_config()
+    except Exception:
+        return ""
+    try:
+        log_rate_limits(config, data)
+    except Exception:
+        pass  # a log that cannot be written must not cost the line
+    try:
+        return render(data, config)
     except Exception:
         return ""
 

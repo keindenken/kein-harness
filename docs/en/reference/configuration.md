@@ -55,6 +55,10 @@ Put a rule that applies to every project in the user-wide layer and a rule for o
 
 `<config home>/kein/hud.json` holds `{"segments": [...]}`, a subset of `model`, `project`, `git`, `ctx`, `5h` and `wk`. The order of the rendered segments is fixed, and the list only selects. With no file, or one that does not parse, every segment shows. A segment with no data is dropped. `onboard.sh apply --hud-segments` writes the file.
 
+### Usage-window log
+
+The same file can set `"rate_limit_log": "<path>"`, an absolute or `~/` path; a relative one is ignored, since it would resolve against each session's directory. The HUD then appends one JSON line to that path whenever a usage window rises or a new window starts, with the time, the session id, the model and the windows, and keeps the logged readings in `<path>.last`. A line carries only the windows that advanced, and a lower reading before the same reset is not logged: each session carries the windows from its own latest response, so a quiet session re-renders an older value. The percentages are account-wide and reach no hook, so this is the only place a history of them can come from; set against token counts from session transcripts, it gives the share of the plan's limit a piece of work used. Two sessions can log the same rise, and `.last` is not locked, so a reader takes the highest percentage per window and `resets_at`. Without the key nothing is written. `onboard.sh` does not set it; edit the file, and `apply --hud-segments` keeps it.
+
 ### Enabling the plugin
 
 Whether the harness is active in a project is decided by `enabledPlugins`. A project opts in with `.claude/settings.json`:
@@ -105,7 +109,7 @@ Project documentation that agents keep reading is a separate tree, `.agents/docs
 | Location | Content |
 | :--- | :--- |
 | `<config home>/rules/kein-standing-prompt.md` | A symlink to the plugin's `prompts/standing-prompt.md`. It is at the home level so that the rule fires in every project, and not only where `kein` is enabled. |
-| `<config home>/kein/hud.json` | The chosen HUD segments, written only when `--hud-segments` is given. |
+| `<config home>/kein/hud.json` | The chosen HUD segments, written only when `--hud-segments` is given, and the optional `rate_limit_log` path, which only the user writes. |
 | `<config home>/kein/onboard/` | The marker file `hud-enabled` that arms the repair hook, the resolved plugin path (`plugin-root`), and a backup of Orca's statusline script. |
 | `~/.orca/agent-hooks/claude-statusline.sh` | A block prepended to Orca's own script, between the lines `# >>> kein hud wrapper >>>` and its closing marker. Orca reverts this file at every launch, and the repair hook restores the block on the next prompt while the marker file exists. |
 
