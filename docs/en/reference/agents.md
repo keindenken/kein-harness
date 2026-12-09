@@ -50,6 +50,7 @@ The tier is mapped onto a model by each side that launches a role. All three map
 - `--model` replaces the model the tier would give, and `--effort` replaces the reasoning effort.
 - Codex effort, in `ocs ask` and `ocs team` alike: `medium` for `deep`, `high` for `standard`, `medium` for `fast`. A `--model` with no `--effort` runs at `medium`, because a tier's effort was chosen for that tier's model. A `--effort` flag, or the recorded effort of a resumed worker, wins over these defaults.
 - A Claude subagent takes its model from the tier, so a role's frontmatter carries `model: opus`, `sonnet` or `haiku`. It also carries an `effort`: `medium` for `deep`, `high` for `standard` and `medium` for `fast`, except that `analyst`, `architect`, `code-reviewer` and `critic` carry `high`. Those per-role overrides live in the tier source, not in the role file under `agents/`, and `render-agents` refuses an `effort:` line there. Without one, a subagent on a model other than the lead's would run at that model's default and never at the lead's level. The lead can still pass `effort` on one `Agent` call, which replaces the role's level for that call.
+- Every Claude role also carries `autoCompactWindow: 400000`, from `CLAUDE_AUTOCOMPACT_WINDOW` in the tier source: a subagent compacts as its context approaches that many tokens. The field only lowers the window a subagent would otherwise inherit, needs Claude Code 2.1.296 or later, and has no effect when a session runs as the agent with `--agent`. An empty value renders no line.
 
 ## Read-only translation on Claude
 

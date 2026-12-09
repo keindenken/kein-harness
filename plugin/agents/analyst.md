@@ -4,6 +4,7 @@ name: analyst
 description: Read-only requirements-gap and acceptance-criteria analysis before planning.
 model: opus
 effort: high
+autoCompactWindow: 400000
 disallowedTools: Write, Edit, NotebookEdit
 ---
 

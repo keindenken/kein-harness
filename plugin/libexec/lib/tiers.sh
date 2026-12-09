@@ -1,4 +1,4 @@
-# The one source for the tier-to-model and tier-to-effort mapping.
+# The one source for the tier-to-model and tier-to-effort mapping, and for the auto-compact window of Claude roles.
 # `ocs ask` and `ocs team` source this file; `dev/libexec/render-agents` and `dev/eval/run.py` read it through `dev/libexec/lib/tiers.py`.
 # It holds only comment lines, blank lines and `NAME='value'` assignments, one per line, and the Python reader refuses anything else, so this file cannot grow logic the renderer does not see.
 # Prose that restates a value here is listed in `.claude/rules/tier-source.md`, which loads when this file is read in this repository.
@@ -27,6 +27,9 @@ CLAUDE_FAST_EFFORT='medium'
 # Roles that review or hunt for gaps run at high whatever their tier says, as `role=effort` pairs separated by spaces.
 # They used to carry `effort: high` in their own frontmatter, which put one fact in two places; `render-agents` refuses that line in this repository's role library now.
 CLAUDE_ROLE_EFFORT='analyst=high architect=high code-reviewer=high critic=high'
+
+# Every rendered role caps its auto-compact window at this many tokens, because each API call re-reads the whole context; empty writes no `autoCompactWindow` line.
+CLAUDE_AUTOCOMPACT_WINDOW='400000'
 
 # The Codex half, used by `ocs ask` and `ocs team` alike.
 # Codex defaults to low effort for sol and terra and medium for luna, so `deep` and `standard` roles would arrive at a lower effort than `fast`, the opposite of what the tier asks for; every tier below therefore names its effort.

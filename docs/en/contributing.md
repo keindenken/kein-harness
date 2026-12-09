@@ -97,6 +97,7 @@ These variables are read by the development tools only.
 | `KEIN_ROLE_MANIFEST` | Makes `render-agents` read a separate manifest file instead of the role frontmatter, for a commit from before the frontmatter held those fields. |
 | `KEIN_TIER_MODEL` | Makes `render-agents` map every tier to one Claude model, so a differential evaluation does not differ by model as well as by skill. |
 | `KEIN_TIER_EFFORT` | Makes `render-agents` give every role one effort level, or with `session` none, so every subagent takes the lead's level. `eval` sets `session` beside `KEIN_TIER_MODEL`. |
+| `KEIN_AUTOCOMPACT_WINDOW` | When set, replaces `CLAUDE_AUTOCOMPACT_WINDOW` for `render-agents`, and set empty renders no `autoCompactWindow` line. `eval` sets it empty, so no role carries a cap the control arm's subagents lack. |
 | `KEIN_EVAL_ROOT` | Moves the eval run directories from the default `../eval`. |
 
 Nothing else should set them. The derived roots `KEIN_REPO_ROOT` and `KEIN_DEV_ROOT` are exported by `kein-dev` itself.

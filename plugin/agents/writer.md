@@ -4,6 +4,7 @@ name: writer
 description: Documentation and prose from source evidence — READMEs, reference docs, code comments, changelogs, agent instruction files, reports — with unverified claims reported rather than smoothed over.
 model: sonnet
 effort: high
+autoCompactWindow: 400000
 ---
 
 <Agent_Prompt>

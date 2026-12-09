@@ -4,6 +4,7 @@ name: executor
 description: Bounded code implementation, correction, and fresh self-verification.
 model: sonnet
 effort: high
+autoCompactWindow: 400000
 ---
 
 <Agent_Prompt>

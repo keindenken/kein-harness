@@ -27,7 +27,7 @@
 { "env": { "KEIN_WORKER_PROMPT": "none" } }
 ```
 
-내부 변수는 하네스가 자신의 스크립트를 위해 설정하는 것이므로 직접 설정하지 마십시오. `KEIN_ROOT`(플러그인 루트, `ocs`가 설정), `KEIN_VERSION`(`ocs`가 `plugin.json`에서 설정), `KEIN_HUD_WRAPPED`(상태 표시줄 래퍼의 재진입 가드)입니다. 개발 도구는 `KEIN_REPO_ROOT`, `KEIN_DEV_ROOT`, `KEIN_ROLE_LIBRARY`, `KEIN_ROLE_MANIFEST`, `KEIN_TIER_MODEL`, `KEIN_TIER_EFFORT`, `KEIN_EVAL_ROOT`를 씁니다. [기여하기](../contributing.md#개발용-환경-변수)를 참고하십시오. 홈 런 기록은 `XDG_STATE_HOME`도 따릅니다.
+내부 변수는 하네스가 자신의 스크립트를 위해 설정하는 것이므로 직접 설정하지 마십시오. `KEIN_ROOT`(플러그인 루트, `ocs`가 설정), `KEIN_VERSION`(`ocs`가 `plugin.json`에서 설정), `KEIN_HUD_WRAPPED`(상태 표시줄 래퍼의 재진입 가드)입니다. 개발 도구는 `KEIN_REPO_ROOT`, `KEIN_DEV_ROOT`, `KEIN_ROLE_LIBRARY`, `KEIN_ROLE_MANIFEST`, `KEIN_TIER_MODEL`, `KEIN_TIER_EFFORT`, `KEIN_AUTOCOMPACT_WINDOW`, `KEIN_EVAL_ROOT`를 씁니다. [기여하기](../contributing.md#개발용-환경-변수)를 참고하십시오. 홈 런 기록은 `XDG_STATE_HOME`도 따릅니다.
 
 ## 하네스가 읽는 파일
 

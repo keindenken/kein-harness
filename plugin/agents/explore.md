@@ -4,6 +4,7 @@ name: explore
 description: Fast read-only repository file, symbol, pattern, and relationship search.
 model: haiku
 effort: medium
+autoCompactWindow: 400000
 disallowedTools: Write, Edit, NotebookEdit
 ---
 

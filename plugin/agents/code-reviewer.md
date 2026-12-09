@@ -4,6 +4,7 @@ name: code-reviewer
 description: Read-only correctness, quality, conventions, and maintainability review.
 model: opus
 effort: high
+autoCompactWindow: 400000
 disallowedTools: Write, Edit, NotebookEdit
 ---
 

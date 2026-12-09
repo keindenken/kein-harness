@@ -4,6 +4,7 @@ name: debugger
 description: Read-only root-cause and regression diagnosis with minimal-fix recommendations.
 model: sonnet
 effort: high
+autoCompactWindow: 400000
 disallowedTools: Write, Edit, NotebookEdit
 ---
 

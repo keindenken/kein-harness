@@ -4,6 +4,7 @@ name: document-specialist
 description: Read-only authoritative documentation and version-aware reference research.
 model: sonnet
 effort: high
+autoCompactWindow: 400000
 disallowedTools: Write, Edit, NotebookEdit
 ---
 

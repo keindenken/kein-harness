@@ -4,6 +4,7 @@ name: qa-tester
 description: Runtime and interactive behavior verification with captured evidence and cleanup.
 model: sonnet
 effort: high
+autoCompactWindow: 400000
 ---
 
 <Agent_Prompt>

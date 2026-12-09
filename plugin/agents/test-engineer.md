@@ -4,6 +4,7 @@ name: test-engineer
 description: Test strategy, test implementation, coverage, and flaky-test hardening.
 model: sonnet
 effort: high
+autoCompactWindow: 400000
 ---
 
 <Agent_Prompt>

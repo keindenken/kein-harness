@@ -27,7 +27,7 @@ Set `KEIN_LEAD_PROMPT` and `KEIN_WORKER_PROMPT` in the `env` block of a `setting
 { "env": { "KEIN_WORKER_PROMPT": "none" } }
 ```
 
-Internal variables, which the harness sets for its own scripts and which you should not set: `KEIN_ROOT` (the plugin root, set by `ocs`), `KEIN_VERSION` (set by `ocs` from `plugin.json`), and `KEIN_HUD_WRAPPED` (a re-entry guard in the statusline wrapper). The development tools use `KEIN_REPO_ROOT`, `KEIN_DEV_ROOT`, `KEIN_ROLE_LIBRARY`, `KEIN_ROLE_MANIFEST`, `KEIN_TIER_MODEL`, `KEIN_TIER_EFFORT` and `KEIN_EVAL_ROOT`; see [Contributing](../contributing.md#development-environment-variables). The home-run record also honors `XDG_STATE_HOME`.
+Internal variables, which the harness sets for its own scripts and which you should not set: `KEIN_ROOT` (the plugin root, set by `ocs`), `KEIN_VERSION` (set by `ocs` from `plugin.json`), and `KEIN_HUD_WRAPPED` (a re-entry guard in the statusline wrapper). The development tools use `KEIN_REPO_ROOT`, `KEIN_DEV_ROOT`, `KEIN_ROLE_LIBRARY`, `KEIN_ROLE_MANIFEST`, `KEIN_TIER_MODEL`, `KEIN_TIER_EFFORT`, `KEIN_AUTOCOMPACT_WINDOW` and `KEIN_EVAL_ROOT`; see [Contributing](../contributing.md#development-environment-variables). The home-run record also honors `XDG_STATE_HOME`.
 
 ## Files the harness reads
 

@@ -97,6 +97,7 @@ eval 런 디렉터리는 허브의 `../eval/`에 만들어지며 리포지토리
 | `KEIN_ROLE_MANIFEST` | `render-agents`가 역할 frontmatter 대신 별도 매니페스트 파일을 읽게 합니다. frontmatter가 이 필드들을 담기 전의 커밋을 위한 것입니다. |
 | `KEIN_TIER_MODEL` | `render-agents`가 모든 티어를 Claude 모델 하나로 매핑하게 해서, 차이를 보는 평가가 스킬뿐 아니라 모델로도 달라지지 않게 합니다. |
 | `KEIN_TIER_EFFORT` | `render-agents`가 모든 역할에 노력 수준 하나를 주게 하거나, `session`이면 아무것도 주지 않아 모든 서브에이전트가 리드의 수준을 따르게 합니다. `eval`은 `KEIN_TIER_MODEL`과 함께 `session`을 설정합니다. |
+| `KEIN_AUTOCOMPACT_WINDOW` | 설정되어 있으면 `render-agents`에서 `CLAUDE_AUTOCOMPACT_WINDOW` 대신 쓰이고, 빈 값이면 `autoCompactWindow` 줄을 렌더하지 않습니다. `eval`은 이 값을 비워, 비교군 서브에이전트에 없는 상한이 어떤 역할에도 붙지 않게 합니다. |
 | `KEIN_EVAL_ROOT` | eval 런 디렉터리를 기본값 `../eval`에서 옮깁니다. |
 
 그 밖의 것은 이 변수들을 설정하지 않아야 합니다. 파생 루트 `KEIN_REPO_ROOT`와 `KEIN_DEV_ROOT`는 `kein-dev`가 직접 내보냅니다.

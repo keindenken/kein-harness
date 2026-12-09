@@ -29,7 +29,7 @@ pinned=0
 mkdir -p "$destination"
 
 python3 - "$source_dir" "$source_manifest" "$destination" "$tier_source" "$(dirname "$0")/lib" "$pinned" <<'PY'
-import json, pathlib, sys
+import json, os, pathlib, re, sys
 
 source = pathlib.Path(sys.argv[1])
 legacy_manifest = sys.argv[2]
@@ -97,9 +97,18 @@ try:
     TIER_MODEL = {tier: source_values[f"CLAUDE_{tier.upper()}_MODEL"] for tier in ("deep", "standard", "fast")}
     TIER_EFFORT = {tier: source_values[f"CLAUDE_{tier.upper()}_EFFORT"] for tier in ("deep", "standard", "fast")}
     role_effort_text = source_values["CLAUDE_ROLE_EFFORT"]
+    compact_window = source_values["CLAUDE_AUTOCOMPACT_WINDOW"]
 except KeyError as missing:
     sys.exit(f"kein-dev render-agents: {tier_source} does not define {missing.args[0]}")
 
+# KEIN_AUTOCOMPACT_WINDOW, when set, replaces the source's value, and set empty it writes no line.
+# Empty is what an eval arm wants beside KEIN_TIER_EFFORT=session: the control arm's improvised subagents carry no cap, and a harness arm whose roles did would compact where the control does not.
+compact_source = f"{tier_source}: CLAUDE_AUTOCOMPACT_WINDOW"
+if "KEIN_AUTOCOMPACT_WINDOW" in os.environ:
+    compact_window, compact_source = os.environ["KEIN_AUTOCOMPACT_WINDOW"], "KEIN_AUTOCOMPACT_WINDOW"
+# Claude Code ignores an autoCompactWindow that is below 100000 or not a plain integer, and says so only under `--debug`, so a bad value is refused here rather than rendered into every role.
+if compact_window and not (re.fullmatch(r"[1-9][0-9]*", compact_window) and int(compact_window) >= 100000):
+    sys.exit(f"kein-dev render-agents: {compact_source} '{compact_window}' is not empty or a token count of 100000 or more")
 for tier, effort in TIER_EFFORT.items():
     if effort not in EFFORTS:
         sys.exit(f"kein-dev render-agents: {tier_source}: CLAUDE_{tier.upper()}_EFFORT '{effort}' is none of {', '.join(EFFORTS)}")
@@ -123,8 +132,6 @@ if not pinned:
 # A differential evaluation needs it: `--model` sets only the lead, a subagent's frontmatter wins, and `deep` roles are Opus — so a Sonnet lead was dispatching Opus lanes while the control arm improvised cheaper ones.
 # That makes the arms differ by model as well as by skill, which is the one thing the comparison cannot survive.
 # Instructing the lead to pick a model would work too, but it puts that sentence inside the prompt under test, so the override belongs here instead.
-import os
-
 forced = os.environ.get("KEIN_TIER_MODEL")
 if forced:
     TIER_MODEL = {tier: forced for tier in TIER_MODEL}
@@ -167,6 +174,8 @@ for role in sorted(manifest):
     effort = forced_effort or manifest[role].get("effort") or ROLE_EFFORT.get(role) or TIER_EFFORT[tier]
     if effort != "session":
         lines.append(f"effort: {effort}")
+    if compact_window:
+        lines.append(f"autoCompactWindow: {compact_window}")
     if manifest[role]["sandbox_mode"] == "read-only":
         lines.append(f"disallowedTools: {NO_MUTATION}")
     lines += ["---", "", body, ""]

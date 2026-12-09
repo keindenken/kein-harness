@@ -307,12 +307,14 @@ def prepare_plugin(path, model, source=None):
             library, manifest = (path / "prompts", str(path / "prompts" / "manifest.json"))
     run(
         [str(KEIN_DEV_ROOT / "libexec" / "render-agents"), str(path / "agents")],
-        env=dict(os.environ, KEIN_ROOT=str(path), KEIN_TIER_MODEL=model, KEIN_TIER_EFFORT="session",
+        env=dict(os.environ, KEIN_ROOT=str(path), KEIN_TIER_MODEL=model, KEIN_TIER_EFFORT="session", KEIN_AUTOCOMPACT_WINDOW="",
                  KEIN_ROLE_LIBRARY=str(library), KEIN_ROLE_MANIFEST=manifest),
     )
-    # Every role on the lead's model and at the lead's level, as the control arm's improvised subagents are; see KEIN_TIER_EFFORT in render-agents.
+    # Every role on the lead's model and at the lead's level, with no auto-compact cap, as the control arm's improvised subagents are; see KEIN_TIER_EFFORT and KEIN_AUTOCOMPACT_WINDOW in render-agents.
     if any(line.startswith("effort:") for agent in (path / "agents").glob("*.md") for line in agent.read_text().splitlines()[:9]):
         raise SystemExit("kein-dev eval: agent effort did not collapse to the session's")
+    if any(line.startswith("autoCompactWindow:") for agent in (path / "agents").glob("*.md") for line in agent.read_text().splitlines()[:10]):
+        raise SystemExit("kein-dev eval: an agent kept an auto-compact cap the control arm does not have")
     models = sorted({
         line.split(":", 1)[1].strip()
         for agent in (path / "agents").glob("*.md")

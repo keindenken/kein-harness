@@ -4,6 +4,7 @@ name: architect
 description: Read-only architecture, diagnosis, and implementation-readiness advice, and review of whether a change holds the boundaries and interfaces its plan set.
 model: opus
 effort: high
+autoCompactWindow: 400000
 disallowedTools: Write, Edit, NotebookEdit
 ---
 

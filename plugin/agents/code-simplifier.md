@@ -4,6 +4,7 @@ name: code-simplifier
 description: Behavior-preserving simplification of recently changed code.
 model: opus
 effort: medium
+autoCompactWindow: 400000
 ---
 
 <Agent_Prompt>
