@@ -935,6 +935,21 @@ def _section_initial_checkpoint_seal_bypass(tmp):
     elif "cannot park from implementing on the initial checkpoint" not in result.stderr:
         failures.append(f"an initial checkpoint parked from implementing was refused for the wrong reason: {result.stderr.strip()}")
 
+    # Repro 3: a revision-0 candidate declaring a task already accepted holds one verdict per role, as a first acceptance does, so that a later same-role verdict is always a re-confirmation one.
+    write(bypass_cand, bypass_initial({
+        "id": "bypass-4", "title": "b4", "scope": ["b4.txt"], "completion_condition": "b4",
+        "verification_path": ["check b4"], "rationale": "fixture", "status": "accepted", "round": 1,
+        "latest_verification": [split_verification("bypass-4")], "unresolved_findings": [finding("architect", "minor", None)],
+        "acceptance": {"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto",
+                       "reviewers": [dict(split_verdict("bypass-4", "PASS"), reviewer_role="architect"),
+                                     dict(split_verdict("bypass-4", "REVISE"), reviewer_role="architect")]},
+    }))
+    result = run(bypass_repo, "checkpoint", str(bypass_state), str(bypass_cand))
+    if result.returncode == 0:
+        failures.append("an initial checkpoint declaring an accepted task with two verdicts of one role was accepted and must not be")
+    elif "must hold one verdict per role" not in result.stderr:
+        failures.append(f"an initial checkpoint declaring two verdicts of one role was refused for the wrong reason: {result.stderr.strip()}")
+
     # Sanity: a genuine pending-only initial checkpoint, `start`'s own opening position, still succeeds.
     write(bypass_cand, bypass_initial({
         "id": "bypass-3", "title": "b3", "scope": ["b3.txt"], "completion_condition": "b3",
@@ -4432,6 +4447,138 @@ def _section_revision_confirmation(tmp):
                        by_id(state, "task-001").update({"unresolved_findings": [finding("code-reviewer", "minor", None)]})),
         reason="returned PASS over its own recorded finding")
 
+    # A later fresh independent REVISE of a role supersedes that role's earlier verdicts for coherence, on this hand-written route as on `reconfirm`'s.
+    # First, what a first acceptance may hold: one verdict per role, in either order, so that "later" means a re-confirmation verdict on every state the validator admits.
+    roles_repo = _seeded_repo(tmp, "revision-roles")
+    roles_tasks = [{"id": "task-001", "title": "t", "scope": ["a.txt"], "completion_condition": "it works",
+                    "verification_path": ["true"], "rationale": "r"}]
+    roles_state_path, roles_candidate_path = _start_lane(roles_repo, "260101-000000-roles", roles_tasks, "roles fixture")
+    roles_current, roles_attempt, roles_must, roles_refuse = _checkpoint_helpers(roles_repo, roles_state_path, roles_candidate_path)
+    roles_must("dispatching task-001", set_status("task-001", "implementing"))
+    roles_must("verifying task-001", set_status("task-001", "verifying", latest_verification=[verification]))
+    roles_must("reviewing task-001", set_status("task-001", "reviewing"))
+
+    def as_role(word, role):
+        return dict(split_verdict("task-001", word, 1), reviewer_role=role)
+
+    def first_acceptance(reviewers, findings=()):
+        return set_status("task-001", "accepted", latest_verification=[dict(verification, round=1)], unresolved_findings=list(findings),
+                          acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": reviewers})
+
+    architect_finding = finding("architect", "minor", None)
+    roles_refuse("a first acceptance holding two verdicts of one role, PASS then REVISE",
+        first_acceptance([as_role("PASS", "architect"), as_role("REVISE", "architect")], [architect_finding]),
+        reason="must hold one verdict per role")
+    # The other order never reaches the transition rule: the later PASS is a verdict over the role's own finding, which candidate validation refuses first, so both orders are refused and only the reason differs.
+    roles_refuse("a first acceptance holding two verdicts of one role, REVISE then PASS",
+        first_acceptance([as_role("REVISE", "architect"), as_role("PASS", "architect")], [architect_finding]),
+        reason="returned PASS over its own recorded finding")
+    roles_refuse("a first acceptance holding a prefixed and a bare spelling of one role",
+        first_acceptance([as_role("PASS", "kein:code-reviewer"), as_role("PASS", "code-reviewer")]),
+        reason="must hold one verdict per role")
+    roles_must("a first acceptance holding two vendor lanes of one role, which are two reviewers",
+        first_acceptance([as_role("PASS", "critic@claude"), as_role("PASS", "critic@codex"), as_role("PASS", "code-reviewer")]))
+    roles_amend = run(roles_repo, "amend", str(roles_state_path), "--summary", "roles fixture, amended", "--reason", "owner ruling")
+    if roles_amend.returncode != 0:
+        failures.append(f"the roles fixture's amendment was refused: {roles_amend.stderr.strip()}")
+    # The code-reviewer's earlier PASS gives way to its later REVISE, so the finding that REVISE carries is recordable; the PASS stays on record.
+    roles_must("a role that passed the task before re-confirming REVISE with a finding of its own", both(
+        _confirm_task("task-001", role="code-reviewer", word="REVISE"),
+        lambda state: by_id(state, "task-001").update({"unresolved_findings": [finding("code-reviewer", "minor", None)]})))
+    if [r["verdict"] for r in by_id(roles_current(), "task-001")["acceptance"]["reviewers"]] != ["PASS", "PASS", "PASS", "REVISE"]:
+        failures.append("the earlier verdicts were not kept in the ledger beside the REVISE that superseded one of them")
+
+    # The same, for the verdicts read at the pre-fix fingerprint, which `carried + fixed` holds: the original architect PASS gives way to the architect's later REVISE.
+    second_repo = _seeded_repo(tmp, "revision-fixed-second")
+    second_tasks = [{"id": "task-001", "title": "t", "scope": ["file.txt"], "completion_condition": "it works",
+                     "verification_path": ["true"], "rationale": "r"}]
+    second_state_path, second_candidate_path = _start_lane(second_repo, "260101-000000-fixed-second", second_tasks, "second fixed fixture")
+    second_current, second_attempt, second_must, second_refuse = _checkpoint_helpers(second_repo, second_state_path, second_candidate_path)
+    second_must("dispatching task-001", set_status("task-001", "implementing"))
+    second_must("verifying task-001", set_status("task-001", "verifying", latest_verification=[verification]))
+    second_must("reviewing task-001", set_status("task-001", "reviewing"))
+    second_pre_fix = second_current()["worktree"]["observed"]["fingerprint"]
+    second_fixed_finding = finding("code-reviewer", "minor", None, claim="the fixed claim")
+    carried_cr_finding = finding("code-reviewer", "minor", None, claim="a carried code-reviewer claim")
+    (second_repo / "file.txt").write_text("corrected\n")
+    second_must("accepting task-001 over a fix, with an architect PASS read at the pre-fix tree", set_status("task-001", "accepted",
+        latest_verification=[dict(verification, round=1)], unresolved_findings=[carried_cr_finding],
+        acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto",
+                    "reviewers": [dict(split_verdict("task-001", "REVISE", 1), worktree_fingerprint=second_pre_fix),
+                                  dict(split_verdict("task-001", "PASS", 1), reviewer_role="architect", worktree_fingerprint=second_pre_fix)],
+                    "fixed": [second_fixed_finding]}))
+    second_amend = run(second_repo, "amend", str(second_state_path), "--summary", "second fixed fixture, amended", "--reason", "owner ruling")
+    if second_amend.returncode != 0:
+        failures.append(f"the second fixed fixture's amendment was refused: {second_amend.stderr.strip()}")
+    second_must("the architect, whose original PASS read the pre-fix tree, re-confirming REVISE with a finding of its own", both(
+        _confirm_task("task-001", role="architect", word="REVISE"),
+        lambda state: by_id(state, "task-001").update({"unresolved_findings": [carried_cr_finding, finding("architect", "minor", None, claim="an architect claim")]})))
+
+    # An accepted task's findings are frozen across every `accepted -> accepted` transition, except by the named dispositions, so no candidate, alone or split across a self-loop and a re-confirmation, drops, rewrites or relabels one.
+    freeze = "its findings change only by"
+    architect_claim = finding("architect", "minor", None, claim="an architect claim")
+
+    def second_findings(new_findings):
+        return lambda state: by_id(state, "task-001").update({"unresolved_findings": new_findings})
+
+    # The code-reviewer REVISE is also anchored by the `fixed` finding, so coherence alone does not keep this finding on the task.
+    second_refuse("a self-loop dropping a finding its role's REVISE is anchored for by a fixed finding", second_findings([architect_claim]), reason=freeze)
+    second_refuse("a self-loop relabelling a finding's reviewer_role", second_findings([dict(carried_cr_finding, reviewer_role="architect"), architect_claim]), reason=freeze)
+    second_refuse("a self-loop rewording a finding's claim", second_findings([dict(carried_cr_finding, claim="another claim"), architect_claim]), reason=freeze)
+    second_refuse("a self-loop adding a finding", second_findings([carried_cr_finding, architect_claim, finding("critic", "minor", None, claim="a new one")]), reason=freeze)
+    # P1: a finding may gain or reword its carried_because, never lose it.
+    second_must("a self-loop adding carried_because to a minor finding", second_findings([dict(carried_cr_finding, carried_because="a reason"), architect_claim]))
+    second_must("a self-loop rewording carried_because", second_findings([dict(carried_cr_finding, carried_because="a better reason"), architect_claim]))
+    second_refuse("a self-loop removing carried_because", second_findings([carried_cr_finding, architect_claim]), reason=freeze)
+    second_refuse("a self-loop blanking carried_because", second_findings([dict(carried_cr_finding, carried_because=" "), architect_claim]), reason="carried_because must be non-empty")
+    # The re-confirmation clauses. Dropping the code-reviewer's finding is coherent here (its REVISE is anchored by `fixed`), so only the freeze refuses these.
+    third_amend = run(second_repo, "amend", str(second_state_path), "--summary", "second fixed fixture, amended again", "--reason", "owner ruling")
+    if third_amend.returncode != 0:
+        failures.append(f"the second fixed fixture's second amendment was refused: {third_amend.stderr.strip()}")
+    cr_finding_now = by_id(second_current(), "task-001")["unresolved_findings"]
+    second_refuse("a re-confirmation PASS of the role that dropped its own carried finding to pass over it",
+        both(_confirm_task("task-001", role="code-reviewer", word="PASS"), second_findings([architect_claim])),
+        reason="re-confirmation PASS cannot change code-reviewer's findings")
+    second_refuse("a re-confirmation by another role that drops the code-reviewer's finding",
+        both(_confirm_task("task-001", role="critic", word="PASS"), second_findings([architect_claim])),
+        reason="can change only the findings of the role it appends, critic")
+    critic_finding = finding("critic", "minor", None, claim="a critic claim")
+    second_refuse("a re-confirmation REVISE that also drops another role's finding",
+        both(_confirm_task("task-001", role="critic", word="REVISE"), second_findings([architect_claim, critic_finding])),
+        reason="can change only the findings of the role it appends, critic")
+    second_must("a re-confirmation REVISE that adds only its own role's finding",
+        both(_confirm_task("task-001", role="critic", word="REVISE"), second_findings(cr_finding_now + [critic_finding])))
+
+    # P2: a finding may be removed by promotion to a task appended in the same checkpoint whose rationale contains its claim.
+    def promote(rationale):
+        def mutate(state):
+            state["phase"] = "task"
+            task = by_id(state, "task-001")
+            task["unresolved_findings"] = [f for f in task["unresolved_findings"] if f["claim"] != "a carried code-reviewer claim"]
+            state["tasks"].append({"id": "task-002", "title": "promoted", "scope": ["promoted.txt"], "completion_condition": "it is done",
+                                   "verification_path": ["true"], "rationale": rationale, "status": "pending", "round": 0,
+                                   "latest_verification": [], "unresolved_findings": [], "acceptance": None, "scope_fingerprint": "auto"})
+        return mutate
+    second_refuse("removing a finding and appending a task whose rationale does not contain its claim", promote("an unrelated rationale"), reason=freeze)
+    second_must("removing a finding and appending a task whose rationale contains its claim", promote("Promoted from review: A Carried Code-Reviewer Claim."))
+
+    # The same freeze on a task whose finding has no verdict of its role to anchor it: accepted under a code-reviewer PASS with an architect finding, only the freeze keeps it.
+    freeze_repo = _seeded_repo(tmp, "revision-freeze")
+    freeze_tasks = [{"id": "task-001", "title": "t", "scope": ["a.txt"], "completion_condition": "it works",
+                     "verification_path": ["true"], "rationale": "r"}]
+    freeze_state_path, freeze_candidate_path = _start_lane(freeze_repo, "260101-000000-freeze", freeze_tasks, "freeze fixture")
+    freeze_current, freeze_attempt, freeze_must, freeze_refuse = _checkpoint_helpers(freeze_repo, freeze_state_path, freeze_candidate_path)
+    freeze_must("dispatching task-001", set_status("task-001", "implementing"))
+    freeze_must("verifying task-001", set_status("task-001", "verifying", latest_verification=[verification]))
+    freeze_must("reviewing task-001", set_status("task-001", "reviewing"))
+    freeze_must("accepting task-001 over a PASS with an architect finding no verdict anchors", set_status("task-001", "accepted",
+        latest_verification=[dict(verification, round=1)], unresolved_findings=[architect_claim],
+        acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [split_verdict("task-001")]}))
+    freeze_refuse("a self-loop that empties the findings of an accepted task whose role has no verdict",
+        lambda state: by_id(state, "task-001").update({"unresolved_findings": []}), reason=freeze)
+    freeze_must("a self-loop that leaves an accepted task's findings alone",
+        lambda state: state.__setitem__("next_action", "unchanged findings"))
+
 
 def _section_reconfirm(tmp):
     # `reconfirm` records the re-confirmation lanes of an amended plan through a command: the lead types the verdict, the hash the lane judged and the findings, and the command stamps `reviewed_at`, the round and the fingerprint itself.
@@ -4518,6 +4665,58 @@ def _section_reconfirm(tmp):
         failures.append(f"a REVISE over non-blocking findings did not leave task-002 accepted with its verdict recorded: {revised}")
     if [item["claim"] for item in revised["unresolved_findings"]] != ["a new claim"]:
         failures.append(f"the REVISE's findings were not carried in place of the role's standing ones: {revised['unresolved_findings']}")
+
+    # A later fresh independent REVISE of a role supersedes that role's earlier verdicts for coherence, which stay on record; a PASS supersedes nothing.
+    second_amend = run(repo, "amend", str(state_path), "--summary", "reconfirm fixture, amended twice", "--reason", "owner ruling again")
+    if second_amend.returncode != 0:
+        failures.append(f"the reconfirm fixture's second amendment was refused: {second_amend.stderr.strip()}")
+    before = current()
+    refused("a PASS after the role's own REVISE", reconfirm(lane("task-002")), "a lane that saw it must answer REVISE")
+    if current() != before:
+        failures.append("a refused PASS after the role's own REVISE changed the state")
+
+    # The live reproduction: the architect passed task-001 at the first amendment and now finds something at the second.
+    result = reconfirm(lane("task-001", word="REVISE", findings=[dict(lane_finding(), claim="a later claim")]))
+    if result.returncode != 0:
+        failures.append(f"a REVISE from a role that passed the task before was refused: {result.stderr.strip()}")
+    later = by_id(current(), "task-001")
+    if later["status"] != "accepted":
+        failures.append(f"a REVISE from a role that passed before did not leave task-001 accepted: {later['status']}")
+    if [r["verdict"] for r in later["acceptance"]["reviewers"]] != ["PASS", "PASS", "REVISE"]:
+        failures.append(f"the earlier verdicts were not kept in the ledger beside the REVISE: {[r['verdict'] for r in later['acceptance']['reviewers']]}")
+    if [f["reviewer_role"] for f in later["unresolved_findings"]] != ["architect"]:
+        failures.append(f"the REVISE's finding was not carried on task-001: {later['unresolved_findings']}")
+
+    # The first-acceptance role: task-002's original verdict is a code-reviewer PASS, and that role now finds something.
+    result = reconfirm(lane("task-002", word="REVISE", role="code-reviewer", findings=[dict(lane_finding(), claim="a first-acceptance role claim")]))
+    if result.returncode != 0:
+        failures.append(f"a REVISE from the role of the first acceptance's own verdict was refused: {result.stderr.strip()}")
+    first_role = by_id(current(), "task-002")
+    if first_role["status"] != "accepted" or [f["claim"] for f in first_role["unresolved_findings"]] != ["a new claim", "a first-acceptance role claim"]:
+        failures.append(f"a REVISE from the first acceptance's role did not leave task-002 accepted carrying both roles' findings: {first_role['status']} {first_role['unresolved_findings']}")
+
+    # A BLOCK from a role that passed the task before moves it to correcting, with the lane's finding.
+    third_amend = run(repo, "amend", str(state_path), "--summary", "reconfirm fixture, amended three times", "--reason", "owner ruling a third time")
+    if third_amend.returncode != 0:
+        failures.append(f"the reconfirm fixture's third amendment was refused: {third_amend.stderr.strip()}")
+    result = reconfirm(lane("task-001", word="BLOCK", findings=[lane_finding(blocks="it works")]))
+    if result.returncode != 0:
+        failures.append(f"a BLOCK from a role that passed the task before was refused: {result.stderr.strip()}")
+    blocked_again = by_id(current(), "task-001")
+    if blocked_again["status"] != "correcting" or blocked_again["round"] != 2 or [f["blocks"] for f in blocked_again["unresolved_findings"]] != ["it works"]:
+        failures.append(f"a BLOCK from a role that passed before did not move task-001 to correcting at round 2 with its finding: {blocked_again}")
+
+    # The round-1 scenario on a hand-written candidate: a fresh independent architect PASS appended while the architect's own REVISE finding is removed, which no `PASS` may do.
+    fourth_amend = run(repo, "amend", str(state_path), "--summary", "reconfirm fixture, amended four times", "--reason", "owner ruling a fourth time")
+    if fourth_amend.returncode != 0:
+        failures.append(f"the reconfirm fixture's fourth amendment was refused: {fourth_amend.stderr.strip()}")
+    before = current()
+    refuse("a hand-written architect PASS that removes the architect's REVISE finding",
+        both(_confirm_task("task-002", role="architect", word="PASS"),
+             lambda state: by_id(state, "task-002").update({"unresolved_findings": [f for f in by_id(state, "task-002")["unresolved_findings"] if f["reviewer_role"] != "architect"]})),
+        reason="returned REVISE with no finding of its own")
+    if current() != before:
+        failures.append("a refused hand-written PASS removing a REVISE's finding changed the state")
 
     # A BLOCK, or a finding that blocks, is what returns a task to correcting.
     result = reconfirm(lane("task-003", word="REVISE", findings=[lane_finding(blocks="it works")]))

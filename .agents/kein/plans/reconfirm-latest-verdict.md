@@ -2,6 +2,8 @@
 
 Status: Approved — architect and critic round 3, lead 2026-12-08
 
+report-to: term_44de8340-27c6-4969-a1a2-1de9b59884c6
+
 ## Context
 
 Classification: focused fix of a validator defect in an oversight check, medium size, with one approach decision.

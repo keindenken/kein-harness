@@ -816,6 +816,42 @@ def _verdict_coherence(reviewers: Any, findings: Any) -> List[str]:
     return errors
 
 
+def _standing_reviewers(reviewers: Any, acceptance_fingerprint: Any) -> List[Any]:
+    """The verdicts of an acceptance that are still a current summary of their role, for coherence.
+
+    A verdict stops being one when a later entry of the same normalized role is a `REVISE`, fresh and independent, read at the acceptance's own fingerprint: that lane read the accepted tree after it and replaced the role's standing findings with its own, so the earlier verdict is history. Nothing else supersedes, and a later `PASS` least of all, because a `PASS` that removed its role's earlier `REVISE` from coherence would remove the anchor of that role's finding. Superseded verdicts stay in the ledger and are only left out of the coherence read.
+    Selection is by position over the whole list, so it does not depend on `reviewed_at` or on which fingerprint group a verdict is in. It reads the order of the list as the order of the lanes, which holds because a first acceptance holds one verdict per role (`validate_transition`) and the re-confirmation transition only appends: a later same-role entry is a re-confirmation verdict on every state the validator admits. The elements returned are the list's own objects.
+    """
+    if not isinstance(reviewers, list):
+        return []
+    standing: List[Any] = []
+    for index, reviewer in enumerate(reviewers):
+        role = _normalize_role(reviewer.get("reviewer_role")) if isinstance(reviewer, dict) else None
+        superseded = isinstance(reviewer, dict) and any(
+            isinstance(later, dict) and _normalize_role(later.get("reviewer_role")) == role
+            and later.get("verdict") == "REVISE" and later.get("fresh") is True and later.get("independent") is True
+            and later.get("worktree_fingerprint") == acceptance_fingerprint
+            for later in reviewers[index + 1:]
+        )
+        if not superseded:
+            standing.append(reviewer)
+    return standing
+
+
+def _one_verdict_per_role_errors(task_id: Any, acceptance: Any) -> List[str]:
+    """A first acceptance holds one verdict per normalized role, the rule `review` already enforces on its lanes, so that `_standing_reviewers` can read a later same-role verdict as a re-confirmation one."""
+    reviewers = acceptance.get("reviewers") if isinstance(acceptance, dict) else None
+    if not isinstance(reviewers, list):
+        return []
+    counts: Dict[str, int] = {}
+    for reviewer in reviewers:
+        if isinstance(reviewer, dict):
+            role = _normalize_role(reviewer.get("reviewer_role"))
+            counts[role] = counts.get(role, 0) + 1
+    return [f"{task_id} acceptance reviewers must hold one verdict per role at a first acceptance; {role} has {count}"
+            for role, count in counts.items() if count > 1]
+
+
 def _field_set_error(label: str, actual: Any, expected: frozenset, optional: frozenset = frozenset()) -> str:
     """Name the difference rather than the set the caller then has to go find.
 
@@ -1099,9 +1135,11 @@ def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = f
             if acceptance.get("round") != task.get("round"):
                 errors.append("Task acceptance does not match the current round")
             # A `fixed` finding is resolved by the tree a reviewer at the acceptance's own fingerprint reads, so a re-confirmation lane may answer `PASS` though its role wrote one; only a reviewer who read the tree before the fix is still a summary of it.
+            # A later fresh independent `REVISE` of a role supersedes that role's earlier verdicts for this read, in either group; they stay in the ledger. A `PASS` supersedes nothing, so a `PASS` over its role's standing finding is still refused.
             carried = findings if isinstance(findings, list) else []
-            errors.extend(_verdict_coherence(original_reviewers, carried + fixed))
-            errors.extend(_verdict_coherence([r for r in reviewers if r not in original_reviewers], carried))
+            standing_ids = {id(r) for r in _standing_reviewers(reviewers, acceptance_fingerprint)}
+            errors.extend(_verdict_coherence([r for r in original_reviewers if id(r) in standing_ids], carried + fixed))
+            errors.extend(_verdict_coherence([r for r in reviewers if r not in original_reviewers and id(r) in standing_ids], carried))
     if task.get("status") == "accepted" and acceptance is None:
         errors.append("Accepted task requires acceptance facts")
     if task.get("status") == "accepted":
@@ -1461,6 +1499,41 @@ def _failing_audit_rules(previous: Dict[str, Any], final_fingerprint: Any) -> Li
     return failing
 
 
+def _findings_of(findings: Any, wanted) -> List[Any]:
+    """The order-preserving sublist of dict findings whose normalized role satisfies `wanted`."""
+    if not isinstance(findings, list):
+        return []
+    return [f for f in findings if isinstance(f, dict) and wanted(_normalize_role(f.get("reviewer_role")))]
+
+
+def _carried_because_only(old: Any, new: Any) -> bool:
+    """`new` is `old` with `carried_because` added or reworded to non-empty text, and nothing else different."""
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return False
+    reason = new.get("carried_because")
+    if not isinstance(reason, str) or not reason.strip():
+        return False
+    return {k: v for k, v in old.items() if k != "carried_because"} == {k: v for k, v in new.items() if k != "carried_because"}
+
+
+def _unchanged_acceptance_findings_errors(task_id: Any, old_findings: Any, new_findings: Any, appended_rationales: List[str]) -> List[str]:
+    """The findings of an accepted task whose acceptance a checkpoint leaves alone: the predecessor's, in order, except that a finding may gain or reword its `carried_because` (P1) and may be removed when a task appended in the same checkpoint has a rationale containing its claim (P2). With the acceptance unchanged, nothing else keeps a finding on the task: only the coherence of its role's verdicts does, and a role with no verdict, or one whose `REVISE` is also anchored by a `fixed` finding, could otherwise have it dropped, rewritten or relabelled here."""
+    old_list = old_findings if isinstance(old_findings, list) else []
+    new_list = new_findings if isinstance(new_findings, list) else []
+    position = 0
+    for old in old_list:
+        if position < len(new_list) and (new_list[position] == old or _carried_because_only(old, new_list[position])):
+            position += 1
+            continue
+        claim = _normalized(old.get("claim")) if isinstance(old, dict) else ""
+        if claim and any(claim in _normalized(rationale) for rationale in appended_rationales):
+            continue
+        return [f"{task_id} is accepted, and its findings change only by a re-confirmation REVISE of their role, a carried_because, or promotion to a task appended in the same checkpoint"]
+    if position != len(new_list):
+        return [f"{task_id} is accepted, and its findings change only by a re-confirmation REVISE of their role, a carried_because, or promotion to a task appended in the same checkpoint"]
+    return []
+
+
 def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str, Any],
                          now: Optional[datetime] = None, existing_stamps: Optional[frozenset] = None,
                          existing_roles: Optional[frozenset] = None) -> List[str]:
@@ -1484,6 +1557,9 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                 errors.append(f"{task_id} cannot carry a seal on the initial checkpoint; nothing has dispatched it yet")
             if task.get("status") == "withdrawn":
                 errors.append(f"{task_id} cannot begin withdrawn; a task is withdrawn from a ledger that already holds it")
+            # A task declared accepted on the initial checkpoint is a first acceptance no transition rule below ever reads, so the one rule supersession depends on is applied to it here.
+            if task.get("status") == "accepted":
+                errors.extend(_one_verdict_per_role_errors(task_id, task.get("acceptance")))
             # A first checkpoint that declares a task already `reviewing` moves it there as much as a later one does, so it owes the same verification; otherwise it is a way past the rule that no checkpoint after it has.
             if task.get("status") == "reviewing":
                 initial_observed = (candidate.get("worktree") or {}).get("observed") if isinstance(candidate.get("worktree"), dict) else None
@@ -1619,6 +1695,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                         first_fingerprints = {r.get("worktree_fingerprint") for r in first_reviewers if isinstance(r, dict)}
                         if len(first_fingerprints) > 1:
                             errors.append(f"{task['id']} acceptance reviewers must all have read one fingerprint at a first acceptance")
+                    errors.extend(_one_verdict_per_role_errors(task["id"], new_acceptance))
             elif new_status == "accepted" and old_status == "accepted" and old.get("acceptance") != task.get("acceptance"):
                 # An amendment moves the run's input without touching an already-accepted task, so its
                 # acceptance still names the revision it was made under. The only route back to a current
@@ -1661,6 +1738,21 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                     # through the generic fill `_autofill` already runs over every task.
                     if isinstance(added, dict) and added.get("worktree_fingerprint") != new_acc.get("worktree_fingerprint"):
                         errors.append(f"{task['id']} re-confirmation verdict must read the acceptance's own worktree_fingerprint")
+                    # A re-confirmation carries exactly what `reconfirm` writes: no other role's findings change, a `PASS` changes none of its own role's, and a `REVISE` leaves its own role a non-empty set. The changes of an unchanged acceptance (P1, P2) are not available here.
+                    if isinstance(added, dict):
+                        lane_role = _normalize_role(added.get("reviewer_role"))
+                        not_lane = lambda role: role != lane_role
+                        is_lane = lambda role: role == lane_role
+                        if _findings_of(task.get("unresolved_findings"), not_lane) != _findings_of(old.get("unresolved_findings"), not_lane):
+                            errors.append(f"{task['id']} re-confirmation can change only the findings of the role it appends, {lane_role}; another role's findings changed")
+                        if added.get("verdict") == "PASS" and _findings_of(task.get("unresolved_findings"), is_lane) != _findings_of(old.get("unresolved_findings"), is_lane):
+                            errors.append(f"{task['id']} re-confirmation PASS cannot change {lane_role}'s findings; a lane that has findings answers REVISE")
+                        if added.get("verdict") == "REVISE" and not _findings_of(task.get("unresolved_findings"), is_lane):
+                            errors.append(f"{task['id']} re-confirmation REVISE must leave {lane_role} a finding of its own")
+            # With the acceptance unchanged an accepted task's findings are frozen too, except for the two dispositions named in `_unchanged_acceptance_findings_errors`; `accepted -> correcting` is not covered, since a correction is where findings move.
+            if new_status == "accepted" and old_status == "accepted" and old.get("acceptance") == task.get("acceptance"):
+                appended_rationales = [t.get("rationale") for t in candidate_task_list if isinstance(t, dict) and t.get("id") not in previous_tasks and isinstance(t.get("rationale"), str)]
+                errors.extend(_unchanged_acceptance_findings_errors(task["id"], old.get("unresolved_findings"), task.get("unresolved_findings"), appended_rationales))
             # `dispatch_scope_fingerprint` may change on exactly three transitions: `pending -> implementing`, where `dispatch` (or `_autofill`, for any candidate that leaves it unfilled) seals it fresh, `parked -> pending`, where `unpark` drops it so the next dispatch seals again, and `parked -> withdrawn`, where `withdraw` drops it. Every other transition must carry it forward unchanged -- explicitly including `accepted -> correcting`, which is not a write-active status and so was once missed here, the gap a forged seal could pass through unchecked.
             seal_may_change = (old_status == "pending" and new_status == "implementing") or (old_status == "parked" and new_status in {"pending", "withdrawn"})
             if not seal_may_change and old.get("dispatch_scope_fingerprint") != task.get("dispatch_scope_fingerprint"):
@@ -3092,7 +3184,7 @@ def review(destination: Path, task_id: str, lanes_path: Optional[Path], verifica
 def reconfirm(destination: Path, lanes_path: Path, next_action: Optional[str]) -> None:
     """`accepted -> accepted | correcting` for the tasks an amendment left waiting for a re-confirmation lane, recording each lane's verdict from a lanes file as one checkpoint, so the lead writes no verdict into the ledger by hand.
     The file is a non-empty JSON array with one entry per task, each `{task_id, role, verdict, fresh, independent, input_sha256, findings}`, validated by `_load_review_lanes`. `input_sha256` is the hash of the amended input the lane judged and must equal the run's current one: staleness is read from content, never from time. The verdict record is built by `_lane_records` with the acceptance's own round and `worktree_fingerprint` and a `reviewed_at` read here, once.
-    An entry confirms its task when its verdict is `PASS` with no findings, or `REVISE` with findings none of which blocks: the verdict is appended to `acceptance.reviewers`, `acceptance.input_sha256` moves to the current input hash, and a `REVISE`'s findings join the findings standing from other roles as the task's `unresolved_findings`, which the validator holds to its carried-finding rules. This is what a hand-written candidate for the same route carries and what the validator holds to its re-confirmation rule, including that a `fixed` finding does not stop the lane's role answering `PASS`. A `BLOCK`, or any finding that blocks, opens a correction: the task goes `accepted -> correcting` at round r+1 with verification and acceptance cleared and the lane's findings joined to the non-blocking ones standing from roles that did not answer again, the same edge `review` takes on a BLOCK; the `--max-rounds` bound, scope collisions and the rest of that transition are the validator's own refusals.
+    An entry confirms its task when its verdict is `PASS` with no findings, or `REVISE` with findings none of which blocks: the verdict is appended to `acceptance.reviewers`, `acceptance.input_sha256` moves to the current input hash, and a `REVISE`'s findings join the findings standing from other roles as the task's `unresolved_findings`, which the validator holds to its carried-finding rules. This is what a hand-written candidate for the same route carries and what the validator holds to its re-confirmation rule, including that a `fixed` finding does not stop the lane's role answering `PASS`. A `REVISE` supersedes the role's earlier verdicts for the coherence read, which stay on record, so a role that passed the task before can record a finding; a `PASS` supersedes nothing, and a `PASS` over the role's standing finding is still refused. A `BLOCK`, or any finding that blocks, opens a correction: the task goes `accepted -> correcting` at round r+1 with verification and acceptance cleared and the lane's findings joined to the non-blocking ones standing from roles that did not answer again, the same edge `review` takes on a BLOCK; the `--max-rounds` bound, scope collisions and the rest of that transition are the validator's own refusals.
     Refused before writing: a terminal run, a lifecycle other than `active`, a task that is not accepted or is not in `_unconfirmed_task_ids` (the set completion refuses on), one named twice, an entry with `fresh` or `independent` false, a stale `input_sha256` (naming the task and both hashes), a `PASS` that carries findings, a non-`PASS` that carries none, and a finding marked `fixed`. A `PASS` over a role that already has a standing finding is the validator's refusal, with a hint appended."""
     state = _load(destination)
     at = datetime.now().astimezone().isoformat(timespec="seconds")
