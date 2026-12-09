@@ -76,7 +76,7 @@ An unavailable advisory lane is reported and nothing more: a lane that cannot bl
 
 ## The lead as Planner
 
-`--planner lead` makes the lead the Planner: `/plan --planner lead` has the lead write the first draft, `start --planner lead` records the mode as `planner: "lead"` in the run's state, and every revision is the lead's own, so no `kein:planner` is dispatched.
+`--planner lead`, or its shorthand `--lead`, makes the lead the Planner: `/plan --planner lead` has the lead write the first draft, `start --planner lead` records the mode as `planner: "lead"` in the run's state, and every revision is the lead's own, so no `kein:planner` is dispatched.
 The Architect and Critic lanes stay fresh and blind, and `--primed`, `--max-rounds` and `--reviewer` mean what they always do.
 
 Here this section outranks the rules that assume Planner is someone else:

@@ -26,7 +26,7 @@ A fresh lane reads this artifact from its path, and [review-contract.md](review-
 
 ## Two hashes
 
-State records the exact artifact SHA-256 and a review-content SHA-256 that excludes only the `Status` line.
+State records the exact artifact SHA-256 and a review-content SHA-256 that excludes the `Status` line and the routing lines (`report-to:`, `fsd-flags:`, `toss-then:`) above the first `## ` heading, which `state-schema.md` describes.
 
 A status-only transition changes the artifact hash and leaves the review hash stable, so it does not invalidate a review. Every other content change changes the review hash and invalidates every verdict, with one exception: a `fix` after approval moves the review hash and keeps the verdicts, bound to the hash the lanes read, and records the move. `amend` is the same move after `close`: the receipt's review hash follows the edited text, the move is an entry in `amendments`, and the texts before and after sit beside the run. Hashes are the authority on drift; a transcript is not.
 

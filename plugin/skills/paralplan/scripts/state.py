@@ -1151,6 +1151,9 @@ def _toss(board: Path, slug: str, owner_ruling: Optional[str], model: Optional[s
     # 6. toss.sh; the board stays as it is unless it succeeds.
     base_commit = _git_out(checkout, "rev-parse", "HEAD")
     command = ["sh", str(TOSS_SCRIPT), str(plan), "--execute", "--name", slug]
+    # A tossed execute run is the lead's unless the board's own flags name an executor, which `--lead` would contradict. The test is the `--executor` half of the substring toss.sh refuses `-l` on, so `--executor=codex` is read the same way in both places.
+    if "--executor" not in (state["execute_flags"] or ""):
+        command.append("--lead")
     if state["execute_flags"] is not None:
         command += ["--flags", state["execute_flags"]]
     if model is not None:

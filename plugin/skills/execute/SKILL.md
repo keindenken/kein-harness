@@ -1,7 +1,7 @@
 ---
 name: execute
 description: Use when a bounded code change or executable implementation plan should be carried through implementation, verification, independent review, correction, and final audit.
-argument-hint: "[plan path or task brief] [--reviewer claude|codex] [--executor claude|codex|lead] [--primed] [--max-rounds <n>]"
+argument-hint: "[plan path or task brief] [--reviewer claude|codex] [--executor claude|codex|lead] [--lead] [--primed] [--max-rounds <n>]"
 ---
 
 # Execute
@@ -25,7 +25,7 @@ Read from this working directory when the skill loaded; `ocs state-dir` answers 
 - Read [task-ledger-template.md](references/task-ledger-template.md) before normalizing input.
 - Read [review-contract.md](references/review-contract.md) before review, closure check, or final audit.
 - Read [measurement.md](references/measurement.md) when a task's completion condition is a measured number, before writing that completion condition and again before reviewing the task.
-- Read [lanes.md](references/lanes.md) only when the invocation names a vendor for a lane or `--executor lead`, or the run's state holds `executor` — `--reviewer claude,codex` for review, `--executor codex` for the implementation itself, `--executor lead` to let the lead implement a task.
+- Read [lanes.md](references/lanes.md) only when the invocation names a vendor for a lane or `--executor lead` (`--lead`), or the run's state holds `executor` — `--reviewer claude,codex` for review, `--executor codex` for the implementation itself, `--executor lead` to let the lead implement a task.
 - The command index is in [state-schema.md](references/state-schema.md), `ocs state execute --help` lists each command in one line, and `ocs state execute <command> --help` gives one command's flags.
 
 ## Entry and Resume
@@ -33,7 +33,7 @@ Read from this working directory when the skill loaded; `ocs state-dir` answers 
 1. Resolve the canonical Git worktree and run root, the latter from `ocs state-dir runs/execute`. Resume or explicitly stop any occupying nonterminal run.
 2. On resume, run `reconcile` and follow its exact next action. An input it reports changed is amended with its reason when the change was authorized, and blocked when it was not; a run does not restart because its plan moved. A transcript or old agent handle never proves completion; fingerprint drift requires inspection and fresh evidence.
 3. Apply the executability gate. Approved, Draft, and unapproved plans and bounded briefs are eligible when outcome, scope, ordering, completion conditions, and verification paths require no invented material decision. Otherwise checkpoint `blocked`, and ask the one question that would unblock it when there is one.
-4. Normalize mechanically and open the run with `start` before dispatch, passing `--primed`, `--executor lead` and `--max-rounds <n>` here when the invocation named them — all are fixed for the run's whole life. An unexpected Evidence Gate result blocks before dependent production work.
+4. Normalize mechanically and open the run with `start` before dispatch, passing `--primed`, `--executor lead` and `--max-rounds <n>` here when the invocation named them — all are fixed for the run's whole life. `--lead` is `--executor lead`: pass the long form to `start`, and refuse `--lead` beside an `--executor` naming another value. An unexpected Evidence Gate result blocks before dependent production work.
 
 ## Amendment
 

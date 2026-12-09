@@ -55,7 +55,7 @@ Eval run directories are created in the hub's `../eval/`, which is outside the r
 
 ## Development commands
 
-`dev/kein-dev help` lists these. Each purpose below is summarized from the first `#:` line of the command's file in `dev/libexec/`, and the full line is in `dev/kein-dev help`. Commands whose name starts with `check-` exit non-zero on failure. `check-execute-state`, `check-flow`, `check-fsd-flow`, `check-fsd-hooks` and `check-fsd-state` take `--list` to list their sections and `--only <name>[,<name>...]` to run only some of them.
+`dev/kein-dev help` lists these. Each purpose below is summarized from the first `#:` line of the command's file in `dev/libexec/`, and the full line is in `dev/kein-dev help`. Commands whose name starts with `check-` exit non-zero on failure. `check-execute-state`, `check-flow`, `check-fsd-flow`, `check-fsd-hooks`, `check-fsd-state` and `check-toss` take `--list` to list their sections and `--only <name>[,<name>...]` to run only some of them.
 
 | Command | Purpose |
 | :--- | :--- |
@@ -80,7 +80,8 @@ Eval run directories are created in the hub's `../eval/`, which is outside the r
 | `check-prompt-layers` | Run the prompt-layer hook for the lead and the worker under each entrypoint and override, and fail if a prompt reaches a session it must not or misses one it must. |
 | `check-ralplan-state` | Drive a full RALPLAN run through the state machine and fail if any invariant stopped holding. |
 | `check-spawn-guard` | Feed the spawn guard the worker calls it must refuse and the ones it must not, and fail if either side moved. |
-| `check-stage-flags` | Fail when fsd's `STAGE_FLAGS` table and the `argument-hint` lines of interview, ralplan, execute and fsd disagree on which stage takes which flag or what value it takes. |
+| `check-stage-flags` | Fail when fsd's `STAGE_FLAGS` table, its `STAGE_FLAG_ALIASES` and the `argument-hint` lines of interview, ralplan, execute and fsd disagree on which stage takes which flag or what value it takes. |
+| `check-toss` | Drive `toss.sh` through its modes, bundled flags, refusals, the ralplan-then-execute chain and `--in` under a stub orca, and fail if any of them stops holding. |
 | `check-waiver-lock` | Feed the waiver lock the typed lines that open it and the Bash calls it must refuse, and fail if either side moved. |
 | `eval` | Run an A/B evaluation of skill variants against a pinned fixture, or a graded case with `--case`. |
 | `render-agents` | Render the canonical role library into a vendor's agent definitions. |

@@ -75,6 +75,8 @@ STAGE_FLAGS = {
     "--primed":     {"ralplan": ("switch",), "execute": ("switch",)},
     "--max-rounds": {"ralplan": ("count",), "execute": ("count",)},
 }
+# alias -> {stage: (flag, value)}; expanded where it is parsed, so stage_flags never holds it.
+STAGE_FLAG_ALIASES = {"--lead": {"ralplan": ("--planner", "lead"), "execute": ("--executor", "lead")}}
 # The stages that can take flags, in table order, and the document line `start` reads them from.
 FLAG_STAGES = ("ralplan", "execute")
 FLAGS_LINE = re.compile(r"^fsd-flags:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
@@ -2456,9 +2458,12 @@ def _split_flags(text: str, label: str) -> List[str]:
 
 def _parse_flag_tokens(tokens: List[str], label: str, scope: Optional[str]) -> Tuple[Dict[str, Any], Dict[str, Tuple[str, Dict[str, Any]]]]:
     """One level of a flags source: the shared flags, and the `--<stage>` overrides as (the override's text, its flags).
-    `scope` names the stage an override is being parsed for, which takes only its own flags and no nested override. A switch is stored as True and every other value as the string as written."""
+    `scope` names the stage an override is being parsed for, which takes only its own flags and no nested override. A switch is stored as True and every other value as the string as written.
+    An alias such as `--lead` is a switch that sets its target flags here, both at the top level and only its own stage's in an override, so what is returned never holds it; within one level it agrees with a target flag of the same value and is refused beside one of another, in either order."""
     shared: Dict[str, Any] = {}
     overrides: Dict[str, Tuple[str, Dict[str, Any]]] = {}
+    aliased: Dict[str, str] = {}
+    seen_aliases: set = set()
     index = 0
     while index < len(tokens):
         token = tokens[index]
@@ -2466,10 +2471,25 @@ def _parse_flag_tokens(tokens: List[str], label: str, scope: Optional[str]) -> T
         name, equals, inline = token.partition("=")
         if not name.startswith("--"):
             raise ValueError(f"{label}: {token!r} is not a flag")
+        if name in STAGE_FLAG_ALIASES:
+            if equals:
+                raise ValueError(f"{label}: {name} is a switch and takes no value")
+            if name in seen_aliases:
+                raise ValueError(f"{label}: {name} is given twice")
+            seen_aliases.add(name)
+            for target_stage, (target, target_value) in STAGE_FLAG_ALIASES[name].items():
+                if scope is not None and target_stage != scope:
+                    continue
+                if target in shared and shared[target] != target_value:
+                    raise ValueError(f"{label}: {name} sets {target} {target_value}, which {target} {shared[target]} contradicts")
+                if target not in shared:
+                    shared[target] = target_value
+                    aliased[target] = name
+            continue
         stage = name[2:]
         is_override = stage in FLAG_STAGES
         if not is_override and name not in STAGE_FLAGS:
-            raise ValueError(f"{label}: {name} is not a flag any stage takes; the flags are {', '.join(STAGE_FLAGS)}, and --{' or --'.join(FLAG_STAGES)} gives one stage its own")
+            raise ValueError(f"{label}: {name} is not a flag any stage takes; the flags are {', '.join([*STAGE_FLAGS, *STAGE_FLAG_ALIASES])}, and --{' or --'.join(FLAG_STAGES)} gives one stage its own")
         if is_override and scope is not None:
             raise ValueError(f"{label}: --{stage} cannot be nested inside the override for {scope}")
         if scope is not None and scope not in STAGE_FLAGS[name]:
@@ -2492,6 +2512,10 @@ def _parse_flag_tokens(tokens: List[str], label: str, scope: Optional[str]) -> T
             if not inner:
                 raise ValueError(f"{label}: --{stage} names no flags")
             overrides[stage] = (value, _parse_flag_tokens(inner, f"{label} --{stage}", stage)[0])
+        elif name in aliased:
+            if value != shared[name]:
+                raise ValueError(f"{label}: {aliased[name]} sets {name} {shared[name]}, which {name} {value} contradicts")
+            del aliased[name]
         elif name in shared:
             raise ValueError(f"{label}: {name} is given twice")
         else:

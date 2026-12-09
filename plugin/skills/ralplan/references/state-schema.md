@@ -20,7 +20,7 @@ Active, blocked, and interrupted state uses exactly these top-level fields:
   "plan": {
     "path": "/absolute/target/.agents/kein/plans/boundary.md",
     "artifact_sha256": "<exact file hash>",
-    "review_sha256": "<hash excluding the Status line>",
+    "review_sha256": "<hash excluding the Status line and the routing lines>",
     "status": "Draft"
   },
   "phase": "drafted",
@@ -63,8 +63,11 @@ ocs state ralplan fix     <state.json> (--findings <file> | --fixed <lane key>#<
 ocs state ralplan close   <state.json>                    # compact to the receipt
 ocs state ralplan abort   <state.json> --reason <text>
 ocs state ralplan amend   <state.json> --reason <text> [--before <file>]  # after close: a mechanical edit to the approved plan, recorded with its texts and diff
+ocs state ralplan header-line <plan.md> <key> [<value>] [--get]  # write, replace or delete a routing line (report-to, fsd-flags, toss-then) above the first `## ` heading without moving the review hash; --get prints it
 ocs state ralplan approved <plan.md> [--run-root <run-root>]  # exit 0 when the plan's latest run approved its current text or no run names the plan, else exit 1 with one line naming the run that stands in the way; changes no run state
 ```
+
+`header-line` is the one writer of the routing lines toss puts above a document's first `## ` heading (`report-to:`, `fsd-flags:`, `toss-then:`): they route a run and are not plan content, so `review_text` leaves each whole line out of `review_sha256` wherever it stands above that heading, and a line of those keys below it stays hashed. A write replaces the key's first line in place and deletes any further ones, or inserts `<key>: <value>` directly after the header's last non-blank line, touching no blank line, so the review hash does not move; no value deletes the key's lines, and `--get` prints the first line's value (empty when there is none) and writes nothing. A document with no `## ` heading is all header.
 
 `approved` reads each `state.json` under the run root by its bytes. A run root or a state whose bytes cannot be read is refused; a state whose bytes do not parse as a JSON object is refused only when they hold the plan's file name (raw or as JSON escapes it) and is otherwise skipped with a notice on stderr, `<state> cannot be parsed and does not mention <file name>; skipped`; a state that parses and fails validation is refused only when it names the plan.
 

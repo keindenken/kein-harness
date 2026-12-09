@@ -55,7 +55,7 @@ Execute는 계획 또는 범위가 정해진 작업 브리프를 받습니다. �
 
 각 리뷰어는 자기 보고서를 디스크에 직접 제출하고, 리드는 리뷰어마다 요약 한 줄(`code-reviewer REVISE critical=0/0 important=1/0 minor=0/0`)만 읽습니다. 이 줄에는 건수만 있고 주장은 없습니다. 보고서의 경로는 런의 배치에서 나옵니다. `review --roles`는 제출된 보고서를 직접 가져가고, executor에게는 그 경로를 넘깁니다. 리뷰어는 서로의 보고서를 읽을 수 없습니다. 훅이 막으며, 잠금이 아니라 속도 방지턱입니다([설정](../reference/configuration.md) 참고).
 
-`--reviewer claude|codex`와 `--executor claude|codex`는 레인을 Codex로 옮깁니다. `--executor lead`는 리드가 작업의 범위 안에서 읽은 파일을 인용하며 작업을 직접 구현하거나 `kein:executor`에 위임할 수 있게 하며, `--executor codex`와는 함께 쓸 수 없습니다. `--max-rounds <n>`은 수정 라운드를 제한하고, 상한에 이르렀는데도 `BLOCK`이 열려 있는 작업은 승인되지 않고 사용자에게 보고됩니다.
+`--reviewer claude|codex`와 `--executor claude|codex`는 레인을 Codex로 옮깁니다. `--executor lead`(또는 `--lead`)는 리드가 작업의 범위 안에서 읽은 파일을 인용하며 작업을 직접 구현하거나 `kein:executor`에 위임할 수 있게 하며, `--executor codex`와는 함께 쓸 수 없습니다. `--max-rounds <n>`은 수정 라운드를 제한하고, 상한에 이르렀는데도 `BLOCK`이 열려 있는 작업은 승인되지 않고 사용자에게 보고됩니다.
 
 ## fsd: 전체 흐름을 무인으로
 
@@ -78,18 +78,21 @@ Execute는 계획 또는 범위가 정해진 작업 브리프를 받습니다. �
 
 ```
 /kein:toss .agents/kein/requirements/260101-export-json.md export-json
-/kein:toss .agents/kein/plans/export-json.md --execute --model sonnet:medium
+/kein:toss .agents/kein/requirements/260101-export-json.md -rx
+/kein:toss .agents/kein/requirements/260101-export-json.md -r
+/kein:toss .agents/kein/plans/export-json.md -x --model sonnet:medium
+/kein:toss <worktree>/.agents/kein/plans/export-json.md -x --in <worktree>
 ```
 
-`/kein:toss <requirements or plan path> [--fsd | --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]`는 이 체크아웃의 브랜치의 하위로 새 Orca 워크트리를 만들고, 문서를 그곳에 복사하고, 그 안에서 Claude 세션을 시작하고, 어디로 갔는지 보고한 뒤 멈춥니다. 런을 기다릴 필요가 없으며, 런이 살아 있는 동안 이 세션은 그 워크트리를 건드리면 안 됩니다. 새 세션은 그 문서만 보므로, 문서가 브리프 전체를 담고 있어야 합니다.
+`/kein:toss <requirements or plan path> [-f | -r | -x | -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [worktree name] [flags of the run]`는 이 체크아웃의 브랜치의 하위로 새 Orca 워크트리를 만들고, 문서를 그곳에 복사하고, 그 안에서 Claude 세션을 시작하고, 어디로 갔는지 보고한 뒤 멈춥니다. 런을 기다릴 필요가 없으며, 런이 살아 있는 동안 이 세션은 그 워크트리를 건드리면 안 됩니다. 새 세션은 그 문서만 보므로, 문서가 브리프 전체를 담고 있어야 합니다.
 
-`--fsd`(기본)는 `/kein:fsd <path>`를 `opus:medium`으로 시작합니다. `--execute`는 인터뷰와 계획을 이 세션에서 이미 끝냈고 새 세션은 만들기만 할 때 `/kein:execute <path> --executor lead`를 `sonnet:high`로 시작합니다. `--model`은 모델과, 콜론 뒤에 effort를 지정합니다(`opus:high`, `sonnet:medium`).
+`-f`(`--fsd`, 기본)는 `/kein:fsd <path>`를 `opus:medium`으로 시작합니다. `-r`(`--ralplan`)은 `/kein:ralplan <path>`를 `opus:medium`으로 시작합니다. `-x`(`--execute`)는 인터뷰와 계획을 이 세션에서 이미 끝냈고 새 세션은 만들기만 할 때 `/kein:execute <path>`를 `sonnet:high`로 시작합니다. `-rx`는 ralplan을 돌리고, 계획이 승인되면 같은 워크트리에서 execute를 이어서 돌리며, execute 런은 이 세션에 보고합니다. `-l`(`--lead`)은 런에 `--lead`를 붙여, 플래너나 executor를 디스패치하는 대신 리드가 계획을 직접 쓰거나(`-r`) 작업을 직접 구현할 수 있게(`-x`) 합니다. `-x --in <worktree>`는 새 워크트리 대신 기존 워크트리에서 execute 런을 시작하며, 계획은 그 워크트리 안의 경로로 지정하고(`<worktree>`는 `-r` 토스가 출력한 `worktree:` 줄입니다), `-r`로 계획을 쓰고 읽은 뒤 `-x --in`으로 가는 경로를 위한 것입니다. 짧은 플래그는 묶을 수 있고(`-rxl`), `-f`는 `-r`, `-x`와 함께 쓸 수 없습니다. `--model`은 모델과, 콜론 뒤에 effort를 지정하며(`opus:high`, `sonnet:medium`), `-rx`에서는 ralplan용과 execute용을 `opus:high,sonnet:medium`처럼 최대 둘까지 받고, 하나만 주면 execute는 `sonnet:high`를 유지합니다.
 
-런에 플래그를 주려면 워크트리 이름 뒤에 덧붙입니다. `--fsd`에서는 시작된 세션이 경로만 보므로, 플래그는 문서를 복사하기 전에 문서의 첫 `##` 제목 위에 `fsd-flags: <flags>` 줄로 쓰이고, 런은 시작할 때 거기서 플래그를 읽습니다. 한 줄을 서로 다른 단계에서 시작하는 런의 문서들에 넣을 수 있습니다. 그 런이 실행하지 않는 단계만 받을 플래그는 거부되지 않고 알림과 함께 버려지기 때문입니다. `--execute`에서는 플래그가 프롬프트의 명령 뒤에 붙습니다.
+런에 플래그를 주려면 워크트리 이름 뒤에 덧붙입니다. `--fsd`에서는 시작된 세션이 경로만 보므로, 플래그는 문서를 복사하기 전에 문서의 첫 `##` 제목 위에 `fsd-flags: <flags>` 줄로 쓰이고, 런은 시작할 때 거기서 플래그를 읽습니다. 한 줄을 서로 다른 단계에서 시작하는 런의 문서들에 넣을 수 있습니다. 그 런이 실행하지 않는 단계만 받을 플래그는 거부되지 않고 알림과 함께 버려지기 때문입니다. `-r`과 `-x`에서는 플래그가 프롬프트의 명령 뒤에 붙고, `-rx`는 ralplan과 execute가 같은 플래그를 받지 않으므로 플래그를 받지 않습니다. `-l`은 `-f`에서는 `fsd-flags:` 줄의 플래그 앞에, `-r`과 `-x`에서는 프롬프트에 `--lead`를 넣으며, 플래그가 `--planner`나 `--executor`를 지정하면 거부됩니다.
 
-런은 이 세션에 결과를 보고합니다. 끝나거나 질문에서 멈추면 `orca orchestration send`로 요약을 이 터미널에 메일로 보내고, 메일은 이 세션이 유휴일 때 닿습니다. Orca 안에서만 되며, 밖에서는 스크립트가 `report-to: none`을 출력하고 돌아오는 것이 없습니다.
+런은 이 세션에 결과를 보고합니다. 끝나거나 질문에서 멈추면 `orca orchestration send`로 요약을 이 터미널에 메일로 보내고, 메일은 이 세션이 유휴일 때 닿습니다. Orca 안에서만 되며, 밖에서는 스크립트가 `report-to: none`을 출력하고 돌아오는 것이 없습니다. `-rx`에서는 ralplan 세션이 마지막 단계로 `toss.sh --then`을 통해 execute 런을 시작합니다. 이것은 토스가 문서에 쓴 `toss-then:` 줄을 읽으므로, execute 런은 ralplan 세션이 아니라 이 세션에 보고합니다.
 
-Orca가 설치되어 실행 중이어야 합니다. 세션은 `orca agent launch`로 시작하며 Orca의 오케스트레이션 설정은 필요하지 않습니다. Orca가 `ready`인지는 `ocs doctor`가 알려 줍니다. `--fsd`에 아이디어만 주면 먼저 그것을 요구사항 파일로 씁니다.
+Orca가 설치되어 실행 중이어야 합니다. 세션은 `orca agent launch`로 시작하며 Orca의 오케스트레이션 설정은 필요하지 않습니다. Orca가 `ready`인지는 `ocs doctor`가 알려 줍니다. `-f`에 아이디어만 주면 먼저 그것을 요구사항 파일로 씁니다.
 
 ## paralplan: 여러 계획을 한꺼번에
 
