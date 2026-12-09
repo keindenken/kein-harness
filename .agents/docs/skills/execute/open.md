@@ -208,3 +208,11 @@ The state does not record what a finding judged. Candidates: stamp each re-confi
 `reconfirm`'s `BLOCK` path always writes `accepted -> correcting` at round r+1, and the validator refuses that edge at the bound (`cannot open round`), where `review` writes a blocked checkpoint instead. An accepted task can hold neither a `BLOCK` verdict nor a blocking finding, so at the bound the lead can only abort or record something false. A `REVISE` is always recordable since the supersession change; only the `BLOCK` at the bound is not.
 
 **Reopen when** a lead meets a re-confirmation `BLOCK` at the bound, or `reconfirm` gains a blocked route like `review`'s.
+
+## Left open by `reconfirm-latest-verdict`'s final audit — raised 2026-12-09
+
+- No pin covers the half of permit P2 where the finding moves to a task appended in the same checkpoint; the code was read and is correct, the check does not hold it.
+- A re-confirmation `REVISE` may replace its role's findings with any non-empty set, so a reworded or narrowed set passes.
+- P2 matches the claim as a substring of the appended task's rationale, and that rationale is not frozen afterwards.
+
+Reopen when: an execute run shows one of these in practice, or the next change to the findings freeze.
