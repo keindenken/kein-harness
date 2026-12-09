@@ -6478,6 +6478,21 @@ def _section_stage_flags_start():
         _sf_expect("a bare switch through the equals form", base, "an idea", {"ralplan": {"--primed": True}, "execute": {"--primed": True}}, flags="--primed")
         _sf_expect("a lead planner", base, str(plain_requirements), {"ralplan": {"--planner": "lead"}}, flags="--planner lead")
 
+        # `--lead` is `--planner lead --executor lead`, expanded where it is parsed, so the state is the long form's.
+        lead_both = {"ralplan": {"--planner": "lead"}, "execute": {"--executor": "lead"}}
+        _sf_expect("--lead on the command line", base, str(plain_requirements), lead_both, flags="--lead")
+        _sf_expect("the long form of --lead", base, str(plain_requirements), lead_both, flags="--planner lead --executor lead")
+        lead_document = base / "req-lead.md"
+        _sf_requirements(lead_document, line="--lead")
+        _sf_expect("--lead on the document's line", base, str(lead_document), lead_both)
+        _sf_expect("--lead beside the same value", base, str(plain_requirements), lead_both, flags="--lead --executor lead")
+        _sf_expect("the same value before --lead", base, str(plain_requirements), lead_both, flags="--executor lead --lead")
+        _sf_expect("--lead beside an execute override", base, str(plain_requirements), {"ralplan": {"--planner": "lead"}, "execute": {"--executor": "codex"}}, flags="--lead --execute '--executor codex'")
+        _sf_expect("--lead in a ralplan override", base, str(plain_requirements), {"ralplan": {"--planner": "lead"}}, flags="--ralplan '--lead'")
+        _sf_expect("--lead in an execute override", base, str(plain_requirements), {"execute": {"--executor": "lead"}}, flags="--execute '--lead'")
+        _sf_expect("--lead on a plan input", base, str(approved_plan), {"execute": {"--executor": "lead"}}, flags="--lead",
+                   notices=("fsd: --planner lead dropped: only ralplan takes it, and this run skips ralplan",))
+
         # The full precedence over a document whose line is a shared flag plus an override.
         override_document = base / "req-override.md"
         _sf_requirements(override_document, line="--reviewer codex --ralplan '--reviewer claude,codex'")
@@ -6507,6 +6522,11 @@ def _section_stage_flags_start():
             ("an empty override", "--ralplan ''", "names no flags"),
             ("a switch with a value", "--primed=yes", "takes no value"),
             ("an unbalanced quote", "--ralplan '--primed", "does not parse"),
+            ("--lead before another executor", "--lead --executor codex", "--lead sets --executor lead, which --executor codex contradicts"),
+            ("--lead after another executor", "--executor codex --lead", "--lead sets --executor lead, which --executor codex contradicts"),
+            ("--lead before another planner", "--lead --planner codex", "--lead sets --planner lead, which --planner codex contradicts"),
+            ("--lead given twice", "--lead --lead", "--lead is given twice"),
+            ("--lead with a value", "--lead=yes", "--lead is a switch and takes no value"),
             ("a duplicate vendor", "--reviewer codex,codex", "listed twice"),
             ("an empty vendor suffix", "--reviewer codex:", "has a suffix this stage does not take"),
             ("an empty suffix for execute only", "--execute '--reviewer claude,codex:'", "execute refuses --reviewer claude,codex:"),

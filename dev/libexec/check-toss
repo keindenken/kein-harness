@@ -1,0 +1,574 @@
+#!/usr/bin/env python3
+#: Drive toss.sh through its modes, bundled flags, refusals, the ralplan-then-execute chain and `--in` under a stub orca, and fail if any of them stops holding; --list prints its sections and --only <name>[,<name>...] runs just those.
+#
+# Every case builds its own scratch git repository and a stub `orca` on PATH that answers `status`, `worktree create`, `agent launch` and `terminal list` and records every call, so toss.sh runs end to end without Orca.
+# The ralplan runs the approval gate reads are made with the real `ocs state ralplan`, and the routing lines are written by the same `header-line` subcommand toss.sh calls.
+# Three behaviours of the chain live only in skill text (the refusal of `--lead` beside another executor in ralplan and execute, the tossed-run report in ralplan, and the order `close`, commit, `--then`, send), which this check cannot reach; what it holds is the script half: `--then` refuses a consumed, foreign or malformed line, and the gate refuses an open run.
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(os.environ["KEIN_ROOT"])
+TOSS = ROOT / "skills" / "toss" / "scripts" / "toss.sh"
+TOSS_SKILL = ROOT / "skills" / "toss" / "SKILL.md"
+RALPLAN = ROOT / "skills" / "ralplan" / "scripts" / "state.py"
+SCRIPT_NAME = "check-toss"
+failures = []
+# `worktree create` makes a real worktree on a branch named for the slug; `agent launch` fails while ORCA_STUB_FAIL_LAUNCH names an existing file, and deletes the toss-then: lines of the file ORCA_STUB_STEAL names, as a second --then that got there first would.
+ORCA_STUB = """#!/bin/sh
+printf '%s\\n' "$*" >> "$ORCA_STUB_LOG"
+case "$1" in
+  status) echo '{"ok":true}' ;;
+  worktree)
+    shift 2
+    name='' parent='' base=''
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        --name) name=$2; shift 2 ;;
+        --parent-worktree) parent=${2#path:}; shift 2 ;;
+        --base-branch) base=$2; shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    path="$ORCA_STUB_WORKTREES/$name"
+    git -C "$parent" worktree add -q -b "$name" "$path" "$base" >&2 || exit 1
+    printf '{"ok":true,"result":{"worktree":{"id":"wt-%s","path":"%s"}}}\\n' "$name" "$path"
+    ;;
+  agent)
+    [ -e "$ORCA_STUB_FAIL_LAUNCH" ] && exit 1
+    [ -n "$ORCA_STUB_STEAL" ] && sed -i.bak '/^toss-then:/d' "$ORCA_STUB_STEAL"
+    printf '{"ok":true,"result":{"outcome":{"handle":"term_%s"},"prompt":{"outcome":"sent"}}}\\n' "$(basename "$PWD")"
+    ;;
+  terminal)
+    [ "$2" = list ] && printf '{"ok":true,"result":{"terminals":[{"handle":"term_blank","title":"Terminal 1"}]}}\\n'
+    ;;
+  *) exit 1 ;;
+esac
+"""
+SCRATCH = Path(tempfile.mkdtemp(prefix="check-toss-")).resolve()
+REQUIREMENTS = ".agents/kein/requirements/r.md"
+PLAN = ".agents/kein/plans/p.md"
+
+
+def fail(message):
+    failures.append(message)
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def header_lines(path):
+    """The lines above the document's first `## ` heading."""
+    text = Path(path).read_text()
+    heading = re.search(r"^## ", text, re.MULTILINE)
+    return (text[:heading.start()] if heading else text).splitlines()
+
+
+def header_value(path, key):
+    """The value of the key's line above the first heading, or None."""
+    for line in header_lines(path):
+        if line.startswith(f"{key}:"):
+            return line[len(key) + 1:].strip()
+    return None
+
+
+def requirements_text(lines=()):
+    return "# Requirements\n\nDate: 2026-01-01\n" + "".join(f"{line}\n" for line in lines) + "\n## Context\n\nbody\n"
+
+
+def plan_text(status="Approved — approved check", lines=()):
+    return f"# Plan\n\nStatus: {status}\n" + "".join(f"{line}\n" for line in lines) + "\n## Context\n\nbody\n"
+
+
+class Env:
+    """A scratch git repository holding a requirements document and a plan, with a stub orca on PATH."""
+
+    count = 0
+
+    def __init__(self, name):
+        Env.count += 1
+        self.base = SCRATCH / f"{Env.count:02d}-{name}"
+        self.repo = self.base / "repo"
+        self.repo.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True, capture_output=True)
+        git(self.repo, "config", "user.email", "check@example.invalid")
+        git(self.repo, "config", "user.name", "check")
+        (self.repo / "README.md").write_text("hello\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "first")
+        self.stub = self.base / "stub"
+        self.wts = self.base / "wts"
+        self.log = self.base / "orca.log"
+        self.fail_launch = self.base / "fail-launch"
+        self.stub.mkdir()
+        self.wts.mkdir()
+        (self.stub / "orca").write_text(ORCA_STUB)
+        (self.stub / "orca").chmod(0o755)
+        self.write(REQUIREMENTS, requirements_text())
+        self.write(PLAN, plan_text())
+
+    def write(self, rel, text, repo=None):
+        path = (repo or self.repo) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def environ(self, extra=None):
+        env = dict(os.environ)
+        env["KEIN_STATE_ROOT"] = str(self.repo)
+        env.pop("CLAUDE_PROJECT_DIR", None)
+        env["PATH"] = f"{self.stub}{os.pathsep}{env['PATH']}"
+        env.update(ORCA_STUB_LOG=str(self.log), ORCA_STUB_WORKTREES=str(self.wts), ORCA_STUB_FAIL_LAUNCH=str(self.fail_launch), ORCA_TERMINAL_HANDLE="term_caller")
+        for key, value in (extra or {}).items():
+            if value is None:
+                env.pop(key, None)
+            else:
+                env[key] = value
+        return env
+
+    def toss(self, *args, cwd=None, extra=None):
+        return subprocess.run(["sh", str(TOSS), *args], cwd=str(cwd or self.repo), env=self.environ(extra), capture_output=True, text=True)
+
+    def calls(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
+
+    def launch(self):
+        """The one `agent launch` call, or None."""
+        launches = [call for call in self.calls() if call.startswith("agent launch")]
+        return launches[-1] if launches else None
+
+    def worktree_path(self, name):
+        return self.wts / name
+
+    def ralplan(self, *args):
+        result = subprocess.run([sys.executable, str(RALPLAN), *args], cwd=str(self.repo), env=self.environ(), capture_output=True, text=True)
+        if result.returncode != 0:
+            raise RuntimeError(f"ralplan {args[0]} failed: {result.stderr.strip()}")
+        return result
+
+    def plan_run(self, plan_rel, run_root, slug, final, repo=None):
+        """A ralplan run on the plan: `completed` leaves the plan approved, `open` leaves a run that is still open."""
+        repo = repo or self.repo
+        plan = repo / plan_rel
+        state = run_root / slug / "state.json"
+        plan.write_text(plan_text("Draft"))
+        self.ralplan("start", str(state), "--plan", str(plan), "--summary", slug, "--lanes", "architect@claude,critic@claude", "--repository", str(repo), "--working-directory", str(repo))
+        if final == "open":
+            return
+        plan.write_text(plan_text("In Review"))
+        self.ralplan("open", str(state))
+        plan.write_text(plan_text("Approved — approved check"))
+        self.ralplan("approve", str(state))
+        self.ralplan("close", str(state))
+
+
+def expect(label, result, code, *needles, stream="stderr"):
+    if result.returncode != code:
+        fail(f"{label}: exit {result.returncode}, expected {code}; stderr: {result.stderr.strip()}")
+    text = getattr(result, stream)
+    for needle in needles:
+        if needle not in text:
+            fail(f"{label}: {stream} {text.strip()!r} does not hold {needle!r}")
+
+
+def refused(label, env, args, *needles, cwd=None, extra=None):
+    """A refusal of input: exit 2, a message, and no orca call at all."""
+    result = env.toss(*args, cwd=cwd, extra=extra)
+    expect(label, result, 2, *needles)
+    if env.calls():
+        fail(f"{label}: orca was asked for {env.calls()} before the refusal")
+    return result
+
+
+def launched(label, env, args, prompt, model, effort, target=None, cwd=None, extra=None):
+    """A launch: exit 0 and one `agent launch` call with the prompt, the model and the effort."""
+    result = env.toss(*args, cwd=cwd, extra=extra)
+    expect(label, result, 0)
+    call = env.launch()
+    if call is None:
+        fail(f"{label}: no agent launch call; stderr: {result.stderr.strip()}")
+        return result
+    for needle in (f"--prompt {prompt} --json", f"--model {model}", f"--effort {effort}") + ((f"--worktree {target}",) if target else ()):
+        if needle not in call:
+            fail(f"{label}: the launch call {call!r} does not hold {needle!r}")
+    return result
+
+
+def normalized(env, text):
+    return text.replace(str(env.base), "BASE").replace(str(env.base.resolve()), "BASE")
+
+
+def snapshot(env, name, doc_rel):
+    """What a toss left behind, with the scratch directory taken out: its orca calls, and the header lines and bytes of the document in the worktree it made."""
+    copy = env.worktree_path(name) / doc_rel
+    return {
+        "calls": [normalized(env, call) for call in env.calls()],
+        "copy": [normalized(env, line) for line in (header_lines(copy) if copy.exists() else [])],
+        "original": [normalized(env, line) for line in header_lines(env.repo / doc_rel)],
+    }
+
+
+def section_modes():
+    env = Env("modes-default")
+    launched("the default mode", env, [REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium", target="id:wt-r")
+    env = Env("modes-f")
+    launched("-f", env, ["-f", REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium")
+    env = Env("modes-r")
+    launched("-r", env, ["-r", REQUIREMENTS], f"/kein:ralplan {REQUIREMENTS}", "opus", "medium")
+    env = Env("modes-x")
+    launched("-x", env, ["-x", PLAN], f"/kein:execute {PLAN}", "sonnet", "high")
+    if " --executor" in env.launch() or " --lead" in env.launch():
+        fail(f"-x added an executor or a lead on its own: {env.launch()!r}")
+    # An idea file with no heading and no final newline takes the report-to: line like any other document.
+    env = Env("modes-idea")
+    env.write(".agents/kein/requirements/idea.md", "do the thing")
+    launched("a one-line document with no final newline", env, [".agents/kein/requirements/idea.md"], "/kein:fsd .agents/kein/requirements/idea.md", "opus", "medium", extra={"ORCA_TERMINAL_HANDLE": "term_caller"})
+    idea_copy = env.worktree_path("idea") / ".agents/kein/requirements/idea.md"
+    if header_value(idea_copy, "report-to") != "term_caller" or not idea_copy.read_text().endswith("do the thing"):
+        fail(f"a document with no final newline did not take the report-to: line cleanly: {idea_copy.read_text()!r}")
+    env = Env("modes-xl")
+    launched("-x -l", env, ["-x", "-l", PLAN], f"/kein:execute {PLAN} --lead", "sonnet", "high")
+    env = Env("modes-rl")
+    launched("-r -l", env, ["-r", "-l", REQUIREMENTS], f"/kein:ralplan {REQUIREMENTS} --lead", "opus", "medium")
+    env = Env("modes-xflags")
+    launched("-x --flags", env, ["-x", "--flags", "--primed", PLAN], f"/kein:execute {PLAN} --primed", "sonnet", "high")
+    env = Env("modes-xlflags")
+    launched("-x -l --flags", env, ["-x", "-l", "--flags", "--max-rounds 3", PLAN], f"/kein:execute {PLAN} --lead --max-rounds 3", "sonnet", "high")
+
+    # -f -l writes --lead into the document's fsd-flags: line, ahead of the flags that line would carry anyway.
+    env = Env("modes-fl")
+    launched("-f -l", env, ["-f", "-l", REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium")
+    for where in (env.repo, env.worktree_path("r")):
+        if header_value(where / REQUIREMENTS, "fsd-flags") != "--lead":
+            fail(f"-f -l wrote fsd-flags: {header_value(where / REQUIREMENTS, 'fsd-flags')!r} into {where}, expected '--lead'")
+    env = Env("modes-fl-flags")
+    launched("-f -l --flags", env, ["-f", "-l", "--flags", "--primed", REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium")
+    if header_value(env.repo / REQUIREMENTS, "fsd-flags") != "--lead --primed":
+        fail(f"-f -l --flags '--primed' wrote {header_value(env.repo / REQUIREMENTS, 'fsd-flags')!r}")
+    env = Env("modes-fl-own")
+    env.write(REQUIREMENTS, requirements_text(["fsd-flags: --primed --max-rounds 3"]))
+    launched("-f -l over a document's own flags", env, ["-f", "-l", REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium")
+    if header_value(env.repo / REQUIREMENTS, "fsd-flags") != "--lead --primed --max-rounds 3":
+        fail(f"-f -l over a document's own flags wrote {header_value(env.repo / REQUIREMENTS, 'fsd-flags')!r}, expected the document's flags behind --lead")
+    env = Env("modes-fl-replace")
+    env.write(REQUIREMENTS, requirements_text(["fsd-flags: --primed --max-rounds 3"]))
+    launched("-f --flags over a document's own flags", env, ["-f", "--flags", "--reviewer codex", REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium")
+    if header_value(env.repo / REQUIREMENTS, "fsd-flags") != "--reviewer codex":
+        fail(f"-f --flags did not replace the document's line: {header_value(env.repo / REQUIREMENTS, 'fsd-flags')!r}")
+    env = Env("modes-f-plain")
+    text = requirements_text(["fsd-flags: --primed --max-rounds 3"])
+    env.write(REQUIREMENTS, text)
+    launched("-f with neither -l nor --flags", env, ["-f", REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium")
+    if (env.repo / REQUIREMENTS).read_text() != text:
+        fail("-f with neither -l nor --flags changed the document's bytes")
+
+    # A toss that is not a chain strips a toss-then: line from the document the session reads, so a stale one never chains a run that was not tossed as one.
+    stale = "toss-then: /somewhere -x --model sonnet:high"
+    for flag, rel, text in (("-r", REQUIREMENTS, requirements_text([stale])), ("-x", PLAN, plan_text(lines=[stale])), ("-f", REQUIREMENTS, requirements_text([stale]))):
+        env = Env(f"modes-strip{flag}")
+        env.write(rel, text)
+        expect(f"{flag} over a stale toss-then line", env.toss(flag, rel), 0)
+        copy = next(env.wts.iterdir()) / rel
+        if header_value(copy, "toss-then") is not None:
+            fail(f"{flag} left a toss-then: line in the copy the session reads")
+        if header_value(env.repo / rel, "toss-then") != "/somewhere -x --model sonnet:high":
+            fail(f"{flag} changed the original document's toss-then: line")
+    env = Env("modes-strip-here")
+    env.write(REQUIREMENTS, requirements_text([stale]))
+    expect("-r --here over a stale toss-then line", env.toss("-r", "--here", REQUIREMENTS), 0)
+    if header_value(env.repo / REQUIREMENTS, "toss-then") is not None:
+        fail("-r --here left a toss-then: line in the document the session reads")
+
+    # The report keeps the lines paralplan parses.
+    env = Env("modes-report")
+    result = env.toss("-r", REQUIREMENTS)
+    fields = dict(line.split(": ", 1) for line in result.stdout.splitlines() if ": " in line)
+    wanted = {"mode": "ralplan", "model": "opus:medium", "worktree": str(env.worktree_path("r")), "handle": "term_r", "prompt": "sent", "document": REQUIREMENTS, "report-to": "term_caller"}
+    if fields != wanted:
+        fail(f"the report is {fields}, expected {wanted}")
+
+
+def section_bundling():
+    pairs = (
+        (["-rxl", REQUIREMENTS], ["--ralplan", "--execute", "--lead", REQUIREMENTS]),
+        (["-xl", PLAN], ["--execute", "--lead", PLAN]),
+        (["-lr", REQUIREMENTS], ["-r", "-l", REQUIREMENTS]),
+    )
+    for index, (short, long_form) in enumerate(pairs):
+        snapshots = []
+        for form, args in (("short", short), ("long", long_form)):
+            env = Env(f"bundle{index}-{form}")
+            doc = args[-1]
+            result = env.toss(*args)
+            if result.returncode != 0:
+                fail(f"{' '.join(args)} exited {result.returncode}: {result.stderr.strip()}")
+            snapshots.append(snapshot(env, Path(doc).stem, doc))
+        if snapshots[0] != snapshots[1]:
+            fail(f"{' '.join(short)} did not make the calls and header lines of {' '.join(long_form)}: {snapshots[0]} against {snapshots[1]}")
+    for args, needle in ((["-q", REQUIREMENTS], "unknown option -q"), (["-rq", REQUIREMENTS], "unknown option -q")):
+        refused(f"toss.sh {' '.join(args)}", Env("bundle-unknown"), args, needle)
+
+
+def section_exclusions():
+    other = Env("exclusions-other")
+    other_wt = other.repo
+    cases = [
+        ("-f -r", ["-f", "-r", REQUIREMENTS], "-f excludes -r and -x"),
+        ("-fx", ["-fx", PLAN], "-f excludes -r and -x"),
+        ("-l --flags '--executor codex'", ["-l", "--flags", "--executor codex", REQUIREMENTS], "--planner or --executor"),
+        ("-l --flags '--planner lead'", ["-l", "--flags", "--planner lead", REQUIREMENTS], "--planner or --executor"),
+        ("-x -l --flags '--executor codex'", ["-x", "-l", "--flags", "--executor codex", PLAN], "--planner or --executor"),
+        ("--in with an empty worktree", ["-x", "--in", "", PLAN], "--in needs the path of a worktree"),
+        ("--then with an empty document", ["-x", "--then", "", PLAN], "--then needs the path of the requirements document"),
+        ("--flags exactly --get", ["-f", "--flags", "--get", REQUIREMENTS], "routing-line writer reads as an option"),
+        ("-l --flags '--executor=codex'", ["-l", "--flags", "--executor=codex", REQUIREMENTS], "--planner or --executor"),
+        ("-l --flags with an executor inside a quoted --execute override", ["-l", "--flags", "--execute '--executor codex'", REQUIREMENTS], "--planner or --executor"),
+        ("-l --flags with a planner inside a quoted --ralplan override", ["-l", "--flags", '--ralplan "--planner codex"', REQUIREMENTS], "--planner or --executor"),
+        ("-rx --flags", ["-rx", "--flags", "--primed", REQUIREMENTS], "-r, then -x --in"),
+        ("--model a,b without -rx", ["-r", "--model", "opus,sonnet", REQUIREMENTS], "one model outside -rx"),
+        ("--model with three models under -rx", ["-rx", "--model", "a,b,c", REQUIREMENTS], "at most two models"),
+        ("a bad model under -rx", ["-rx", "--model", "opus:medium,bad model", REQUIREMENTS], "bad model"),
+        ("-rx with --in", ["-rx", "--in", str(other_wt), REQUIREMENTS], "--in goes with -x alone"),
+        ("--in with -r", ["-r", "--in", str(other_wt), REQUIREMENTS], "--in goes with -x alone"),
+        ("--in with -f", ["-f", "--in", str(other_wt), REQUIREMENTS], "--in goes with -x alone"),
+        ("--in with the default mode", ["--in", str(other_wt), REQUIREMENTS], "--in goes with -x alone"),
+        ("--in with --here", ["-x", "--in", str(other_wt), "--here", PLAN], "--in goes with -x alone"),
+        ("--in with --name", ["-x", "--in", str(other_wt), "--name", "x", PLAN], "--in goes with -x alone"),
+    ]
+    for label, args, needle in cases:
+        refused(label, Env("exclusions"), args, needle)
+    env = Env("exclusions-fl-own")
+    env.write(REQUIREMENTS, requirements_text(["fsd-flags: --executor codex"]))
+    refused("-f -l over a document whose fsd-flags: names an executor", env, ["-f", "-l", REQUIREMENTS], "--planner or --executor")
+    # --in names a worktree that has to be a git toplevel holding the document.
+    env = Env("exclusions-in-sub")
+    sub = env.repo / "sub"
+    sub.mkdir()
+    refused("--in a directory that is not a git toplevel", env, ["-x", "--in", str(sub), PLAN], "not a git toplevel")
+    env = Env("exclusions-in-outside")
+    outside = Env("exclusions-in-outside-wt")
+    refused("--in a worktree that does not hold the document", env, ["-x", "--in", str(outside.repo), PLAN], "is not inside the worktree", str(outside.repo))
+    refused("--in a directory that does not exist", Env("exclusions-in-none"), ["-x", "--in", str(SCRATCH / "nowhere"), PLAN], "no such directory")
+
+
+def section_chain():
+    env = Env("chain")
+    launched("-rx", env, ["-rx", REQUIREMENTS], f"/kein:ralplan {REQUIREMENTS}", "opus", "medium")
+    copy = env.worktree_path("r") / REQUIREMENTS
+    if header_value(copy, "toss-then") != f"{env.worktree_path('r')} -x --model sonnet:high":
+        fail(f"-rx wrote toss-then: {header_value(copy, 'toss-then')!r} into the copy, expected the new worktree and sonnet:high")
+    if header_value(copy, "report-to") != "term_caller":
+        fail(f"-rx wrote report-to: {header_value(copy, 'report-to')!r} into the copy")
+    for key in ("toss-then", "report-to"):
+        if header_value(env.repo / REQUIREMENTS, key) is not None:
+            fail(f"-rx wrote {key}: into the original document")
+    if [call.split()[0] for call in env.calls() if not call.startswith("terminal")] != ["status", "worktree", "agent"]:
+        fail(f"-rx made the calls {env.calls()}")
+    env = Env("chain-model")
+    result = launched("-rxl --model opus:high,sonnet:medium", env, ["-rxl", "--model", "opus:high,sonnet:medium", REQUIREMENTS], f"/kein:ralplan {REQUIREMENTS} --lead", "opus", "high")
+    copy = env.worktree_path("r") / REQUIREMENTS
+    if header_value(copy, "toss-then") != f"{env.worktree_path('r')} -x -l --model sonnet:medium":
+        fail(f"-rxl wrote toss-then: {header_value(copy, 'toss-then')!r}")
+    fields = dict(line.split(": ", 1) for line in result.stdout.splitlines() if ": " in line)
+    if fields.get("model") != "opus:high,sonnet:medium" or fields.get("mode") != "ralplan,execute":
+        fail(f"-rxl reported mode {fields.get('mode')!r} and model {fields.get('model')!r}")
+    env = Env("chain-here")
+    launched("-rx --here", env, ["-rx", "--here", REQUIREMENTS], f"/kein:ralplan {REQUIREMENTS}", "opus", "medium", target="active")
+    if header_value(env.repo / REQUIREMENTS, "toss-then") != f"{env.repo} -x --model sonnet:high":
+        fail(f"-rx --here wrote toss-then: {header_value(env.repo / REQUIREMENTS, 'toss-then')!r}, expected the caller's checkout")
+    if any(call.startswith("worktree") for call in env.calls()):
+        fail("-rx --here created a worktree")
+
+
+def then_setup(env, lines=None, run="completed"):
+    """The checkout of a chain: a requirements document with its toss-then: and report-to: lines, and a plan whose ralplan run is in the given state."""
+    lines = lines if lines is not None else ["report-to: term_orig", f"toss-then: {env.repo} -x -l --model sonnet:medium"]
+    env.write(REQUIREMENTS, requirements_text(lines))
+    env.plan_run(PLAN, env.repo / ".agents" / "kein" / "runs" / "ralplan", "p", run)
+
+
+def approved(env):
+    result = subprocess.run([sys.executable, str(RALPLAN), "approved", str(env.repo / PLAN), "--run-root", str(env.repo / ".agents" / "kein" / "runs" / "ralplan")], capture_output=True, text=True)
+    return result.returncode == 0, result.stderr.strip()
+
+
+def section_then():
+    elsewhere = SCRATCH / "then-caller"
+    elsewhere.mkdir()
+    env = Env("then")
+    then_setup(env)
+    requirements = env.repo / REQUIREMENTS
+    # KEIN_STATE_ROOT is unset so the caller's project, not the plan checkout, is what the default run root would be: only a gate that names the plan checkout's own run root passes.
+    extra = {"ORCA_TERMINAL_HANDLE": "term_ralplan", "CLAUDE_PROJECT_DIR": str(elsewhere), "KEIN_STATE_ROOT": None}
+    launched("--then", env, [PLAN, "--then", REQUIREMENTS], f"/kein:execute {PLAN} --lead", "sonnet", "medium", target=f"path:{env.repo}", extra=extra)
+    if header_value(env.repo / PLAN, "report-to") != "term_orig":
+        fail(f"--then wrote report-to: {header_value(env.repo / PLAN, 'report-to')!r} into the plan, expected the original caller's")
+    if header_value(requirements, "toss-then") is not None:
+        fail("--then left the toss-then: line in the requirements")
+    if any(call.startswith("worktree") or call.startswith("terminal close") for call in env.calls()):
+        fail(f"--then created a worktree or closed a terminal: {env.calls()}")
+    ok, why = approved(env)
+    if not ok:
+        fail(f"the plan no longer passes `approved` after --then wrote report-to into it: {why}")
+    # The line is spent: a second --then on the same requirements chains nothing.
+    before = len(env.calls())
+    result = env.toss(PLAN, "--then", REQUIREMENTS, extra=extra)
+    expect("a second --then", result, 2, "carries no toss-then: line")
+    if len(env.calls()) != before:
+        fail("a second --then asked orca for something")
+
+    # A failed launch keeps the line byte for byte and names the toss that does the same by hand.
+    env = Env("then-fail")
+    then_setup(env)
+    text = (env.repo / REQUIREMENTS).read_text()
+    env.fail_launch.write_text("")
+    result = env.toss(PLAN, "--then", REQUIREMENTS, extra=extra)
+    expect("--then over a failing launch", result, 1, f"-x --in {env.repo} -l --model sonnet:medium")
+    if (env.repo / REQUIREMENTS).read_text() != text:
+        fail("a failed --then changed the requirements")
+
+    # Another --then took the line while this launch ran: the toss says so, and the launch it made is on record.
+    env = Env("then-stolen")
+    then_setup(env)
+    steal = {**extra, "ORCA_STUB_STEAL": str(env.repo / REQUIREMENTS)}
+    result = env.toss(PLAN, "--then", REQUIREMENTS, extra=steal)
+    expect("--then whose line was taken during the launch", result, 2, "was gone after the launch")
+    if not any(call.startswith("agent launch") for call in env.calls()):
+        fail("--then whose line was taken during the launch never launched")
+
+    env = Env("then-none")
+    then_setup(env, lines=["report-to: term_orig"])
+    refused("--then over requirements with no toss-then: line", env, [PLAN, "--then", REQUIREMENTS], "carries no toss-then: line", extra=extra)
+    other = Env("then-foreign-checkout")
+    env = Env("then-foreign")
+    then_setup(env, lines=["report-to: term_orig", f"toss-then: {other.repo} -x --model sonnet:high"])
+    refused("--then over a line naming another checkout", env, [PLAN, "--then", REQUIREMENTS], "which is not the checkout", extra=extra)
+    if header_value(env.repo / REQUIREMENTS, "toss-then") is None:
+        fail("a refused --then removed the toss-then: line")
+    for label, line in (("-r", "-r --model sonnet:high"), ("--flags", "-x --flags --primed --model sonnet:high"), ("no --model", "-x")):
+        env = Env("then-malformed")
+        then_setup(env, lines=["report-to: term_orig", f"toss-then: {env.repo} {line}"])
+        refused(f"--then over a line carrying {label}", env, [PLAN, "--then", REQUIREMENTS], "malformed", extra=extra)
+        if header_value(env.repo / REQUIREMENTS, "toss-then") is None:
+            fail(f"a refused --then over a line carrying {label} removed the line")
+    env = Env("then-x")
+    then_setup(env)
+    refused("--then with -x on the command line", env, [PLAN, "--then", REQUIREMENTS, "-x"], "accepts no other option", extra=extra)
+    # A value option counts as given even when its value is empty.
+    for option in ("--model", "--name", "--flags", "--in"):
+        env = Env("then-empty-option")
+        then_setup(env)
+        # An empty --in is refused on its own before --then is looked at; the other three are held by --then.
+        refused(f"--then beside an empty {option}", env, [PLAN, "--then", REQUIREMENTS, option, ""], "--in needs the path of a worktree" if option == "--in" else "accepts no other option", extra=extra)
+    # The requirements carry no report-to: line: a handle the plan already holds is dropped, not left to point the run at a stale one.
+    env = Env("then-stale-report")
+    then_setup(env, lines=[f"toss-then: {env.repo} -x --model sonnet:high"])
+    subprocess.run([sys.executable, str(RALPLAN), "header-line", str(env.repo / PLAN), "report-to", "term_stale"], check=True, capture_output=True)
+    launched("--then over requirements with no report-to:", env, [PLAN, "--then", REQUIREMENTS], f"/kein:execute {PLAN}", "sonnet", "high", target=f"path:{env.repo}", extra=extra)
+    if header_value(env.repo / PLAN, "report-to") is not None:
+        fail(f"--then left the stale report-to: {header_value(env.repo / PLAN, 'report-to')!r} in the plan")
+    env = Env("then-open")
+    then_setup(env, run="open")
+    result = refused("--then over a plan whose run is still open", env, [PLAN, "--then", REQUIREMENTS], "is not an approved plan", extra=extra)
+    if "still open" not in result.stderr:
+        fail(f"the refusal for an open run does not say it is open: {result.stderr.strip()}")
+    if header_value(env.repo / REQUIREMENTS, "toss-then") is None:
+        fail("the refusal for an open run removed the toss-then: line")
+
+
+def usage_tokens(text):
+    return set(re.findall(r"(?<![\w-])-{1,2}[A-Za-z][A-Za-z-]*", text))
+
+
+def section_hint():
+    skill = TOSS_SKILL.read_text()
+    match = re.search(r'^argument-hint:\s*"(.*)"\s*$', skill.split("\n---", 1)[0], re.MULTILINE)
+    if not match:
+        fail("plugin/skills/toss/SKILL.md has no argument-hint in its frontmatter")
+        return
+    result = subprocess.run(["sh", str(TOSS), "--help"], capture_output=True, text=True)
+    if result.returncode != 2 or not result.stderr.startswith("usage:"):
+        fail(f"toss.sh --help exited {result.returncode} and printed {result.stderr[:60]!r}")
+        return
+    synopsis = result.stderr.splitlines()[0]
+    # The hint spells --name and --flags as `[worktree name] [flags of the run]` and does not name --here, so only the mode, model and --in flags are held equal; --then is not typed by a user and is not in the synopsis.
+    spelled_in_words = {"--name", "--flags", "--here"}
+    usage_flags = usage_tokens(synopsis) - spelled_in_words
+    hint_flags = usage_tokens(match.group(1)) - {"--then", "--help"}
+    if usage_flags != hint_flags:
+        fail(f"the argument-hint names {sorted(hint_flags)} and the usage line of toss.sh --help names {sorted(usage_flags)}; they differ in {sorted(usage_flags ^ hint_flags)}")
+    for token in sorted(spelled_in_words | {"--then", "--fsd", "--ralplan", "--execute", "--lead"}):
+        if token not in result.stderr:
+            fail(f"toss.sh --help does not name {token}")
+
+
+def section_in():
+    elsewhere = Env("in-caller")
+    env = Env("in")
+    env.plan_run(PLAN, env.repo / ".agents" / "kein" / "runs" / "ralplan", "p", "completed")
+    extra = {"CLAUDE_PROJECT_DIR": str(elsewhere.repo), "KEIN_STATE_ROOT": None, "ORCA_TERMINAL_HANDLE": "term_caller"}
+    launched("-x --in", env, ["-x", "--in", str(env.repo), str(env.repo / PLAN)], f"/kein:execute {PLAN}", "sonnet", "high", target=f"path:{env.repo}", cwd=elsewhere.repo, extra=extra)
+    if any(call.startswith("worktree") for call in env.calls()) or any(call.startswith("terminal") for call in env.calls()):
+        fail(f"-x --in created a worktree or tidied terminals: {env.calls()}")
+    if header_value(env.repo / PLAN, "report-to") != "term_caller":
+        fail(f"-x --in wrote report-to: {header_value(env.repo / PLAN, 'report-to')!r} into the plan in place")
+    ok, why = approved(env)
+    if not ok:
+        fail(f"the plan no longer passes `approved` after -x --in wrote report-to into it: {why}")
+    # The gate reads the named worktree's runs, whatever the caller's project says: a run still open there refuses, though the caller's own root holds none.
+    env = Env("in-open")
+    env.plan_run(PLAN, env.repo / ".agents" / "kein" / "runs" / "ralplan", "p", "open")
+    refused("-x --in over a plan whose run is open in that worktree", env, ["-x", "--in", str(env.repo), str(env.repo / PLAN)], "is not an approved plan", "p ", cwd=elsewhere.repo, extra=extra)
+
+
+SECTIONS = [
+    ("modes", section_modes),
+    ("bundling", section_bundling),
+    ("exclusions", section_exclusions),
+    ("chain", section_chain),
+    ("then", section_then),
+    ("hint", section_hint),
+    ("in", section_in),
+]
+
+
+def main():
+    argv = sys.argv[1:]
+    names = [name for name, _ in SECTIONS]
+    if argv == ["--list"]:
+        print("\n".join(names))
+        return
+    if len(argv) == 2 and argv[0] == "--only":
+        wanted = [name.strip() for name in argv[1].split(",") if name.strip()]
+        unknown = [name for name in wanted if name not in names]
+        if not wanted or unknown:
+            print(f"{SCRIPT_NAME}: unknown section(s) {', '.join(unknown) or '(none named)'}; valid: {', '.join(names)}", file=sys.stderr)
+            raise SystemExit(1)
+        names = [name for name in names if name in wanted]
+    elif argv:
+        print(f"{SCRIPT_NAME}: usage: {SCRIPT_NAME} [--list | --only <name>[,<name>...]]", file=sys.stderr)
+        raise SystemExit(2)
+    try:
+        for name, function in SECTIONS:
+            if name in names:
+                try:
+                    function()
+                except Exception as error:
+                    # A case whose precondition did not hold stops its section, and the failures it recorded first say why.
+                    fail(f"section {name} stopped early: {type(error).__name__}: {error}")
+    finally:
+        shutil.rmtree(SCRATCH, ignore_errors=True)
+    if failures:
+        for message in failures:
+            print(f"{SCRIPT_NAME}: {message}", file=sys.stderr)
+        raise SystemExit(1)
+    print(f"{SCRIPT_NAME}: ran {', '.join(names)}; the modes, bundled flags, refusals, the ralplan-then-execute chain and --in all hold")
+
+
+if __name__ == "__main__":
+    main()

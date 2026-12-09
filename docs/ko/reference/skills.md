@@ -17,9 +17,9 @@
 | [deliberate](#deliberate) | `/kein:deliberate` | `<rule to add \| file or skill to audit>` | 모델 또는 사용자 | 없음 |
 | [diagnose](#diagnose) | `/kein:diagnose` | `<symptom>` | 모델 또는 사용자 | `runs/diagnose/` 아래의 임시 폴더, 그리고 재현이 테스트라면 저장소 테스트 트리의 그 테스트. 스킬이 끝날 때 둘 다 남고, 고른 쪽이 끝나면 폴더는 지우고 테스트는 지우거나 회귀 테스트로 올림 |
 | [dispatch](#dispatch) | `/kein:dispatch` | `[ask \| team \| model]` | 모델 또는 사용자 | 없음 |
-| [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `runs/execute/` 아래의 런 상태와 코드 변경 자체 |
+| [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex\|lead] [--lead] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `runs/execute/` 아래의 런 상태와 코드 변경 자체 |
 | [findings](#findings) | `/kein-findings:findings` | 없음 | 모델 또는 사용자 | 기록할 때 findings 루트에 finding 파일 하나 |
-| [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path> [--reviewer claude\|codex] [--planner codex\|lead] [--executor claude\|codex\|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` | 사용자 전용 | `runs/fsd/` 아래의 런 상태, `retros/` 아래의 회고, 각 단계가 쓰는 모든 것 |
+| [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path> [--reviewer claude\|codex] [--planner codex\|lead] [--executor claude\|codex\|lead] [--lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` | 사용자 전용 | `runs/fsd/` 아래의 런 상태, `retros/` 아래의 회고, 각 단계가 쓰는 모든 것 |
 | [generate-verify-skill](#generate-verify-skill) | `/kein:generate-verify-skill` | `[maintain] [<app>]` | 사용자 전용 | 프로젝트의 `.claude/skills/verify-<app>/`, 무시되는 증거 위치, 필요하면 그 위치의 `.gitignore` 한 줄 |
 | [handoff](#handoff) | `/kein:handoff` | `What will the next session be used for?` | 사용자 전용 | `handoff/YYMMDD-<slug>.md` |
 | [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | 모델 또는 사용자 | `AGENTS.md`와 `CLAUDE.md`. `--check`일 때는 없음 |
@@ -28,11 +28,11 @@
 | [paralplan](#paralplan) | `/kein:paralplan` | `[<requirements path \| topic> ...] [--reviewer claude\|codex[,...]] [--planner codex\|lead] [--primed] [--max-rounds <n>] [--execute '<flags>']` | 사용자 전용 | `runs/paralplan/` 아래의 보드 상태, 주제마다 `requirements/YYMMDD-<slug>.md`, 그리고 시작한 런들이 쓰는 것(`plans/<slug>.md`, `runs/ralplan/`, toss한 워크트리) |
 | [ping](#ping) | `/kein:ping` | 없음 | 사용자 전용 | 없음 |
 | [plan](#plan) | `/kein:plan` | `<what to plan> [--planner codex\|lead]` | 모델 또는 사용자 | `plans/<slug>.md` |
-| [ralplan](#ralplan) | `/kein:ralplan` | `[what to plan] [--reviewer claude\|codex] [--planner codex\|lead] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `plans/<slug>.md`, 그리고 `runs/ralplan/` 아래의 런 상태 |
+| [ralplan](#ralplan) | `/kein:ralplan` | `[what to plan] [--reviewer claude\|codex] [--planner codex\|lead] [--lead] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `plans/<slug>.md`, 그리고 `runs/ralplan/` 아래의 런 상태 |
 | [research](#research) | `/kein:research` | `<what to find out>` | 모델 또는 사용자 | `research/<YYMMDD>-<slug>.md` |
 | [review](#review) | `/kein:review` | `[#<n> \| <PR URL> \| issue <n> \| deps [<pkg>\|#<n>] \| ui [<url or route>] \| <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude\|codex\|claude,codex] [--run]` | 사용자 전용 | 초안을 쓸 때만 `runs/review/` 아래의 초안 파일. 게시 명령은 출력할 뿐 실행하지 않음 |
 | [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | 모델 또는 사용자 | 없음 |
-| [toss](#toss) | `/kein:toss` | `<requirements or plan path> [--fsd \| --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]` | 사용자 전용 | 새 Orca 워크트리, `--fsd`에 아이디어만 줬을 때는 `requirements/`도, `--fsd`에 플래그를 줬을 때는 문서의 `fsd-flags:` 줄도 |
+| [toss](#toss) | `/kein:toss` | `<requirements or plan path> [-f \| -r \| -x \| -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [worktree name] [flags of the run]` | 사용자 전용 | 새 Orca 워크트리, `-f`에 아이디어만 줬을 때는 `requirements/`도, `-f`에 플래그나 `-l`을 줬을 때는 문서의 `fsd-flags:` 줄도, `report-to:` 줄도(`--in`, `--here`, `--then`에서는 계획 문서 자체에), `-rx`에서는 `toss-then:` 줄도 |
 
 ## cancel
 
@@ -84,7 +84,7 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 ## execute
 
-`/kein:execute [plan path or task brief] [--reviewer claude|codex] [--executor claude|codex|lead] [--primed] [--max-rounds <n>]`
+`/kein:execute [plan path or task brief] [--reviewer claude|codex] [--executor claude|codex|lead] [--lead] [--primed] [--max-rounds <n>]`
 
 범위가 정해진 코드 변경이나 실행 가능한 계획을 구현, 검증, 독립 리뷰, 수정, 변경 전체에 대한 최종 감사까지 끌고 가는, 리드가 소유하는 루프입니다. 진입 조건은 승인 상태가 아니라 실행 가능성입니다. 승인된 계획, 초안 계획, 범위가 정해진 브리프는 중요한 결정을 새로 지어낼 필요가 없으면 모두 자격이 있습니다.
 
@@ -92,7 +92,7 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 각 리뷰 레인은 `ocs state execute file-report`로 자기 보고서를 직접 제출하고, 리드는 레인마다 한 줄, `<role> <VERDICT> critical=<n>/<b> important=<n>/<b> minor=<n>/<b>`만 읽습니다. `<b>`는 그 심각도의 발견 중 블로킹인 것의 수입니다. `review --roles <디스패치한 역할>`은 그 라운드의 제출된 보고서를 직접 가져가므로 레인의 말을 다시 옮겨 적는 일이 없습니다. `--fixed`와 `--carried`는 발견을 `<role>#<index>`로 가리키고, executor에게는 보고서의 경로를 넘깁니다. `reopen-lane`은 레인의 보고서를 옆으로 치워 그 레인을 다시 돌릴 수 있게 합니다. `lane-guard` 훅은 리뷰어 서브에이전트가 다른 레인이 제출한 것을 읽지 못하게 하지만, 이름 붙은 구멍이 있는 속도 방지턱이며 구멍은 설정 레퍼런스에 있고 Codex 레인은 그 밖에 있습니다. 재확인(reconfirm) 레인과 최종 감사 레인은 지금처럼 텍스트로 돌려줍니다.
 
-`runs/execute/` 아래에 런 상태를 쓰며 각 런이 제출받은 보고서는 그 아래 `lane-reports/`에 있고, executor가, 또는 `--executor lead`에서 리드가 직접 맡은 작업이면 리드가 리뷰 대상 코드를 변경합니다. `ralplan`은 호출하지 않습니다.
+`runs/execute/` 아래에 런 상태를 쓰며 각 런이 제출받은 보고서는 그 아래 `lane-reports/`에 있고, executor가, 또는 `--executor lead`(또는 `--lead`)에서 리드가 직접 맡은 작업이면 리드가 리뷰 대상 코드를 변경합니다. `ralplan`은 호출하지 않습니다.
 
 ## findings
 
@@ -104,13 +104,13 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 ## fsd
 
-`/kein:fsd <idea | requirements path | plan path> [--reviewer claude|codex] [--planner codex|lead] [--executor claude|codex|lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` (사용자 전용)
+`/kein:fsd <idea | requirements path | plan path> [--reviewer claude|codex] [--planner codex|lead] [--executor claude|codex|lead] [--lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` (사용자 전용)
 
 "Full self-driving"입니다. 사용자는 두 번 참여합니다. 앞쪽의 인터뷰와 그 승인, 그리고 끝의 최종 요약입니다. 그 사이에 이 흐름은 `interview`, `ralplan`, `execute`를 차례로 실행하고 마무리 단계를 더하며, 사용자에게 아무것도 묻지 않습니다. 안전하게 내릴 수 없는 결정은 가정이나 보류된 질문으로 기록되어 최종 메시지로 전달됩니다.
 
 시작 단계는 입력에 따라 다릅니다. 아이디어는 `interview`에서, 승인된 요구사항은 `ralplan`에서, 승인된 계획은 `execute`에서 시작합니다. 흐름의 상태는 `ocs state fsd`이고, 질문에 답이 달린 런은 `ocs state fsd resume`으로 이어갑니다.
 
-플래그는 ralplan과 execute 자신의 플래그입니다. `--reviewer`, `--primed`, `--max-rounds`는 두 단계가 모두 받고, `--planner`는 ralplan만, `--executor`는 execute만 받습니다. 한 번 쓴 플래그는 그것을 받는 모든 단계로 가고, `--ralplan '<flags>'` 또는 `--execute '<flags>'`는 한 단계에 자기만의 값을 주며 그 단계에서는 공유 플래그보다 우선합니다. 예를 들어 `--reviewer codex --ralplan '--reviewer claude,codex'`는 ralplan에 `claude,codex`를, execute에 `codex`를 줍니다. 플래그는 `fsd-flags: <flags>` 한 줄로도 쓸 수 있으며, 이 줄은 입력이 가리키는 문서의 첫 `##` 제목 위에 둡니다(요구사항에서는 `Date:` 아래, 계획에서는 `Status:` 아래). 이 줄은 입력이 존재하는 파일을 가리킬 때마다 읽힙니다. 요구사항 문서, 계획 문서, 파일로 쓴 아이디어가 그런 경우입니다. 텍스트로 준 아이디어에는 문서가 없으므로 그 플래그는 명령줄에서만 옵니다. 두 출처가 같은 플래그를 말하면 문서 뒤에 읽히는 명령줄이 플래그마다 이기며, 우선순위는 명령줄 오버라이드, 명령줄 공유 플래그, 문서 오버라이드, 문서 공유 플래그 순입니다. 플래그는 런을 시작할 때 한 번 해석되어 런 상태에 기록되고, 이후 문서의 줄을 고쳐도 아무것도 바뀌지 않습니다. 그때부터 각 단계의 호출은 그 단계의 플래그를 담습니다. `start`는 어느 단계도 받지 않는 이름, 파싱할 수 없는 플래그, 그 플래그가 받는 범위를 벗어난 값(`--max-rounds 0`이나 `--planner claude` 같은 것)을 거부하며, 값은 이 런이 실행하지 않는 단계의 것까지 두 단계 모두에 대해 검사합니다. 리뷰어 목록이 말이 되는지, 예를 들어 ralplan의 모든 레인이 `:advisory`인 목록이 괜찮은지는 그 단계가 판단합니다. 이 런이 실행하지 않는 단계만 받을 알려진 플래그도, 그런 단계의 `--<stage>` 오버라이드도 버려지고, `start`가 stderr에 한 줄로 알립니다.
+플래그는 ralplan과 execute 자신의 플래그입니다. `--reviewer`, `--primed`, `--max-rounds`는 두 단계가 모두 받고, `--planner`는 ralplan만, `--executor`는 execute만 받습니다. 한 번 쓴 플래그는 그것을 받는 모든 단계로 가고, `--ralplan '<flags>'` 또는 `--execute '<flags>'`는 한 단계에 자기만의 값을 주며 그 단계에서는 공유 플래그보다 우선합니다. 예를 들어 `--reviewer codex --ralplan '--reviewer claude,codex'`는 ralplan에 `claude,codex`를, execute에 `codex`를 줍니다. 플래그는 `fsd-flags: <flags>` 한 줄로도 쓸 수 있으며, 이 줄은 입력이 가리키는 문서의 첫 `##` 제목 위에 둡니다(요구사항에서는 `Date:` 아래, 계획에서는 `Status:` 아래). 이 줄은 입력이 존재하는 파일을 가리킬 때마다 읽힙니다. 요구사항 문서, 계획 문서, 파일로 쓴 아이디어가 그런 경우입니다. 텍스트로 준 아이디어에는 문서가 없으므로 그 플래그는 명령줄에서만 옵니다. 두 출처가 같은 플래그를 말하면 문서 뒤에 읽히는 명령줄이 플래그마다 이기며, 우선순위는 명령줄 오버라이드, 명령줄 공유 플래그, 문서 오버라이드, 문서 공유 플래그 순입니다. 플래그는 런을 시작할 때 한 번 해석되어 런 상태에 기록되고, 이후 문서의 줄을 고쳐도 아무것도 바뀌지 않습니다. 그때부터 각 단계의 호출은 그 단계의 플래그를 담습니다. `start`는 어느 단계도 받지 않는 이름, 파싱할 수 없는 플래그, 그 플래그가 받는 범위를 벗어난 값(`--max-rounds 0`이나 `--planner claude` 같은 것)을 거부하며, 값은 이 런이 실행하지 않는 단계의 것까지 두 단계 모두에 대해 검사합니다. 리뷰어 목록이 말이 되는지, 예를 들어 ralplan의 모든 레인이 `:advisory`인 목록이 괜찮은지는 그 단계가 판단합니다. 이 런이 실행하지 않는 단계만 받을 알려진 플래그도, 그런 단계의 `--<stage>` 오버라이드도 버려지고, `start`가 stderr에 한 줄로 알립니다. `--lead`는 `--planner lead --executor lead`의 줄임말이며, `--ralplan '<flags>'`나 `--execute '<flags>'` 안에서는 그 단계의 것만 뜻합니다. 다른 값을 가진 `--planner`나 `--executor`와 함께 쓰면 거부됩니다.
 
 이 스킬은 실행되는 동안 자신의 훅을 스스로 켭니다. 훅은 `hooks.json`이 아니라 `SKILL.md` frontmatter에 있습니다. Stop 훅, `Write|Edit|MultiEdit|NotebookEdit`에 대한 PreToolUse 훅, `Skill`과 `Bash`에 대한 PostToolUse 훅입니다. 이 훅들은 예고만 하고 실행하지 않은 단계 전환을 잡아내고, 단계 전환이 남아 있는 동안 턴이 끝나지 않게 합니다. Stop 훅은 세션을 붙잡지 못하도록 횟수가 제한됩니다. 한 사용자 턴에서 최대 3번 막고, 직전 차단과 같은 차단이 런의 `state.json`이 그대로인 채 다시 나오면 통과시키므로, 런이 움직이면 다시 막습니다. [설정](configuration.md#훅)과 이 훅들을 끄는 방법을 참고하십시오.
 
@@ -211,17 +211,17 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 ## ralplan
 
-`/kein:ralplan [what to plan] [--reviewer claude|codex] [--planner codex|lead] [--primed] [--max-rounds <n>]`
+`/kein:ralplan [what to plan] [--reviewer claude|codex] [--planner codex|lead] [--lead] [--primed] [--max-rounds <n>]`
 
 합의 게이트 아래의 `/kein:plan`입니다. Planner는 계획 본문을, 리드는 워크플로 상태를 소유하며, 새 Architect와 새 Critic이 완전한 현재 계획이 승인하기에 충분히 안전하고 구체적인지 독립적으로 판단합니다. 아키텍처가 논쟁 중이거나 잘못된 계획을 늦게 발견하는 비용이 클 때처럼 게이트가 실제로 `BLOCK`을 낼 수 있을 때 사용하십시오. 실패할 수 없는 게이트는 라운드만 늘리며, `/kein:plan`만 쓰면 같은 산출물을 그것 없이 얻습니다.
 
-공식 라운드마다 새 `kein:planner`, `kein:architect`, `kein:critic` 에이전트를 디스패치하며, 블라인드 리뷰어 둘은 한 메시지에 담아 동시에 실행합니다. `--primed`는 `BLOCK` 수정 결과를 그것을 낸 리뷰어에게 되돌려 보내게 합니다. `--max-rounds`가 없으면 실패한 라운드가 대략 다섯 번 쌓인 것은 한도가 아니라 진단 신호입니다. 스킬은 승인된 계획 또는 명시적인 미승인 상태로 끝나며, 실행 권한은 주지 않습니다. `--planner lead`에서는 `kein:planner`를 디스패치하지 않고 리드가 계획을 쓰며, 그때 block하는 레인이 지적한 근거를 보류하려면 그 레인의 동의가 필요하고 `REVISE` 발견은 승인 뒤에 고치지 않고 그대로 안고 갑니다. 상태 머신은 `ocs state ralplan`입니다.
+공식 라운드마다 새 `kein:planner`, `kein:architect`, `kein:critic` 에이전트를 디스패치하며, 블라인드 리뷰어 둘은 한 메시지에 담아 동시에 실행합니다. `--primed`는 `BLOCK` 수정 결과를 그것을 낸 리뷰어에게 되돌려 보내게 합니다. `--max-rounds`가 없으면 실패한 라운드가 대략 다섯 번 쌓인 것은 한도가 아니라 진단 신호입니다. 스킬은 승인된 계획 또는 명시적인 미승인 상태로 끝나며, 실행 권한은 주지 않습니다. `--planner lead`에서는 `kein:planner`를 디스패치하지 않고 리드가 계획을 쓰며, 그때 block하는 레인이 지적한 근거를 보류하려면 그 레인의 동의가 필요하고 `REVISE` 발견은 승인 뒤에 고치지 않고 그대로 안고 갑니다. 상태 머신은 `ocs state ralplan`입니다. `--lead`는 `--planner lead`의 줄임말입니다.
 
 각 리뷰 레인은 `ocs state ralplan file-report`로 자기 보고서를 직접 제출하고, 리드는 레인마다 한 줄, `<lane key> <VERDICT> findings=<n> blocking=<b>`만 읽습니다. `block`, `approve`, `fix`는 그 라운드의 제출된 보고서를 직접 가져가므로 레인의 말을 다시 옮겨 적는 일이 없습니다. `approve --deferrals`와 `fix --fixed`는 발견을 `<lane key>#<index>`로 가리키고, Planner에게는 보고서의 경로를 넘깁니다. `reopen-lane`은 레인의 보고서를 옆으로 치워 그 레인을 다시 돌릴 수 있게 합니다. `lane-guard` 훅은 리뷰어 서브에이전트가 다른 레인이 제출한 것을 읽지 못하게 하지만, 이름 붙은 구멍이 있는 속도 방지턱이며 구멍은 설정 레퍼런스에 있고 Codex 레인은 그 밖에 있습니다.
 
 `close` 뒤에 승인된 계획의 기계적인 편집은 새 런 대신 `ocs state ralplan amend <state.json> --reason <text>`로 기록합니다. 기계적이라는 것은 결정, scope 항목, 태스크, 수락 기준, 증거 주장 어느 것도 바꾸지 않는다는 뜻이며, 같은 글이 이제 있는 곳으로 인용을 다시 가리키는 것이 흔한 경우입니다. 이를 판단하는 것은 리드이고, diff를 읽고 정합니다. 영수증의 리뷰 해시가 편집된 본문을 따라가고 `{at, reason, from, to}` 항목이 `amendments`에 더해지며 `amendments/<k>-before.md`, `<k>-after.md`, `<k>.diff`가 런 옆에 남으므로, `ocs state ralplan approved`와 `toss --execute`가 편집된 계획을 받아들이고 나중에 읽는 사람은 편집이 사유만큼 작았는지 확인할 수 있습니다. `--planner lead` 런에서는 리드가 자기 편집의 유일한 독자가 되므로 거부하고, 기계적이지 않은 편집은 새 런의 새 라운드가 필요합니다. 기계적인 편집을 재검토하려고 연 런을 어떤 레인도 보고서를 내기 전에 중단했다면 승인은 취소되지 않습니다.
 
-`plans/<slug>.md`와 `runs/ralplan/` 아래의 런 상태를 쓰며, 각 런이 제출받은 보고서는 그 아래 `lane-reports/`에 있습니다. 닫힌 런 옆에는 `approved-plan.md`와 `amendments/`가 남습니다.
+`plans/<slug>.md`와 `runs/ralplan/` 아래의 런 상태를 쓰며, 각 런이 제출받은 보고서는 그 아래 `lane-reports/`에 있습니다. 닫힌 런 옆에는 `approved-plan.md`와 `amendments/`가 남습니다. `/kein:toss`가 토스한 런(입력의 첫 `##` 제목 위에 `report-to:` 줄이 있고 상태에 `flow`가 없는 런)은 승인으로, 막힘으로, 또는 질문에서 끝날 때 그곳으로 보고를 한 번 보내고, `toss-then:` 줄이 있으면 승인으로 끝날 때 같은 워크트리에서 execute를 시작합니다([toss](#toss) 참고).
 
 ## research
 
@@ -257,17 +257,17 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 ## toss
 
-`/kein:toss <requirements or plan path> [--fsd | --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]` (사용자 전용)
+`/kein:toss <requirements or plan path> [-f | -r | -x | -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [worktree name] [flags of the run]` (사용자 전용)
 
-요구사항 또는 계획 문서에 대한 런을 새 Orca 워크트리에서 시작하고, 런을 기다리지 않고 멈춥니다. `--fsd`(기본)는 `/kein:fsd <path>`를 실행하고 세션을 `opus:medium`으로 시작합니다. `--execute`는 `/kein:execute <path> --executor lead`를 실행하고 `sonnet:high`로 시작합니다. 인터뷰와 계획을 이 세션에서 끝냈고 새 세션은 만들기만 하면 될 때 씁니다. 맨 `--execute`는 이 스킬의 모드이며 fsd의 `--execute '<flags>'` 단계 플래그와 다릅니다. 런의 플래그는 하나의 `--flags` 문자열로 줍니다.
+요구사항 또는 계획 문서에 대한 런을 새 Orca 워크트리에서 시작하고, 런을 기다리지 않고 멈춥니다. `-f`/`--fsd`(기본)는 `/kein:fsd <path>`를 실행하고 세션을 `opus:medium`으로 시작합니다. `-r`/`--ralplan`은 `/kein:ralplan <path>`를 `opus:medium`으로 실행합니다. `-x`/`--execute`는 `/kein:execute <path>`를 `sonnet:high`로 실행하며 스스로는 명령에 아무것도 덧붙이지 않습니다. 인터뷰와 계획을 이 세션에서 끝냈고 새 세션은 만들기만 하면 될 때 씁니다. `-rx`는 ralplan을 돌리고, 계획이 승인되면 같은 워크트리에서 execute를 돌립니다(아래 설명). `-l`/`--lead`는 런에 `--lead`를 붙입니다. 리드가 계획을 직접 쓰거나(`-r`) 작업을 직접 구현할 수 있으며(`-x`), `-f`에서는 문서의 `fsd-flags:` 줄 앞에 들어갑니다. `--in <worktree>`는 워크트리를 만드는 대신 기존 워크트리에서 `-x`를 시작합니다. 그 워크트리는 문서를 담은 git 최상위여야 하고 문서는 복사하지 않습니다. 짧은 플래그는 묶을 수 있고(`-rxl`), `-f`는 `-r`, `-x`와 함께 쓸 수 없으며, `--in`은 `-x`만 받으며 `-l`은 함께 써도 되고, `-f`, `-r`, `-rx`, `--here`, `--name`과 함께 쓰면 거부됩니다. 런의 플래그가 `--planner`나 `--executor`를 지정하면 `-l`은 거부되고, 그 경우 `-l` 없이 긴 형태를 씁니다. 맨 `-x`/`--execute`는 이 스킬의 모드이며 fsd의 `--execute '<flags>'` 단계 플래그와 다릅니다. 런의 플래그는 하나의 `--flags` 문자열로 주고, `-rx`는 이것을 받지 않습니다(`-r`을 돌린 뒤 `-x --in <worktree>`).
 
-`--model`은 모델 별칭이나 모델 id를 받고, 콜론 뒤에 effort를 받습니다. `opus:high`, `sonnet:medium`, `claude-opus-5-5:high`, `opus`처럼 씁니다. 콜론을 빼면 세션은 기본 effort를 씁니다.
+`--model`은 모델 별칭이나 모델 id를 받고, 콜론 뒤에 effort를 받습니다. `opus:high`, `sonnet:medium`, `claude-opus-5-5:high`, `opus`처럼 씁니다. 콜론을 빼면 세션은 기본 effort를 씁니다. `-rx`에서는 `<ralplan model>[,<execute model>]`을 받아 execute의 기본은 `sonnet:high`이며 각 부분을 따로 검사하고, 다른 곳의 쉼표는 거부됩니다.
 
-`--execute`는 ralplan 런이 이름을 올렸지만 승인하지 않은 계획을 거부합니다. exit 2로 끝나고, 거부 메시지가 그 런을 가리키며, Orca에는 아무것도 요청하기 전에 일어납니다. 열려 있는 런, 가장 최근 런이 중단된 경우, 계획이 더는 갖지 않은 본문에 대한 승인이 해당합니다(`Status` 줄만 바뀐 것은 본문이 바뀐 것으로 보지 않습니다). 어떤 레인도 검토하지 않은 중단 런은 영수증에 `unreviewed`가 붙으며 앞선 승인을 취소하지 않습니다. 재검토 런을 열었다가 레인이 보고서를 내기 전에 중단하면 계획은 승인된 채로 남고, 레인이 보고서를 낸 런이나 라운드가 지적을 기록한 런은 그대로 승인을 대체합니다. 현재 본문을 나중에 승인했다면 통과합니다. 런은 토스하는 셸에서 `ocs state-dir runs/ralplan`이 찾는 것이고, 상태는 바이트로 읽습니다. 바이트를 읽을 수 없는 run root나 상태는 거부하고, JSON 객체로 파싱되지 않는 상태는 그 바이트에 계획의 파일 이름이 (그대로든 JSON 이스케이프된 형태든) 들어 있을 때만 거부하며 그렇지 않으면 stderr에 알림을 남기고 건너뜁니다. 파싱은 되지만 검증에 실패하는 상태는 그 계획을 가리킬 때만 거부합니다. 어떤 런도 이름을 올리지 않은 계획은 통과하고, 영수증에 `plan`이 생기기 전에 쓰인 중단 영수증은 보이지 않습니다. 덮어쓰는 옵션은 없습니다. `/kein:ralplan`을 승인까지 돌리거나, 기계적인 편집은 `ocs state ralplan amend`로 기록하거나(거부 메시지가 그 명령을 알려 줍니다), `--fsd`로 토스하세요. 그 뒤에서 답하는 쿼리가 `ocs state ralplan approved <plan.md>`이며, 어떤 런 상태도 바꾸지 않습니다(run root가 없으면 `ocs state-dir`처럼 빈 디렉터리를 만듭니다).
+`-x`는 ralplan 런이 이름을 올렸지만 승인하지 않은 계획을 거부합니다. exit 2로 끝나고, 거부 메시지가 그 런을 가리키며, Orca에는 아무것도 요청하기 전에 일어납니다. 열려 있는 런, 가장 최근 런이 중단된 경우, 계획이 더는 갖지 않은 본문에 대한 승인이 해당합니다(`Status` 줄만 바뀐 것은 본문이 바뀐 것으로 보지 않습니다). 어떤 레인도 검토하지 않은 중단 런은 영수증에 `unreviewed`가 붙으며 앞선 승인을 취소하지 않습니다. 재검토 런을 열었다가 레인이 보고서를 내기 전에 중단하면 계획은 승인된 채로 남고, 레인이 보고서를 낸 런이나 라운드가 지적을 기록한 런은 그대로 승인을 대체합니다. 현재 본문을 나중에 승인했다면 통과합니다. 런은 토스하는 셸에서 `ocs state-dir runs/ralplan`이 찾는 것이며, `--in`과 이어서 도는 execute에서는 이름을 준 워크트리의 것이고, 상태는 바이트로 읽습니다. 바이트를 읽을 수 없는 run root나 상태는 거부하고, JSON 객체로 파싱되지 않는 상태는 그 바이트에 계획의 파일 이름이 (그대로든 JSON 이스케이프된 형태든) 들어 있을 때만 거부하며 그렇지 않으면 stderr에 알림을 남기고 건너뜁니다. 파싱은 되지만 검증에 실패하는 상태는 그 계획을 가리킬 때만 거부합니다. 어떤 런도 이름을 올리지 않은 계획은 통과하고, 영수증에 `plan`이 생기기 전에 쓰인 중단 영수증은 보이지 않습니다. 덮어쓰는 옵션은 없습니다. `/kein:ralplan`을 승인까지 돌리거나, 기계적인 편집은 `ocs state ralplan amend`로 기록하거나(거부 메시지가 그 명령을 알려 줍니다), `-f`로 토스하세요. 그 뒤에서 답하는 쿼리가 `ocs state ralplan approved <plan.md>`이며, 어떤 런 상태도 바꾸지 않습니다(run root가 없으면 `ocs state-dir`처럼 빈 디렉터리를 만듭니다). 문서의 첫 `##` 제목 위에 있는 라우팅 줄 `report-to:`, `fsd-flags:`, `toss-then:`은 검토 대상 본문에 들지 않으므로, 승인된 계획에 이런 줄을 써도 승인이 풀리지 않습니다. 같은 줄이 그 제목 아래에 있으면 계획의 내용입니다. 토스는 이 줄들을 `ocs state ralplan header-line`으로 쓰고 지우며, 이 명령은 파일의 다른 것은 바꾸지 않습니다.
 
-Orca가 설치되어 실행 중이어야 합니다. 전체가 스크립트 하나 `scripts/toss.sh`로 처리됩니다. 이 스크립트는 먼저 Orca를 확인한 뒤 `orca worktree create`로 이 체크아웃의 브랜치의 하위 워크트리를 만들고(Orca의 부모 계보이며, 그 브랜치의 마지막 커밋에서 시작합니다), 문서를 그곳의 같은 리포지토리 상대 경로로 복사하고(커밋하지 않은 문서는 그대로는 없을 것입니다), 고른 모델과 한 줄 프롬프트로 Claude 세션을 시작합니다. `--fsd`에서 런의 플래그는 프롬프트가 아니라, 문서를 복사하기 전에 문서의 `fsd-flags:` 줄에 써서 복사본이 그것을 담게 합니다. 시작된 세션은 경로만 보기 때문입니다. `--execute`에서는 플래그가 프롬프트의 명령 뒤에 붙고, 플래그가 executor를 지정하지 않으면 `--executor lead`가 더해집니다. `--fsd`에 아이디어만 주면 먼저 아이디어를 `requirements/YYMMDD-<slug>.md`에 씁니다.
+Orca가 설치되어 실행 중이어야 합니다. 전체가 스크립트 하나 `scripts/toss.sh`로 처리됩니다. 이 스크립트는 먼저 Orca를 확인한 뒤 `orca worktree create`로 이 체크아웃의 브랜치의 하위 워크트리를 만들고(Orca의 부모 계보이며, 그 브랜치의 마지막 커밋에서 시작합니다), 문서를 그곳의 같은 리포지토리 상대 경로로 복사하고(커밋하지 않은 문서는 그대로는 없을 것입니다), 고른 모델과 한 줄 프롬프트로 Claude 세션을 시작합니다. `-f`에서 런의 플래그는 프롬프트가 아니라, 문서를 복사하기 전에 문서의 `fsd-flags:` 줄에 써서 복사본이 그것을 담게 합니다. 시작된 세션은 경로만 보기 때문입니다. `-l`은 그 줄의 플래그가 `--flags`에서 왔든 문서가 이미 갖고 있던 줄에서 왔든 그 앞에 `--lead`를 넣습니다. `-r`과 `-x`에서는 플래그가 프롬프트의 명령 뒤에 붙고, `-l`이면 `--lead`가 먼저 옵니다. `-f`에 아이디어만 주면 먼저 아이디어를 `requirements/YYMMDD-<slug>.md`에 씁니다.
 
-런은 결과를 되돌려 보고합니다. 스크립트는 새 세션이 읽는 복사본의 첫 `##` 제목 위에 `report-to: <handle>` 줄로 이 터미널의 핸들을 쓰고, `/kein:fsd`와 `/kein:execute`는 마지막 요약을 `orca orchestration send --to <handle> --type status`로 거기에 보냅니다. 런이 질문에서 멈출 때도 같습니다. 메일은 이 세션이 유휴이고 Orca Run에 묶여 있을 때 닿으며, 세션 시작 훅이 그렇게 묶습니다. Orca 터미널 밖에는 핸들이 없어서 스크립트가 `report-to: none`이라고 알립니다.
+런은 결과를 되돌려 보고합니다. 스크립트는 새 세션이 읽는 복사본의 첫 `##` 제목 위에 `report-to: <handle>` 줄로 이 터미널의 핸들을 쓰고, `/kein:fsd`, `/kein:ralplan`, `/kein:execute`는 마지막 요약을 `orca orchestration send --to <handle> --type status`로 거기에 보냅니다. 런이 질문에서 멈출 때도 같고, fsd 안의 ralplan 런은 그 보고를 fsd에 맡깁니다. 메일은 이 세션이 유휴이고 Orca Run에 묶여 있을 때 닿으며, 세션 시작 훅이 그렇게 묶습니다. Orca 터미널 밖에는 핸들이 없어서 스크립트가 `report-to: none`이라고 알립니다. `-rx`에서는 스크립트가 그 옆에 그 체크아웃에 묶인 `toss-then: <worktree path> -x [-l] --model <execute model>` 줄도 씁니다. 다른 모드의 토스는 세션이 읽는 문서에서 `toss-then:` 줄을 지웁니다. ralplan 런이 승인으로 끝나면 세션은 `close`하고, 프로젝트 지침이 커밋을 시키면 커밋하고, 그 체크아웃에서의 마지막 쓰기로 `toss.sh <plan> --then <document>`를 실행한 뒤 보고를 보냅니다. `--then`은 모드, `-l`, 모델을 그 줄에서만 가져오고, 계획이 승인 게이트를 통과하면 계획 자신의 체크아웃에서 execute를 시작하며, 문서 자신의 줄에서 `report-to:`를 계획에 써서 execute 런이 처음 호출한 쪽에 보고하게 하고, 시작에 성공한 뒤에야 그 줄을 지웁니다. 시작이 실패하면 줄을 남기고 같은 일을 하는 `/kein:toss <plan> -x --in <worktree>` 명령을 알려 줍니다. 줄이 없는 문서, 다른 체크아웃을 가리키는 줄, `-x`, `-l`, `--model` 외의 것이 든 줄, 그리고 자기 명령줄의 어떤 옵션이든 거부합니다.
 
-모드, 모델, 워크트리 경로, 에이전트 핸들, 프롬프트 결과를 보고합니다. 사용자가 이 체크아웃에서 실행해 달라고 하면 워크트리 생성을 건너뛰고 `--worktree active`로 시작합니다. 이 경우 런이 살아 있는 동안 이 세션은 체크아웃을 건드리지 말아야 합니다. 워크트리 하나는 열린 런 하나와 작성자 하나만 담을 수 있기 때문입니다.
+모드, 모델, 워크트리 경로, 에이전트 핸들, 프롬프트 결과를 보고합니다. 사용자가 이 체크아웃에서 실행해 달라고 하면 워크트리 생성을 건너뛰고 `--worktree active`로 시작합니다(`--in`은 이름을 준 워크트리에 같은 방식으로 `--worktree path:<worktree>`로 시작합니다). 이 경우 런이 살아 있는 동안 이 세션은 체크아웃을 건드리지 말아야 합니다. 워크트리 하나는 열린 런 하나와 작성자 하나만 담을 수 있기 때문입니다.
 

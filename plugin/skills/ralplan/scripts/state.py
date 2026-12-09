@@ -177,13 +177,74 @@ def sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+# The header lines toss writes to route a run: they say where a run reports and what it starts next, and are not plan content.
+ROUTING_KEYS = ("report-to", "fsd-flags", "toss-then")
+HEADING_START = re.compile(r"^## ", re.MULTILINE)
+
+
+def _header_end(text: str) -> int:
+    """The offset of the first `## ` heading, or the text's length when it has none: the header is everything above it."""
+    heading = HEADING_START.search(text)
+    return heading.start() if heading else len(text)
+
+
 def review_text(text: str) -> str:
+    """The text the review hash covers: every line but `Status:` lines and the whole routing lines (see `ROUTING_KEYS`) above the first `## ` heading. A routing line below that heading stays hashed."""
+    header_end = _header_end(text)
     lines = []
+    offset = 0
     for line in text.splitlines(keepends=True):
-        if line.startswith("Status:"):
+        in_header = offset < header_end
+        offset += len(line)
+        if line.startswith("Status:") or (in_header and any(line.startswith(f"{key}:") for key in ROUTING_KEYS)):
             continue
         lines.append(line)
     return "".join(lines)
+
+
+def routing_line_value(text: str, key: str) -> str:
+    """The value of the first `<key>:` line above the first `## ` heading, empty when there is none."""
+    header_end = _header_end(text)
+    offset = 0
+    for line in text.splitlines(keepends=True):
+        if offset >= header_end:
+            break
+        offset += len(line)
+        if line.startswith(f"{key}:"):
+            return line[len(key) + 1:].strip()
+    return ""
+
+
+def set_routing_line(path: Path, key: str, value: Optional[str]) -> None:
+    """Writes, replaces or (with `value` None) deletes the `<key>:` lines above the first `## ` heading, touching only those lines and never a blank one, so `review_text` reads the document as it did before the write.
+    The first line of the key is replaced where it stands and any further ones are deleted; with none, `<key>: <value>` goes directly after the header's last non-blank line, at the very start when the header has none, and directly before that last line when it is the document's last and has no newline of its own, since a line cannot follow it without adding a byte `review_text` would read."""
+    if key not in ROUTING_KEYS:
+        raise ValueError(f"{key} is not a routing key; the keys are {', '.join(ROUTING_KEYS)}")
+    if value is not None and (value.splitlines() != [value] or not value.strip()):
+        raise ValueError("a routing line's value is one non-empty line")
+    text = Path(path).read_bytes().decode("utf-8")
+    header_end = _header_end(text)
+    out: List[str] = []
+    offset = 0
+    placed = False
+    last_content = -1
+    for line in text.splitlines(keepends=True):
+        in_header = offset < header_end
+        offset += len(line)
+        if in_header and line.startswith(f"{key}:"):
+            if value is None or placed:
+                continue
+            out.append(f"{key}: {value}\n")
+            placed = True
+            last_content = len(out) - 1
+            continue
+        out.append(line)
+        if in_header and line.strip():
+            last_content = len(out) - 1
+    if value is not None and not placed:
+        unterminated = last_content >= 0 and not out[last_content].endswith(("\n", "\r"))
+        out.insert(last_content if unterminated else last_content + 1, f"{key}: {value}\n")
+    Path(path).write_bytes("".join(out).encode("utf-8"))
 
 
 def review_sha256(path: Path) -> str:
@@ -1868,6 +1929,12 @@ def main() -> int:
     approved_parser.add_argument("plan", type=Path)
     approved_parser.add_argument("--run-root", type=Path, default=None, help="the directory holding the ralplan run directories; default `ocs state-dir runs/ralplan`")
 
+    header_parser = subparsers.add_parser("header-line", help="read, write or delete a routing line of a plan")
+    header_parser.add_argument("path", type=Path)
+    header_parser.add_argument("key", help=f"one of {', '.join(ROUTING_KEYS)}")
+    header_parser.add_argument("value", nargs="?", default=None, help="the line's value; omit to delete the line")
+    header_parser.add_argument("--get", action="store_true", help="print the first line's value, empty when there is none, and write nothing")
+
     file_parser = subparsers.add_parser("file-report", help="a review lane files its report")
     file_parser.add_argument("destination", type=Path)
     file_parser.add_argument("--lane", required=True, help="the lane's roster key, e.g. critic@claude")
@@ -1886,7 +1953,12 @@ def main() -> int:
     abort_parser.add_argument("destination", type=Path)
     abort_parser.add_argument("--reason", required=True)
 
-    args = parser.parse_args()
+    argv = sys.argv[1:]
+    if argv[:1] == ["header-line"]:
+        # A value such as `--primed` reads as an option to argparse, so the positionals follow a `--`.
+        options = [token for token in argv[1:] if token in ("--get", "-h", "--help")]
+        argv = ["header-line", *options, "--", *[token for token in argv[1:] if token not in options]]
+    args = parser.parse_args(argv)
     builders = {"start", "open", "block", "revised", "approve", "fix", "close", "abort", "file-report", "reopen-lane", "amend"}
     if args.command in builders:
         try:
@@ -1929,6 +2001,21 @@ def main() -> int:
         except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as error:
             print(error, file=sys.stderr)
             return 1
+
+    if args.command == "header-line":
+        try:
+            if args.get:
+                if args.value is not None:
+                    raise ValueError("--get takes no value")
+                if args.key not in ROUTING_KEYS:
+                    raise ValueError(f"{args.key} is not a routing key; the keys are {', '.join(ROUTING_KEYS)}")
+                print(routing_line_value(args.path.read_bytes().decode("utf-8"), args.key))
+            else:
+                set_routing_line(args.path, args.key, args.value)
+        except (OSError, UnicodeError, ValueError) as error:
+            print(error, file=sys.stderr)
+            return 1
+        return 0
 
     if args.command == "approved":
         try:

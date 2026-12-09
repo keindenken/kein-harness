@@ -1,7 +1,7 @@
 ---
 name: ralplan
 description: Use when an implementation plan needs evidence-grounded architecture and quality consensus before it is trusted for execution.
-argument-hint: "[what to plan] [--reviewer claude|codex] [--planner codex|lead] [--primed] [--max-rounds <n>]"
+argument-hint: "[what to plan] [--reviewer claude|codex] [--planner codex|lead] [--lead] [--primed] [--max-rounds <n>]"
 ---
 
 # RALPLAN
@@ -29,7 +29,7 @@ Read each before the point its line names:
 - [state-schema.md](references/state-schema.md) before creating or resuming a run. Its "Driving the run" block is the command index, with each command's operands, and `ocs state ralplan <command> --help` gives one command's flags.
 - [plan-gate.md](references/plan-gate.md) before setting a status or computing a hash. The artifact's own contract arrives with the `/plan` invocation; this covers only what the gate adds to it.
 - [review-contract.md](references/review-contract.md) before assembling each official review package.
-- [lanes.md](references/lanes.md) only when the invocation names a vendor for a lane or a Planner other than `kein:planner` — `--reviewer codex`, `--reviewer claude,codex`, `--planner codex`, `--planner lead` — or the run's state holds `planner`, since a resumed run keeps the mode it started with.
+- [lanes.md](references/lanes.md) only when the invocation names a vendor for a lane or a Planner other than `kein:planner` — `--reviewer codex`, `--reviewer claude,codex`, `--planner codex`, `--planner lead`, `--lead` — or the run's state holds `planner`, since a resumed run keeps the mode it started with.
 
 ## Workflow
 
@@ -50,13 +50,15 @@ Each round, until the plan is approved or the run ends unapproved:
 
 After `close`, an edit to the approved plan that changes no decision, scope entry, task, acceptance criterion or evidence claim is recorded with `ocs state ralplan amend <state.json> --reason <what moved and why>`, once you have read its diff. A citation repointed to where the same text now lives is one; a scope path is not, because the toss and execute gates read it. Anything else needs a new round on a new run. `fix` is the correction before `close` and `amend` the one after. Do not open a run to re-review such an edit: `start` requires the `Status` line to read `Draft`, so opening one means setting it there, and `abort` leaves it there. An aborted run no lane filed on leaves the earlier approval standing, so set the `Status` line back to the one in that approval's `approved-plan.md`, and `amend` too if the text also changed.
 
+A run whose state has no `flow` (inside fsd, fsd reports) and whose input document carries a `toss-then:` line above its first `## ` heading was tossed as a chain, and when it ends approved the order is fixed: `close`; then the commit, if the project's instructions have the session commit; then `sh "${CLAUDE_SKILL_DIR}/../toss/scripts/toss.sh" <plan> --then <input document>` as the session's last write in this checkout, since it starts execute in the same worktree; then the send below, carrying the lines `toss.sh` printed or its refusal. A run with no `flow` whose input carries a `report-to: <handle>` line above that heading, a chain's included, is waited on by the session that tossed it: when it ends approved, blocked or on a question, send one report with `orca orchestration send --to <handle> --type status --subject '<slug>: <approved|blocked>' --body '<the report>'`, naming the plan's absolute path and the worktree, and, when you did not run `toss.sh --then`, the command to run next: `/kein:toss <absolute plan path> -x --in <worktree>`.
+
 Fresh official reviewers are mandatory after every review-content revision, except that a run started with `--primed` may send a `BLOCK` correction back to the reviewer that raised it, primed with the `round-<n>-plan.md` and `round-<n>-findings.json` that `block` left beside the run, and count its verdict. A blocking lane that raised nothing that round still gets a fresh lane.
 
 ## Dispatch
 
 Dispatch `kein:planner`, `kein:architect`, and `kein:critic` with the Agent tool, one new agent per call, supplying the complete package the review contract defines for it. Never continue an existing agent for an official round: a fresh agent is what keeps a reviewer blind to earlier history. `--primed` is the one exception, and only for the reviewer whose `BLOCK` the correction answers. Planner's first dispatch is not one of these — the `/plan` skill owns the first draft and dispatches Planner itself.
 
-An invocation may name another vendor for a review lane, or a Planner other than `kein:planner` (`--planner codex`, `--planner lead`), whose revisions then resume the codex worker that wrote the draft, or are written by the lead, instead of going to a dispatched `kein:planner`. Without such a flag every lane is native, and the rest of this section is the whole story.
+An invocation may name another vendor for a review lane, or a Planner other than `kein:planner` (`--planner codex`, `--planner lead`), whose revisions then resume the codex worker that wrote the draft, or are written by the lead, instead of going to a dispatched `kein:planner`. `--lead` is `--planner lead`: pass the long form to `/plan` and `start`, and refuse `--lead` beside a `--planner` naming another value. Without such a flag every lane is native, and the rest of this section is the whole story.
 
 Put the blind lanes in one message so they run concurrently.
 

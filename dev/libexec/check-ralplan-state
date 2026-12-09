@@ -223,7 +223,7 @@ help_norm() { status=0; COLUMNS=1000 NO_COLOR=1 $CMD "$@" --help >"$WORK/help.ou
 help_norm
 cp "$WORK/help.norm" "$WORK/help.top"
 if [ "$status" -ne 0 ] || [ -s "$WORK/err" ]; then fail "--help exited $status with stderr: $(cat "$WORK/err")"; fi
-want_names=$(printf '%s\n' validate-plan reconcile checkpoint start open block revised approve fix close abort file-report reopen-lane approved amend | sort | tr '\n' ' ')
+want_names=$(printf '%s\n' validate-plan reconcile checkpoint start open block revised approve fix close abort file-report reopen-lane header-line approved amend | sort | tr '\n' ' ')
 got_names=$(grep -o '{[^{}]*}' "$WORK/help.top" | tr -d '{}' | while read -r group; do printf '%s\n' "$group" | tr ',' '\n' | sort | tr '\n' ' '; printf '\n'; done | sort -u || true)
 [ "$got_names" = "$want_names" ] || fail "--help lists the names '$got_names' in its usage and choices lines, expected '$want_names' in each"
 # The list is held whole as well as row by row, so a row added for a command that has none, or text added to the list, shows: with each known row taken out of the list section, which runs from the last choices group to `options:` or `optional arguments:` whichever the Python version prints, nothing may remain.
@@ -251,6 +251,7 @@ close|compact an approved run to its receipt|[-h] destination
 abort|compact to an aborted receipt|[-h] --reason REASON destination
 amend|after close, record an edit to the approved plan|[-h] --reason REASON [--before BEFORE] destination
 approved|exit 0 unless a run stands in the plan's way|[-h] [--run-root RUN_ROOT] plan
+header-line|read, write or delete a routing line of a plan|[-h] [--get] path key [value]
 file-report|a review lane files its report|[-h] --lane LANE [--file REPORT_FILE] destination
 reopen-lane|move a lane's filed report aside|[-h] --lane LANE destination
 EOF
@@ -264,7 +265,7 @@ for interpreter in python3 /usr/bin/python3; do
   size=$(wc -c <"$WORK/help80.out" | tr -d ' ')
   [ "$size" -le 1500 ] || fail "--help under $interpreter is $size bytes at 80 columns, over the 1500 the index is held to"
   rows=$(grep -c '^    [a-z]' "$WORK/help80.out" || true)
-  [ "$rows" -eq 15 ] || fail "--help under $interpreter has $rows command rows at 80 columns, expected one line for each of the 15 commands"
+  [ "$rows" -eq 16 ] || fail "--help under $interpreter has $rows command rows at 80 columns, expected one line for each of the 16 commands"
   if grep -q '^                        [^ ]' "$WORK/help80.out"; then fail "--help under $interpreter wraps a command row at 80 columns"; fi
 done
 # One line per argument that has a help text: the command, then the text.
@@ -296,6 +297,9 @@ file-report|the lane's roster key, e.g. critic@claude
 file-report|read the report from this file, a JSON object or text holding one fenced json block; default stdin
 reopen-lane|the lane's roster key
 approved|the directory holding the ralplan run directories; default `ocs state-dir runs/ralplan`
+header-line|one of report-to, fsd-flags, toss-then
+header-line|the line's value; omit to delete the line
+header-line|print the first line's value, empty when there is none, and write nothing
 amend|what moved and why; the lead read the diff and it changes no decision, scope, task, acceptance or evidence
 amend|the approved text, when the run directory holds none; checked against the receipt's review hash
 EOF
@@ -1488,6 +1492,15 @@ TP="$TREPO/plans/aborted-plan.md"; tossrun zq-tabt "$TP" aborted
 toss "$TP" --execute
 { [ "$status" -eq 2 ] && grep -qF zq-tabt "$WORK/err" && [ ! -e "$MARK" ]; } || fail "approved plans: toss --execute over an aborted run's plan exited $status, said '$(cat "$WORK/err")' or called orca"
 
+# `--in` reads the runs of the worktree it names, whatever the caller's own project is: the same caller, in another checkout with its project pinned, is refused over a run still open there and reaches the stub over an approved plan.
+toss_in() { status=0; rm -f "$MARK"; (cd "$WORK/toss-other" && env -u KEIN_STATE_ROOT CLAUDE_PROJECT_DIR="$WORK/toss-other" PATH="$STUB:$PATH" sh "$KEIN_ROOT/skills/toss/scripts/toss.sh" "$@") >"$WORK/out" 2>"$WORK/err" || status=$?; }
+TP="$TREPO/plans/in-active-plan.md"; tossrun zq-tina "$TP" active
+toss_in "$TP" -x --in "$TREPO"
+{ [ "$status" -eq 2 ] && grep -qF zq-tina "$WORK/err" && [ ! -e "$MARK" ]; } || fail "approved plans: toss -x --in over an open run's plan exited $status, said '$(cat "$WORK/err")' or called orca"
+TP="$TREPO/plans/in-approved-plan.md"; tossrun zq-tinc "$TP" completed
+toss_in "$TP" -x --in "$TREPO"
+{ [ "$status" -eq 1 ] && [ -e "$MARK" ] && grep -qF 'Orca app is not reachable' "$WORK/err"; } || fail "approved plans: toss -x --in over an approved plan exited $status and said '$(cat "$WORK/err")', expected exit 1 at the orca stub: the run root is the worktree's, not the caller's"
+
 # --- amend ---
 
 # `amend` records a mechanical edit to a plan after its run was approved and closed: the receipt's review hash moves to the edited text with `{at, reason, from, to}` appended to `amendments`, and the text before, the text after and a diff are left beside the run. `approved` then passes the edited plan.
@@ -1735,6 +1748,115 @@ amc "$TROOT/zq-tamd/state.json" --reason "toss case"
 [ "$status" -eq 0 ] || fail "amend: amend of the tossed plan's receipt exited $status: $(cat "$WORK/err")"
 toss "$TP" --execute
 { [ "$status" -eq 1 ] && [ -e "$MARK" ] && grep -qF 'Orca app is not reachable' "$WORK/err"; } || fail "amend: toss --execute over an amended plan exited $status and said '$(cat "$WORK/err")', expected exit 1 at the orca stub"
+
+# --- routing lines ---
+
+# `header-line` is the one writer of the lines toss puts above a document's first `## ` heading to route a run (`report-to:`, `fsd-flags:`, `toss-then:`), and `review_text` leaves those whole lines out of the review hash, so a write never unapproves a plan. Every write below goes through the subcommand, the code toss runs.
+RLROOT="$WORK/rl-root"
+mkdir -p "$RLROOT"
+# rl_write <file> <status text> <shape>: `blank` is a title, a blank line, Status, a blank line and the first heading; `bare` has nothing but the title above the heading; `noheading` has no `## ` heading at all.
+rl_write() {
+  case $3 in
+    blank) printf '# Title\n\nStatus: %s\n\n## Context\n\nbody\n' "$2" > "$1" ;;
+    bare) printf '# Title\n## Context\n\nStatus: %s\n\nbody\n' "$2" > "$1" ;;
+    noheading) printf '# Title\n\nStatus: %s\n\nbody\n' "$2" > "$1" ;;
+  esac
+}
+# rl_done <name> <plan file> <shape>: a completed run over a plan of that shape.
+rl_done() {
+  rname=$1; rplan=$2; rshape=$3
+  RST="$RLROOT/$rname/state.json"
+  rl_write "$rplan" Draft "$rshape"
+  $CMD start "$RST" --plan "$rplan" --summary "routing $rname" --lanes architect@claude,critic@claude >/dev/null 2>"$WORK/err" || fail "routing lines: start of $rname failed: $(cat "$WORK/err")"
+  rl_write "$rplan" "In Review" "$rshape"
+  $CMD open "$RST" >/dev/null 2>"$WORK/err" || fail "routing lines: open of $rname failed: $(cat "$WORK/err")"
+  rl_write "$rplan" "Approved — routing check" "$rshape"
+  $CMD approve "$RST" >/dev/null 2>"$WORK/err" || fail "routing lines: approve of $rname failed: $(cat "$WORK/err")"
+  $CMD close "$RST" >/dev/null 2>"$WORK/err" || fail "routing lines: close of $rname failed: $(cat "$WORK/err")"
+}
+# rl_write_line <plan> <key> [value]: one `header-line` write, which must succeed.
+rl_write_line() {
+  $CMD header-line "$@" >/dev/null 2>"$WORK/err" || fail "routing lines: header-line $2 exited nonzero: $(cat "$WORK/err")"
+}
+
+RL1="$WORK/rl-1.md"; rl_done blank "$RL1" blank
+cp "$RL1" "$WORK/rl-1.orig"
+ap_expect "a routing-free approved plan" 0 - "$RL1" "$RLROOT"
+rl_write_line "$RL1" report-to x
+ap_expect "after report-to is written" 0 - "$RL1" "$RLROOT"
+rl_write_line "$RL1" fsd-flags --primed
+ap_expect "after fsd-flags is written" 0 - "$RL1" "$RLROOT"
+rl_write_line "$RL1" toss-then '/some/worktree -x --model sonnet:high'
+ap_expect "after toss-then is written" 0 - "$RL1" "$RLROOT"
+{ grep -qx 'report-to: x' "$RL1" && grep -qx 'fsd-flags: --primed' "$RL1" && grep -qx 'toss-then: /some/worktree -x --model sonnet:high' "$RL1"; } || fail "routing lines: the three lines are not in the document: $(cat "$RL1")"
+# Each line sits directly under the header's last non-blank line, and the blank line before the heading is where it was.
+[ "$(sed -n '3,4p' "$RL1")" = "Status: Approved — routing check
+report-to: x" ] || fail "routing lines: report-to is not directly under the Status line: $(cat "$RL1")"
+[ "$(grep -c '^$' "$RL1")" -eq "$(grep -c '^$' "$WORK/rl-1.orig")" ] || fail "routing lines: a write changed the number of blank lines"
+# Replacing keeps the line where it stands, and there is still one of it.
+before=$(grep -n '^report-to:' "$RL1" | cut -d: -f1)
+rl_write_line "$RL1" report-to y
+ap_expect "after report-to is replaced" 0 - "$RL1" "$RLROOT"
+[ "$(grep -c '^report-to:' "$RL1")" -eq 1 ] && [ "$(grep -n '^report-to:' "$RL1")" = "$before:report-to: y" ] || fail "routing lines: report-to y did not replace the line in place: $(cat "$RL1")"
+# --get prints the first line's value, and nothing for a key with no line, and writes nothing.
+cp "$RL1" "$WORK/rl-1.get"
+[ "$($CMD header-line "$RL1" report-to --get)" = y ] || fail "routing lines: --get did not print the value"
+[ "$($CMD header-line "$RL1" fsd-flags --get)" = '--primed' ] || fail "routing lines: --get on fsd-flags did not print its value"
+cmp -s "$RL1" "$WORK/rl-1.get" || fail "routing lines: --get changed the file"
+# Deleting the three lines gives back the original bytes.
+rl_write_line "$RL1" report-to
+rl_write_line "$RL1" fsd-flags
+rl_write_line "$RL1" toss-then
+cmp -s "$RL1" "$WORK/rl-1.orig" || fail "routing lines: deleting the three lines did not restore the original bytes: $(cat "$RL1")"
+[ -z "$($CMD header-line "$RL1" report-to --get)" ] || fail "routing lines: --get printed a value for a deleted line"
+ap_expect "after the lines are deleted" 0 - "$RL1" "$RLROOT"
+# A key that is not a routing key, and a value that is not one line, are refused and write nothing.
+refuse "a key that is no routing key" header-line "$RL1" report_to x
+refuse "a value of two lines" header-line "$RL1" report-to "$(printf 'a\nb')"
+refuse "a value that a line separator other than a newline splits" header-line "$RL1" report-to "$(printf 'a\342\200\250b')"
+cmp -s "$RL1" "$WORK/rl-1.orig" || fail "routing lines: a refused write changed the file"
+
+# The two other header shapes: a title alone above the heading, and a document with no heading, which is all header.
+for shape in bare noheading; do
+  RLP="$WORK/rl-$shape.md"; rl_done "$shape" "$RLP" "$shape"
+  rl_write_line "$RLP" report-to x
+  rl_write_line "$RLP" toss-then '/some/worktree -x'
+  ap_expect "a $shape plan after two routing lines" 0 - "$RLP" "$RLROOT"
+  grep -qx 'report-to: x' "$RLP" || fail "routing lines: the $shape plan did not take the line"
+done
+
+# A document with no heading and no final newline, such as a one-line idea: the line goes before its last line, nothing else moves, and the review hash is the one it had.
+RLN="$WORK/rl-nonl.md"; printf 'do the thing' > "$RLN"
+rl_hash() { python3 -c 'import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("_kein_check_rl", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print(module.review_sha256(Path(sys.argv[2])))' "${KEIN_ROOT:?}/skills/ralplan/scripts/state.py" "$1"; }
+nonl_before=$(rl_hash "$RLN")
+rl_write_line "$RLN" report-to x
+rl_write_line "$RLN" report-to y
+[ "$(cat "$RLN")" = "$(printf 'report-to: y\ndo the thing')" ] || fail "routing lines: a document with no final newline did not take the line before its last line: $(cat "$RLN")"
+[ "$(rl_hash "$RLN")" = "$nonl_before" ] || fail "routing lines: a write into a document with no final newline moved the review hash"
+rl_write_line "$RLN" report-to
+[ "$(cat "$RLN")" = 'do the thing' ] && [ "$(wc -c < "$RLN" | tr -d ' ')" -eq 12 ] || fail "routing lines: deleting the line did not restore a document with no final newline: $(cat "$RLN")"
+
+# A routing line below the first heading is plan content, and so is a line that only starts like one.
+RL2="$WORK/rl-2.md"; rl_done below "$RL2" blank
+printf 'report-to: x\n' >> "$RL2"
+ap_expect "a report-to line written below the first heading" 1 "changed since its approval" "$RL2" "$RLROOT"
+RL3="$WORK/rl-3.md"; rl_done lookalike "$RL3" blank
+sed 's/^# Title$/# Title\nreport-tox: y/' "$RL3" > "$WORK/rl-3.tmp" && cp "$WORK/rl-3.tmp" "$RL3"
+ap_expect "a line that only starts like a routing key" 1 "changed since its approval" "$RL3" "$RLROOT"
+
+# A plan without routing lines hashes as it always did: the literal is the sha256 of the text with its Status line taken out, computed before this exclusion existed.
+printf '# Title\n\nStatus: Approved — x\n\n## Context\n\nbody\n' > "$WORK/rl-hash.md"
+[ "$(python3 -c 'import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("_kein_check_rl", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print(module.review_sha256(Path(sys.argv[2])))' "${KEIN_ROOT:?}/skills/ralplan/scripts/state.py" "$WORK/rl-hash.md")" = "7597ed3ae99c16a84e4649e9f940d2c114373d6407d96909c8c6a59fe8ff9b91" ] || fail "routing lines: a plan without routing lines no longer hashes as it did"
 
 if [ "$failures" -ne 0 ]; then
   printf 'check-ralplan-state: %d check(s) failed\n' "$failures" >&2

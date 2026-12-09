@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-#: Fail when fsd's STAGE_FLAGS table and the argument-hint lines of interview, ralplan, execute and fsd disagree on which stage takes which flag or what value it takes.
+#: Fail when fsd's STAGE_FLAGS table, its STAGE_FLAG_ALIASES and the argument-hint lines of interview, ralplan, execute and fsd disagree on which stage takes which flag or what value it takes.
 #
 # The hints are what users and leads read, and the table is what `fsd start` enforces.
+# An alias such as `--lead` is a switch that `fsd start` expands into target flags of the table; it must stand as `[--lead]` in the hint of every stage it reaches and in fsd's hint, in no other hint, and every target must be a flag the table routes to that stage with a value its grammar admits.
 # A hint bracket `[--name spec]` is one flag, where an empty spec is a switch, `<n>` a count and `a|b|...` a value set, which may hold one value. A bracket that does not start with `--` is positional.
 import importlib.util
 import os
@@ -21,7 +22,7 @@ def load_table(root):
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    return module.STAGE_FLAGS, tuple(module.FLAG_STAGES)
+    return module.STAGE_FLAGS, tuple(module.FLAG_STAGES), module.STAGE_FLAG_ALIASES
 
 
 def read_hint(root, stage):
@@ -86,10 +87,31 @@ def union_error(spec, grammars):
     return None
 
 
+def alias_target_error(table, stage, flag, value):
+    """Returns why an alias target is not a flag the table routes to the stage with that value, or None."""
+    grammar = table.get(flag, {}).get(stage)
+    if grammar is None:
+        return f"{flag} is not routed to {stage} by STAGE_FLAGS"
+    if grammar[0] not in ("choice", "vendors") or value not in grammar[1]:
+        return f"the {stage} grammar of {flag} ({grammar[0]}) does not admit {value}"
+    return None
+
+
 def main():
     root = Path(os.environ["KEIN_ROOT"])
-    table, flag_stages = load_table(root)
+    table, flag_stages, aliases = load_table(root)
     drifts = []
+
+    for alias, targets in sorted(aliases.items()):
+        if alias in table:
+            drifts.append(f"{alias}: is both an alias and a STAGE_FLAGS flag")
+        for stage, (flag, value) in sorted(targets.items()):
+            if stage not in flag_stages:
+                drifts.append(f"{alias} {stage}: FLAG_STAGES does not list it")
+                continue
+            problem = alias_target_error(table, stage, flag, value)
+            if problem:
+                drifts.append(f"{alias} {stage}: {problem}")
 
     named = {stage for stages in table.values() for stage in stages}
     for stage in sorted(named - set(flag_stages)):
@@ -100,8 +122,14 @@ def main():
     for stage in PLAIN_STAGES:
         hint = hint_flags(stage, read_hint(root, stage), drifts)
         routed = {flag: stages[stage] for flag, stages in table.items() if stage in stages}
-        for flag in sorted(set(hint) - set(routed)):
+        reached = {alias for alias, targets in aliases.items() if stage in targets}
+        for flag in sorted(set(hint) - set(routed) - reached):
             drifts.append(f"{stage} {flag}: hint names it, table does not route it to {stage}")
+        for alias in sorted(reached - set(hint)):
+            drifts.append(f"{stage} {alias}: alias reaches {stage}, hint does not name it")
+        for alias in sorted(reached & set(hint)):
+            if hint[alias] != "":
+                drifts.append(f"{stage} {alias}: alias is a switch, hint says {hint[alias]}")
         for flag in sorted(set(routed) - set(hint)):
             drifts.append(f"{stage} {flag}: table routes it to {stage} ({routed[flag][0]}), hint does not name it")
         for flag in sorted(set(hint) & set(routed)):
@@ -111,11 +139,14 @@ def main():
 
     fsd_specs = hint_flags("fsd", read_hint(root, "fsd"), drifts)
     fsd_hint = set(fsd_specs)
-    expected = set(table) | {f"--{stage}" for stage in flag_stages}
+    expected = set(table) | set(aliases) | {f"--{stage}" for stage in flag_stages}
     for flag in sorted(fsd_hint - expected):
         drifts.append(f"fsd {flag}: fsd's hint names it, table and --<stage> overrides do not")
     for flag in sorted(expected - fsd_hint):
-        drifts.append(f"fsd {flag}: table or --<stage> overrides require it, fsd's hint does not name it")
+        drifts.append(f"fsd {flag}: table, alias or --<stage> overrides require it, fsd's hint does not name it")
+    for alias in sorted(set(aliases) & fsd_hint):
+        if fsd_specs[alias] != "":
+            drifts.append(f"fsd {alias}: alias is a switch, hint says {fsd_specs[alias]}")
 
     for flag in sorted(set(table) & fsd_hint):
         problem = union_error(fsd_specs[flag], list(table[flag].values()))
@@ -126,7 +157,7 @@ def main():
         for line in drifts:
             print(f"check-stage-flags: {line}", file=sys.stderr)
         return 1
-    print(f"STAGE_FLAGS matches the hints of {', '.join(PLAIN_STAGES)} and fsd ({len(table)} flags, {len(flag_stages)} stages)")
+    print(f"STAGE_FLAGS matches the hints of {', '.join(PLAIN_STAGES)} and fsd ({len(table)} flags, {len(aliases)} aliases, {len(flag_stages)} stages)")
     return 0
 
 

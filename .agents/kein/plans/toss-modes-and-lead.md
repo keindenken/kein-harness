@@ -1,6 +1,7 @@
 # toss modes (`-f`/`-r`/`-x`/`-l`, bundled), `--in`, the ralplan-then-execute chain, and `--lead` in ralplan, execute and fsd
 
 Status: Approved — architect and critic round 2, lead 2026-12-09
+report-to: term_44de8340-27c6-4969-a1a2-1de9b59884c6
 
 ## Context
 

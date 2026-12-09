@@ -1,6 +1,6 @@
 # Execute Cross-Vendor Lanes
 
-Read this only when the invocation names a vendor for a lane or `--executor lead`, or the run's state holds `executor`, since a resumed run keeps the permission it started with.
+Read this only when the invocation names a vendor for a lane, `--executor lead` or its shorthand `--lead`, or the run's state holds `executor`, since a resumed run keeps the permission it started with.
 A run without such a flag uses the native lanes described in the skill body and needs nothing here.
 
 ## Roster
@@ -13,7 +13,7 @@ A run without such a flag uses the native lanes described in the skill body and 
 | `--reviewer codex` | each selected reviewer role runs as codex instead |
 | `--reviewer claude,codex` | each selected reviewer role runs in both, both blocking |
 | `--executor codex` | the round's Executor runs as codex |
-| `--executor lead` | the lead implements a task itself or delegates it to a native `kein:executor` |
+| `--executor lead`, `--lead` | the lead implements a task itself or delegates it to a native `kein:executor` |
 
 `--reviewer` names vendors rather than roles, which is where this differs from RALPLAN. RALPLAN has a fixed Architect and Critic to name; here the reviewer roles are chosen per round from the evidence question, so the roster applies to whichever roles that selection produces.
 

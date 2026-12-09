@@ -55,7 +55,7 @@ For each task, an executor implements it and records its own fresh verification,
 
 Each reviewer files its own report to disk and the lead reads one summary line per reviewer (`code-reviewer REVISE critical=0/0 important=1/0 minor=0/0`), which carries counts and no claim. The report's path follows from the run's layout; `review --roles` consumes the filed reports directly, and the executor is handed their paths. The reviewers cannot read one another's reports: a hook refuses it, as a speed bump rather than a lock (see [Configuration](../reference/configuration.md)).
 
-`--reviewer claude|codex` and `--executor claude|codex` move lanes to Codex; `--executor lead` lets the lead implement a task itself, citing files in the task's scope that it read, or delegate it to `kein:executor`, and does not combine with `--executor codex`; `--max-rounds <n>` caps correction rounds, and a task that reaches the cap with a `BLOCK` still open is reported to you rather than accepted.
+`--reviewer claude|codex` and `--executor claude|codex` move lanes to Codex; `--executor lead` (or `--lead`) lets the lead implement a task itself, citing files in the task's scope that it read, or delegate it to `kein:executor`, and does not combine with `--executor codex`; `--max-rounds <n>` caps correction rounds, and a task that reaches the cap with a `BLOCK` still open is reported to you rather than accepted.
 
 ## fsd: the whole flow, unattended
 
@@ -78,18 +78,21 @@ Only you can start `/kein:fsd`; the model does not invoke it on its own. If a ru
 
 ```
 /kein:toss .agents/kein/requirements/260101-export-json.md export-json
-/kein:toss .agents/kein/plans/export-json.md --execute --model sonnet:medium
+/kein:toss .agents/kein/requirements/260101-export-json.md -rx
+/kein:toss .agents/kein/requirements/260101-export-json.md -r
+/kein:toss .agents/kein/plans/export-json.md -x --model sonnet:medium
+/kein:toss <worktree>/.agents/kein/plans/export-json.md -x --in <worktree>
 ```
 
-`/kein:toss <requirements or plan path> [--fsd | --execute] [--model <model>[:<effort>]] [worktree name] [flags of the run]` creates a new Orca worktree as a child of this checkout's branch, copies the document there, starts a Claude session in it, reports where it went, and stops. You do not wait for the run, and this session must not touch that worktree while the run lives. The document has to carry the whole brief, because the new session sees only that document.
+`/kein:toss <requirements or plan path> [-f | -r | -x | -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [worktree name] [flags of the run]` creates a new Orca worktree as a child of this checkout's branch, copies the document there, starts a Claude session in it, reports where it went, and stops. You do not wait for the run, and this session must not touch that worktree while the run lives. The document has to carry the whole brief, because the new session sees only that document.
 
-`--fsd` (the default) starts `/kein:fsd <path>` on `opus:medium`. `--execute` starts `/kein:execute <path> --executor lead` on `sonnet:high`, for when the interview and the plan are already done here and the new session only builds. `--model` names the model and, after a colon, the effort (`opus:high`, `sonnet:medium`).
+`-f` (`--fsd`, the default) starts `/kein:fsd <path>` on `opus:medium`. `-r` (`--ralplan`) starts `/kein:ralplan <path>` on `opus:medium`. `-x` (`--execute`) starts `/kein:execute <path>` on `sonnet:high`, for when the interview and the plan are already done here and the new session only builds. `-rx` runs ralplan and then, once its plan is approved, execute in the same worktree, and the execute run reports to this session. `-l` (`--lead`) adds `--lead` to the run, so the lead writes the plan itself (`-r`) or may implement the tasks itself (`-x`) instead of dispatching a planner or an executor. `-x --in <worktree>` starts the execute run in an existing worktree instead of a new one, with the plan named by its path inside that worktree (`<worktree>` is the `worktree:` line the `-r` toss printed), for the route of `-r`, then reading the plan, then `-x --in`. Short flags bundle (`-rxl`), and `-f` excludes `-r` and `-x`. `--model` names the model and, after a colon, the effort (`opus:high`, `sonnet:medium`); under `-rx` it takes up to two, `opus:high,sonnet:medium`, ralplan's and then execute's, and execute keeps `sonnet:high` when only one is given.
 
-To give the run flags, add them after the worktree name. For `--fsd` the launched session sees only the path, so they are written into the document, before it is copied, as an `fsd-flags: <flags>` line above its first `##` heading, and the run's start reads them there. One line can go into documents whose runs start at different stages: a flag that only a stage its run does not run would take is dropped with a notice rather than refused. For `--execute` they follow the command on the prompt line.
+To give the run flags, add them after the worktree name. For `--fsd` the launched session sees only the path, so they are written into the document, before it is copied, as an `fsd-flags: <flags>` line above its first `##` heading, and the run's start reads them there. One line can go into documents whose runs start at different stages: a flag that only a stage its run does not run would take is dropped with a notice rather than refused. For `-r` and `-x` they follow the command on the prompt line, and `-rx` takes none, since ralplan and execute do not take the same flags. `-l` puts `--lead` in front of the `fsd-flags:` line under `-f` and in the prompt under `-r` and `-x`, and is refused when the flags name a `--planner` or an `--executor`.
 
-The run reports back to this session: when it finishes, or pauses on a question, it mails its summary to this terminal with `orca orchestration send`, and the mail reaches this session when it is idle. Inside Orca only; elsewhere the script prints `report-to: none` and nothing comes back.
+The run reports back to this session: when it finishes, or pauses on a question, it mails its summary to this terminal with `orca orchestration send`, and the mail reaches this session when it is idle. Inside Orca only; elsewhere the script prints `report-to: none` and nothing comes back. Under `-rx` the ralplan session ends by starting the execute run through `toss.sh --then`, which reads a `toss-then:` line the toss wrote into the document, so the execute run reports to this session and not to the ralplan one.
 
-It needs Orca installed and running; it launches the session with `orca agent launch` and does not need Orca's orchestration setting. `ocs doctor` tells you whether Orca is `ready`. If you give `--fsd` only an idea, it first writes it into a requirements file.
+It needs Orca installed and running; it launches the session with `orca agent launch` and does not need Orca's orchestration setting. `ocs doctor` tells you whether Orca is `ready`. If you give `-f` only an idea, it first writes it into a requirements file.
 
 ## paralplan: several plans at once
 

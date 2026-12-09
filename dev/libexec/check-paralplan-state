@@ -785,7 +785,7 @@ def section_toss_basic():
             fail(f"the toss record holds {key}={record[key]!r}, expected {value!r}")
     if [call.split()[0] for call in env.calls()] != ["status", "worktree", "agent"]:
         fail(f"toss made the calls {env.calls()}")
-    if "--worktree id:wt-first" not in env.calls()[-1] or "--prompt /kein:execute .agents/kein/plans/first.md --executor lead" not in env.calls()[-1]:
+    if "--worktree id:wt-first" not in env.calls()[-1] or "--prompt /kein:execute .agents/kein/plans/first.md --lead" not in env.calls()[-1]:
         fail(f"toss launched with {env.calls()[-1]!r}")
     if env.tidy_calls() != [f"terminal list --worktree path:{wanted} --json", "terminal close --terminal term_blank --tab", "terminal close --terminal term_named --tab"]:
         fail(f"toss tidied terminals with {env.tidy_calls()}, expected a list and a close of the two blank tabs only")
@@ -1164,8 +1164,22 @@ def section_toss_flags():
     must("start", env.pl("start", "--slug", "sprint", "--execute-flags=--fsd"))
     planned(env, "first", "- **scope:** `plugin/x/y.py`")
     tossed(env, "first")
-    if "--executor lead --fsd " not in env.calls()[-1]:
+    if "--lead --fsd " not in env.calls()[-1]:
         fail(f"a toss on a board with --execute-flags=--fsd launched with {env.calls()[-1]!r}")
+    # Flags that name an executor keep the lead out: the prompt carries the board's executor and no --lead.
+    env = Env("toss-flags-executor")
+    must("start", env.pl("start", "--slug", "sprint", "--execute-flags=--executor codex"))
+    planned(env, "first", "- **scope:** `plugin/x/y.py`")
+    tossed(env, "first")
+    if "--prompt /kein:execute .agents/kein/plans/first.md --executor codex" not in env.calls()[-1] or "--lead" in env.calls()[-1]:
+        fail(f"a toss on a board with --execute-flags='--executor codex' launched with {env.calls()[-1]!r}")
+    # The same board with the `=` spelling is read as naming an executor too, as toss.sh reads it.
+    env = Env("toss-flags-executor-eq")
+    must("start", env.pl("start", "--slug", "sprint", "--execute-flags=--executor=codex"))
+    planned(env, "first", "- **scope:** `plugin/x/y.py`")
+    tossed(env, "first")
+    if "--executor=codex" not in env.calls()[-1] or "--lead" in env.calls()[-1]:
+        fail(f"a toss on a board with --execute-flags='--executor=codex' launched with {env.calls()[-1]!r}")
 
 
 def section_toss_slot_gone():
