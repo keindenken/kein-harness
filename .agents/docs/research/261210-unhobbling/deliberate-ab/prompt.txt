@@ -1,0 +1,1 @@
+Read deliberate.md in this folder and follow it to reach a verdict on each of the three rules in fixture.md. Use only the evidence in fixture.md. For each rule give the outcome and the evidence that settled it. Your final message is the answer.

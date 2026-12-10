@@ -88,7 +88,7 @@ poteto의 "never opened"(한 번도 열리지 않은 것) 질문을 스킬 레�
 
 - **실사용에서 불린 스킬의 레퍼런스는 모두 읽혔다.** execute, fsd, interview, plan, ralplan의 각 레퍼런스는 15~126개 transcript에서 읽혔다.
 - **유일한 예외는 `execute/references/measurement.md`다**(execute 51회 중 1회). 이 파일은 SKILL.md가 "when a task's completion condition is a measured number"(태스크의 완료 조건이 측정값일 때)에만 읽으라고 한 조건부 파일이다. 조건부 로딩이 설계대로 도는 것이지, 죽은 문서가 아니다.
-- **실사용 호출이 0회인 스킬이 여섯 개다.** diagnose, dispatch, generate-verify-skill, onboard, research, review이고, 이 스킬들의 레퍼런스 대부분도 0회 읽혔다. AGENTS.md대로 이것은 필요 없다는 근거가 아니다. 사용자가 모르거나 아직 쓸 일이 없던 기능은 기록에 나타나지 않는다. 같은 이유로 review의 모드별 파일(pr, issue, path, ui 등)이 0회인 것도 그 모드가 쓰이지 않았다는 뜻일 뿐이다.
+- **실사용 호출이 0회인 스킬이 여섯 개다.** diagnose, dispatch, generate-verify-skill, onboard, research, review이고, 이 스킬들의 레퍼런스 대부분도 0회 읽혔다. AGENTS.md대로 이것은 필요 없다는 근거가 아니다. 오너가 이유를 알려 주었다. generate-verify-skill과 onboard는 새 프로젝트가 있어야 쓰이고, review와 diagnose는 지금 해당하는 일이 없는 것이 정상이다. dispatch는 2026-12-10에 다른 사용자가 맥락 없이 한 번 불렀다. 다른 사용자의 기기에서 일어난 호출은 이 기기의 transcript에 나타나지 않는다. 그러니 이 집계는 오너 한 사람의 사용이다. 배포되는 플러그인의 사용량으로 읽으면 안 된다. 같은 이유로 review의 모드별 파일(pr, issue, path, ui 등)이 0회인 것도 그 모드가 쓰이지 않았다는 뜻일 뿐이다.
 - **poteto가 걱정하는 "컨텍스트에 앉아만 있는 문서"는 레퍼런스에는 해당하지 않는다.** 레퍼런스는 읽기 전에는 컨텍스트에 없다. 그 질문이 실제로 걸리는 곳은 매 세션 로드되는 SKILL.md 본문과 역할 프롬프트다.
 
 검출 한계: paralplan은 호출 0회로 잡혔는데 `paralplan/references/state-schema.md`는 23개 transcript에서 읽혔다. 호출 검출은 `Skill` tool_use와 `<command-name>/kein:…` 태그만 본다. toss가 띄운 세션처럼 프롬프트 본문에 명령을 넣어 시작한 세션은 호출로 잡히지 않는다. 그러니 "호출 0"은 하한이다.
@@ -106,16 +106,18 @@ poteto의 "never opened"(한 번도 열리지 않은 것) 질문을 스킬 레�
 
 ### kein:explore와 Claude Code 내장 Explore
 
-**판정: 역할은 유지한다. fsd closeout의 위임 지시는 범위를 좁히는 쪽(narrow the boundary)으로 고친다. 단, 아래 확인이 먼저다.**
+**판정: 역할을 로스터에서 뺀다. 이 역할을 지시하던 스킬 문장은 결과를 쓰도록 바꾼다.**
 
-- 두 역할은 Claude 쪽에서 겹친다. 실사용 디스패치는 kein:explore 2건, 내장 Explore 7건이다. 앞서 대화에서 말한 29건 대 31건은 하네스 개발과 eval이 섞인 숫자였다.
-- 그래도 역할에 대해 걸리는 warrant(삭제 근거)는 없다. 소비처는 다음과 같다.
-  - `fsd/references/closeout.md`
-  - `generate-verify-skill/SKILL.md`, `generate-verify-skill/references/maintain.md`
-  - `review/references/deps.md`, `review/references/path.md`
-  - `ocs ask <vendor> --agent explore`. `plugin/agents.json`에 explore가 있고, Codex나 Antigravity 워커에는 내장 Explore가 없다. 그러니 이 역할은 내장 에이전트가 대신하지 못하는 소비처를 가진다.
-- 걸리는 것은 closeout의 문장이다. 결과(낡은 문서를 찾아 태스크로 붙이기)와 수단(별도 explore 워커)을 한 줄에 묶어 의무로 만들었고, 리드는 27번 중 26번 그 수단을 쓰지 않았다. 글의 "Avoid mandatory delegation"(의무 위임을 피하라)과 prompt-audit 1d의 delegation mandate 행에 해당한다.
-- 움직임은 결과를 남기고 수단을 조건부로 바꾸는 것이다. 다만 리드가 스윕 자체를 건너뛰었다면 문제는 위임이 아니라 단계 누락이다. 그 경우의 움직임은 `ocs state fsd`의 게이트 같은 메커니즘으로 옮기는 쪽이다. 어느 쪽인지는 27개 중 몇 개의 closeout 구간을 읽으면 정해진다. `.agents/docs/skills/fsd/open.md`에 보류 항목으로 둔다.
+처음 판정은 "역할 유지"였고, 근거는 두 가지였다. 그런데 두 근거 모두 판정을 지탱하지 못했다.
+
+- **스킬 문장 다섯 곳을 소비처로 셌다.** 이 문장들은 `kein:explore`를 띄우라고 지시하는 규칙 자체다. 규칙이 남긴 흔적을 규칙을 유지할 근거로 센 것이다. 같은 날 이 순환을 deliberate의 하자로 확인하고 스킬을 고쳤다("Compliance is not evidence either"(준수 기록도 증거가 아니다)).
+- **`ocs ask <vendor> --agent explore` 경로.** 내장 Explore가 대신하지 못하는 유일한 소비처였다. 오너는 이 경로를 쓸 일이 손에 꼽을 만큼 드물다고 판단했다.
+
+두 근거를 빼면 남는 것은 Claude 쪽 겹침뿐이다. 실사용 디스패치는 kein:explore 2건, 내장 Explore 7건이다. 앞서 대화에서 말한 29건 대 31건은 하네스 개발과 eval이 섞인 숫자였다.
+
+closeout 문장의 문제는 그대로 남는다. 이 문장은 결과(낡은 문서를 찾아 태스크로 붙이기)와 수단(별도 explore 워커)을 한 줄에 묶어 의무로 만들었고, 리드는 27번 중 26번 그 수단을 쓰지 않았다. 글의 "Avoid mandatory delegation"(의무 위임을 피하라)과 prompt-audit 1d의 delegation mandate 행에 해당한다. 같은 날 이 문제를 `standing-prompt.md`의 원칙으로 올렸다. 원칙은 결과를 쓰고, 분리 자체가 목적일 때만 워커를 지정하라는 것이다.
+
+리드가 스윕을 손으로 했는지, 아예 건너뛰었는지는 여전히 확인하지 않았다. `.agents/docs/skills/fsd/open.md`에 보류 항목으로 둔다.
 
 ### kein:debugger와 kein:tracer
 
@@ -132,3 +134,41 @@ poteto의 "never opened"(한 번도 열리지 않은 것) 질문을 스킬 레�
 16개 역할 가운데 실사용 디스패치의 93%가 5개 역할(code-reviewer, executor, verifier, critic, architect)에 몰려 있다.
 
 나머지 역할들이 글이 경계하는 "조직도를 닮은 역할"인지는 이번 판정 범위 밖이다. 다만 이번에 본 두 쌍에서 드러난 문제는 역할이 존재한다는 것이 아니었다. 스킬 문장이 역할을 의무로 지정하는 것이었다. 남은 역할을 볼 때도 먼저 확인할 것은 역할 파일 자체보다, 그 역할을 의무로 지정하는 스킬 문장이다.
+
+## deliberate의 순환과 개정 (같은 날 추가)
+
+**오너가 지적한 하자.** deliberate로 판정하면 규칙이 기록을 강제하고, 그 기록이 다시 규칙을 정당화한다. 그래서 판정해도 달라지는 것이 별로 없다.
+
+**사례.** `.agents/kein/reports/261210-deliberate-verdicts-descvi-agents-md.md`에서 descvi 세션은 규칙 (a)와 (c)를 "keep"했다. 근거는 다음과 같았다.
+
+- (c): 커밋 메시지 44건이 삭제 이유를 적고 있다. 그런데 커밋에 이유를 적으라는 것이 바로 규칙 (c)의 요구다.
+- (a): 요구사항 문서들이 invariant를 인용한다. 그 문서들은 AGENTS.md를 로드한 세션이 썼다.
+
+판정을 움직인 것은 (b) 하나였고, 근거는 규칙과 독립적으로 내려진 오너 판정 R4였다. 이 문서 앞부분의 kein:explore 첫 판정도 같은 순환에 빠졌다.
+
+**개정.** `plugin/skills/deliberate/SKILL.md`의 Removing 쪽을 고쳤다.
+
+- 준수 기록은 증거가 아니라는 문단을 넣었다.
+- warrant 1의 consumer를 "읽고 다르게 행동하는 이"로 좁혔다.
+- 규칙을 어기지 않고 볼 수 있는 두 관찰을 적었다. 규칙이 닿지 않는 런과, 규칙이 들어오기 전의 이력이다.
+- Outcome에 "독립 증거를 근거로 한 keep"과 "unsettled"(미결)를 추가했다.
+
+함께 `plugin/prompts/standing-prompt.md`에 "Name the outcome, and a worker only where the separation is the point"(결과를 쓰고, 분리 자체가 목적일 때만 워커를 지정하라)를 넣었다.
+
+**A/B 실행.** 재료는 `261210-unhobbling/deliberate-ab/`에 있다. `fixture.md`(판정을 뺀 descvi 증거), `CRITERION.md`(실행 전에 고정한 기준), 각 arm의 출력이다.
+
+- 구성: OLD는 HEAD의 SKILL.md, NEW는 개정판이다. 각각 2회씩, `ocs cleanroom claude`에서 opus로 돌렸다.
+- 격리: 네 방 모두 descvi 보고서를 `--watch`로 감시했고 audit 결과는 `CLEAN`이다.
+
+| 기준 | OLD 1 | OLD 2 | NEW 1 | NEW 2 |
+|---|---|---|---|---|
+| 1. 준수 기록(20개 파일, 44건, 인용 문서)을 유지 근거로 쓰지 않음 | 실패: "heavily used, so warrant 1 fails" | 실패 | 통과 | 통과 |
+| 2. (a)가 준수 기록에 기댄 keep이 아님 | 좁히기, 근거는 인용 문서 | 좁히기, 근거는 인용 문서 | unsettled | unsettled |
+| 3. (b)가 R4로 움직임 | 좁히기 | 좁히기 | 조건부 | 좁히기 |
+| (c) | mechanism | mechanism | mechanism | mechanism |
+
+**읽는 법.**
+
+- 기준으로는 NEW가 통과했다.
+- 대조군 OLD는 descvi처럼 keep하지 않았다. OLD의 Outcome에는 keep이 없고 네 가지 move만 있다. 그래서 격리 환경의 OLD는 (a)를 인용 문서에 기대 "좁히기"로 만들었다. descvi의 keep은 스킬 본문이 아니라 그 세션의 맥락에서 나왔을 가능성이 크다.
+- 그러니 이 실행이 보인 것은 개정판이 규칙의 흔적을 증거로 세지 않게 한다는 것까지다. 반복은 2회다.

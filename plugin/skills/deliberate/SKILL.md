@@ -43,6 +43,8 @@ That is easy to get wrong in one direction only. Having just written a paragraph
 
 **Absence of violations is not evidence.** A rule guarding a state that is rarely entered passes clean round after clean round for free, and nobody counts how often the state was entered. Routing rules read backwards on top of that: the violation count rises when the rule is working, because a rule that is doing its job is a rule people are hitting.
 
+**Compliance is not evidence either.** A rule in force leaves traces: the artifacts it requires, and the documents and prompts that quote it. They would read the same whether the rule prevents anything or not, so a rule in force long enough always looks consumed by its own output, and counting them makes every verdict a keep. Before a record counts toward a verdict, ask whether it would exist if the rule did not. What counts is what the rule did not write: a decision made on other grounds that the rule agrees or collides with, a mechanism that now holds the failure or no longer reaches it, and the two observations under the experiment below. A compliance trace has one use, as a sample for warrant 3: check whether what it claims is true.
+
 **The moves are four, not two.** Cutting is the last one, not the first:
 
 - attach a measurement and demote it to insurance that says it is insurance;
@@ -56,7 +58,7 @@ Two of those four add text rather than remove it, so a pass that set out to shri
 
 **Warrants a single command settles.** Each of these is a command to run rather than a judgement to make, so run them:
 
-1. Nobody consumes the artifact the rule requires.
+1. Nobody consumes the artifact the rule requires. A consumer reads it and acts differently for it; a document quoting the rule is not one.
 2. A mechanism now holds it, so it is structurally redundant.
 3. Complying manufactures false data.
 4. It contradicts its own checker. When prose and checker disagree, default to the checker being the older side — prose is cheaper to change, so it is the side that drifted.
@@ -72,6 +74,8 @@ The last two need the reason the rule was added, which is in the commit that add
 - The off-switch above. If the rule shipped with one, using it is not a violation.
 - An external change that licenses the deletion for you. This works only for a rule describing an external surface — when the surface moves, the rule is already false and removing it needs no experiment.
 
+Where neither applies, two observations bound the answer without breaking the rule: runs the rule does not reach — a path or a vendor that never loads the file it lives in — and the record from before the commit that added it. Each differs from today in more than the rule, the first in setting and the second in model and code, so they narrow a verdict rather than settle it.
+
 "There is no fixture for this" is a conclusion, not a starting condition. Ask what a fixture would have to show before accepting that none can exist.
 
-**Outcome:** one of the four moves above, named. Three of them shrink the file and one of them — narrowing the boundary, or making it conditional — adds text to it, so a removal pass can legitimately end with the prompt longer than it started. Say which move you chose and why in the commit; that is the only record that works for a line that is now gone.
+**Outcome:** one of the four moves above, named; a cut, when a warrant fires and none of the four would keep what the rule was for; keep, naming the evidence the rule did not produce that holds it; or, when there is none, unsettled — the rule stays, and the verdict says it is unmeasured and names the observation that would settle it. Where that observation can ride with the rule — a switch, a count the runs already produce — attach it instead and demote the rule to insurance: that is the first move, and it beats unsettled. Warrants that all stay silent are not a keep: they catch a gone cause only when its going left a record, and a cause that went without one — a model that stopped making the mistake the rule was written for — trips none of them. For an outcome that changes the file, say which and why in the commit; that is the only record that works for a line that is now gone.
