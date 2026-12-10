@@ -2,7 +2,7 @@
 
 **English** | [한국어](../../ko/reference/agents.md)
 
-The harness has sixteen roles. Each role is one file in the role library at `agents/<role>.md`, and `kein-dev render-agents` renders the library into Claude subagents (`plugin/agents/<role>.md`, invoked as `kein:<role>`) and into the manifest `plugin/agents.json`. For how the render works and why, see [Architecture](../architecture.md#the-role-library-and-the-render). To change a role, see [Contributing](../contributing.md#changing-a-role).
+The harness has fifteen roles. Each role is one file in the role library at `agents/<role>.md`, and `kein-dev render-agents` renders the library into Claude subagents (`plugin/agents/<role>.md`, invoked as `kein:<role>`) and into the manifest `plugin/agents.json`. For how the render works and why, see [Architecture](../architecture.md#the-role-library-and-the-render). To change a role, see [Contributing](../contributing.md#changing-a-role).
 
 Each role file opens with a vendor-neutral frontmatter of three fields:
 
@@ -12,7 +12,7 @@ Each role file opens with a vendor-neutral frontmatter of three fields:
 
 ## Roles
 
-Nine roles are read-only and seven can write.
+Eight roles are read-only and seven can write.
 
 | Role | Tier | Sandbox mode | Description |
 | :--- | :--- | :--- | :--- |
@@ -25,7 +25,6 @@ Nine roles are read-only and seven can write.
 | `designer` | deep | workspace-write | UI/UX design grounded in the existing product, covering mockups, prototypes, components, tokens, redesigns and design diagnosis, with what was rendered and what was not stated plainly. |
 | `document-specialist` | standard | read-only | Read-only authoritative documentation and version-aware reference research. |
 | `executor` | standard | workspace-write | Bounded code implementation, correction, and fresh self-verification. |
-| `explore` | fast | read-only | Fast read-only repository file, symbol, pattern, and relationship search. |
 | `planner` | deep | workspace-write | Planning-artifact authoring with risks, sequencing, evidence, and verification. |
 | `qa-tester` | standard | workspace-write | Runtime and interactive behavior verification with captured evidence and cleanup. |
 | `test-engineer` | standard | workspace-write | Test strategy, test implementation, coverage, and flaky-test hardening. |
@@ -33,7 +32,7 @@ Nine roles are read-only and seven can write.
 | `verifier` | standard | read-only | Read-only evaluation of whether evidence proves completion claims. It changes no file, so a proof that needs a changed tree, such as a RED control, comes from a writer lane. |
 | `writer` | standard | workspace-write | Documentation and prose from source evidence, covering READMEs, reference docs, code comments, changelogs, agent instruction files and reports, with unverified claims reported rather than smoothed over. |
 
-By tier: `deep` has seven roles, `standard` has eight, and `fast` has one.
+By tier: `deep` has seven roles, `standard` has eight, and `fast` has none.
 
 ## Model tiers
 
@@ -73,7 +72,7 @@ Independently of role, a hook refuses git state changes from any subagent's Bash
 
 | Command | Accepts | Roles today |
 | :--- | :--- | :--- |
-| `ocs ask` | `read-only` roles | `analyst`, `architect`, `code-reviewer`, `critic`, `debugger`, `document-specialist`, `explore`, `tracer`, `verifier` |
+| `ocs ask` | `read-only` roles | `analyst`, `architect`, `code-reviewer`, `critic`, `debugger`, `document-specialist`, `tracer`, `verifier` |
 | `ocs team` | roles that are not `read-only` | `code-simplifier`, `designer`, `executor`, `planner`, `qa-tester`, `test-engineer`, `writer` |
 
 A write-capable role reached through a bare one-shot would let another vendor edit the worktree with no workflow around it, so `ocs ask` refuses it. A read-only role through `ocs team` would spend a supervised session and a worktree on work a one-shot does more cheaply, so `ocs team` refuses it and names `ocs ask` instead. Both commands print the roles they accept when given a role they refuse.

@@ -88,10 +88,10 @@ The run went through three association designs before this one held: inference a
 
 **Reopen when** gap 차단이 한 세션에서 상한을 넘어 반복되는 기록이 나오거나, 한 fsd 런에 세션 둘이 붙은 것이 관측되거나, Stop 가드를 다음에 고칠 때.
 
-## closeout's stale-document sweep names `kein:explore`, and leads almost never dispatch it — raised 2026-12-10
+## Do fsd leads skip closeout's stale-document sweep — raised 2026-12-10
 
-`references/closeout.md` says "Run a read-only `kein:explore` sweep over docs that name the changed paths, symbols, commands or flags." In 60 days of real use, 27 main transcripts read that file. Afterwards, 1 dispatched `kein:explore`, 1 dispatched `general-purpose`, and 5 dispatched nothing at all (`.agents/docs/research/261210-unhobbling.md` measurement 3, `261210-unhobbling/usage.py` section 3). The sentence ties the outcome to a mandated worker. `/kein:deliberate` ruled to narrow it to the outcome and leave delegation to the lead's judgement, but only once it is known which failure this is.
+`references/closeout.md` used to say "Run a read-only `kein:explore` sweep over docs that name the changed paths, symbols, commands or flags." In 60 days of real use, 27 main transcripts read that file. Afterwards, 1 dispatched `kein:explore`, 1 dispatched `general-purpose`, and 5 dispatched nothing (`.agents/docs/research/261210-unhobbling.md` measurement 3, `261210-unhobbling/usage.py` section 3). On 2026-12-10 the role was removed and the sentence now states only the outcome: find the stale documents, and append one task per disjoint set. Which worker searches, if any, is left to the lead.
 
-Unchecked: whether leads did the sweep themselves or skipped it. If they did it themselves, the fix is the narrowing. If they skipped it, the fix is to hold the step with a mechanism, such as a closeout refusal until stale-doc tasks are recorded or explicitly recorded as none. Reading the closeout stretch of a handful of the 27 transcripts settles which.
+Still unchecked: whether leads did the sweep by hand or skipped it. If they skipped it, rewording does not reach the failure. The step then needs a mechanism, such as `closeout` refusing until stale-document tasks are recorded, or explicitly recorded as none. Reading the closeout stretch of a handful of the 27 transcripts settles which.
 
-**Reopen when** someone reads those transcripts, or the next change to `closeout.md`.
+**Reopen when** someone reads those transcripts, or a run's final summary misses a document the change made stale.

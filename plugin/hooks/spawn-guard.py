@@ -32,7 +32,7 @@ import re
 import shlex
 import sys
 
-LOOKUP_TYPES = {"Explore", "kein:explore", "kein:document-specialist", "claude-code-guide"}
+LOOKUP_TYPES = {"Explore", "kein:document-specialist", "claude-code-guide"}
 # Every kein skill is in exactly one of these; `check-spawn-guard` fails otherwise. Only the first is read at runtime.
 NON_DISPATCHING_SKILLS = {"cancel", "deliberate", "instructions", "interview", "handoff", "onboard", "ping", "role-prompts"}
 DISPATCHING_SKILLS = {"execute", "ralplan", "plan", "fsd", "paralplan", "toss", "research", "dispatch", "diagnose", "generate-verify-skill", "review", "cleanroom"}

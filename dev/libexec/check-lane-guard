@@ -78,7 +78,7 @@ over() {
   set +f
 }
 
-REFUSED_TYPES="kein:architect kein:critic kein:code-reviewer kein:verifier kein:explore Explore general-purpose"
+REFUSED_TYPES="kein:architect kein:critic kein:code-reviewer kein:verifier Explore general-purpose"
 ALLOWED_TYPES="kein:planner kein:executor planner executor"
 for t in $REFUSED_TYPES; do over refuse sub "$t"; done
 for t in $ALLOWED_TYPES; do over allow sub "$t"; done

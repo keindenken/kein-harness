@@ -2,7 +2,7 @@
 
 [English](../../en/reference/agents.md) | **한국어**
 
-하네스에는 역할이 열여섯 개 있습니다. 각 역할은 `agents/<role>.md`의 역할 라이브러리에 파일 하나씩이며, `kein-dev render-agents`가 라이브러리를 Claude 서브에이전트(`plugin/agents/<role>.md`, `kein:<role>`로 호출)와 매니페스트 `plugin/agents.json`으로 렌더합니다. 렌더가 어떻게, 왜 그렇게 동작하는지는 [아키텍처](../architecture.md#역할-라이브러리와-렌더)를 참고하십시오. 역할을 바꾸려면 [기여하기](../contributing.md#역할-바꾸기)를 참고하십시오.
+하네스에는 역할이 열다섯 개 있습니다. 각 역할은 `agents/<role>.md`의 역할 라이브러리에 파일 하나씩이며, `kein-dev render-agents`가 라이브러리를 Claude 서브에이전트(`plugin/agents/<role>.md`, `kein:<role>`로 호출)와 매니페스트 `plugin/agents.json`으로 렌더합니다. 렌더가 어떻게, 왜 그렇게 동작하는지는 [아키텍처](../architecture.md#역할-라이브러리와-렌더)를 참고하십시오. 역할을 바꾸려면 [기여하기](../contributing.md#역할-바꾸기)를 참고하십시오.
 
 각 역할 파일은 벤더 중립 frontmatter 세 필드로 시작합니다.
 
@@ -12,7 +12,7 @@
 
 ## 역할
 
-아홉 개 역할은 읽기 전용이고 일곱 개는 쓸 수 있습니다.
+여덟 개 역할은 읽기 전용이고 일곱 개는 쓸 수 있습니다.
 
 | 역할 | 티어 | 샌드박스 모드 | 설명 |
 | :--- | :--- | :--- | :--- |
@@ -25,7 +25,6 @@
 | `designer` | deep | workspace-write | 기존 제품에 기반한 UI/UX 디자인으로, 목업, 프로토타입, 컴포넌트, 토큰, 리디자인, 디자인 진단을 다루며, 무엇을 렌더했고 무엇을 렌더하지 않았는지 분명히 밝힙니다. |
 | `document-specialist` | standard | read-only | 공식 문서와 버전을 고려한 레퍼런스를 읽기 전용으로 조사합니다. |
 | `executor` | standard | workspace-write | 범위가 정해진 코드 구현, 수정, 새로운 자체 검증을 수행합니다. |
-| `explore` | fast | read-only | 리포지토리의 파일, 심볼, 패턴, 관계를 빠르게 읽기 전용으로 검색합니다. |
 | `planner` | deep | workspace-write | 위험, 순서, 증거, 검증을 담은 계획 산출물을 작성합니다. |
 | `qa-tester` | standard | workspace-write | 런타임과 상호작용 동작을 검증하고, 증거를 수집하고, 정리합니다. |
 | `test-engineer` | standard | workspace-write | 테스트 전략, 테스트 구현, 커버리지, 불안정한 테스트 보강을 맡습니다. |
@@ -33,7 +32,7 @@
 | `verifier` | standard | read-only | 증거가 완료 주장을 입증하는지 읽기 전용으로 평가합니다. 파일을 바꾸지 않으므로, RED 대조처럼 변경된 트리가 필요한 증명은 쓰기 가능한 레인에서 나옵니다. |
 | `writer` | standard | workspace-write | 소스 증거에서 문서와 산문을 작성하며, README, 레퍼런스 문서, 코드 주석, 변경 이력, 에이전트 지침 파일, 보고서를 다루고, 검증하지 못한 주장은 덮지 않고 보고합니다. |
 
-티어별로는 `deep`이 일곱 개, `standard`가 여덟 개, `fast`가 한 개입니다.
+티어별로는 `deep`이 일곱 개, `standard`가 여덟 개, `fast`에는 역할이 없습니다.
 
 ## 모델 티어
 
@@ -73,7 +72,7 @@ Codex는 샌드박스에서 `read-only`를 강제합니다. Claude에는 서브�
 
 | 명령 | 받는 것 | 현재 역할 |
 | :--- | :--- | :--- |
-| `ocs ask` | `read-only` 역할 | `analyst`, `architect`, `code-reviewer`, `critic`, `debugger`, `document-specialist`, `explore`, `tracer`, `verifier` |
+| `ocs ask` | `read-only` 역할 | `analyst`, `architect`, `code-reviewer`, `critic`, `debugger`, `document-specialist`, `tracer`, `verifier` |
 | `ocs team` | `read-only`가 아닌 역할 | `code-simplifier`, `designer`, `executor`, `planner`, `qa-tester`, `test-engineer`, `writer` |
 
 쓰기 가능 역할을 단발 호출로 보내면 다른 벤더가 아무 워크플로 없이 워크트리를 편집할 수 있으므로, `ocs ask`는 그것을 거부합니다. 읽기 전용 역할을 `ocs team`으로 보내면 단발 호출이 더 싸게 하는 일에 감독받는 세션과 워크트리를 쓰게 되므로, `ocs team`은 그것을 거부하고 `ocs ask`를 안내합니다. 두 명령 모두 거부하는 역할을 받으면 자신이 받는 역할 목록을 출력합니다.

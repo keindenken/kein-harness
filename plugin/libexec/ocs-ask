@@ -115,7 +115,7 @@ manifest="$KEIN_ROOT/agents.json"
 . "$KEIN_ROOT/libexec/lib/agent-layers.sh"
 . "$KEIN_ROOT/libexec/lib/vendor-home.sh"
 
-# Advisory only: the nine read-only roles.
+# Advisory only: the eight read-only roles.
 # A write-capable role reached through a bare one-shot would let a remote vendor edit the worktree with no workflow around it, which is what `execute` is for.
 readonly_roles=$(
   python3 -c '

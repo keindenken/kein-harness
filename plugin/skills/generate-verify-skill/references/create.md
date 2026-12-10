@@ -52,7 +52,7 @@ launch, doctor, 드라이브, cleanup 스크립트는 1단계에서 알아낸 �
 
 ## 5. 넘기기 전에 만든 스킬을 증명한다
 
-1. 관문 A(SKILL.md). explore 브리프는 [briefs.md](briefs.md)의 "create: 몰기 전 대조"다.
+1. 관문 A(SKILL.md). 대조 브리프는 [briefs.md](briefs.md)의 "검색 워커: create 몰기 전 대조"다.
 2. 만든 스킬의 지시를 끝까지 한 번 돌린다. 띄우고, doctor를 돌리고, 지도의 기능 **하나**를 몰고, 증거를 잡고, 바깥 쓰기 점검의 차이를 내고, 정리한다. 나머지는 maintain이 덮는다.
    - 입구를 어디까지 모는지는 [feature-map.md](feature-map.md)의 "입구 증명 범위"다.
    - 증거는 `<EVIDENCE>/<기능>/<실행 id>/` 아래에 입구마다 따로 잡는다.

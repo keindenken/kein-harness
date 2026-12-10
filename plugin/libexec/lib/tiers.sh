@@ -40,7 +40,7 @@ CODEX_FAST_MODEL='gpt-6-luna'
 # Codex effort per tier, set by the owner on 2026-12-04.
 # deep is medium: the GPT-6.2 Sol launch post reports better results on hard tasks with fewer output tokens, and gives no per-effort curve for sol; 10e56ee's reading that sol-5.6 loses 8 points at medium is from the previous generation.
 # standard is high: terra-5.6 fell from 54% at high to 35% at medium on DeepSWE (10e56ee), and `plugin/skills/dispatch/references/models.md` advises raising its effort; the GPT-6.1 Terra launch post reports strong results at medium on Agents' Last Exam and OSWorld and its coding results at max.
-# fast is medium: it is for light work such as `explore`, and luna is the light-work model.
+# fast is medium: it is for light work, and luna is the light-work model.
 CODEX_DEEP_EFFORT='medium'
 CODEX_STANDARD_EFFORT='high'
 CODEX_FAST_EFFORT='medium'

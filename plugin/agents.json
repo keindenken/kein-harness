@@ -44,11 +44,6 @@
     "sandbox_mode": "workspace-write",
     "tier": "standard"
   },
-  "explore": {
-    "description": "Fast read-only repository file, symbol, pattern, and relationship search.",
-    "sandbox_mode": "read-only",
-    "tier": "fast"
-  },
   "planner": {
     "description": "Planning-artifact authoring with risks, sequencing, evidence, and verification.",
     "sandbox_mode": "workspace-write",

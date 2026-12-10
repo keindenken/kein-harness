@@ -36,7 +36,7 @@
 
 **에이전트**(역할)는 고정된 일을 맡는 서브에이전트 정의이며, `kein:<role>`로 부릅니다. `kein:executor`, `kein:critic` 등입니다. 스킬이 에이전트를 디스패치합니다. 예를 들어 `/kein:execute`는 작업을 구현할 executor와 그것을 점검할 별도 리뷰어를 디스패치하고, `/kein:ralplan`은 플래너를 디스패치한 뒤 계획을 리뷰할 아키텍트와 크리틱을 디스패치합니다.
 
-역할 라이브러리에는 역할이 16개 있습니다. 각 역할은 저장소의 `agents/<role>.md`에 한 번만 쓰이고, Claude용으로 플러그인에 렌더됩니다. `ocs`가 다른 벤더에 넘기는 것도 같은 역할 텍스트이며, Claude용 frontmatter만 벗겨 낸 것입니다.
+역할 라이브러리에는 역할이 15개 있습니다. 각 역할은 저장소의 `agents/<role>.md`에 한 번만 쓰이고, Claude용으로 플러그인에 렌더됩니다. `ocs`가 다른 벤더에 넘기는 것도 같은 역할 텍스트이며, Claude용 frontmatter만 벗겨 낸 것입니다.
 
 ## 역할, 티어, 역할이 쓸 수 있는 것
 
@@ -48,7 +48,7 @@
 | `standard` | 구현, 디버깅, 검증 | `sonnet` |
 | `fast` | 빠른 조회와 단순한 작업 | `haiku` |
 
-모든 역할은 읽기 전용이거나 쓰기 가능합니다. 읽기 전용 역할은 9개(`analyst`, `architect`, `code-reviewer`, `critic`, `debugger`, `document-specialist`, `explore`, `tracer`, `verifier`), 쓰기 가능 역할은 7개(`code-simplifier`, `designer`, `executor`, `planner`, `qa-tester`, `test-engineer`, `writer`)입니다.
+모든 역할은 읽기 전용이거나 쓰기 가능합니다. 읽기 전용 역할은 8개(`analyst`, `architect`, `code-reviewer`, `critic`, `debugger`, `document-specialist`, `tracer`, `verifier`), 쓰기 가능 역할은 7개(`code-simplifier`, `designer`, `executor`, `planner`, `qa-tester`, `test-engineer`, `writer`)입니다.
 
 Claude 서브에이전트에서 읽기 전용이란 Write, Edit, NotebookEdit 도구가 제거된다는 뜻입니다. Bash는 남는데, 이 역할들이 진단, 테스트, 히스토리 조회를 실행해야 하기 때문입니다. 그래서 읽기 전용 역할이 셸로 파일을 바꾸지 못하게 하는 것은 도구가 강제하는 것이 아니라 프롬프트의 몫입니다. 벤더 워커의 경우, `ocs ask codex`는 Codex를 읽기 전용 샌드박스에서 실행하고, `ocs ask antigravity`는 `agy`에 자체 읽기 전용 모드가 없으므로 쓰기를 거부하는 macOS seatbelt 프로파일로 `agy`를 감쌉니다. 모든 역할의 목록은 [에이전트 레퍼런스](reference/agents.md)에 있습니다.
 
@@ -79,7 +79,7 @@ Claude 쪽에서는 티어가 기본 추론 노력도 정합니다. `deep`은 `m
 
 - **프롬프트 전달.** 세션이 시작될 때 리드 프롬프트가, 서브에이전트가 시작될 때 워커 프롬프트가 자리를 잡습니다. 대화형 세션만 받습니다.
 - **git 가드.** git 상태를 바꾸는 서브에이전트의 Bash 호출(commit, stash, checkout, 브랜치 변경 등)은 거부되고, 읽기 명령은 통과합니다. git은 리드의 몫입니다. 예를 들어 stash 스택은 저장소의 모든 워크트리가 공유하기 때문입니다. 사용자 자신의 세션은 영향을 받지 않습니다.
-- **스폰 가드.** 서브에이전트는 자기 워커를 시작할 수 없습니다. 읽기 전용 조회(`Explore`, `kein:explore`, `kein:document-specialist`, `claude-code-guide`)가 아닌 에이전트를 디스패치하거나, 디스패치하는 kein 스킬을 실행하거나, `Workflow`를 쓰거나, `ocs team`이나 `ocs ask`를 실행할 수 없습니다. 어느 파일을 누가 소유하는지의 지도는 리드가 갖고 있고, 워커가 데리고 있는 하위 워커는 그 지도에 보이지 않기 때문입니다.
+- **스폰 가드.** 서브에이전트는 자기 워커를 시작할 수 없습니다. 읽기 전용 조회(`Explore`, `kein:document-specialist`, `claude-code-guide`)가 아닌 에이전트를 디스패치하거나, 디스패치하는 kein 스킬을 실행하거나, `Workflow`를 쓰거나, `ocs team`이나 `ocs ask`를 실행할 수 없습니다. 어느 파일을 누가 소유하는지의 지도는 리드가 갖고 있고, 워커가 데리고 있는 하위 워커는 그 지도에 보이지 않기 때문입니다.
 - **백그라운드 셸 감시.** 백그라운드 셸이 `KEIN_BG_WATCH_MIN`분(기본값 15)보다 오래 실행되면 다음 Stop 때 알려 주고, 그 두 배가 되었을 때 다시 알려 줍니다. 리드가 일부러 기다리는 서브에이전트와 `ocs team`, `ocs ask` 레인은 무시합니다.
 - **Orca pane 바인딩.** Orca pane 안에서 세션이 시작되거나 재개될 때, 워커의 메일이 리드에게 닿도록 pane을 자기 홈 런에 바인딩합니다. Orca의 오케스트레이션이 켜져 있어야 합니다(Settings > Experimental). Orca 밖에서는 아무것도 하지 않습니다.
 - **HUD 복구.** 프롬프트마다, `/kein:onboard`의 `hud` 단계를 적용했다면 상태 표시줄을 제자리에 유지합니다.

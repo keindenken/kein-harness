@@ -93,7 +93,7 @@ argument-hint: "<the skill to sharpen, and optionally the phrase in question>"
 
 리드가 루프를 돌린다. 강제되는 배정은 없다 — 러너가 arm과 판사를 자기가 띄우므로, 여기서 서브에이전트를 겹치면 격리가 두 겹이 된다.
 
-수확 레인은 넓게 읽는 일이므로 `kein:explore`에 보낼 수 있다. 가설이 서고 나면 리드가 직접 돈다.
+가설이 서고 나면 리드가 직접 돈다.
 
 ## 대상은 이 리포의 스킬이다
 

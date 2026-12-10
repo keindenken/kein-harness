@@ -11,7 +11,7 @@ The `ocs` command lets a Claude Code session hand work to another vendor's CLI a
 | | `ocs ask` | `ocs team` |
 | :--- | :--- | :--- |
 | Use it to | Get one answer or review as advice | Hand over an implementation or a change |
-| Roles | The nine read-only roles | The seven write-capable roles |
+| Roles | The eight read-only roles | The seven write-capable roles |
 | Vendors | `codex`, `antigravity` | `codex` |
 | Ends | Answers once | Blocks until the worker finishes (default 3600 seconds) |
 | Output | The response, printed | A report file the worker writes; the command prints its path |

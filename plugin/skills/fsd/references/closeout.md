@@ -4,7 +4,7 @@ The run is done when every decision the agents took on the user's behalf can be 
 
 ## Stale documents, inside `execute`
 
-After the last plan task is accepted and before `execute`'s Finalization, find the project documents the change made stale. Run a read-only `kein:explore` sweep over docs that name the changed paths, symbols, commands or flags. Append one task per disjoint set of documents. Leave `AGENTS.md` and `CLAUDE.md` out of each task's scope. `execute`'s final audit then covers the edits, which it would not if they were made after it.
+After the last plan task is accepted and before `execute`'s Finalization, find the project documents the change made stale: every document that names the changed paths, symbols, commands or flags. Append one task per disjoint set of documents. Leave `AGENTS.md` and `CLAUDE.md` out of each task's scope. `execute`'s final audit then covers the edits, which it would not if they were made after it.
 
 ## After `execute` ends
 

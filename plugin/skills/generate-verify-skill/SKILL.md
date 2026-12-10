@@ -38,7 +38,7 @@ when이 인자 형태와 말로 부른 형태를 함께 담는다.
 
 | 일 | 맡는 쪽 |
 |---|---|
-| 저장소 읽기, 관문 확인, 사용자에게 보고 | 리드. 범위가 크면 읽기 전용 `kein:explore`에게 표면, 실행법, 구동법을 나눠 맡긴다 |
+| 저장소 읽기, 관문 확인, 사용자에게 보고 | 리드. 범위가 크면 표면, 실행법, 구동법을 읽기 전용 검색 워커(Claude Code 내장 `Explore`)에게 나눠 맡긴다. 병렬로 덮는 것이 이유다 |
 | 산문(스킬 본문, 기능 파일) 쓰기와 고치기, create와 maintain 모두 | 리드가 쓰거나 `kein:writer`에게 맡긴다 |
 | 스크립트(launch, doctor, 드라이브, cleanup) | 리드나 `kein:executor`. writer는 스크립트를 쓰지 못한다 |
 | 몰고 증거 잡기 | `kein:qa-tester`. 버전 관리되는 파일을 바꾸지 않고 결함을 고치지 않는다. 실패는 관찰로 보고하고, 고치는 일은 쓴 쪽으로 돌아간다 |
@@ -55,7 +55,7 @@ qa-tester는 자기가 만든 임시 산출물을 지우므로, 브리프가 증
 
 관문은 권고가 아니라 "이 조건이 안 되면 다음으로 가지 않는다"이다.
 
-- **관문 A, 몰기 전에 읽는다.** 읽기 전용 `kein:explore` 하나가 SKILL.md와 `features/README.md`의 명령, 선택자, 라우트, 환경 변수, 파일 경로를 소스와 대조하고, 몰 기능의 입구를 소스에서 모두 찾아 지도와 맞춘다. 증명하지 않을 기능 파일은 리드가 직접 같은 대조를 한다. **explore의 결과가 돌아와 어긋난 곳을 고친 뒤에만 `kein:qa-tester`를 띄운다.** explore가 실패하거나 빈손이면 다시 띄우거나 멈추고 보고한다. 리드가 직접 읽은 것으로 대신하지 않고, 둘을 같은 메시지에 띄우지 않는다. 동시에 띄우면 어긋난 스킬을 몰고 최종 보고가 점검보다 앞선다.
+- **관문 A, 몰기 전에 읽는다.** 몰기가 기대는 지도를 그 지도를 쓴 쪽이 아닌 눈이 대조하도록, 읽기 전용 검색 워커(Claude Code 내장 `Explore`) 하나가 SKILL.md와 `features/README.md`의 명령, 선택자, 라우트, 환경 변수, 파일 경로를 소스와 대조하고, 몰 기능의 입구를 소스에서 모두 찾아 지도와 맞춘다. 증명하지 않을 기능 파일은 몰기가 기대지 않으므로 리드가 직접 같은 대조를 한다. **대조 결과가 돌아와 어긋난 곳을 고친 뒤에만 `kein:qa-tester`를 띄운다.** 그 워커가 실패하거나 빈손이면 다시 띄우거나 멈추고 보고한다. 리드가 직접 읽은 것으로 대신하지 않고, 둘을 같은 메시지에 띄우지 않는다. 동시에 띄우면 어긋난 스킬을 몰고 최종 보고가 점검보다 앞선다.
 - **관문 B, 돌아온 뒤 리드가 확인한다.** `증명됨`을 적으려면 리드가 다음을 모두 했어야 한다. 하나라도 안 했으면 `증명됨`이 아니다.
   - 증거 디렉터리 `<EVIDENCE>/<기능>/<실행 id>/`를 나열해, 정리가 끝난 뒤에도 보고된 산출물이 이름 붙인 위치에 있음을 봤다.
   - 그 실행 id가 그 기능의 드라이브 단계를 마지막으로 고친 뒤에 시작됐다.
@@ -120,6 +120,6 @@ mkdir -p .claude/skills/verify-<app>/scripts && cp "${CLAUDE_SKILL_DIR}/template
 | [skill-sections.md](references/skill-sections.md) | 생성되는 SKILL.md의 섹션별 내용 기준 |
 | [feature-map.md](references/feature-map.md) | 기능 지도와 증명 상태 값 |
 | [side-effects.md](references/side-effects.md) | 바깥 쓰기 점검 규칙 |
-| [briefs.md](references/briefs.md) | qa-tester, explore, writer 브리프 |
+| [briefs.md](references/briefs.md) | qa-tester, 검색 워커, writer 브리프 |
 | [maintain.md](references/maintain.md) | maintain 절차 |
 | `templates/verify-skill.md`, `features-README.md`, `feature.md`, `create-report.md` | 복사해서 채우는 뼈대 |

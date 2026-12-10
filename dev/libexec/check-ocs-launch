@@ -44,7 +44,7 @@ done
 
 # The role fixtures name a tier each, so a role moving tier fails here by name and not as a puzzling mismatch below.
 role_tier() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]]["tier"])' "$KEIN_ROOT/agents.json" "$1"; }
-for pair in critic:deep verifier:standard explore:fast planner:deep executor:standard; do
+for pair in critic:deep verifier:standard planner:deep executor:standard; do
   [ "$(role_tier "${pair%%:*}")" = "${pair##*:}" ] || fail "the fixture role ${pair%%:*} is no longer tier ${pair##*:}; update this check's roles"
 done
 
@@ -62,7 +62,7 @@ expect() { case "$1" in *"$2"*) ;; *) fail "$3: expected$2in: $(printf '%.420s' 
 refute() { case "$1" in *"$2"*) fail "$3: found$2in: $(printf '%.420s' "$1")" ;; esac; }
 
 # (a) `ocs ask codex` per tier, and with no role the general tier.
-for pair in critic:deep verifier:standard explore:fast; do
+for pair in critic:deep verifier:standard; do
   role=${pair%%:*}; tier=${pair##*:}
   expect "$(ask_argv codex --agent "$role")" " -m $(tier_model "$tier") -c model_reasoning_effort=$(tier_effort "$tier") " "ask codex $role ($tier)"
 done
@@ -70,7 +70,7 @@ expect "$(ask_argv codex)" " -m $(tier_model "$GENERAL_TIER") -c model_reasoning
 # (b) An explicit effort wins over the tier's.
 expect "$(ask_argv codex --agent critic --effort xhigh)" " -m $CODEX_DEEP_MODEL -c model_reasoning_effort=xhigh " "ask codex --effort xhigh"
 # (c) An explicit model with no effort runs at the one explicit-model effort, whatever the role's tier; with an effort it keeps that.
-for role in critic verifier explore; do
+for role in critic verifier; do
   expect "$(ask_argv codex --agent "$role" --model other-model)" " -m other-model -c model_reasoning_effort=$CODEX_EXPLICIT_MODEL_EFFORT " "ask codex $role --model"
 done
 expect "$(ask_argv codex --agent verifier --model other-model --effort low)" " -m other-model -c model_reasoning_effort=low " "ask codex --model --effort"
@@ -92,7 +92,7 @@ expect "$(team_launch codex --agent executor --effort low)" " -m $CODEX_STANDARD
 # `agy` runs under macOS's sandbox-exec, which cannot nest inside another sandbox, so off macOS or where this check itself runs sandboxed the half is skipped, and said so.
 if [ "$(uname)" = Darwin ] && sandbox-exec -p '(version 1)(allow default)' /usr/bin/true >/dev/null 2>&1; then
   # Not under a path agy's own sandbox leaves writable, which `ocs ask antigravity` refuses to run in.
-  for pair in critic:deep verifier:standard explore:fast; do
+  for pair in critic:deep verifier:standard; do
     role=${pair%%:*}; tier=${pair##*:}
     got=$(ASK_CWD=/ ask_argv antigravity --agent "$role")
     expect "$got" " --model $(agy_model "$tier") " "ask antigravity $role ($tier)"

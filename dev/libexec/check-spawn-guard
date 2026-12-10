@@ -173,7 +173,7 @@ allow "a worker reading with a safe long option" sub Bash command 'grep --line-n
 
 allow "a worker spawning Explore"               sub Agent subagent_type Explore
 allow "a worker spawning lowercase explore"     sub Agent subagent_type explore
-allow "a worker spawning kein:explore"          sub Agent subagent_type kein:explore
+refuse "a worker spawning kein:explore"         sub Agent subagent_type kein:explore
 allow "a worker spawning document-specialist"   sub Agent subagent_type kein:document-specialist
 allow "a worker spawning claude-code-guide"     sub Agent subagent_type claude-code-guide
 allow "a worker loading a reference skill"      sub Skill skill kein-findings:findings

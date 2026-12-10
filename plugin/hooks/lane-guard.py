@@ -3,7 +3,7 @@
 
 A review lane that sees what another lane concluded is no longer blind, and a blind re-review after correction is the point of the round. Reports are files under `<run dir>/lane-reports/`, and a Codex lane's response is copied under `runs/ask/` by `ocs ask --trace`; the lead reads both from its own session and hands the Planner or the executor their paths.
 
-Scope is `agent_id`, which a subagent's tool events carry and the lead's do not: a main session started with `--agent` carries `agent_type` too, so `agent_type` alone would lock it out. A payload without `agent_id` passes. Otherwise `agent_type`, with any `<plugin>:` prefix stripped, decides: `planner` and `executor` pass, because they consume the reports, and every other subagent is refused. That covers every reviewer role, and the lookups a reviewer spawns, since `spawn-guard.py` lets a worker start `kein:explore`, which would otherwise read reports on its behalf.
+Scope is `agent_id`, which a subagent's tool events carry and the lead's do not: a main session started with `--agent` carries `agent_type` too, so `agent_type` alone would lock it out. A payload without `agent_id` passes. Otherwise `agent_type`, with any `<plugin>:` prefix stripped, decides: `planner` and `executor` pass, because they consume the reports, and every other subagent is refused. That covers every reviewer role, and the lookups a reviewer spawns, since `spawn-guard.py` lets a worker start the built-in `Explore`, which would otherwise read reports on its behalf.
 
 What is refused:
 
