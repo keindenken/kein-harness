@@ -36,3 +36,17 @@ Two `REVISE` findings were carried rather than fixed. Four of the six former `";
 ## `approve` exits 0 without recording when the plan's `Status` is not `Approved` — raised 2026-12-08
 
 In the `reconfirm-latest-verdict` run, `approve` on a filed round with the plan's `Status` still `In Review` exited 0 and printed nothing, `reconcile` then said "compact to the completed receipt", and only the next command, `fix`, refused with "A fix follows an approval; approve first". The lead had let Planner edit the text for the `REVISE` fix in between, which moved the review hash off the lanes' and had to be reverted byte for byte before the approval could be recorded. `state-schema.md` does say `approve` reads `Status` from the plan, but a command that records nothing should say so: `approve` refusing when `Status` is not `Approved`, and `reconcile` not offering "compact" for an unapproved state, would have stopped it at the first step. **Reopen when** `approve` or `reconcile` is next edited, or another run hits it.
+
+## Plan review does not converge: new major findings stay near three per lane after round 3 — raised 2026-12-11
+
+The first review census (`.agents/docs/research/261211-review-census.md`) put new blocking or major findings that the plan then addressed at these rates, per lane:
+
+| Round | 1 | 2 | 3 | 4 | 5+ |
+|---|---|---|---|---|---|
+| Findings per lane | 5.4 | 4.6 | 3.4 | 3.6 | 3.0 |
+
+Nearly every lane in every round caught something. 20 of 54 runs went to five rounds or more, so the runs were ended by the cap or the owner rather than by reviewers running out. Plan-logic is the majority substance in every round. Most of these findings were found by reading.
+
+The census cannot tell two causes apart. Either later rounds find real defects, including ones the previous revision introduced, or a reading review produces findings on any plan. "Fixed" here rests mostly on the planner's own "addressed" report.
+
+**Reopen when** someone traces, in a few long runs, whether round-4+ findings sit in text the previous revision changed; or when the owner judges a sample of late-round findings.

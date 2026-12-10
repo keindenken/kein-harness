@@ -1,0 +1,556 @@
+#!/usr/bin/env python3
+#: Turn Claude Code transcripts into per-run review timelines for execute, ralplan and paralplan, and tally the rows the census agents write back.
+"""review-census: did the reviews in execute and ralplan do work nothing else would have done?
+
+  review-census extract --out DIR [--since YYYY-MM-DD] [--all] [--chunk-kb N]
+  review-census briefs DIR
+  review-census tally DIR
+
+`extract` reads the main session transcripts under ~/.claude/projects, finds every execute, ralplan and paralplan run in them, and writes one timeline per run, chunks of whole runs, and `lanes.tsv`, the list of review lanes every chunk's rows must cover. `briefs` renders dev/review-census/brief.md once per chunk into DIR/briefs/. Each chunk is then classified by one fresh agent told to follow its brief, which writes DIR/rows/<chunk>.jsonl. `tally` checks that every lane has exactly one row, computes each lane's label from its findings, and prints the tables.
+
+What a lane is. A Claude reviewer's every hand-back is one lane: a reviewer resumed with SendMessage hands back again, and each hand-back is its own lane at its own time. A lane's text is the report it filed with `ocs state <skill> file-report` (the JSON it piped in), then its final message. A reviewer on another vendor is one lane per `--file` report the lead filed for it, or per `ocs ask` answer that carries a VERDICT line. qa-tester, test-engineer and analyst count as reviewers only on a hand-back that filed a report or carries a verdict; otherwise they are workers.
+
+What a run is. Events belong to the run that the session's latest `ocs state <skill> ...` command, or its output, named. A reviewer's own `file-report` names its run outright, so its lane goes there whatever the session was doing. Paths quoted inside briefs, messages and edits are ignored, because they cite other runs.
+
+Use excludes this harness's own development (its repository, its worktrees, and any session whose working directory holds the harness), scratch projects under /private/tmp, and eval runs, because they exercise the same skills on synthetic work; --all keeps them. Every event is deduplicated by message uuid, since a resumed or forked session copies its prefix.
+
+The output carries the projects' own text, so DIR belongs outside the repository. `extract` refuses a DIR that is not empty: lane ids are positional, and old rows would attach to new lanes.
+"""
+import collections, glob, json, os, re, sys, time
+
+ROOT = os.path.expanduser(os.environ.get('CLAUDE_CONFIG_DIR', '~/.claude')) + '/projects'
+STATE_CMD = re.compile(r'\bocs state (execute|ralplan|paralplan)\s')
+STATE_PATH = re.compile(r'runs/(execute|ralplan|paralplan)/(\d{6}-\d{6}-[\w.-]+)')
+RUN_ID = re.compile(r'"run_id"\s*:\s*"(\d{6}-\d{6}-[\w.-]+)"')
+FILE_REPORT = re.compile(r'\bocs state (execute|ralplan|paralplan) file-report\b')
+CMD_RE = re.compile(r'<command-name>/kein:(execute|ralplan|paralplan|fsd)</command-name>')
+VERDICT_LINE = re.compile(r'(?mi)^[\s>*#_|-]*VERDICT[\W_]*(PASS|REVISE|BLOCK|APPROVE|REJECT)\b(?![ \t]*[|/,])')  # markdown prefixes only, so a JSON "verdict" key is not an answer
+JSON_VERDICT = re.compile(r'"verdict"\s*:\s*"(PASS|REVISE|BLOCK|APPROVE|REJECT)"', re.I)
+COUNT_LINE = re.compile(r'(?m)^[\w@.-]+ (PASS|REVISE|BLOCK)\b.*\b\w+=\d')
+REVIEW_ROLES = {'code-reviewer', 'verifier', 'critic', 'architect'}
+MAYBE_REVIEW = {'test-engineer', 'qa-tester', 'analyst'}
+RUNNER = re.compile(r'^(npm|npx|pnpm|yarn|bun|bunx|deno|node|tsx|ts-node|python3?|pytest|uv|vitest|jest|playwright|go|cargo|make|just|bash|sh|zsh|tsc|eslint|ruff|mypy|swift|xcodebuild|gradle|mvn|docker|curl|ocs|\.\.?/\S+|\S+\.(sh|py|mjs|cjs|js|ts))$')
+PREFIX_WORDS = {'do', 'then', 'else', 'time', 'env', 'exec', '(', '{', 'nohup', 'nice', 'command', 'xargs', 'timeout', 'gtimeout'}
+HEREDOC = r"<<-?\s*['\"]?(\w+)['\"]?[\s\S]*?\n\1\b"
+META_TURN = ('<system-reminder', '[SYSTEM NOTIFICATION', '[handback-send-enforce]', 'Other agents active', 'This session is being continued',
+             '[Image', '<task-notification', 'Stop hook feedback', '[Request interrupted', 'Caveat:', 'Your response above was cut off')
+RECORD_PATH = re.compile(r'(finding|brief|lane|verdict|review|receipt|reconfirm)', re.I)
+HARNESS = re.compile(r'kein-harness|/worktree/main/|-worktree-main-')
+EVAL = re.compile(r'(^|[-/])(eval|arena)([-/]|$)|\.arena')
+CHUNK_KB = 650
+
+
+def cut(s, n):
+    if not isinstance(s, str):
+        s = json.dumps(s, ensure_ascii=False)
+    s = s.strip()
+    return s if len(s) <= n else s[:n] + f' …[{len(s) - n} chars cut]'
+
+
+def role_of(subagent_type):
+    return str(subagent_type).split(':')[-1]
+
+
+def result_text(b):
+    c = b.get('content')
+    if isinstance(c, list):
+        return '\n'.join(x.get('text', '') for x in c if isinstance(x, dict) and x.get('type') == 'text')
+    return c if isinstance(c, str) else ''
+
+
+def records(path):
+    """User and assistant records only: other record types carry no uuid and would collide across sessions."""
+    for line in open(path, errors='replace'):
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        if d.get('type') in ('user', 'assistant') and d.get('uuid'):
+            yield d
+
+
+def blocks(d):
+    c = (d.get('message') or {}).get('content')
+    if isinstance(c, str):
+        return [{'type': 'text', 'text': c}]
+    return [b for b in c or [] if isinstance(b, dict)]
+
+
+def is_harness_session(path):
+    """Harness development if any working directory the session used is the harness or one of its worktrees."""
+    seen = set()
+    for line in open(path, errors='replace'):
+        m = re.search(r'"cwd"\s*:\s*"([^"]+)"', line)
+        if m and m.group(1) not in seen:
+            cwd = m.group(1)
+            seen.add(cwd)
+            if HARNESS.search(cwd) or os.path.exists(os.path.join(cwd, 'plugin', 'libexec', 'ocs-ask')):
+                return True
+    return False
+
+
+def ran_commands(cmds):
+    """Commands that ran a program (tests, a script, a CLI) rather than read files: some part of the command line starts with a runner."""
+    out = []
+    for c in cmds:
+        bare = re.sub(HEREDOC + r"|'[^']*'|\"(?:\\.|[^\"\\])*\"", ' ', c)  # heredoc bodies and quoted text are data
+        for part in re.split(r'&&|\|\||;|\||\n|\$\(|`', bare):
+            words = [w for w in part.split() if not re.match(r'^\w+=', w) and w not in PREFIX_WORDS and not re.match(r'^-?\d+[smh]?$|^-\w', w)]
+            if words and words[0].startswith('/'):
+                words[0] = os.path.basename(words[0])  # /usr/bin/grep is grep
+            if words and RUNNER.match(words[0]) and not (words[0] == 'ocs' and len(words) > 1 and words[1] in ('state', 'state-dir', 'help')):
+                out.append(c)
+                break
+    return out
+
+
+_SUBAGENTS = None
+
+
+def subagent_file(agent_id):
+    """A resumed or forked session keeps its subagents under its own directory, so look the id up across all of them."""
+    global _SUBAGENTS
+    if _SUBAGENTS is None:
+        _SUBAGENTS = {os.path.basename(f)[len('agent-'):-len('.jsonl')]: f for f in glob.glob(ROOT + '/*/*/subagents/agent-*.jsonl')}
+    return _SUBAGENTS.get(agent_id)
+
+
+def filed_report(cmd, writes):
+    """The report a file-report call submitted: its heredoc, or the file it named, from what the agent wrote or from disk."""
+    if re.search(r'<<-?\s*[\'"]?\w+', cmd):
+        return cmd
+    m = re.search(r"(?:--file[ =]+|<\s*)['\"]?([^\s'\";|&]+)", cmd)
+    if not m:
+        return cmd
+    path = m.group(1)
+    body = writes.get(path)
+    if body is None:
+        body = next((v for k, v in reversed(list(writes.items())) if os.path.basename(k) == os.path.basename(path)), None)
+    if body is None and os.path.isabs(path) and os.path.isfile(path):
+        body = open(path, errors='replace').read()  # only a path the transcript never wrote, and never relative to whoever runs this
+    return f'{cmd}\n[file {path}]\n{body}' if body is not None else f'{cmd}\n[file {path} is no longer on disk]'
+
+
+def subagent_handbacks(agent_id):
+    """One hand-back per stretch of a subagent transcript. A stretch ends at a hand-back, and the next one starts only when a real message resumes the agent: harness notices, hook re-prompts and compaction summaries are user turns too, and must not start a lane of their own."""
+    p = subagent_file(agent_id)
+    if not p:
+        return None
+    segs, cur, last = [], None, None
+
+    def new(ts):
+        return {'ts': ts, 'text': '', 'filed': {}, 'cmds': [], 'run': None, 'writes': {}, 'handed': False}
+    for d in records(p):
+        role = (d.get('message') or {}).get('role')
+        for b in blocks(d):
+            t = b.get('type')
+            if role == 'user' and t == 'text' and b.get('text', '').strip():
+                txt = b['text'].lstrip()
+                if cur is None:
+                    cur = new(d.get('timestamp', ''))
+                elif not txt.startswith(META_TURN) and (cur['handed'] or last == 'text'):
+                    segs.append(cur)
+                    cur = new(d.get('timestamp', ''))
+            elif role == 'assistant' and cur is not None:
+                if cur['handed']:
+                    continue  # chatter after a hand-back, woken by a notice, is not the report
+                cur['ts'] = d.get('timestamp', '') or cur['ts']
+                last = 'text' if t == 'text' else 'tool'
+                inp = b.get('input') or {}
+                if t == 'text' and b.get('text', '').strip():
+                    cur['text'] = b['text']
+                elif t == 'tool_use' and b.get('name') == 'SubagentHandback':
+                    cur['text'], cur['handed'] = inp.get('message', '') or cur['text'], True
+                elif t == 'tool_use' and b.get('name') == 'Write':
+                    cur['writes'][inp.get('file_path', '')] = inp.get('content', '')
+                elif t == 'tool_use' and b.get('name') == 'Bash':
+                    cmd = inp.get('command', '')
+                    cur['cmds'].append(cmd)
+                    for hm in re.finditer(r"(?:cat|tee)\s+(?:-a\s+)?>?\s*['\"]?([^\s'\"<>|;&]+)['\"]?\s*<<-?\s*['\"]?(\w+)['\"]?\n([\s\S]*?)\n\2\b", cmd):
+                        cur['writes'][hm.group(1)] = hm.group(3)
+                    fr = re.search(r'file-report\s+(\S+)', cmd)
+                    if FILE_REPORT.search(cmd) and fr and not fr.group(1).startswith('-') and (STATE_PATH.search(fr.group(1)) or 'state' in fr.group(1) or fr.group(1).startswith('$')):
+                        # One lane per filing target: a refused or probe filing is followed by the one that counted for the same target.
+                        tm = re.search(r'file-report\s+(\S+)(?:\s+([^\s-]\S*))?', cmd)
+                        rm = re.search(r'--role[ =]+(\S+)', cmd)
+                        target = (tm.group(1) if tm else '', tm.group(2) if tm else '', rm.group(1) if rm else '')
+                        cur['filed'][target] = filed_report(cmd, cur['writes'])
+                        m = STATE_PATH.search(cmd)
+                        if m:
+                            cur['run'] = f'{m.group(1)}/{m.group(2)}'
+    if cur is not None:
+        segs.append(cur)
+    return [s for s in segs if s['text'].strip() or s['filed']]
+
+
+def lane_text(role, seg):
+    """The lane text for one hand-back, or None when this hand-back is not a review."""
+    filed = '\n'.join(seg['filed'].values()) if isinstance(seg['filed'], dict) else '\n'.join(seg['filed'])
+    text = seg['text'] or ''
+    if not filed and not text.strip():
+        return None
+    if not filed and len(text) < 300 and not VERDICT_LINE.search(text) and not COUNT_LINE.search(text) and not JSON_VERDICT.search(text):
+        return None  # a usage-limit notice or an interrupted mid-work line, not a review
+    if role not in REVIEW_ROLES and not filed and not VERDICT_LINE.search(text) and not COUNT_LINE.search(text) and not JSON_VERDICT.search(text):
+        return None
+    body = role + '\n'
+    if filed:
+        body += '[filed report]\n' + cut(filed, 16000) + '\n'
+    body += '[final message]\n' + cut(text, 1500 if filed else 16000)
+    if seg['cmds']:
+        ran = ran_commands(seg['cmds'])
+        body += f"\n[ran a program in {len(ran)} of {len(seg['cmds'])} commands" + (': ' + ' | '.join(cut(c, 160) for c in ran[:8]) if ran else '') + ']'
+    return body
+
+
+def split_answers(txt):
+    """One cross-vendor answer per VERDICT line: a single read can hold several lanes' answers."""
+    starts = [m.start() for m in VERDICT_LINE.finditer(txt)]
+    return [txt[a:b] for a, b in zip(starts, starts[1:] + [len(txt)])]
+
+
+def answer_head(txt):
+    """The top of a tool result with the shell's exit-code and trace lines removed. A cross-vendor reviewer's answer puts its VERDICT line there; a lead re-reading lanes through grep or a listing does not."""
+    lines = [l for l in txt.lstrip().splitlines() if not re.match(r'\s*(Exit code \d+|trace: )', l)]
+    return '\n'.join(lines[:3])
+
+
+def session_events(path):
+    """Yield (timestamp, key, kind, text, run_hint, run_fixed) for one main transcript."""
+    dispatch, state_ids, ask_ids, nofile, bash_ids, agent_of = {}, {}, set(), {}, {}, {}
+    for d in records(path):
+        ts, uid = d.get('timestamp', ''), d['uuid']
+        role = (d.get('message') or {}).get('role')
+        for i, b in enumerate(blocks(d)):
+            key = f'{uid}:{i}'
+            t = b.get('type')
+            if t == 'text' and role == 'user':
+                txt = b.get('text', '')
+                cm = CMD_RE.search(txt)
+                am = re.search(r'agent-message from="?(\w+)', txt)
+                if cm:
+                    args = re.search(r'<command-args>([\s\S]*?)</command-args>', txt)
+                    yield ts, key, 'INVOKE', f"/kein:{cm.group(1)} {cut(args.group(1) if args else '', 400)}", None, None
+                elif am and am.group(1) in nofile:
+                    body = lane_text(nofile[am.group(1)], {'text': txt, 'filed': [], 'cmds': []})
+                    if body:
+                        yield ts, key, 'REVIEW', body, None, None
+                elif '<task-notification>' in txt:
+                    nm = re.search(r'<tool-use-id>(\w+)</tool-use-id>', txt)
+                    rm = re.search(r'<result>([\s\S]*?)</result>', txt)
+                    a = agent_of.get(nm.group(1)) if nm else None
+                    if a in nofile and rm and not rm.group(1).lstrip().startswith('This agent has not reported yet'):
+                        body = lane_text(nofile[a], {'text': rm.group(1), 'filed': [], 'cmds': []})
+                        if body:
+                            yield ts, key, 'REVIEW', body, None, None
+                elif am or txt.startswith(('Another Claude session sent a message', 'This session is being continued')):
+                    continue
+                elif txt.startswith('Stop hook feedback:'):
+                    yield ts, key, 'HOOK', cut(txt, 300), None, None
+                elif txt.startswith('You have') and 'orchestration message' in txt[:60]:
+                    yield ts, key, 'ORCA', cut(txt, 400), None, None
+                elif txt.strip() and not txt.startswith(('<', 'Base directory for this skill', 'Caveat:', '[Request interrupted')):
+                    yield ts, key, 'OWNER', cut(txt, 800), None, None
+            elif t == 'text' and role == 'assistant' and b.get('text', '').strip():
+                yield ts, key, 'LEAD', cut(b['text'], 400), None, None
+            elif t == 'tool_use':
+                name, inp = b.get('name'), b.get('input') or {}
+                if name in ('Agent', 'Task'):
+                    st = role_of(inp.get('subagent_type', ''))
+                    dispatch[b.get('id')] = st
+                    yield ts, key, 'DISPATCH', f"{st} :: {cut(inp.get('description', ''), 80)}\n{cut(inp.get('prompt', ''), 400 if st in REVIEW_ROLES else 1500)}", None, None
+                elif name == 'SendMessage':
+                    yield ts, key, 'SEND', f"to {inp.get('to')}: {cut(inp.get('message', ''), 1500)}", None, None
+                elif name == 'Bash':
+                    cmd = inp.get('command', '')
+                    bash_ids[b.get('id')] = '.claude/projects' not in cmd and 'lane-reports/' not in cmd  # re-reads of transcripts or filed reports are not new answers
+                    if re.search(r'\bocs (ask|team)\b', cmd):
+                        if re.search(r'\bocs ask\b', cmd):
+                            ask_ids.add(b.get('id'))
+                        yield ts, key, 'LANE', cut(cmd, 500), None, None
+                    elif re.search(r'runs/ask/|response\.txt', cmd):
+                        ask_ids.add(b.get('id'))
+                    sm = STATE_CMD.search(cmd)
+                    if sm:
+                        state_ids[b.get('id')] = sm.group(1)
+                        pm = STATE_PATH.search(cmd)
+                        hint = f'{pm.group(1)}/{pm.group(2)}' if pm else None
+                        decision = re.search(r'\b(review|block|checkpoint|complete|accept|approve|amend|reconfirm|fix|revised|file-report)\b', cmd)
+                        yield ts, key, 'STATE', cut(cmd, 2000 if decision else 250), hint, None
+                        fm = re.search(r"--file[ =]+['\"]?([^\s'\"]+)", cmd)
+                        if FILE_REPORT.search(cmd) and fm and re.search(r'runs/ask/|response\.txt', fm.group(1)) and os.path.isfile(fm.group(1)):
+                            # Only a cross-vendor answer still on disk: a lead also files Claude reviewers' reports this way, and those lanes come from the reviewer's own hand-back.
+                            fp = fm.group(1)
+                            rm = re.search(r'--role[ =]+(\S+)', cmd)
+                            body = f"{rm.group(1) if rm else 'unknown'} (cross-vendor)\n[filed report from {fp}]\n"
+                            body += cut(open(fp, errors='replace').read(), 16000)
+                            yield ts, key + ':filed', 'LANE-REVIEW', body, hint, hint
+                elif name in ('Write', 'Edit'):
+                    fp = inp.get('file_path', '')
+                    if RECORD_PATH.search(os.path.basename(fp)):
+                        body = inp.get('content') if name == 'Write' else f"{cut(inp.get('old_string', ''), 600)}\n=> {inp.get('new_string', '')}"
+                        yield ts, key, 'RECORD', f"{fp}\n{cut(body, 4000)}", None, None
+                    else:
+                        yield ts, key, 'EDIT', fp, None, None
+                elif name == 'Read' and '.claude/projects' not in inp.get('file_path', ''):
+                    ask_ids.add(b.get('id'))
+            elif t == 'tool_result':
+                txt = result_text(b)
+                tid = b.get('tool_use_id')
+                if tid in dispatch:
+                    r = dispatch[tid]
+                    am = re.search(r'agentId: (\w+)', txt)
+                    if am:
+                        agent_of[tid] = am.group(1)
+                    segs = subagent_handbacks(am.group(1)) if am else None
+                    reviewer = r in REVIEW_ROLES or r in MAYBE_REVIEW
+                    if segs is None:
+                        if am and reviewer:
+                            nofile[am.group(1)] = r
+                        if 'Async agent launched' not in txt:
+                            body = lane_text(r, {'text': txt, 'filed': [], 'cmds': []}) if reviewer else None
+                            if body:
+                                yield ts, key, 'REVIEW', body, None, None
+                            elif txt.strip():
+                                yield ts, key, 'REPORT', f"{r}\n{cut(txt, 3000)}", None, None
+                        continue
+                    for n, seg in enumerate(segs):
+                        # A hand-back that filed for several targets is one lane per target, each with its own filing.
+                        parts = [dict(seg, filed={t: f}) for t, f in seg['filed'].items()] if len(seg['filed']) > 1 else [seg]
+                        bodies = [lane_text(r, part) for part in parts] if reviewer else []
+                        for k, body in enumerate(bodies):
+                            if body:
+                                yield seg['ts'] or ts, f'{am.group(1)}:{n}:{k}', 'REVIEW', body, seg['run'], seg['run']
+                        if not any(bodies) and seg['text']:
+                            yield seg['ts'] or ts, f'{am.group(1)}:{n}', 'REPORT', f"{r}\n{cut(seg['text'], 3000)}", None, None
+                elif VERDICT_LINE.search(answer_head(txt)) and (tid in ask_ids or bash_ids.get(tid)):
+                    for n, ans in enumerate(split_answers(txt)):
+                        yield ts, f'{key}:{n}', 'LANE-REVIEW', cut(ans, 16000), None, None
+                elif tid in state_ids:
+                    pm, rm = STATE_PATH.search(txt), RUN_ID.search(txt)
+                    hint = f'{pm.group(1)}/{pm.group(2)}' if pm else (f'{state_ids[tid]}/{rm.group(1)}' if rm else None)
+                    yield ts, key, 'STATE-RESULT', cut(txt, 400), hint, None
+
+
+def extract(out, since, keep_all):
+    if os.path.isdir(out) and os.listdir(out):
+        sys.exit(f'review-census extract: {out} is not empty; lane ids are positional, so extract into a new directory')
+    cutoff = time.mktime(time.strptime(since, '%Y-%m-%d')) if since else 0
+    events, sessions, skipped = {}, [], 0
+    for p in sorted(glob.glob(ROOT + '/*/*.jsonl')):
+        proj = p[len(ROOT) + 1:].split('/')[0]
+        if os.path.getmtime(p) < cutoff:
+            continue
+        if not keep_all and (proj.startswith('-private-tmp') or EVAL.search(proj) or HARNESS.search(proj)):
+            continue
+        with open(p, errors='replace') as f:
+            head = f.read()
+        if not re.search(r'command-name>/kein:(execute|ralplan|paralplan|fsd)<|ocs state (execute|ralplan|paralplan) ', head):
+            continue
+        if not keep_all and is_harness_session(p):
+            skipped += 1
+            continue
+        sessions.append(p)
+        sid = os.path.basename(p)[:8]
+        for ts, key, kind, text, hint, fixed in session_events(p):
+            events.setdefault(key, (ts, f'{proj[-40:]}/{sid}', kind, text, hint, fixed))
+    # A session's events go to the run its latest state command named; a filed review goes to the run it filed into.
+    runs, current = collections.OrderedDict(), {}
+    for key, (ts, sess, kind, text, hint, fixed) in sorted(events.items(), key=lambda kv: kv[1][0]):
+        if hint and not fixed:
+            current[sess] = hint
+        rid = fixed or current.get(sess)
+        if rid:
+            runs.setdefault(rid, []).append((ts, sess, kind, text))
+    for d in ('runs', 'chunks', 'rows'):
+        os.makedirs(os.path.join(out, d), exist_ok=True)
+    index, lane_no = [], 0
+    with open(os.path.join(out, 'lanes.tsv'), 'w') as lanes:
+        for rid in sorted(runs, key=lambda r: runs[r][0][0]):
+            seen, kept = set(), []
+            for e in sorted(runs[rid], key=lambda e: e[0]):
+                if e[2] == 'LANE-REVIEW':
+                    ids = re.findall(r'(?mi)^\W*(VERDICT|TASK_ID|ROUND|PLAN_SHA256|WORKTREE_FINGERPRINT|FINGERPRINT)\W*[:=]?\s*(\S+)', e[3])
+                    rest = re.sub(r'\s+', ' ', re.sub(r'(?mi)^\W*(VERDICT|TASK_ID|ROUND|PLAN_SHA256|WORKTREE_FINGERPRINT|FINGERPRINT)\b.*$', '', e[3])).strip()
+                    h = repr(ids) + rest[:200] if len(ids) > 1 else re.sub(r'\s+', ' ', e[3])[:300]  # a re-read repeats both; two reviewers agreeing on one plan do not
+                    if h in seen:
+                        continue
+                    seen.add(h)
+                kept.append(e)
+            n_rev = sum(1 for e in kept if e[2] in ('REVIEW', 'LANE-REVIEW'))
+            if n_rev == 0:
+                continue
+            body = [f'# RUN {rid}', f'sessions: {sorted({e[1] for e in kept})}', f'span: {kept[0][0]} .. {kept[-1][0]}', f'review lanes: {n_rev}', '']
+            for ts, sess, kind, text in kept:
+                if kind in ('REVIEW', 'LANE-REVIEW'):
+                    lane_no += 1
+                    lanes.write(f'L{lane_no:04d}\t{rid}\n')
+                    kind = f'{kind} L{lane_no:04d}'
+                body.append(f'--- [{ts[:16]}] {kind}\n{text}')
+            txt = '\n'.join(body) + '\n'
+            fn = rid.replace('/', '__') + '.md'
+            open(os.path.join(out, 'runs', fn), 'w', encoding='utf-8').write(txt)
+            index.append((rid, fn, len(txt.encode()), n_rev))
+    chunks, cur, size = [], [], 0
+    for rid, fn, n, _ in index:
+        if cur and size + n > CHUNK_KB * 1024:
+            chunks.append(cur); cur, size = [], 0
+        cur.append(fn); size += n
+    if cur:
+        chunks.append(cur)
+    with open(os.path.join(out, 'chunks', 'index.tsv'), 'w') as f:
+        for i, files in enumerate(chunks, 1):
+            name = f'c{i:02d}'
+            f.write(name + '\t' + ','.join(files) + '\n')
+            with open(os.path.join(out, 'chunks', name + '.md'), 'w', encoding='utf-8') as cf:
+                for fn in files:
+                    cf.write(open(os.path.join(out, 'runs', fn), encoding='utf-8').read() + '\n')
+    with open(os.path.join(out, 'runs', 'index.tsv'), 'w') as f:
+        for rid, fn, n, r in index:
+            f.write(f'{rid}\t{fn}\t{n}\t{r}\n')
+    total = sum(n for _, _, n, _ in index)
+    print(f'sessions {len(sessions)} (harness sessions skipped {skipped}), runs with reviews {len(index)}, review lanes {lane_no}, '
+          f'{total // 1024} KB in {len(chunks)} chunks of <= {CHUNK_KB} KB -> {out}')
+
+
+LABELS = ['caught', 'minor', 'repeat', 'carried', 'disputed', 'dropped', 'clean', 'unclear']
+
+
+SEVERITY = {'blocking': 'blocking', 'blocker': 'blocking', 'critical': 'blocking', 'major': 'major', 'important': 'major', 'high': 'major', 'medium': 'major',
+            'minor': 'minor', 'low': 'minor', 'note': 'note', 'nit': 'note', 'info': 'note', 'suggestion': 'note'}
+PASSING = {'PASS', 'APPROVE', 'CONFIRMED', 'ACCEPT', 'CLEAN'}
+
+
+def normalize(r, bad):
+    """Map the agents' vocabulary onto the brief's, and count what did not fit."""
+    for f in r.get('findings') or []:
+        sev = str(f.get('severity', '')).lower()
+        if sev not in SEVERITY:
+            bad['severity'] += 1
+        f['severity'] = SEVERITY.get(sev, 'minor')
+        if not isinstance(f.get('prior'), bool):
+            bad['prior'] += 1
+            f['prior'] = str(f.get('prior')).lower() == 'true'
+        if f.get('outcome') not in ('fixed', 'carried', 'disputed', 'dropped', 'unclear'):
+            bad['outcome'] += 1
+            f['outcome'] = 'unclear'
+    return r
+
+
+def label(r):
+    """A lane's label from its findings, the first that fits. The brief's table of labels is this function in words."""
+    fs = r.get('findings') or []
+    fixed_new = [f for f in fs if f.get('outcome') == 'fixed' and not f.get('prior')]
+    if any(f.get('severity') in ('blocking', 'major') for f in fixed_new):
+        return 'caught'
+    if fixed_new:
+        return 'minor'
+    if any(f.get('outcome') == 'fixed' for f in fs):
+        return 'repeat'
+    if any(f.get('outcome') == 'carried' for f in fs):
+        return 'carried'
+    if fs and all(f.get('outcome') in ('disputed', 'dropped') for f in fs):
+        return 'disputed' if any(f.get('outcome') == 'disputed' for f in fs) else 'dropped'
+    if not fs and str(r.get('verdict', '')).upper() in PASSING:
+        return 'clean'
+    return 'unclear'
+
+
+def stage_of(r):
+    st = r.get('stage') or ''
+    m = re.match(r'plan-round-(\d+)$', st)
+    return (f'plan-round-{int(m.group(1))}' if int(m.group(1)) < 5 else 'plan-round-5+') if m else st
+
+
+def tally(out):
+    expected = collections.OrderedDict(l.rstrip('\n').split('\t') for l in open(os.path.join(out, 'lanes.tsv')) if l.strip())
+    names = [l.split('\t')[0] for l in open(os.path.join(out, 'chunks', 'index.tsv')) if l.strip()]
+    rows, dup, unknown, absent = collections.OrderedDict(), 0, 0, []
+    for n in names:
+        p = os.path.join(out, 'rows', n + '.jsonl')
+        if not os.path.exists(p):
+            absent.append(n)
+            continue
+        for line in open(p, encoding='utf-8'):
+            if not line.strip():
+                continue
+            try:
+                r = json.loads(line)
+            except Exception:
+                print(f'unparsable row in {n}: {line[:80]}', file=sys.stderr)
+                continue
+            k = r.get('lane')
+            if k not in expected:
+                unknown += 1
+            elif k in rows:
+                dup += 1
+                print(f'duplicate row for {k} in {n}: the first one is kept', file=sys.stderr)
+            else:
+                rows[k] = r
+    missing = [k for k in expected if k not in rows]
+    print(f'coverage: {len(rows)}/{len(expected)} lanes, {len(missing)} missing, {dup} duplicate rows dropped, {unknown} rows with unknown ids dropped'
+          + (f', no rows file for {" ".join(absent)}' if absent else ''))
+    if missing:
+        print('  missing: ' + ' '.join(missing[:40]) + (' ...' if len(missing) > 40 else ''))
+    rows = list(rows.values())
+    if not rows:
+        sys.exit('no rows')
+    bad = collections.Counter()
+    for r in rows:
+        normalize(r, bad)
+        r['label'], r['run'] = label(r), expected[r['lane']]
+    if bad:
+        print('values outside the brief, mapped: ' + ', '.join(f'{k} {v}' for k, v in bad.items()))
+    print(f'review lanes: {len(rows)} in {len({r["run"] for r in rows})} runs\n')
+
+    def table(title, key_of, cols, counts):
+        print(f'## {title}')
+        t = collections.defaultdict(collections.Counter)
+        for r in rows:
+            for k, c in counts(r):
+                t[key_of(r)][k] += c
+        print('key\tn\t' + '\t'.join(cols))
+        for k in sorted(t, key=str):
+            print(f'{k}\t{sum(t[k].values())}\t' + '\t'.join(str(t[k][c]) for c in cols))
+        print()
+
+    stage = lambda r: f"{r.get('skill')}\t{stage_of(r)}"
+    new_big = lambda r: [f for f in r.get('findings') or [] if f.get('severity') in ('blocking', 'major') and not f.get('prior')]
+    caught = lambda r: [f for f in new_big(r) if f.get('outcome') == 'fixed']
+    table('lane label by skill and stage', stage, LABELS, lambda r: [(r['label'], 1)])
+    table('new blocking/major findings by outcome', stage, ['fixed', 'carried', 'dropped', 'disputed', 'unclear'], lambda r: [(f.get('outcome'), 1) for f in new_big(r)])
+    table('caught findings by substance', stage, ['behavior', 'test-oracle', 'contract', 'plan-logic', 'scope', 'evidence', 'process', 'wording', 'other'],
+          lambda r: [(f.get('substance'), 1) for f in caught(r)])
+    table('caught findings by how the lane found them', stage, ['ran', 'read', 'unclear'], lambda r: [(f.get('method'), 1) for f in caught(r)])
+    table('lane label by role', lambda r: f"{r.get('role')}\t{r.get('vendor')}", LABELS, lambda r: [(r['label'], 1)])
+
+
+def main(argv):
+    global CHUNK_KB
+    if len(argv) < 2 or argv[1] in ('-h', '--help', 'help'):
+        print(__doc__)
+        return
+    if argv[1] == 'extract':
+        a = argv[2:]
+        opt = lambda k, d=None: a[a.index(k) + 1] if k in a else d
+        if not opt('--out'):
+            sys.exit('review-census extract: --out DIR is required')
+        CHUNK_KB = int(opt('--chunk-kb', str(CHUNK_KB)))
+        extract(os.path.abspath(opt('--out')), opt('--since'), '--all' in a)
+    elif argv[1] == 'briefs':
+        out = os.path.abspath(argv[2])
+        brief = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'review-census', 'brief.md'), encoding='utf-8').read()
+        os.makedirs(os.path.join(out, 'briefs'), exist_ok=True)
+        names = [l.split('\t')[0] for l in open(os.path.join(out, 'chunks', 'index.tsv')) if l.strip()]
+        for n in names:
+            text = brief.replace('{CHUNK}', os.path.join(out, 'chunks', n + '.md')).replace('{OUT}', os.path.join(out, 'rows', n + '.jsonl'))
+            open(os.path.join(out, 'briefs', n + '.md'), 'w', encoding='utf-8').write(text)
+        print(f'{len(names)} briefs in {os.path.join(out, "briefs")}')
+    elif argv[1] == 'tally':
+        tally(os.path.abspath(argv[2]))
+    else:
+        sys.exit(f'review-census: unknown subcommand {argv[1]}')
+
+
+if __name__ == '__main__':
+    main(sys.argv)

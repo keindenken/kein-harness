@@ -224,3 +224,14 @@ Over 60 days of real use, review roles took 73% of unique dispatches (2,428 of 3
 The lead-layer second-pair-of-eyes rule is an owner-set gate. So the question is its shape, not its existence: per-task reading review plus blind re-review plus final audit, against executable completion-condition checks per task plus one fresh final review. The comparison is unmeasured. Running it would need an eval case with a planted defect the current shape catches, a prune rule fixed before the run, and cost counted per completed task. A run's final `state.json` keeps no per-round verdicts, so which round caught what can only be read from transcripts.
 
 **Reopen when** an eval case exists that plants a defect only a review round catches, or the owner asks for the comparison.
+
+First census, 2026-12-11 (`.agents/docs/research/261211-review-census.md`, 2,287 lanes in 142 runs). A lane counts as caught when it raised a new blocking or major finding that the run then fixed.
+
+| Stage | Caught | Clean |
+|---|---|---|
+| task-review | 53% | 13% |
+| re-review | 44% | |
+| final-audit | 34% | |
+| reconfirm | 8% | 58% |
+
+So per-task review and final audit both keep finding new major defects, and neither shows itself redundant in what it surfaces. Reconfirm and the verifier role are the low-yield parts: the verifier role is clean in 39% of its lanes and caught in 25%. Leads dispute almost no major finding (5 of 2,953), so "caught" means the review produced a change, not that the change prevented a real defect. An owner judgement of a sample of caught findings is the observation that would settle this.
