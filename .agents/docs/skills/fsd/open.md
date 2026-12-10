@@ -87,3 +87,11 @@ The run went through three association designs before this one held: inference a
 같은 fsd 런에 두 세션이 붙어 `prompt_id`가 번갈아 들어오면, 기록이 런당 하나라 턴당 상한(`STOP_BLOCK_CEILING`)이 걸리지 않는다. 기록을 `prompt_id`별로 두면 막힌다. 사용자 프롬프트 없이 백그라운드 작업이 세션을 깨운 Stop의 `prompt_id`는 재지 않았는데, 어느 쪽이든 허용하거나 3회 예산을 다시 시작할 뿐이다. 이제 막는 것은 gap 차단 하나뿐이고(측정한 자료에서 14건, 모두 뒤에 실제 일이 이어졌다), 그래서 두 가지 모두 이 항목이 처음 제기됐을 때보다 걸린 것이 작다.
 
 **Reopen when** gap 차단이 한 세션에서 상한을 넘어 반복되는 기록이 나오거나, 한 fsd 런에 세션 둘이 붙은 것이 관측되거나, Stop 가드를 다음에 고칠 때.
+
+## closeout's stale-document sweep names `kein:explore`, and leads almost never dispatch it — raised 2026-12-10
+
+`references/closeout.md` says "Run a read-only `kein:explore` sweep over docs that name the changed paths, symbols, commands or flags." In 60 days of real use, 27 main transcripts read that file. Afterwards, 1 dispatched `kein:explore`, 1 dispatched `general-purpose`, and 5 dispatched nothing at all (`.agents/docs/research/261210-unhobbling.md` measurement 3, `261210-unhobbling/usage.py` section 3). The sentence ties the outcome to a mandated worker. `/kein:deliberate` ruled to narrow it to the outcome and leave delegation to the lead's judgement, but only once it is known which failure this is.
+
+Unchecked: whether leads did the sweep themselves or skipped it. If they did it themselves, the fix is the narrowing. If they skipped it, the fix is to hold the step with a mechanism, such as a closeout refusal until stale-doc tasks are recorded or explicitly recorded as none. Reading the closeout stretch of a handful of the 27 transcripts settles which.
+
+**Reopen when** someone reads those transcripts, or the next change to `closeout.md`.

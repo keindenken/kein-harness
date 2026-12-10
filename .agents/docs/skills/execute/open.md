@@ -216,3 +216,11 @@ The state does not record what a finding judged. Candidates: stamp each re-confi
 - P2 matches the claim as a substring of the appended task's rationale, and that rationale is not frozen afterwards.
 
 Reopen when: an execute run shows one of these in practice, or the next change to the findings freeze.
+
+## Does per-task reading review earn its cost against completion-condition checks — raised 2026-12-10
+
+Over 60 days of real use, review roles took 73% of unique dispatches (2,428 of 3,315) against the executor's 16% (524), and three of the four review roles run at the deep tier. `.agents/docs/research/261210-unhobbling.md` measurement 1 has the table and `261210-unhobbling/usage.py` regenerates it. "Unhobbling agent harnesses" (2026-12-08) names intermediate review steps an anti-pattern and recommends checks on finished work against completion criteria. The 260923 record in this folder agrees from the other side: the holes were found by the `test-engineer` lane and by a critic driving the real CLI, and the code-reading lanes passed over them.
+
+The lead-layer second-pair-of-eyes rule is an owner-set gate. So the question is its shape, not its existence: per-task reading review plus blind re-review plus final audit, against executable completion-condition checks per task plus one fresh final review. The comparison is unmeasured. Running it would need an eval case with a planted defect the current shape catches, a prune rule fixed before the run, and cost counted per completed task. A run's final `state.json` keeps no per-round verdicts, so which round caught what can only be read from transcripts.
+
+**Reopen when** an eval case exists that plants a defect only a review round catches, or the owner asks for the comparison.
