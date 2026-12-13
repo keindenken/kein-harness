@@ -51,4 +51,6 @@ The census cannot tell two causes apart. Either later rounds find real defects, 
 
 A typed sample (2026-12-13, 40 findings per round, lead alone, from one-line summaries) weakens the second cause: product, test and design findings stay at 60–73% from round 1 to round 5+ with no downward trend, and about 30% in every round is ceremony (RED-control naming, citation anchors, census). What is left is a plan too large to review at once or revisions that introduce defects, and only following a run's revisions tells those apart.
 
+Traced, 2026-12-13 (same note, section "3회차"): in eight runs of five rounds or more, 137 sampled round-4+ findings, judged by the lead from haiku-organised traces of each finding against the previous revision's edits and planner report: 31% sit in text the previous revision wrote, 37% re-raise a target an earlier round already raised, 30% are old text no earlier round raised. Round 2 of the pilot run is the reverse (8 of 12 old). So late rounds mostly find what revisions produce, and the remainder is the share of a 1,000+ line plan that one full read misses. Runs differ widely: one is mostly new-in-revision, one mostly re-raises, one mostly old.
+
 **Reopen when** someone traces, in a few long runs, whether round-4+ findings sit in text the previous revision changed; or when the owner judges a sample of late-round findings.
