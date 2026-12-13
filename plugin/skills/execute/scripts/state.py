@@ -3190,6 +3190,80 @@ def review(destination: Path, task_id: str, lanes_path: Optional[Path], verifica
     return True
 
 
+def audit(destination: Path, verification_path: Optional[Path], lanes_path: Optional[Path], next_action: Optional[str]) -> None:
+    """The final audit's two checkpoints, so the lead writes no run-level verification and no whole-change verdict by hand. `--verification` opens the audit on the tree as it is now, and `--lanes` records a pass of lanes that read that tree.
+    `--verification` takes a file of `[{"command": ..., "exit_code": n}]`, all green, and writes the run-level `latest_verification` stamped here, at the run's `current_round` and `"auto"`, which the checkpoint fills with the whole tree's fingerprint, and enters `final_audit` with no verdicts. A run already in `final_audit` first leaves it for `task` with its verdicts and verification cleared, as the state requires once the tree has moved, and the findings standing on the run-level list stay: the next pass receives them. That is two checkpoints inside one command, the way `submit` is, and the second is refused with the first left written when the validator refuses the final-audit phase itself (a parked task, a simplifier mutation not yet through `regression_verifying`).
+    `--lanes` takes the file `review` takes, `[{role, verdict, fresh, independent, findings}]`, one lane per role, and appends a verdict for each with `task_id` `whole-change`, the run's `current_round`, the fingerprint of the saved verification and `reviewed_at` stamped here, which is when the lead recorded the pass and not when the lane judged. A lane's findings join the run-level `unresolved_findings` beside the ones already there, a finding identical to a standing one is not written twice, and a role that ran again at this tree has its earlier verdict replaced by the new one, so one verdict per role stands. Nothing here supersedes a finding: a role whose finding stands answers `REVISE` and not `PASS`, and that is checked here, with the validator's own coherence message, because the validator holds a final-audit verdict to it only at `close`, where a refusal costs a run.
+    Refused before writing: a terminal run, a lifecycle other than `active`, neither or both of the two flags, a red or malformed `--verification`, `--lanes` on a run not in `final_audit` or with no verification, `--lanes` once the tree has moved from the verified one (open the audit again), a lanes file or lane of the wrong shape, a lane marked `fixed`, a `BLOCK` or a blocking finding (a blocking finding cannot sit at `final_audit`: fix it and open the audit again on the new tree, which leaves the pass's findings in the lane's own report), and a verdict that disagrees with the findings."""
+    if (verification_path is None) == (lanes_path is None):
+        raise ValueError("audit takes exactly one of --verification (open the final audit on the tree as it is now) and --lanes (record a pass of lanes that read it)")
+    state = _load(destination)
+    if state.get("lifecycle") in TERMINAL_LIFECYCLES:
+        raise ValueError("Terminal state cannot transition")
+    if state.get("lifecycle") != "active":
+        raise ValueError(f"The run's lifecycle is {state.get('lifecycle')}, and audit needs an active one: clear it with a hand-written checkpoint first")
+    at = datetime.now().astimezone().isoformat(timespec="seconds")
+    round_number = state.get("current_round")
+    if verification_path is not None:
+        try:
+            commands = _load_submitted_verification(verification_path)
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            raise ValueError(f"The verification file {verification_path} could not be read as JSON: {error}") from None
+        red = [item["command"] for item in commands if item["exit_code"] != 0]
+        if red:
+            raise ValueError(f"--verification has {len(red)} red command(s), {', '.join(red)}; a red verification does not open the final audit")
+        if state.get("phase") == "final_audit":
+            leaving = copy.deepcopy(state)
+            leaving["revision"] = AUTO
+            leaving["worktree"]["observed"] = AUTO
+            leaving["phase"] = "task"
+            leaving["final_audit"] = []
+            leaving["latest_verification"] = []
+            leaving["next_action"] = "open the final audit again with `audit --verification`"
+            _promote(destination, leaving)
+            state = _load(destination)
+        candidate = copy.deepcopy(state)
+        candidate["revision"] = AUTO
+        candidate["worktree"]["observed"] = AUTO
+        candidate["phase"] = "final_audit"
+        candidate["final_audit"] = []
+        candidate["latest_verification"] = [{"command": item["command"], "exit_code": item["exit_code"], "observed_at": at, "round": round_number, "worktree_fingerprint": AUTO} for item in commands]
+        candidate["next_action"] = next_action or "dispatch the final audit lanes over this tree, then record them with `audit --lanes`"
+        _promote(destination, candidate)
+        return
+    if state.get("phase") != "final_audit":
+        raise ValueError(f"The run is in {state.get('phase')}, not final_audit; open the final audit on the tree the lanes will read with `audit --verification` first")
+    saved_verification = state.get("latest_verification")
+    fingerprint = saved_verification[0].get("worktree_fingerprint") if isinstance(saved_verification, list) and saved_verification and isinstance(saved_verification[0], dict) else None
+    if not isinstance(fingerprint, str) or not fingerprint:
+        raise ValueError("The run has no saved final verification to bind the lanes to; open the final audit with `audit --verification` first")
+    if worktree_fingerprint(Path(state["worktree"]["root"]))["fingerprint"] != fingerprint:
+        raise ValueError("The tree has moved since the final verification the lanes were to read; open the final audit again with `audit --verification` on the tree as it is now")
+    try:
+        lanes = _load_review_lanes(lanes_path, Path(state["worktree"]["root"]))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"The lanes file {lanes_path} could not be read as JSON: {error}") from None
+    verdicts, findings = _lane_records(lanes, "whole-change", round_number, fingerprint, at)
+    if any("fixed" in finding for finding in findings):
+        raise ValueError("A finding marked fixed has no place in a final audit pass: the run-level list holds what stands, and a fixed finding is left to the lane's own report")
+    if any(verdict["verdict"] == "BLOCK" for verdict in verdicts) or _blocking(findings):
+        raise ValueError("A final audit pass returned BLOCK or a blocking finding, and a blocking finding cannot sit at final_audit: fix it, then open the audit again on the new tree with `audit --verification`. Nothing was written")
+    ran = {_normalize_role(verdict["reviewer_role"]) for verdict in verdicts}
+    merged_verdicts = [verdict for verdict in state.get("final_audit") or [] if _normalize_role(verdict.get("reviewer_role")) not in ran] + verdicts
+    standing = [finding for finding in state.get("unresolved_findings") or []]
+    merged_findings = standing + [finding for finding in findings if finding not in standing]
+    coherence = _verdict_coherence(merged_verdicts, merged_findings)
+    if coherence:
+        raise ValueError("; ".join(coherence))
+    candidate = copy.deepcopy(state)
+    candidate["revision"] = AUTO
+    candidate["worktree"]["observed"] = AUTO
+    candidate["final_audit"] = merged_verdicts
+    candidate["unresolved_findings"] = merged_findings
+    candidate["next_action"] = next_action or "run `ocs state execute close` before committing, or fix what a pass found and open the audit again with `audit --verification`"
+    _promote(destination, candidate)
+
+
 def reconfirm(destination: Path, lanes_path: Path, next_action: Optional[str]) -> None:
     """`accepted -> accepted | correcting` for the tasks an amendment left waiting for a re-confirmation lane, recording each lane's verdict from a lanes file as one checkpoint, so the lead writes no verdict into the ledger by hand.
     The file is a non-empty JSON array with one entry per task, each `{task_id, role, verdict, fresh, independent, input_sha256, findings}`, validated by `_load_review_lanes`. `input_sha256` is the hash of the amended input the lane judged and must equal the run's current one: staleness is read from content, never from time. The verdict record is built by `_lane_records` with the acceptance's own round and `worktree_fingerprint` and a `reviewed_at` read here, once.
@@ -3414,7 +3488,7 @@ STATE_OPERAND_HELP = "the run's state.json; left out, the one live run of the de
 TASK_ID_HELP = "the task id(s) to act on; a first operand ending in .json is taken as the state path, so a task id that ends so needs the state named before it"
 # What each command takes after its state: the least and the most task ids, `None` for no most.
 TASK_ARITY = {"dispatch": (1, None), "park": (1, None), "unpark": (1, None), "withdraw": (1, None), "submit": (1, 1), "review": (1, 1), "file-report": (1, 1), "reopen-lane": (1, 1)}
-PER_RUN_COMMANDS = frozenset({"validate", "reconcile", "amend", "dispatch", "park", "unpark", "withdraw", "submit", "review", "file-report", "reopen-lane", "reconfirm", "abort", "close", "checkpoint"})
+PER_RUN_COMMANDS = frozenset({"validate", "reconcile", "amend", "dispatch", "park", "unpark", "withdraw", "submit", "review", "file-report", "reopen-lane", "reconfirm", "audit", "abort", "close", "checkpoint"})
 # The state path is the first operand of every per-run command and may be left out; argparse then fails on a missing operand, and the command is parsed again with this placeholder in front, which is the old grammar with its first operand given.
 # Everything the old grammar refused, in whatever order the operands and options came, is refused here in the same words, because the first parse is the old parse.
 STATE_LEFT_OUT = "<state-left-out>"
@@ -3550,6 +3624,12 @@ def main() -> int:
     reconfirm_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     reconfirm_parser.add_argument("--lanes", type=Path, required=True, help="JSON array with one entry per task, each {task_id, role, verdict, fresh, independent, input_sha256, findings}, input_sha256 being the hash of the amended input the lane judged")
     reconfirm_parser.add_argument("--next", dest="next_action", default=None)
+
+    audit_parser = commands.add_parser("audit", usage="%(prog)s [-h] (--verification FILE | --lanes LANES) [--next NEXT_ACTION] [state.json]", help="final audit: open on this tree, or record a pass")
+    audit_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
+    audit_parser.add_argument("--verification", type=Path, default=None, help="JSON array of {command, exit_code}, all green, run on the tree the lanes will read: enters final_audit with it as the run's latest verification")
+    audit_parser.add_argument("--lanes", type=Path, default=None, help="JSON array of lanes, each {role, verdict, fresh, independent, findings}, one lane per role, that read the verified tree: records a pass")
+    audit_parser.add_argument("--next", dest="next_action", default=None)
 
     abort_parser = commands.add_parser("abort", usage="%(prog)s [-h] --reason REASON [state.json]", help="any nonterminal run -> aborted")
     abort_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
@@ -3689,6 +3769,10 @@ def main() -> int:
             return 0
         if args.command == "reconfirm":
             reconfirm(args.destination, args.lanes, args.next_action)
+            echo_state()
+            return 0
+        if args.command == "audit":
+            audit(args.destination, args.verification, args.lanes, args.next_action)
             echo_state()
             return 0
         if args.command == "abort":

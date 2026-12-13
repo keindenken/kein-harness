@@ -5612,6 +5612,10 @@ EXECUTE_HELP = {
                "at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them",
                "join this fsd run (its state.json) instead of detecting one",
                "do not join an fsd run"]),
+    "audit": ("final audit: open on this tree, or record a pass",
+              "[-h] (--verification FILE | --lanes LANES) [--next NEXT_ACTION] [state.json]",
+              ["JSON array of {command, exit_code}, all green, run on the tree the lanes will read: enters final_audit with it as the run's latest verification",
+               "JSON array of lanes, each {role, verdict, fresh, independent, findings}, one lane per role, that read the verified tree: records a pass"]),
     "amend": ("the input changed: re-hash it and record why",
               "[-h] --reason REASON [--summary SUMMARY] [--next NEXT_ACTION] [state.json]",
               ["what changed and who ruled it",
@@ -5700,10 +5704,10 @@ def _section_legacy_commands(tmp):
     status, top, errors = _help()
     if status != 0 or errors:
         failures.append(f"--help exited {status} with stderr {errors!r}")
-    # The list is an index and not a manual: every command has a row of at most 72 characters, and the whole top-level help stays within 1,500 characters at the width argparse uses for the lead, under whichever interpreter runs this check.
+    # The list is an index and not a manual: every command has a row of at most 72 characters, and the whole top-level help stays within 1,600 characters at the width argparse uses for the lead, under whichever interpreter runs this check.
     narrow = subprocess.run([sys.executable, str(STATE), "--help"], capture_output=True, text=True, env=dict(os.environ, COLUMNS="80", NO_COLOR="1"))
-    if len(narrow.stdout) > 1500:
-        failures.append(f"--help prints {len(narrow.stdout)} characters under COLUMNS=80, more than the 1500 an index may take:\n{narrow.stdout}")
+    if len(narrow.stdout) > 1600:
+        failures.append(f"--help prints {len(narrow.stdout)} characters under COLUMNS=80, more than the 1600 an index may take:\n{narrow.stdout}")
     for command, (row, _, _) in EXECUTE_HELP.items():
         if row is None or len(row) > 72:
             failures.append(f"the row for {command} is {row!r}, expected one of at most 72 characters")
@@ -6330,6 +6334,114 @@ def _section_instruction_citations(tmp):
             os.environ.pop("HOME", None)
         else:
             os.environ["HOME"] = saved_home
+
+
+def _section_audit(tmp):
+    # `audit` writes the final audit's two checkpoints, so the lead writes no run-level verification and no whole-change verdict by hand: `--verification` opens the audit on the tree as it is now, and `--lanes` records a pass of lanes that read it. Each case runs the real commands in a throwaway repository, and a refusal is held to its message, its exit status, and writing nothing.
+    rv = _ReviewRun(tmp, "audit")
+    if not rv.ok:
+        return
+    rv.reach("rv-a")
+    result = rv.review("rv-a", [_rv_lane("code-reviewer")])
+    if result.returncode != 0 or rv.task()["status"] != "accepted":
+        failures.append(f"the audit fixture did not accept rv-a: {result.stderr.strip()}")
+        return
+
+    def audit(*args):
+        return run(rv.repo, "audit", str(rv.state_path), *args)
+
+    def refused(label, args, reasons):
+        before, files = rv.state_path.read_bytes(), rv.files()
+        result = audit(*args)
+        if result.returncode != 1:
+            failures.append(f"{label} exited {result.returncode}, expected 1: {result.stderr.strip()}")
+        _rv_has(label, result, reasons)
+        if "Traceback" in result.stderr or result.stdout != "":
+            failures.append(f"{label} raised a traceback or printed on stdout: {result.stderr.strip()} {result.stdout!r}")
+        if rv.state_path.read_bytes() != before:
+            failures.append(f"{label} changed the saved state")
+        if rv.files() != files or rv.candidate_path.exists():
+            failures.append(f"{label} added or removed files under the run directory: {sorted(rv.files() ^ files)}")
+
+    def tree():
+        return state_module().worktree_fingerprint(rv.repo)["fingerprint"]
+
+    green = rv.write_input(REVIEW_GREEN)
+    red = rv.write_input([{"command": "false", "exit_code": 1}])
+    refused("audit with neither flag", [], "exactly one of --verification")
+    refused("audit with both flags", ["--verification", str(green), "--lanes", str(rv.write_input([_rv_lane("critic")]))], "exactly one of --verification")
+    refused("recording a pass before the audit is open", ["--lanes", str(rv.write_input([_rv_lane("critic")]))], "not final_audit")
+    refused("opening the audit over a red verification", ["--verification", str(red)], "a red verification does not open the final audit")
+
+    before = rv.current()
+    started = datetime.now().astimezone()
+    result = audit("--verification", str(green))
+    finished = datetime.now().astimezone()
+    after = rv.current()
+    if result.returncode != 0:
+        failures.append(f"opening the audit was refused: {result.stderr.strip()}")
+        return
+    entries = after["latest_verification"]
+    if (after["phase"], after["final_audit"], after["revision"]) != ("final_audit", [], before["revision"] + 1):
+        failures.append(f"opening the audit left phase {after['phase']}, final_audit {after['final_audit']}, revision {after['revision']} from {before['revision']}")
+    if [(e["command"], e["exit_code"], e["round"], e["worktree_fingerprint"]) for e in entries] != [("true", 0, after["current_round"], tree())]:
+        failures.append(f"opening the audit wrote the run-level verification {entries}, not the submitted command at the current round and the tree's fingerprint {tree()}")
+    for entry in entries:
+        stamped = datetime.fromisoformat(entry["observed_at"])
+        if not (started - timedelta(seconds=1) <= stamped <= finished + timedelta(seconds=1)):
+            failures.append(f"opening the audit stamped observed_at {entry['observed_at']}, outside {started.isoformat()} .. {finished.isoformat()}")
+    if rv.candidate_path.exists():
+        failures.append("opening the audit left a candidate file")
+
+    refused("a BLOCK pass", ["--lanes", str(rv.write_input([_rv_lane("critic", "BLOCK", _rv_finding("it breaks", blocks="the work holds"))]))], "cannot sit at final_audit")
+    refused("a blocking finding under REVISE", ["--lanes", str(rv.write_input([_rv_lane("critic", "REVISE", _rv_finding("it breaks", blocks="the work holds"))]))], "cannot sit at final_audit")
+    refused("a fixed finding", ["--lanes", str(rv.write_input([_rv_lane("critic", "REVISE", _rv_finding("it was wrong", fixed=True))]))], "marked fixed")
+    refused("a lanes file that is not a list", ["--lanes", str(rv.write_input({"role": "critic"}))], "non-empty JSON array")
+
+    minor = _rv_finding("a minor thing")
+    result = audit("--lanes", str(rv.write_input([_rv_lane("code-reviewer"), _rv_lane("critic", "REVISE", minor)])))
+    saved = rv.current()
+    if result.returncode != 0:
+        failures.append(f"recording a pass was refused: {result.stderr.strip()}")
+        return
+    verdicts = saved["final_audit"]
+    if [(v["reviewer_role"], v["verdict"], v["task_id"], v["round"], v["worktree_fingerprint"], v["fresh"], v["independent"]) for v in verdicts] != [
+        ("code-reviewer", "PASS", "whole-change", saved["current_round"], tree(), True, True), ("critic", "REVISE", "whole-change", saved["current_round"], tree(), True, True)]:
+        failures.append(f"recording a pass wrote the verdicts {verdicts}")
+    if saved["unresolved_findings"] != [_rv_saved("critic", "a minor thing")]:
+        failures.append(f"recording a pass wrote the run-level findings {saved['unresolved_findings']}")
+    if rv.candidate_path.exists():
+        failures.append("recording a pass left a candidate file")
+
+    refused("a PASS over the role's own standing finding", ["--lanes", str(rv.write_input([_rv_lane("critic", "PASS")]))], "returned PASS over its own recorded finding")
+    result = audit("--lanes", str(rv.write_input([_rv_lane("critic", "REVISE", minor)])))
+    again = rv.current()
+    if result.returncode != 0:
+        failures.append(f"a second pass of the same role was refused: {result.stderr.strip()}")
+    elif [v["reviewer_role"] for v in again["final_audit"]] != ["code-reviewer", "critic"] or len(again["unresolved_findings"]) != 1:
+        failures.append(f"a second pass of the same role left verdicts {[v['reviewer_role'] for v in again['final_audit']]} and {len(again['unresolved_findings'])} finding(s), not one of each")
+
+    rv.edit("rv-a", "a fix after the audit")
+    refused("recording a pass over a tree that moved", ["--lanes", str(rv.write_input([_rv_lane("code-reviewer")]))], "The tree has moved")
+    result = audit("--verification", str(green))
+    reopened = rv.current()
+    if result.returncode != 0:
+        failures.append(f"opening the audit again over a moved tree was refused: {result.stderr.strip()}")
+        return
+    if (reopened["phase"], reopened["final_audit"]) != ("final_audit", []) or reopened["unresolved_findings"] != [_rv_saved("critic", "a minor thing")]:
+        failures.append(f"opening the audit again left phase {reopened['phase']}, verdicts {reopened['final_audit']}, findings {reopened['unresolved_findings']}, not final_audit with no verdicts and the standing finding")
+    if [e["worktree_fingerprint"] for e in reopened["latest_verification"]] != [tree()]:
+        failures.append(f"opening the audit again bound the verification to {reopened['latest_verification']}, not the new tree {tree()}")
+
+    result = audit("--lanes", str(rv.write_input([_rv_lane("code-reviewer"), _rv_lane("critic", "REVISE", minor)])))
+    if result.returncode != 0:
+        failures.append(f"recording a pass on the new tree was refused: {result.stderr.strip()}")
+        return
+    result = run(rv.repo, "close", str(rv.state_path))
+    if result.returncode != 0 or rv.current().get("lifecycle") != "completed":
+        failures.append(f"close was refused over an audit the command recorded: {result.stderr.strip()}")
+    elif [f["claim"] for f in rv.current().get("carried_findings", [])] != ["a minor thing"]:
+        failures.append(f"the receipt did not carry the audit's finding: {rv.current().get('carried_findings')}")
 
 
 def _section_review_routes(tmp):
@@ -8003,6 +8115,7 @@ SECTIONS = [
     ("max-rounds", (), _section_max_rounds),
     ("review-input", (), _section_review_input),
     ("review-routes", (), _section_review_routes),
+    ("audit", (), _section_audit),
     ("confidence-rungs", (), _section_confidence_rungs),
     ("instruction-citations", (), _section_instruction_citations),
     ("future-time", (), _section_future_time),
