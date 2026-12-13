@@ -4054,7 +4054,7 @@ def _section_submit(tmp):
     if done_path.read_text() != saved:
         failures.append("a refused submit to a completed run changed the receipt")
 
-    # `submit` touches no findings, so a blocking finding left on the task at the `--max-rounds` bound makes the second checkpoint refuse. The task then stays verifying with its green verification and the saved next_action says to submit again, not what `--next` said, because on a green run `--next` belongs to the second checkpoint; clearing the finding by hand lets the same command through.
+    # The last round allowed by `--max-rounds` opens carrying the previous round's blocking findings, and the validator refuses a `reviewing` task with one at the bound unless the run is blocked, which no command leaves. `submit` therefore leaves the correction brief behind at that round and only there: a round below the bound keeps it, and the hand-written route to `reviewing` at the bound is still refused.
     repo = _seeded_repo(tmp, "submit-bound")
     state_path, candidate_path = _start_lane(repo, "260101-000050-submit-bound", [dict(rows[0], id="sx-task", scope=["x.txt"])], "submit bound fixture", max_rounds=2)
     if state_path.exists():
@@ -4067,23 +4067,41 @@ def _section_submit(tmp):
         must("reviewing sx-task at round 0 with an open BLOCK, below the bound", set_round("sx-task", "reviewing", 0, unresolved_findings=[finding("code-reviewer", "important", "a works")]))
         must("opening round 1 with the finding left on sx-task", set_round("sx-task", "correcting", 1, latest_verification=[], acceptance=None))
         candidate_path.unlink(missing_ok=True)
-        before = current()
-        files_before = run_files(repo)
-        result = run(elsewhere, *submit_args(state_path, "sx-task", vfile("bound-green", [{"command": "check sx-task", "exit_code": 0}]), "review sx-task, then stop"))
-        refused("submitting over a blocking finding at the --max-rounds bound", result, "at --max-rounds 2's bound with an open BLOCK")
-        after = current()
-        task = by_id(after, "sx-task")
-        if (task["status"], task["round"]) != ("verifying", 1) or after["revision"] != before["revision"] + 1:
-            failures.append(f"a refused second checkpoint did not leave sx-task verifying at round 1 after one checkpoint: {task['status']}, round {task['round']}, revision {after['revision']} from {before['revision']}")
-        if not task["latest_verification"] or any(entry["exit_code"] != 0 for entry in task["latest_verification"]):
-            failures.append(f"a refused second checkpoint did not keep the green verification the first one recorded: {task['latest_verification']}")
-        if after["next_action"] != "submit sx-task again: its verification at round 1 did not open a review":
-            failures.append(f"a refused second checkpoint left next_action {after['next_action']!r}, not the instruction to submit again")
-        if run_files(repo) != files_before or candidate_path.exists():
-            failures.append(f"a refused second checkpoint added or removed files under the run directory: {sorted(run_files(repo) ^ files_before)}")
-        must("clearing the finding left on sx-task by hand", set_round("sx-task", "verifying", 1, unresolved_findings=[]))
+        before_findings = by_id(current(), "sx-task")["unresolved_findings"]
+        if not any(f.get("blocks") is not None for f in before_findings):
+            failures.append(f"the submit-bound fixture carries no blocking finding into round 1: {before_findings}")
+        must("verifying sx-task at round 1 with the brief still on it", set_round("sx-task", "verifying", 1, latest_verification=[split_verification("sx-task", 1)]))
+        refuse("a hand-written reviewing at the --max-rounds bound with the brief still on the task", set_round("sx-task", "reviewing", 1), "at --max-rounds 2's bound with an open BLOCK")
         candidate_path.unlink(missing_ok=True)
-        submitted("bound-cleared", repo, state_path, candidate_path, current, "sx-task", True, next_text="review sx-task, then stop")
+        result = run(elsewhere, *submit_args(state_path, "sx-task", vfile("bound-green", [{"command": "check sx-task", "exit_code": 0}]), "review sx-task, then stop"))
+        if result.returncode != 0:
+            failures.append(f"submitting at the last allowed round was refused: {result.stderr.strip()}")
+        elif "correction brief left the task" not in result.stderr:
+            failures.append(f"submitting at the last allowed round did not say which findings left the task: {result.stderr.strip()}")
+        task = by_id(current(), "sx-task")
+        if (task["status"], task["round"]) != ("reviewing", 1) or any(f.get("blocks") is not None for f in task["unresolved_findings"]):
+            failures.append(f"submit at the last allowed round left sx-task {task['status']} at round {task['round']} with findings {task['unresolved_findings']}")
+        if current()["lifecycle"] != "active" or current()["phase"] != "task":
+            failures.append(f"submit at the last allowed round left the run {current()['lifecycle']} in {current()['phase']}")
+        candidate_path.unlink(missing_ok=True)
+    # The control: below the bound the brief stays on the task through `submit`, as it always did.
+    repo = _seeded_repo(tmp, "submit-below-bound")
+    state_path, candidate_path = _start_lane(repo, "260101-000051-submit-below-bound", [dict(rows[0], id="sy-task", scope=["y.txt"])], "submit below bound fixture", max_rounds=3)
+    if state_path.exists():
+        current, attempt, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
+        result = run(repo, "dispatch", str(state_path), "sy-task")
+        if result.returncode != 0:
+            failures.append(f"dispatching the submit-below-bound fixture was refused: {result.stderr.strip()}")
+        (repo / "y.txt").write_text("y's work\n")
+        must("verifying sy-task at round 0", set_round("sy-task", "verifying", 0, latest_verification=[split_verification("sy-task", 0)]))
+        must("reviewing sy-task at round 0 with an open BLOCK", set_round("sy-task", "reviewing", 0, unresolved_findings=[finding("code-reviewer", "important", "a works")]))
+        must("opening round 1 with the finding left on sy-task", set_round("sy-task", "correcting", 1, latest_verification=[], acceptance=None))
+        candidate_path.unlink(missing_ok=True)
+        result = run(elsewhere, *submit_args(state_path, "sy-task", vfile("below-green", [{"command": "check sy-task", "exit_code": 0}]), "review sy-task"))
+        task = by_id(current(), "sy-task")
+        if result.returncode != 0 or (task["status"], task["round"]) != ("reviewing", 1) or not any(f.get("blocks") is not None for f in task["unresolved_findings"]):
+            failures.append(f"submit below the bound did not keep the correction brief on sy-task: exit {result.returncode}, {task['status']} round {task['round']}, {task['unresolved_findings']}; {result.stderr.strip()}")
+        candidate_path.unlink(missing_ok=True)
     # The rule on hand-written checkpoints: entering reviewing needs a non-empty, passing verification of the task's round at its scope fingerprint as the checkpoint reads it.
     repo = _seeded_repo(tmp, "submit-gate")
     state_path, candidate_path = _start_lane(repo, "260101-000044-submit-gate", [dict(rows[0], id="sg-task", scope=["g.txt"])], "submit gate fixture")

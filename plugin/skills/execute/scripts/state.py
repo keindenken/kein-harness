@@ -2796,7 +2796,7 @@ def submit(destination: Path, task_id: str, verification_path: Path, next_action
     Each entry written gets `observed_at` read here, when the checkpoint is made, the task's own round, and `"auto"` for the fingerprint, which the checkpoint fills with the task's scope fingerprint at that moment. The run-level `latest_verification` is left as it was: `validate_state` holds a non-empty one to the whole tree's current fingerprint at every nonterminal checkpoint, so one written here would go stale on the next write anywhere in the tree and refuse it. `current_task_id`, `current_round` and `phase` are set, and `next_action` defaults to the instruction `reconcile` will return word for word: await the review of this task and this round.
     A task already `verifying` is accepted so a verification that failed can be submitted again; its self-loop is the edge that allows it. A red result, any non-zero `exit_code` (a negative one included), records the task in `verifying` and stops there: the review is not opened, no correction round opens, and the command exits non-zero saying so. A task in any other status is refused before anything is written.
     `--next` is recorded where the run rests: on a red result at the first checkpoint, on a green one only at the second. The first checkpoint of a green submit always carries `submit <task> again: ...`, so a second checkpoint that is refused leaves a `next_action` that tells the lead to submit again and not the `--next` text meant for a review that never opened.
-    What `submit` leaves alone is what the checkpoints it runs then hold the state to. It touches no findings, no run-level `latest_verification` and no `final_audit` verdicts, and it sets `phase` to `task` without touching `lifecycle`. So a stale blocking finding on the task at the `--max-rounds` bound, a run-level `latest_verification` that no longer matches the tree, retained `final_audit` verdicts, or a `blocked` or `interrupted` lifecycle makes a checkpoint refuse with the validator's own message ('is at --max-rounds N's bound with an open BLOCK', 'Verification does not match the current worktree fingerprint', 'Post-audit mutation must clear final audit verdicts', 'Blocked lifecycle requires blocked phase', 'Interrupted lifecycle requires interrupted phase'). A hand-written checkpoint clears those first. When it is the second checkpoint that is refused, the task stays `verifying` with its green verification and the saved `next_action` says to submit again; when it is the first, nothing is written."""
+    What `submit` leaves alone is what the checkpoints it runs then hold the state to. It touches no run-level `latest_verification` and no `final_audit` verdicts, and no finding except at the last round `--max-rounds` allows, where the second checkpoint drops the task's blocking findings (the previous round's correction brief, which the validator would otherwise refuse on a `reviewing` task at the bound) and names each on stderr; it sets `phase` to `task` without touching `lifecycle`. So a run-level `latest_verification` that no longer matches the tree, retained `final_audit` verdicts, or a `blocked` or `interrupted` lifecycle makes a checkpoint refuse with the validator's own message ('Verification does not match the current worktree fingerprint', 'Post-audit mutation must clear final audit verdicts', 'Blocked lifecycle requires blocked phase', 'Interrupted lifecycle requires interrupted phase'). A hand-written checkpoint clears those first. When it is the second checkpoint that is refused, the task stays `verifying` with its green verification and the saved `next_action` says to submit again; when it is the first, nothing is written."""
     state = _load(destination)
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
         raise ValueError("Terminal state cannot transition")
@@ -2835,11 +2835,20 @@ def submit(destination: Path, task_id: str, verification_path: Path, next_action
     candidate = copy.deepcopy(saved)
     candidate["revision"] = saved["revision"] + 1
     candidate["worktree"]["observed"] = AUTO
+    # The last allowed round under `--max-rounds` opens carrying the previous round's blocking findings as its correction brief, and the validator refuses a `reviewing` task with a blocking finding at the bound unless the run is blocked, which no command can leave. The brief has done its work by now (`blocking_roles` was sealed when the round opened, and `review` drops these findings on every round, accepting or not), so the last round's review is opened without them rather than through a hand-written checkpoint. They stay in the previous round's reports.
+    cleared: List[Dict[str, Any]] = []
     for task in candidate["tasks"]:
         if task.get("id") == task_id:
             task["status"] = "reviewing"
+            max_rounds = saved.get("max_rounds")
+            if type(max_rounds) is int and round_number + 1 >= max_rounds:
+                findings = task.get("unresolved_findings") or []
+                cleared = [finding for finding in findings if isinstance(finding, dict) and finding.get("blocks") is not None]
+                task["unresolved_findings"] = [finding for finding in findings if not (isinstance(finding, dict) and finding.get("blocks") is not None)]
     candidate["next_action"] = next_action or f"await independent review of {task_id} round {round_number}"
     _promote(destination, candidate)
+    for finding in cleared:
+        print(f"correction brief left the task as its last allowed round opened: {_finding_label(finding)}", file=sys.stderr)
 
 
 def _load_review_lanes(path: Path, root: Path, extra_fields: frozenset = frozenset(), one_per_role: bool = True) -> List[Dict[str, Any]]:
