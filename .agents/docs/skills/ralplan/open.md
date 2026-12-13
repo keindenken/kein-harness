@@ -49,4 +49,6 @@ Nearly every lane in every round caught something. 20 of 54 runs went to five ro
 
 The census cannot tell two causes apart. Either later rounds find real defects, including ones the previous revision introduced, or a reading review produces findings on any plan. "Fixed" here rests mostly on the planner's own "addressed" report.
 
+A typed sample (2026-12-13, 40 findings per round, lead alone, from one-line summaries) weakens the second cause: product, test and design findings stay at 60–73% from round 1 to round 5+ with no downward trend, and about 30% in every round is ceremony (RED-control naming, citation anchors, census). What is left is a plan too large to review at once or revisions that introduce defects, and only following a run's revisions tells those apart.
+
 **Reopen when** someone traces, in a few long runs, whether round-4+ findings sit in text the previous revision changed; or when the owner judges a sample of late-round findings.
