@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Let a Bash command carry the audit-waiver flag only in a turn the user opened with `/kein:cancel --complete <reason>`.
+"""Let a Bash command carry a waiver flag (`--waive-audit` for an execute close, `--waive-review` for a ralplan approval) only in a turn the user opened with `/kein:cancel --complete <reason>`.
 
 This is a speed bump, not a boundary. It stops a lead that reaches for the waiver on its own from doing it by accident or by habit, and it makes the waiver cost the user one typed line. It does not stop a lead that is set on bypassing it.
 
 Two modes, registered as two hooks:
 
 - `arm`, on `UserPromptSubmit`: when the typed line, after leading whitespace, starts with `/kein:cancel`, then spaces or tabs, then `--complete` as a whole word, it writes a one-shot token to `<state-dir>/runs/cancel/<session_id>.json`. It prints nothing on stdout, because that output would enter the model's context, and every failure exits 0. The pattern is anchored to the skill's grammar, which enters `--complete` mode only when the arguments begin with it, so `/kein:cancel-foo`, `/kein:cancelled`, `/kein:cancel abandon, do not --complete it` and a `--complete` on a later line do not match. Any other prompt touches nothing, so a project that never uses kein gets no `.agents/` from every prompt. The bare `/cancel` form arms nothing: a hook cannot tell from `prompt` whose skill a bare line loaded when two plugins define `cancel`.
-- `guard`, on `PreToolUse` for Bash: a command that does not contain the waiver flag passes at once. A subagent (`agent_id` present) is refused and the token is left alone, since workers never close runs. The lead passes only when the session's token exists, names the same `session_id`, is at most 10 minutes old, and, when both the token and the payload carry `prompt_id`, names the same one. An allowed call deletes the token first, so one typed command is worth exactly one waiver call. A refusal exits 2 and hands the reason to the model.
+- `guard`, on `PreToolUse` for Bash: a command that contains neither waiver flag passes at once. The two flags share the token, so one typed line opens one call carrying either. A subagent (`agent_id` present) is refused and the token is left alone, since workers never close or approve runs. The lead passes only when the session's token exists, names the same `session_id`, is at most 10 minutes old, and, when both the token and the payload carry `prompt_id`, names the same one. An allowed call deletes the token first, so one typed command is worth exactly one waiver call. A refusal exits 2 and hands the reason to the model.
 
 What binds the token to the turn: `prompt_id` is on both the `UserPromptSubmit` and the `PreToolUse` payload and is equal within one turn (measured on Claude Code 2.1.334). Where a payload carries no `prompt_id`, the 10-minute cap is the whole bound.
 
 Limits, none of which this hook closes:
 
-- It matches command text. A model that writes the flag in any spelling the shell assembles at run time (a line continuation, quoting inside the flag, a variable), that writes a script file which builds the flag, or that imports `state.py` and calls `close` with the waiver, bypasses it.
+- It matches command text. A model that writes the flag in any spelling the shell assembles at run time (a line continuation, quoting inside the flag, a variable), that writes a script file which builds the flag, or that imports a `state.py` and calls `close` or `approve` with a waiver, bypasses it.
 - A typed `/kein:cancel --complete` line in a nested `claude -p` session that the model starts arms that session's own token the same way a user's line does.
 - Hooks run only in Claude Code, so another vendor's `ocs team` worker and the owner's own terminal are not covered. The owner's terminal use is intended.
 - The token is consumed even if another `PreToolUse` hook then blocks the same call.
@@ -27,16 +27,16 @@ import subprocess
 import sys
 import time
 
-FLAG = "--waive-audit"
+FLAGS = ("--waive-audit", "--waive-review")
 ARM_PROMPT = re.compile(r"/kein:cancel[ \t]+--complete(?!\S)")
 SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 MAX_AGE_SECONDS = 600
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE_DIR_SCRIPT = os.path.join(PLUGIN_ROOT, "libexec", "ocs-state-dir")
 
-WORKER_REFUSAL = f"Refused: a worker does not close runs with {FLAG}. Report to the lead that the run needs closing."
+WORKER_REFUSAL = "Refused: a worker does not close or approve runs with a waiver flag. Report to the lead that the run needs the owner's waiver."
 REFUSAL = (
-    f"Refused: {FLAG} is unlocked only in the turn the user starts with `/kein:cancel --complete <reason>`. "
+    "Refused: a waiver flag (--waive-audit, --waive-review) is unlocked only in the turn the user starts with `/kein:cancel --complete <reason>`. "
     f"Ask the user to type that line, and do not retry this command until they have."
 )
 
@@ -105,7 +105,7 @@ def _command(raw: str) -> tuple[str, dict]:
 
 def guard(raw: str) -> int:
     command, payload = _command(raw)
-    if FLAG not in command:
+    if not any(flag in command for flag in FLAGS):
         return 0
     if payload.get("agent_id"):
         return _refuse(WORKER_REFUSAL)

@@ -13,6 +13,7 @@ KEIN_STATE_ROOT="$tmp/root"
 export KEIN_STATE_ROOT
 TOKENS="$KEIN_STATE_ROOT/.agents/kein/runs/cancel"
 FLAG="--waive""-audit"
+RFLAG="--waive""-review"
 failures=0
 
 fail() { printf 'check-waiver-lock: %s\n' "$1" >&2; failures=$((failures + 1)); }
@@ -65,6 +66,22 @@ DIRECT="python3 /x/state.py close s.json $FLAG r"
 EQUALS="python3 /x/state.py close s.json $FLAG=r"
 # `close` with the state path left out: the lock keys on the flag text, so a state path is not what opens or shuts it.
 PATHLESS="ocs state execute close $FLAG \"r\""
+
+# The ralplan waiver: `approve --waive-review` shares the token with the execute waiver, so one typed line opens one call carrying either flag.
+REVIEW="ocs state ralplan approve s.json $RFLAG \"r\""
+fresh
+refuse "a review waiver with no token"              s1 p1 lead "$REVIEW"
+arm s1 p1 "/kein:cancel --complete done"
+allow "a review waiver in the armed turn"           s1 p1 lead "$REVIEW"
+no_token "after the allowed review waiver" s1
+refuse "a second review waiver"                     s1 p1 lead "$REVIEW"
+refuse "an audit waiver after the review waiver spent the token" s1 p1 lead "$CLOSE"
+fresh
+arm s1 p1 "/kein:cancel --complete done"
+refuse "a subagent's review waiver"                 s1 p1 sub "$REVIEW"
+need_token "after the subagent's review waiver" s1
+allow "the lead's audit waiver after the subagent's review waiver" s1 p1 lead "$CLOSE"
+refuse "a review waiver after the audit waiver spent the token" s1 p1 lead "$REVIEW"
 
 # No token: refused, in each spelling of the command.
 fresh
@@ -153,7 +170,7 @@ fresh
 lead_text=$(payload guard s1 p1 lead "$CLOSE" | python3 "$HOOK" guard 2>&1 >/dev/null || true)
 worker_text=$(payload guard s1 p1 sub "$CLOSE" | python3 "$HOOK" guard 2>&1 >/dev/null || true)
 case $lead_text in *"/kein:cancel --complete <reason>"*"Ask the user to type"*) ;; *) fail "the lead's refusal does not tell it to ask the user for the typed line: $lead_text" ;; esac
-case $worker_text in *"a worker does not close runs"*"Report to the lead"*) ;; *) fail "the worker's refusal does not tell it to report to the lead: $worker_text" ;; esac
+case $worker_text in *"a worker does not close or approve runs"*"Report to the lead"*) ;; *) fail "the worker's refusal does not tell it to report to the lead: $worker_text" ;; esac
 case $worker_text in *"Ask the user"*) fail "the worker's refusal tells it to ask the user: $worker_text" ;; esac
 case $lead_text in *"worker"*) fail "the lead's refusal mentions a worker: $lead_text" ;; esac
 

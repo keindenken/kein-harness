@@ -98,4 +98,4 @@ The state refuses a blocking lane's deferral without an `agreed_by` that names t
 That you asked is not something it can see.
 
 **`fix` under this mode.**
-A `REVISE` finding is carried as it stands and `fix` is refused: the author would be the only reader of its own fix, so the finding goes to execution on the receipt instead. `amend` is refused for the same reason, and an edit after `close` needs a new round on a new run.
+A `REVISE` finding is carried as it stands and `fix` is refused: the author would be the only reader of its own fix, so the finding goes to execution on the receipt instead. The owner can lift this for one run by typing `/kein:cancel --complete <reason>`, which records `review_waiver` with `approve --waive-review`; `fix` is then allowed, and the receipt says the fix had no reader. `amend` is refused for the same reason, and an edit after `close` needs a new round on a new run.

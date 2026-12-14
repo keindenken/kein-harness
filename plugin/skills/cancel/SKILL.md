@@ -1,6 +1,6 @@
 ---
 name: cancel
-description: With a reason or none, end this worktree's live fsd, ralplan and execute runs, children first, recording why; with --complete <reason>, close this worktree's finished execute run whose final audit no longer binds, recording a waiver.
+description: With a reason or none, end this worktree's live fsd, ralplan and execute runs, children first, recording why; with --complete <reason>, close this worktree's finished execute run whose final audit no longer binds, or its live ralplan run after the lead applies the standing REVISE findings, recording the owner's waiver.
 argument-hint: "[<reason>] | --complete <reason>"
 disable-model-invocation: true
 ---
@@ -8,7 +8,7 @@ disable-model-invocation: true
 The user typed this command, so do not ask them anything. It has two modes, chosen by the arguments, and one refusal for a near-miss spelling of the second.
 
 - **Plain mode** (the arguments do not begin with `--complete`, in any capitalisation): end every live fsd, ralplan and execute run in this worktree, children first, and record the reason on each. Follow every section below except `--complete <reason>`.
-- **Complete mode** (the arguments begin with `--complete` followed by whitespace or nothing; `--completely` does not begin it): close this worktree's finished execute run without its final audit, recording why. Follow only the section `--complete <reason>`, and abort nothing and stop nothing.
+- **Complete mode** (the arguments begin with `--complete` followed by whitespace or nothing; `--completely` does not begin it): close this worktree's finished execute run without its final audit, or its live ralplan run with the standing `REVISE` findings applied by you and no review of that fix, recording why. Follow only the section `--complete <reason>`, and abort nothing and stop nothing.
 - **Near-miss** (the arguments begin with `--complete` in any capitalisation but are not complete mode, such as `--Complete why`, `--complete=why` or `--completely`): say that the form is `/kein:cancel --complete <reason>` and stop, ending and stopping nothing, because ending runs is terminal and the user may have meant complete mode.
 
 Do not edit a state file by hand, and do not run `ocs team close`, with or without `--discard`. In plain mode use only the existing `abort` commands.
@@ -18,7 +18,7 @@ Do not edit a state file by hand, and do not run `ocs team close`, with or witho
 `<r>` is the reason the commands record, and it depends on the mode.
 
 - Plain mode: the text the user typed after `/kein:cancel`. If there is none, `<r>` is `cancelled by the owner with /kein:cancel`, because every `abort` refuses a blank reason.
-- Complete mode: the text the user typed after `--complete`, trimmed. There is no default, because it is the only record of why the audit was skipped.
+- Complete mode: the text the user typed after `--complete`, trimmed. There is no default, because it is the only record of why the audit or the review was waived.
 
 Pass `<r>` to every command single-quoted, writing each `'` inside it as `'\''`, because the user's text may contain backticks or `$`, which a double-quoted argument would run or expand before the command records it.
 
@@ -68,18 +68,40 @@ List each run ended with its path, workflow, previous lifecycle and the reason r
 
 ## `--complete <reason>`
 
-Complete mode closes a run that finished its work but whose final audit does not bind to the tree, for example because the branch was rebased after the audit. It records `audit_waiver` in the receipt and keeps every other completion rule.
+Complete mode closes one run with a waiver the owner gives by typing the command: an execute run that finished its work but whose final audit does not bind to the tree, for example because the branch was rebased after the audit, or a ralplan run whose round left only `REVISE` findings standing, which you apply to the plan and record as a fix nobody reviews. It keeps every other completion rule.
 
 If `<r>` is empty, say that `--complete` needs a reason, as in `/kein:cancel --complete <reason>`, and stop.
 
-1. Run `ocs state execute check-worktree`. If it prints `"occupying_state": null`, say that this worktree has no live execute run and stop. Otherwise its `occupying_state` is the state file `<state>`. If a scan of `execute/*/state.json` under `ocs state-dir runs` shows a second live run for this worktree, list them and stop. Read the `lifecycle` of `<state>`. If it is not `active`, report the lifecycle and stop, because a blocked or interrupted run is refused with or without the waiver, and its plain refusal looks the same as one that can be waived. Recovery: clear the blocked or interrupted state with a checkpoint, or end the run with `/kein:cancel <reason>`.
+Find the run first. Run `ocs state execute check-worktree`, and find the live ralplan runs of this worktree as step 1 of the plain mode does. A ralplan run counts here only when its `lifecycle` is `active` and its `phase` is `reviewing`, since no other can take the waiver; name any other live ralplan run in the report and leave it alone. If both an execute run and a counted ralplan run are live, list them and stop: one typed line opens one waiver call, and which run it was for is the owner's to say. Name the way on: the owner ends the run they do not mean, the ralplan one with `ocs state ralplan abort <state> --reason <why>` or the execute one with `ocs state execute abort <state> --reason <why>`, and types `/kein:cancel --complete <reason>` again. If only counted ralplan runs are live, follow `### ralplan` below. If an execute run is live, follow `### execute`. If neither is but an uncounted ralplan run is live, report each one's `lifecycle` and `phase` with the route that remains for it, and stop: a run past `block` had its verdicts cleared by `block`, so the route is the ralplan workflow's, finishing the revision, `revised`, then `open`, with `--primed` if the run is not primed yet and the owner wants the lanes that raised the findings to review it; a run whose phase is `blocked` stopped at its `--max-rounds` bound and also needs `open --max-rounds <higher>`; an `interrupted` or `blocked` lifecycle is cleared through the ralplan workflow first. If no run is live at all, say that this worktree has no live execute or ralplan run and stop.
+
+The hook that guards each waiver flag accepts it only in this turn and spends its permission on the first call that carries it, so run that command once; if it is refused, report the refusal verbatim and do not run it again.
+
+Do not touch a joined fsd run. When the receipt you end with has a `flow` field, run `ocs state fsd status "$(ocs state-dir runs)/fsd/<flow.run>/state.json"` and report what it prints; if you cannot find that state, say so. For an execute receipt, say that the fsd run's closeout follows normally. For a ralplan receipt, the fsd run's next stage is owed rather than its closeout: report the action `ocs state fsd gap` prints and say that this command does not start it, so the owner, or the lead on its next turn under fsd's own rule, starts it.
+
+### execute
+
+1. `check-worktree` printed the run's state file as `occupying_state`; that is `<state>`. If a scan of `execute/*/state.json` under `ocs state-dir runs` shows a second live run for this worktree, list them and stop. Read the `lifecycle` of `<state>`. If it is not `active`, report the lifecycle and stop, because a blocked or interrupted run is refused with or without the waiver, and its plain refusal looks the same as one that can be waived. Recovery: clear the blocked or interrupted state with a checkpoint, or end the run with `/kein:cancel <reason>`.
 2. Run `ocs state execute close <state>` with no flag. If it succeeds, report the receipt path, say that no waiver was needed, and stop.
 3. Read its refusal. Remove from it the messages `Completion requires a checkpointed final_audit phase` and `Completion requires checkpointed final audit PASS or coherent REVISE`, the message `Completed receipt requires final audit PASS or coherent REVISE facts` (it comes with them whenever no verdict is recorded), and the closing span that begins `The tree is the one the run last checkpointed` and runs to the end of the refusal, ending `Otherwise the final audit has not run on it.` (three sentences, with the HEAD in parentheses). If any text is left, or if neither of the first two messages was there, report the whole refusal verbatim, do not use the waiver, and stop. Text that is left means something other than the audit is wrong. These are the common ones.
    - `The tree no longer matches` or `Completed fingerprint does not match the worktree`: the tree moved. The sentence `The final audit is also not checkpointed` comes only with it. Recovery: undo the change, or run the verification again on the current tree and checkpoint it into the run, then ask the user to retype `/kein:cancel --complete <reason>`.
    - `Completion requires checkpointed final verification`: no passing verification is bound to the current tree. Same recovery.
    - `Completion requires every task accepted or withdrawn`, `Completion requires at least one accepted task` or `Completion requires every accepted task confirmed`: the work is not finished. Recovery: finish, withdraw or re-confirm the tasks, or end the run with `/kein:cancel <reason>`, then retype.
    - `Terminal state cannot transition` or `Previous state is invalid`: the run is already ended or its state is damaged. Name the recovery as reading the state, not closing it.
-4. Otherwise run `ocs state execute close <state> --waive-audit '<r>'` once. The hook that guards the flag accepts it only in this turn and spends its permission on the first call, so if the call is refused, report the refusal verbatim and do not run it again. If `close` refuses, report its message verbatim and stop.
+4. Otherwise run `ocs state execute close <state> --waive-audit '<r>'` once. If `close` refuses, report its message verbatim and stop.
 5. Report the receipt path (`<state>`) and the `waived` list from the `audit_waiver` field of the receipt, then the reason it records.
 
-Do not touch a joined fsd run. If the receipt has a `flow` field, run `ocs state fsd status "$(ocs state-dir runs)/fsd/<flow.run>/state.json"`, report what it prints, and say that its closeout follows normally. If you cannot find that state, say so.
+### ralplan
+
+The owner's reason waives the review of the fix you are about to write, in either planner mode: under `--planner lead` it is what lets `fix` run at all, and under any other Planner it stands in for the lead reading a diff someone else wrote. It is for a round whose findings are all `REVISE`: a round with any blocking ground, deferred or not, is refused here, because the approval this mode records is rebuilt from the lanes' filed reports, which carry no deferral. Such a round goes through the ralplan workflow instead.
+
+1. If more than one ralplan run is live in this worktree, list them and stop. Otherwise its state file is `<state>`, and the plan it reviews is `plan.path` in it. Read `lifecycle`, `phase`, `plan.status`, `review_waiver` and `fixes`, and note the plan's `Status` line as it reads now.
+   - A round where a blocking lane has not filed is reported and the skill stops, since there is nothing yet to approve. An advisory lane that did not file does not stop it.
+   - Read the round's filed reports, under the run directory's `lane-reports/round-<round>/`. If any finding in them has a non-null `blocking`, stop before step 2 and report that this round goes through the ralplan workflow (`approve --deferrals` or `block`), naming each ground with its `<lane key>#<index>`; the state's own `findings` is empty during a round, so it does not show them.
+   - A `review_waiver` already recorded means an earlier `/kein:cancel --complete` got as far as step 3: go on at step 4.
+   - `fixes` already recorded with no `review_waiver` means the plan was fixed after an approval, which `approve` will not restate: report it and stop.
+2. Set the plan's `Status` line to `Status: Approved — the owner, by /kein:cancel --complete, <YYYY-MM-DD>`, with today's date, and touch nothing else in the file yet.
+3. Run `ocs state ralplan approve <state> --waive-review '<r>'` once. If it refuses, set the `Status` line back to the line you noted in step 1, report the refusal verbatim, and stop.
+4. Read the findings the state now stands over, its `findings`. Apply each one's `required_correction` to the plan body yourself, leaving the `Status` line alone. A finding you cannot apply without a decision the owner has not made stays carried: leave it out of the fix and name it in the report.
+5. If you applied any, run `ocs state ralplan fix <state> --fixed <lane key>#<index>` with one `--fixed` per finding applied, `<index>` counting from 0 within that lane's filed report for the round.
+6. Run `ocs state ralplan close <state>`, then do what ralplan's own skill says follows `close` for a run with a `toss-then:` or `report-to:` line.
+7. Report the receipt path, the reason its `review_waiver` records, the findings fixed and the findings carried.

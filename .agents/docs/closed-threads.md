@@ -246,6 +246,7 @@ Closed 2026-09-26: 8f3593c (ralplan) and 4a41c57 (execute) — both review contr
 **Invocation flags.** Wanted on both skills:
 
 - `--primed`: a re-review does not go to a new blind lane; the previous reviewer runs the closure check only. Today a primed closure check exists in both contracts but "cannot approve", so this flag inverts a rule both review contracts state, not only a default.
+  - Corrected 2026-12-15: the owner judged "runs the closure check only" a wrong summary of what was asked. The intent was "review the document; here is what was changed": a primed lane reviews the whole current text or result, with the earlier round's text and findings as history, because its verdict binds to the whole review hash or fingerprint. Both skills were reworded to that, and ralplan's primed lane may be one that filed `REVISE` findings as well as `BLOCK` (plan `.agents/kein/plans/261215-primed-full-review-and-revise-waiver.md`).
 - `--quick`: review runs faster. Not yet defined — fewer lanes, a lighter tier, or a shorter rubric are three different things.
 - `--round <n>`: run only the n-th round.
 

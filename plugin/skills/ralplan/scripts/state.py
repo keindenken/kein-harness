@@ -111,12 +111,13 @@ COMPLETED_FIELDS = frozenset({
     "findings",
 })
 # Present only when the run uses them, so a run that does not is shaped exactly as before.
-# `primed` and `max_rounds` are the invocation's flags, fixed at `start` (`max_rounds` may only be raised, at a round open); `fixes` is what a fix-it approval changed after the lanes read the plan.
+# `primed` and `max_rounds` are the invocation's flags, set at `start` (`max_rounds` may only be raised, and `primed` only turned on, at a round open; `primed_from` is the round a priming turned on at an open took effect from, absent when the run started primed); `fixes` is what a fix-it approval changed after the lanes read the plan.
 # `flow` is the pointer to the fsd run this run joined, written once at `start` and carried unchanged into every receipt.
-# `planner` is present only as `lead`, fixed at `start` and carried into the receipt: the lead wrote the plan itself, so a blocking lane's deferral needs that lane's agreement and no fix follows approval.
-NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "fixes", "flow", "planner"})
+# `planner` is present only as `lead`, fixed at `start` and carried into the receipt: the lead wrote the plan itself, so a blocking lane's deferral needs that lane's agreement and no fix follows approval unless the owner waived its review (`review_waiver`).
+# `review_waiver` is `{reason}`, written only by `approve --waive-review`, the flag the waiver-lock hook opens for one call in a turn the owner started with `/kein:cancel --complete`: the owner waived the review of the fix that follows, so a lead-authored plan may then be fixed, and the lead may write the fix itself in either mode. It belongs to the round it was given in: opening the next round drops it.
+NONTERMINAL_OPTIONAL = frozenset({"primed", "primed_from", "max_rounds", "fixes", "flow", "planner", "review_waiver"})
 # `amendments` is what `amend` appends after close: a mechanical edit to the approved plan, each `{at, reason, from, to}`, chained like `fixes` and ending at `plan.review_sha256`. The texts and diff each one moved between are beside the run.
-COMPLETED_OPTIONAL = frozenset({"primed", "fixes", "round", "flow", "planner", "amendments"})
+COMPLETED_OPTIONAL = frozenset({"primed", "primed_from", "fixes", "round", "flow", "planner", "amendments", "review_waiver"})
 FIX_FIELDS = frozenset({"from", "to", "findings"})
 AMENDMENT_FIELDS = frozenset({"at", "reason", "from", "to"})
 ABORTED_FIELDS = frozenset({
@@ -529,10 +530,21 @@ def _validate_run_options(payload: Dict[str, Any]) -> List[str]:
     errors: List[str] = []
     if "primed" in payload and payload["primed"] is not True:
         errors.append("`primed` is present only as true")
+    if "primed_from" in payload:
+        if payload.get("primed") is not True:
+            errors.append("`primed_from` is present only on a primed run")
+        if type(payload["primed_from"]) is not int or payload["primed_from"] < 2:
+            errors.append("`primed_from` must be a round number of at least 2, since round 1 has nothing earlier to prime from")
+        elif type(payload.get("round")) is int and payload["primed_from"] > payload["round"]:
+            errors.append("`primed_from` names a round the run has not reached")
     if "planner" in payload and payload["planner"] != "lead":
         errors.append("`planner` is present only as lead")
     if "max_rounds" in payload and (type(payload["max_rounds"]) is not int or payload["max_rounds"] < 1):
         errors.append("`max_rounds` must be a positive integer")
+    if "review_waiver" in payload:
+        waiver = payload["review_waiver"]
+        if not isinstance(waiver, dict) or set(waiver) != {"reason"} or not isinstance(waiver.get("reason"), str) or not waiver["reason"].strip():
+            errors.append("`review_waiver` is exactly {reason}, a non-empty reason")
     return errors
 
 
@@ -666,8 +678,8 @@ def validate_state(payload: Any) -> List[str]:
             errors.append("Nonterminal state must use the exact resumable field set")
             return errors
         errors.extend(_validate_run_options(payload))
-        if payload.get("planner") == "lead" and "fixes" in payload:
-            errors.append("a lead-authored plan carries no fixes")
+        if payload.get("planner") == "lead" and "fixes" in payload and "review_waiver" not in payload:
+            errors.append("a lead-authored plan carries no fixes unless the owner waived their review")
         if "flow" in payload:
             errors.extend(_flow.validate_flow(payload["flow"]))
         for key in ("working_directory", "repository", "next_action"):
@@ -714,8 +726,8 @@ def validate_state(payload: Any) -> List[str]:
             errors.append("Completed receipts must use the exact compact field set")
             return errors
         errors.extend(_validate_run_options(payload))
-        if payload.get("planner") == "lead" and "fixes" in payload:
-            errors.append("a lead-authored plan carries no fixes")
+        if payload.get("planner") == "lead" and "fixes" in payload and "review_waiver" not in payload:
+            errors.append("a lead-authored plan carries no fixes unless the owner waived their review")
         if "flow" in payload:
             errors.extend(_flow.validate_flow(payload["flow"]))
         if "round" in payload and (type(payload["round"]) is not int or payload["round"] < 1):
@@ -888,9 +900,34 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                 errors.append("A fix moves exactly the findings it names out of the standing list")
         elif candidate_fixes != previous_fixes:
             errors.append("`fixes` changes only by a fix after approval")
-        for key in ("primed", "planner"):
-            if previous.get(key) != candidate.get(key):
-                errors.append(f"Transition cannot change {key}")
+        if previous.get("planner") != candidate.get("planner"):
+            errors.append("Transition cannot change planner")
+        # The waiver is written once, by the approval it rides on, and lasts until the round it was given in ends.
+        if opens_round and "review_waiver" in candidate:
+            errors.append("Opening a round drops `review_waiver`: the waiver answered the round it was given in")
+        if previous.get("review_waiver") != candidate.get("review_waiver"):
+            dropped_by_open = opens_round and "review_waiver" not in candidate
+            written_by_approval = (
+                "review_waiver" not in previous
+                and candidate_status == "Approved"
+                and candidate.get("phase") == "reviewing"
+                and previous.get("phase") == "reviewing"
+                and previous.get("round") == candidate.get("round")
+                and not previous.get("fixes")
+            )
+            if not (written_by_approval or dropped_by_open):
+                errors.append("`review_waiver` is written once, by `approve --waive-review`, and is dropped only by opening the next round")
+        # Priming can be turned on when a round opens, never off, and the round it took effect from is the one that opened.
+        if previous.get("primed") != candidate.get("primed") or previous.get("primed_from") != candidate.get("primed_from"):
+            turned_on = (
+                opens_round
+                and "primed" not in previous
+                and "primed_from" not in previous
+                and candidate.get("primed") is True
+                and candidate.get("primed_from") == candidate.get("round")
+            )
+            if not turned_on:
+                errors.append("`primed` can only be turned on, when a round opens, with `primed_from` the round that opens")
         if previous.get("max_rounds") != candidate.get("max_rounds"):
             raised = (
                 opens_round
@@ -987,7 +1024,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         if candidate.get("plan", {}).get("review_sha256") != previous_plan.get("review_sha256"):
             errors.append("Completion receipt must retain the approved review hash")
         # `amendments` is in the list although no state holds it: a receipt closed with one would have no texts or diff beside the run, and only `amend` after close writes them.
-        for key in ("fixes", "primed", "round", "planner", "amendments"):
+        for key in ("fixes", "primed", "primed_from", "round", "planner", "amendments", "review_waiver"):
             if previous.get(key) != candidate.get(key):
                 errors.append(f"Completion receipt must carry {key} as the approved state held it")
     return errors
@@ -1046,7 +1083,12 @@ def reconcile(state_path: Path) -> Dict[str, Any]:
 
 
 def checkpoint(destination: Path, candidate_path: Path) -> None:
-    _commit(destination, _load_json(candidate_path))
+    candidate = _load_json(candidate_path)
+    previous = _load_json(destination) if destination.exists() else {}
+    # The waiver is the owner's, and the hook opens it only on `approve --waive-review`; a hand candidate would bypass that. Dropping it is the transition rules' to judge.
+    if "review_waiver" in candidate and candidate.get("review_waiver") != previous.get("review_waiver"):
+        raise ValueError("checkpoint cannot write `review_waiver`: it is recorded by `approve --waive-review` in a turn the owner opened with `/kein:cancel --complete <reason>`")
+    _commit(destination, candidate)
 
 
 _HELD_LOCKS: set = set()
@@ -1211,19 +1253,31 @@ def start(destination: Path, plan: Path, summary: str, lanes: List[str],
 
 
 def open_round(destination: Path, lanes: Optional[List[str]], next_action: Optional[str],
-               max_rounds: Optional[int] = None) -> None:
+               max_rounds: Optional[int] = None, primed: bool = False) -> None:
     state = _load_json(destination)
     upcoming = state.get("round", 0) + 1 if isinstance(state.get("round"), int) else 1
+    if primed and state.get("primed") is True:
+        raise ValueError("the run is already primed; open the round without --primed")
+    if primed and upcoming < 2:
+        raise ValueError("round 1 has no earlier round to prime from; pass --primed when opening a later round")
 
     def mutate(candidate: Dict[str, Any]) -> None:
         if max_rounds is not None:
             candidate["max_rounds"] = max_rounds
+        if primed:
+            candidate["primed"] = True
+            candidate["primed_from"] = upcoming
         candidate["phase"] = "reviewing"
         candidate["round"] = upcoming
         candidate["verdicts"] = {lane: None for lane in (lanes or candidate["verdicts"])}
         candidate["findings"] = []
+        # A waiver answers the round it was given in; the next round's approval is a new one.
+        candidate.pop("review_waiver", None)
 
-    _advance(destination, mutate, next_action, f"await round {upcoming} lane verdicts")
+    default = f"await round {upcoming} lane verdicts"
+    if primed:
+        default = f"dispatch round {upcoming}: a lane that filed findings in round {upcoming - 1} may be primed, handed round-{upcoming - 1}-plan.md and round-{upcoming - 1}-findings.json as history; every other lane is fresh; then await the verdicts"
+    _advance(destination, mutate, next_action, default)
 
 
 # A lane files its report with `file-report`, which writes only the report; `block`, `approve` and `fix` read the round's reports when no lead-written file is given.
@@ -1425,11 +1479,11 @@ def revised(destination: Path, closure_path: Optional[Path], next_action: Option
     # The file beside the run is the only surviving copy and nothing reads it back; a lead who does
     # not open it has no way to tell a finding's second appearance from its first.
     _advance(destination, mutate, next_action,
-             f"dispatch round {upcoming} fresh reviewers; every earlier round's findings stay beside the run, so read them before treating a finding as new, and `revised --closure` records a primed reader's per-item disposition of them")
+             f"dispatch round {upcoming}: fresh reviewers{', or on this primed run a lane that filed findings last round, handed round-' + str(upcoming - 1) + '-plan.md and its findings as history' if state.get('primed') is True else ''}; every earlier round's findings stay beside the run, so read them before treating a finding as new, and `revised --closure` records a closure checker's per-item disposition of them")
 
 
 def approve(destination: Path, overrides: Dict[str, str], findings_path: Optional[Path],
-            next_action: Optional[str], deferrals_path: Optional[Path] = None) -> None:
+            next_action: Optional[str], deferrals_path: Optional[Path] = None, waive_review: Optional[str] = None) -> None:
     """Approval is the one transition that may stand over findings, so it is the one that writes them.
 
     `--findings` carries what the approved plan is standing over: a lane's `REVISE` items, and any `BLOCK` item the lead is deferring.
@@ -1443,6 +1497,12 @@ def approve(destination: Path, overrides: Dict[str, str], findings_path: Optiona
         raise ValueError("Approval must transition from an official reviewing round")
     if state.get("fixes"):
         raise ValueError("An approval is not restated after a fix: the lanes read the text before it, and a fix is recorded only once the lead has read its diff")
+    if waive_review is not None and not waive_review.strip():
+        raise ValueError("--waive-review needs the owner's reason")
+    if waive_review is not None and "review_waiver" in state:
+        raise ValueError("the owner's review waiver is already recorded on this run")
+    if waive_review is not None and parse_plan_text(Path(state["plan"]["path"]).read_text())["status"] != "Approved":
+        raise ValueError("--waive-review rides on an approval: set the plan's Status line to Approved first")
     filed = _filed(destination, state)
     if filed:
         # The round's filed reports are the findings, and the lead adds only its own dispositions to them by reference.
@@ -1471,6 +1531,8 @@ def approve(destination: Path, overrides: Dict[str, str], findings_path: Optiona
                 "reviewed_at": stamped,
             }
         candidate["findings"] = findings
+        if waive_review is not None:
+            candidate["review_waiver"] = {"reason": waive_review}
 
     _advance(destination, mutate, next_action, "compact to the completed receipt")
 
@@ -1478,11 +1540,11 @@ def approve(destination: Path, overrides: Dict[str, str], findings_path: Optiona
 def fix(destination: Path, findings_path: Optional[Path], next_action: Optional[str], fixed_references: Optional[List[str]] = None) -> None:
     """Approve over a corrected `REVISE` finding without another round.
 
-    The lanes' verdicts stay bound to the text they read; the plan moves to the corrected text, and the move is recorded with the findings it answered, which leave the standing list. The lead reads the diff -- no lane reviews a fix, because the finding never touched whether the plan could be approved.
+    The lanes' verdicts stay bound to the text they read; the plan moves to the corrected text, and the move is recorded with the findings it answered, which leave the standing list. The lead reads the diff -- no lane reviews a fix, because the finding never touched whether the plan could be approved. Under `--planner lead` the lead is the author, so a fix needs the owner's `review_waiver` instead.
     """
     state = _load_json(destination)
-    if state.get("planner") == "lead":
-        raise ValueError("--planner lead carries REVISE findings as they stand; a lead-authored plan is not fixed after approval")
+    if state.get("planner") == "lead" and "review_waiver" not in state:
+        raise ValueError("--planner lead carries REVISE findings as they stand; a lead-authored plan is fixed after approval only when the owner waived the fix's review with `/kein:cancel --complete <reason>`")
     if state.get("plan", {}).get("status") != "Approved":
         raise ValueError("A fix follows an approval; approve first, with the findings it stands over")
     if (findings_path is None) == (not fixed_references):
@@ -1873,11 +1935,11 @@ def main() -> int:
     start_parser.add_argument("--working-directory", type=Path, default=None)
     start_parser.add_argument("--repository", type=Path, default=None)
     start_parser.add_argument("--primed", action="store_true",
-                              help="after a BLOCK correction, the reviewer that raised it may check the fix and approve")
+                              help="after a revision, a lane that filed findings in the previous round may review the whole plan again, handed that round's text and findings as history, and its verdict counts")
     start_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",
                               help="stop unapproved when a BLOCK still stands at this round")
     start_parser.add_argument("--planner", choices=("lead",), default=None,
-                              help="the lead writes the plan itself: a blocking lane's deferral needs that lane's agreement and no fix follows approval")
+                              help="the lead writes the plan itself: a blocking lane's deferral needs that lane's agreement, and no fix follows approval unless the owner waives its review")
     flow_group = start_parser.add_mutually_exclusive_group()
     flow_group.add_argument("--flow", type=str, default=None, metavar="FSD_STATE",
                             help="join this fsd run (its state.json) instead of detecting one")
@@ -1889,6 +1951,8 @@ def main() -> int:
     open_parser.add_argument("--lanes", default=None, help="a new roster for this round; a blocking role may change vendor here and may not leave")
     open_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",
                              help="raise the run's round bound, to continue past it")
+    open_parser.add_argument("--primed", action="store_true",
+                             help="turn priming on from this round: a lane that filed findings in the previous round may review again, handed that round's text and findings as history")
     open_parser.add_argument("--next", dest="next_action", default=None)
 
     block_parser = subparsers.add_parser("block", help="record the round's findings; back to Planner")
@@ -1910,6 +1974,8 @@ def main() -> int:
                                 help="JSON array of {finding: <lane key>#<index>, reason, caught_by[, agreed_by]} over the filed reports")
     approve_parser.add_argument("--verdict", action="append", default=[], metavar="LANE=VERDICT",
                                 help="override one lane; repeatable. Blocking lanes are otherwise derived from --findings; advisory lanes stay unset unless named here")
+    approve_parser.add_argument("--waive-review", default=None, dest="waive_review", metavar="REASON",
+                                help="the owner waives the review of the fix that follows; opened only in a turn started with /kein:cancel --complete")
     approve_parser.add_argument("--next", dest="next_action", default=None)
 
     fix_parser = subparsers.add_parser("fix", help="after approval, record REVISE findings fixed")
@@ -1976,14 +2042,14 @@ def main() -> int:
                     print(notice, file=sys.stderr)
                 print(destination)
             elif args.command == "open":
-                open_round(args.destination, args.lanes.split(",") if args.lanes else None, args.next_action, args.max_rounds)
+                open_round(args.destination, args.lanes.split(",") if args.lanes else None, args.next_action, args.max_rounds, args.primed)
             elif args.command == "block":
                 block(args.destination, args.findings, args.next_action)
             elif args.command == "revised":
                 revised(args.destination, args.closure, args.next_action)
             elif args.command == "approve":
                 overrides = dict(item.split("=", 1) for item in args.verdict)
-                approve(args.destination, overrides, args.findings, args.next_action, args.deferrals)
+                approve(args.destination, overrides, args.findings, args.next_action, args.deferrals, args.waive_review)
             elif args.command == "fix":
                 fix(args.destination, args.findings, args.next_action, args.fixed)
             elif args.command == "file-report":

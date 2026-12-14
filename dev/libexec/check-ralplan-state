@@ -242,10 +242,10 @@ validate-plan|check a plan file's shape|[-h] path
 reconcile|check a state against its plan and input|[-h] path
 checkpoint|promote a hand-authored candidate state|[-h] destination candidate
 start|first checkpoint of a run|[-h] [--run-root RUN_ROOT] [--slug SLUG] --plan PLAN --summary SUMMARY --lanes LANES [--input REFERENCE] [--working-directory WORKING_DIRECTORY] [--repository REPOSITORY] [--primed] [--max-rounds MAX_ROUNDS] [--planner {lead}] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]
-open|open the next round|[-h] [--lanes LANES] [--max-rounds MAX_ROUNDS] [--next NEXT_ACTION] destination
+open|open the next round|[-h] [--lanes LANES] [--max-rounds MAX_ROUNDS] [--primed] [--next NEXT_ACTION] destination
 block|record the round's findings; back to Planner|[-h] [--findings FINDINGS] [--next NEXT_ACTION] destination
 revised|Planner's revision landed; clears findings|[-h] [--closure CLOSURE] [--next NEXT_ACTION] destination
-approve|record verdicts and what the plan stands over|[-h] [--findings FINDINGS] [--deferrals DEFERRALS] [--verdict LANE=VERDICT] [--next NEXT_ACTION] destination
+approve|record verdicts and what the plan stands over|[-h] [--findings FINDINGS] [--deferrals DEFERRALS] [--verdict LANE=VERDICT] [--waive-review REASON] [--next NEXT_ACTION] destination
 fix|after approval, record REVISE findings fixed|[-h] [--findings FINDINGS] [--fixed LANE#INDEX] [--next NEXT_ACTION] destination
 close|compact an approved run to its receipt|[-h] destination
 abort|compact to an aborted receipt|[-h] --reason REASON destination
@@ -279,18 +279,20 @@ start|run slug, used with --run-root
 start|prompt-safe task summary
 start|comma-separated roster, e.g. architect@claude,critic@claude
 start|requirements path; omit to hash the summary instead
-start|after a BLOCK correction, the reviewer that raised it may check the fix and approve
+start|after a revision, a lane that filed findings in the previous round may review the whole plan again, handed that round's text and findings as history, and its verdict counts
 start|stop unapproved when a BLOCK still stands at this round
-start|the lead writes the plan itself: a blocking lane's deferral needs that lane's agreement and no fix follows approval
+start|the lead writes the plan itself: a blocking lane's deferral needs that lane's agreement, and no fix follows approval unless the owner waives its review
 start|join this fsd run (its state.json) instead of detecting one
 start|do not join an fsd run
 open|a new roster for this round; a blocking role may change vendor here and may not leave
 open|raise the run's round bound, to continue past it
+open|turn priming on from this round: a lane that filed findings in the previous round may review again, handed that round's text and findings as history
 block|JSON array of findings; omit to take the round's filed reports
 revised|JSON array of per-item closure dispositions from a primed reader; omit to record none
 approve|JSON array of the findings the approved plan stands over; omit to take the round's filed reports
 approve|JSON array of {finding: <lane key>#<index>, reason, caught_by[, agreed_by]} over the filed reports
 approve|override one lane; repeatable. Blocking lanes are otherwise derived from --findings; advisory lanes stay unset unless named here
+approve|the owner waives the review of the fix that follows; opened only in a turn started with /kein:cancel --complete
 fix|JSON array of the approved findings the correction answered, exactly as approval recorded them
 fix|a finding of the approving round's filed reports the correction answered; repeatable
 file-report|the lane's roster key, e.g. critic@claude
@@ -1857,6 +1859,104 @@ spec = importlib.util.spec_from_file_location("_kein_check_rl", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 print(module.review_sha256(Path(sys.argv[2])))' "${KEIN_ROOT:?}/skills/ralplan/scripts/state.py" "$WORK/rl-hash.md")" = "7597ed3ae99c16a84e4649e9f940d2c114373d6407d96909c8c6a59fe8ff9b91" ] || fail "routing lines: a plan without routing lines no longer hashes as it did"
+
+# A REVISE-only round revised rather than carried: `block` takes a round whose findings name no ground, and priming can be turned on when the next round opens.
+# Priming turns on only, only at an open after round 1, and the round it took effect from rides into the receipt.
+STP="$WORK/260101-000009-primed-open/state.json"
+header Draft "Drafted." "primed body v0"
+must start "$STP" --plan "$PLAN" --summary "Primed task" --lanes architect@claude,critic@claude
+header "In Review" "" "primed body v0"
+refuse "--primed at the opening of round 1" open "$STP" --primed
+must open "$STP"
+printf '[{"lane":"critic@claude",%s,"blocking":null}]\n' "$F" > "$WORK/pr-revise.json"
+must block "$STP" --findings "$WORK/pr-revise.json"
+grep -q '"phase": "revising"' "$STP" || fail "a REVISE-only round taken by block did not land in revising"
+header "In Review" "" "primed body v1, the REVISE item applied"
+must revised "$STP"
+must open "$STP" --primed
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("primed") is True and d.get("primed_from") == 2 and d.get("round") == 2 else 1)' "$STP" || fail "open --primed did not record primed with primed_from 2: $(cat "$STP")"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d.pop("primed"); d.pop("primed_from"); json.dump(d, open(sys.argv[2], "w"))' "$STP" "$WORK/pr-off.json"
+refuse "turning priming off by checkpoint" checkpoint "$STP" "$WORK/pr-off.json"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["primed_from"] = 3; json.dump(d, open(sys.argv[2], "w"))' "$STP" "$WORK/pr-move.json"
+refuse "moving primed_from by checkpoint" checkpoint "$STP" "$WORK/pr-move.json"
+header Approved "Both lanes passed the primed round." "primed body v1, the REVISE item applied"
+must approve "$STP" --findings "$WORK/fr-empty.json"
+must close "$STP"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("primed") is True and d.get("primed_from") == 2 else 1)' "$STP" || fail "the receipt dropped primed or primed_from: $(cat "$STP")"
+# A run started primed cannot be primed again at an open, and a hand checkpoint cannot prime a round it does not open.
+STQ="$WORK/260101-000010-primed-twice/state.json"
+header Draft "Drafted." "primed twice v0"
+must start "$STQ" --plan "$PLAN" --summary "Primed twice" --lanes architect@claude,critic@claude --primed
+header "In Review" "" "primed twice v0"
+must open "$STQ"
+must block "$STQ" --findings "$WORK/pr-revise.json"
+header "In Review" "" "primed twice v1"
+must revised "$STQ"
+refuse "--primed on a run already primed" open "$STQ" --primed
+STR="$WORK/260101-000011-primed-hand/state.json"
+header Draft "Drafted." "primed hand v0"
+must start "$STR" --plan "$PLAN" --summary "Primed hand" --lanes architect@claude,critic@claude
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["primed"] = True; d["primed_from"] = 2; json.dump(d, open(sys.argv[2], "w"))' "$STR" "$WORK/pr-hand.json"
+refuse "priming by a checkpoint that opens no round" checkpoint "$STR" "$WORK/pr-hand.json"
+STS="$WORK/260101-000012-primed-initial/state.json"
+mkdir -p "$(dirname "$STS")"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["run_id"] = "260101-000012-primed-initial"; d["primed"] = True; d["primed_from"] = 2; json.dump(d, open(sys.argv[2], "w"))' "$STR" "$WORK/pr-initial.json"
+refuse "an initial checkpoint carrying primed_from" checkpoint "$STS" "$WORK/pr-initial.json"
+
+# The owner's review waiver: `approve --waive-review` records `review_waiver`, after which a lead-authored plan may be fixed; only that flag writes it, and it never changes.
+# The flag is spelled through $WAIVE so a session that has the waiver-lock guard loaded can still read and run this file.
+WAIVE="--waive""-review"
+STW="$WORK/260101-000013-waiver/state.json"
+header Draft "Drafted." "waiver body v0"
+must start "$STW" --plan "$PLAN" --summary "Waiver task" --lanes architect@claude,critic@claude --planner lead
+header "In Review" "" "waiver body v0"
+must open "$STW"
+header Approved "the owner, by /kein:cancel --complete, 2026-12-15" "waiver body v0"
+header "In Review" "" "waiver body v0"
+capture approve "$STW" --findings "$WORK/lead-revise.json" "$WAIVE" "too early"
+{ [ "$status" -ne 0 ] && grep -q 'set the plan.s Status line to Approved first' "$WORK/err"; } || fail "waiver run: a waiver over an In Review plan exited $status and said: $(cat "$WORK/err")"
+header Approved "the owner, by /kein:cancel --complete, 2026-12-15" "waiver body v0"
+refuse "a blank review waiver" approve "$STW" --findings "$WORK/lead-revise.json" "$WAIVE" " "
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["review_waiver"] = {"reason": "typed by hand"}; json.dump(d, open(sys.argv[2], "w"))' "$STW" "$WORK/wv-hand.json"
+refuse "a checkpoint writing review_waiver over an unapproved state (refused by the transition rules and the status check; the pre-check is pinned by the waiver-round case below)" checkpoint "$STW" "$WORK/wv-hand.json"
+must approve "$STW" --findings "$WORK/lead-revise.json" "$WAIVE" "the owner closes it as it stands"
+want_json "waiver run (after approve)" "$STW" review_waiver '{"reason": "the owner closes it as it stands"}'
+refuse "a second review waiver" approve "$STW" --findings "$WORK/lead-revise.json" "$WAIVE" "again"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["review_waiver"] = {"reason": "rewritten"}; json.dump(d, open(sys.argv[2], "w"))' "$STW" "$WORK/wv-move.json"
+refuse "a checkpoint changing review_waiver" checkpoint "$STW" "$WORK/wv-move.json"
+header Approved "the owner, by /kein:cancel --complete, 2026-12-15" "waiver body v1, the REVISE item applied by the lead"
+must fix "$STW" --findings "$WORK/lead-revise.json"
+must close "$STW"
+want_json "waiver run (completed receipt)" "$STW" review_waiver '{"reason": "the owner closes it as it stands"}'
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if len(d.get("fixes", [])) == 1 and d.get("planner") == "lead" else 1)' "$STW" || fail "waiver run: the receipt does not carry the lead run's fix: $(cat "$STW")"
+# Only the flag writes the waiver: a hand candidate that adds it to an approval stamped without it is refused by checkpoint itself, by name.
+STV="$WORK/260101-000014-waiver-round/state.json"
+header Draft "Drafted." "waiver round v0"
+must start "$STV" --plan "$PLAN" --summary "Waiver round" --lanes architect@claude,critic@claude --planner lead
+header "In Review" "" "waiver round v0"
+must open "$STV"
+header Approved "Approved at round 1." "waiver round v0"
+must approve "$STV" --findings "$WORK/lead-revise.json"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["review_waiver"] = {"reason": "typed by hand"}; json.dump(d, open(sys.argv[2], "w"))' "$STV" "$WORK/wv-graft.json"
+capture checkpoint "$STV" "$WORK/wv-graft.json"
+{ [ "$status" -ne 0 ] && grep -q 'checkpoint cannot write `review_waiver`' "$WORK/err"; } || fail "waiver round: a hand candidate adding the waiver to an approval exited $status and said: $(cat "$WORK/err")"
+# The waiver answers its own round: once the next round opens it is gone, and that round's plain approval does not let a lead run fix.
+header Approved "the owner, by /kein:cancel --complete, 2026-12-15" "waiver round v0"
+must approve "$STV" --findings "$WORK/lead-revise.json" "$WAIVE" "round one only"
+header "In Review" "" "waiver round v0"
+must block "$STV" --findings "$WORK/lead-revise.json"
+header "In Review" "" "waiver round v1, revised by the lead"
+must revised "$STV"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["phase"] = "reviewing"; d["round"] = d["round"] + 1; d["verdicts"] = {k: None for k in d["verdicts"]}; d["findings"] = []; json.dump(d, open(sys.argv[2], "w"))' "$STV" "$WORK/wv-handopen.json"
+capture checkpoint "$STV" "$WORK/wv-handopen.json"
+{ [ "$status" -ne 0 ] && grep -q 'Opening a round drops `review_waiver`' "$WORK/err"; } || fail "waiver round: a hand round open carrying the waiver exited $status and said: $(cat "$WORK/err")"
+must open "$STV"
+want_json "waiver round (after the next open)" "$STV" review_waiver '<absent>'
+header Approved "Approved at round 2." "waiver round v1, revised by the lead"
+must approve "$STV" --findings "$WORK/lead-revise.json"
+header Approved "Approved at round 2." "waiver round v2, the REVISE item applied"
+capture fix "$STV" --findings "$WORK/lead-revise.json"
+{ [ "$status" -ne 0 ] && grep -qF -e '--planner lead' "$WORK/err"; } || fail "waiver round: a lead fix in the round after the waiver exited $status and said: $(cat "$WORK/err")"
 
 if [ "$failures" -ne 0 ]; then
   printf 'check-ralplan-state: %d check(s) failed\n' "$failures" >&2

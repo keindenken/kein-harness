@@ -5608,7 +5608,7 @@ EXECUTE_HELP = {
                "the plan's own status, when it has one",
                "any path inside the canonical worktree, the project `ocs state-dir` resolves when left out",
                "JSON array of tasks, each with id, title, scope, completion_condition, verification_path, rationale",
-               "after a BLOCK correction, the reviewer that raised it may check the fix and approve",
+               "after a BLOCK correction, the reviewer that raised it may review the whole result again, with the earlier findings as history, and its verdict counts",
                "at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them",
                "join this fsd run (its state.json) instead of detecting one",
                "do not join an fsd run"]),

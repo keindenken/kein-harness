@@ -126,12 +126,8 @@ TASK_FIELDS = frozenset({
 # A task without it, or with one written in the pre-correction `worktree_fingerprint` shape (`_is_legacy_dispatch_seal`), cannot park from a write-active status.
 # `parked` carries `question`, `from`, `decision_ref`, `at`: required exactly when `status` is `parked`, refused otherwise. Both optional so a state written before either existed still validates.
 # `route` and `diverged_paths` are a further, optional pair on top of that: they exist only for a park that left `implementing` or `correcting` by the second route into a park -- one or more paths in the scope no longer hash to their `dispatch_scope_fingerprint` entry, but every path that does not is clean against HEAD, carrying no staged or unstaged modification and nothing visibly untracked, so `checkpoint` parks it anyway and the record says which route it took and which paths still differ from the seal. A park whose scope matched its seal outright never diverged from anything to report, and a park `from` `pending` never held a seal to diverge from in the first place, so neither field appears on those; both are optional together, never one without the other, and a state written before this pair existed still validates.
-# The normalized `reviewer_role`s that blocked when the current correction round opened -- filled by
-# `_autofill` from the candidate's own `unresolved_findings` at that transition, so it needs no lead
-# bookkeeping, and carried unchanged through the round until acceptance. `--primed` reads it to bind a
-# non-fresh closure-check verdict to the role that actually raised the `BLOCK` it is checking, rather
-# than admitting any role at all; a task with none recorded -- one never blocked, or a state predating
-# this field -- closes primed for no role and takes a fresh lane.
+# The normalized `reviewer_role`s that blocked when the current correction round opened -- filled by `_autofill` from the candidate's own `unresolved_findings` at that transition, so it needs no lead bookkeeping, and carried unchanged through the round until acceptance.
+# `--primed` reads it to bind a non-fresh verdict to the role that actually raised the round's `BLOCK`, rather than admitting any role at all; a task with none recorded -- one never blocked, or a state predating this field -- closes primed for no role and takes a fresh lane.
 # `lead_citations` records that the lead implemented the task itself: the files it cited at `dispatch`, each a key of the task's `dispatch_scope_fingerprint` with an optional `:line` suffix. It follows the seal's lifecycle (set on `pending -> implementing`, dropped where the seal is dropped), so its absence means the task was delegated.
 TASK_OPTIONAL = frozenset({"scope_fingerprint", "dispatch_scope_fingerprint", "parked", "blocking_roles", "withdrawn", "diverged_paths", "lead_citations"})
 PARKED_FIELDS = frozenset({"question", "from", "decision_ref", "at"})
@@ -1101,15 +1097,8 @@ def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = f
             if not current_verification:
                 errors.append("Accepted task requires current-round verification")
             # `REVISE` accepts: its findings are real, carried on the task, and not about whether the task is done. Only `BLOCK` says that.
-            # A closure check is ordinarily never fresh, so it never satisfies this on its own -- except
-            # for a run started `--primed`: there, the reviewer that raised the `BLOCK` may check its own
-            # correction and count, provided it is still independent of the executor, round > 0 (round 0
-            # never had a prior `BLOCK` to close), and its own normalized role is among `blocking_roles`,
-            # the roles `_autofill` recorded from the correction that opened this round -- a role that
-            # never blocked has nothing here to close primed. A round recorded with none at all (the
-            # correction opened some other way, such as a re-confirmation's negative judgement rather
-            # than a `BLOCK`) closes primed for no role, and neither does a task with no `blocking_roles` at
-            # all: that is a task never blocked, whatever its round, since a hand dispatch can raise the round.
+            # A previous reviewer is ordinarily never fresh, so it never satisfies this on its own -- except for a run started `--primed`: there, the reviewer that raised the `BLOCK` may review the whole result again with the earlier findings as history and count, provided it is still independent of the executor, round > 0 (round 0 never had a prior `BLOCK` to close), and its own normalized role is among `blocking_roles`, the roles `_autofill` recorded from the correction that opened this round -- a role that never blocked has nothing here to close primed.
+            # A round recorded with none at all (the correction opened some other way, such as a re-confirmation's negative judgement rather than a `BLOCK`) closes primed for no role, and neither does a task with no `blocking_roles` at all: that is a task never blocked, whatever its round, since a hand dispatch can raise the round.
             raw_blocking_roles = task.get("blocking_roles")
             blocking_roles = None if raw_blocking_roles is None else frozenset(
                 _normalize_role(role) for role in raw_blocking_roles if isinstance(role, str)
@@ -2241,13 +2230,8 @@ def _autofill(candidate: Dict[str, Any], destination: Path, root: Optional[Path]
                 else:
                     parked_info.pop("route", None)
                     parked_info.pop("diverged_paths", None)
-            # The roles that blocked when this correction round opened, read from the candidate's own
-            # `unresolved_findings` at exactly that transition -- so `--primed` can bind a closure check
-            # to the role it is actually closing rather than any role at all. Recomputed unconditionally
-            # whenever a correction newly opens, whatever the candidate wrote for it, because it needs
-            # nothing from outside the candidate's own findings to derive -- a stale value carried
-            # forward from an earlier round would otherwise bind primed acceptance to the wrong one's
-            # role, silently, on a lead who never thought to reset it.
+            # The roles that blocked when this correction round opened, read from the candidate's own `unresolved_findings` at exactly that transition -- so `--primed` can bind a primed verdict to the role that raised the round's `BLOCK` rather than any role at all.
+            # Recomputed unconditionally whenever a correction newly opens, whatever the candidate wrote for it, because it needs nothing from outside the candidate's own findings to derive -- a stale value carried forward from an earlier round would otherwise bind primed acceptance to the wrong one's role, silently, on a lead who never thought to reset it.
             entering_correction_now = task.get("status") == "correcting" and previous_status.get(task.get("id")) != "correcting"
             if entering_correction_now:
                 task["blocking_roles"] = sorted({
@@ -3550,7 +3534,7 @@ def main() -> int:
     start_parser.add_argument("--tasks", type=Path, required=True, dest="tasks_path",
                               help="JSON array of tasks, each with id, title, scope, completion_condition, verification_path, rationale")
     start_parser.add_argument("--primed", action="store_true",
-                              help="after a BLOCK correction, the reviewer that raised it may check the fix and approve")
+                              help="after a BLOCK correction, the reviewer that raised it may review the whole result again, with the earlier findings as history, and its verdict counts")
     start_parser.add_argument("--executor", choices=("lead",), default=None,
                               help="the lead may implement a task itself, citing a file in its scope at dispatch; fixed for the run's whole life")
     start_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",

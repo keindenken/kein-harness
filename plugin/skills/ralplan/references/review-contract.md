@@ -11,7 +11,7 @@ Create a separate package for each lane containing only:
 - relevant repository evidence or exact locations;
 - the lane rubric and response shape below.
 
-Do not include state history. No lane receives another lane's response before returning its own. A fresh reviewer receives no previous finding, verdict, reviewer identity, revision note, change summary, claimed fix, closure result, or expected outcome.
+Do not include state history (a primed lane excepted; see Revision and closure). No lane receives another lane's response before returning its own. A fresh reviewer receives no previous finding, verdict, reviewer identity, revision note, change summary, claimed fix, closure result, or expected outcome.
 
 A path rather than a copy, because the plan is the largest thing in the package and a copy is paid for again in every lane of every round. The lane reads the file, so the file carries nothing on that list either: the `Status` line is bare while the gate is open (see [plan-gate.md](plan-gate.md)), and the run's account is in state.
 
@@ -48,7 +48,7 @@ The verdict follows the findings rather than being decided beside them. `PASS` c
 
 **`Blocking` is the whole of the severity decision, and it is a claim rather than a weight.** Name the one ground the finding moves, or write `None`. Naming a ground is falsifiable and the lead reads it as such: a finding that concerns a gate is not the same as one that moves an Evidence Gate's bounded paths, and only the second is a ground. Preferences and non-consequential suggestions are not findings at all.
 
-**`REVISE` is for a defect that is real and does not make execution unsafe.** The word means "approve, and answer each of these", not "revise and review again": it reaches approval rather than costing a round, carried in the full finding shape, or corrected in the text after approval and recorded as a fix, which no lane reviews. That channel is the reason a lane never has to inflate a finding to keep it from evaporating.
+**`REVISE` is for a defect that is real and does not make execution unsafe.** The word means "approve, and answer each of these", not "revise and review again": it reaches approval rather than costing a round, carried in the full finding shape, or corrected in the text after approval and recorded as a fix, which no lane reviews. The lead may instead choose to revise it before approval, which spends a round; that is the lead's choice, never the lane's to ask for. That channel is the reason a lane never has to inflate a finding to keep it from evaporating.
 
 `UNCERTAINTY` is not the middle of that scale and never became it. It holds what the lane could not establish, which is a different thing from a defect it could.
 
@@ -70,11 +70,11 @@ What it is for: a defect the plan cannot settle and execution can, because the e
 
 ## Revision and closure
 
-Consolidate the round's findings into one correction brief for Planner, and ask it for the corrected fact rather than a record of the correction — the revision's two readers are a fresh lane the contract forbids seeing it and an implementer who cannot act on it. After any review-content change, clear every official verdict and send the revised plan to a new blind lane set.
+Consolidate the round's findings into one correction brief for Planner, and ask it for the corrected fact rather than a record of the correction — the revision's two readers are a fresh lane the contract forbids seeing it and an implementer who cannot act on it. After any review-content change, clear every official verdict and send the revised plan to a new blind lane set, a primed lane excepted (below).
 
-A previous live reviewer of either role may perform a primed closure check for a subtle, high-risk, partial, or reworded correction. A positive closure check cannot approve or replace a fresh lane, unless the run was started with `--primed`: then the reviewer that raised a `BLOCK` reviews its correction as the next official round, primed with the round files `block` wrote, and its verdict counts; a blocking lane that raised nothing still gets a fresh lane. A negative closure check remains blocking evidence and stays hidden from fresh reviewers.
+A previous live reviewer of either role may perform a primed closure check for a subtle, high-risk, partial, or reworded correction. A positive closure check cannot approve or replace a fresh lane. A primed run is different: there a lane that filed findings in the previous round, `BLOCK` or `REVISE`, is an official lane of the next round and its verdict counts. Its package is the fresh lane's package for the complete current plan, with the round files `block` wrote added as history — what the plan said and what every lane found — and not as the scope of the review, because its verdict binds to the whole review hash. It reports findings on the whole plan and files them like any lane; a correction it judges not closed or only reworded is one of those findings, since its report has no other place for a disposition. A lane that filed nothing still gets a fresh lane. A negative closure check remains blocking evidence and stays hidden from fresh reviewers.
 
-Its answer is one disposition per finding it was handed, recorded with `revised --closure`:
+The closure check's answer is one disposition per finding it was handed, recorded with `revised --closure`:
 
 ```markdown
 - Finding: <the claim it answers>
