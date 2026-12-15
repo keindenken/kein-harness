@@ -1,13 +1,11 @@
 #!/usr/bin/env sh
 #: Feed the standing-prompt guard the edits it must refuse and the ones it must not, and fail if either side moved.
 #
-# The guard is a PreToolUse hook that refuses an edit of an instruction file until the agent making it has read `prompts/standing-prompt.md`, and a PostToolUse hook on Read that records the read. Whether Claude Code sends `agent_id` on a subagent's Write and Edit events is a live measurement (the findings store); everything here is synthetic hook input.
-# The refused and allowed halves together are the discrimination: a no-op hook fails every refused case, and a hook that refuses forever fails every allowed one. Markers go to a scratch TMPDIR, so no case sees another's read.
+# The guard is a PreToolUse hook that refuses an edit of an instruction file until the agent making it has invoked the `kein:standing-prompt` skill, and a PostToolUse hook on Skill that records the invocation. Whether Claude Code sends `agent_id` on a subagent's Write, Edit and Skill events is a live measurement (the findings store); everything here is synthetic hook input.
+# The refused and allowed halves together are the discrimination: a no-op hook fails every refused case, and a hook that refuses forever fails every allowed one. Markers go to a scratch TMPDIR, so no case sees another's invocation.
 set -eu
 
 GUARD="${KEIN_ROOT:?}/hooks/standing-prompt-guard.py"
-# The guard names the rule by its resolved path, so the expectation is resolved too (macOS keeps /var behind /private/var).
-RULE="$(cd "$KEIN_ROOT/prompts" && pwd -P)/standing-prompt.md"
 failures=0
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -15,12 +13,12 @@ ERRF="$tmp/stderr"
 export TMPDIR="$tmp/scratch"
 mkdir -p "$TMPDIR"
 
-# call <mode> <session> <agent|-> <tool> <path>: one hook payload piped to the guard, its stderr left in $ERRF. The guard under test is $UNDER, else the plugin's own.
+# call <mode> <session> <agent|-> <tool> <path or skill>: one hook payload piped to the guard, its stderr left in $ERRF. A Skill call carries its name in `skill`, any other tool a path in `file_path`. The guard under test is $UNDER, else the plugin's own.
 call() {
   python3 -c '
 import json, os, sys
 mode, session, agent, tool, path = sys.argv[1:6]
-payload = {"tool_name": tool, "tool_input": {"file_path": path}, "session_id": session, "cwd": os.environ.get("CALL_CWD", "/w"), "hook_event_name": "PreToolUse" if mode == "guard" else "PostToolUse"}
+payload = {"tool_name": tool, "tool_input": {"skill": path} if tool == "Skill" else {"file_path": path}, "session_id": session, "cwd": os.environ.get("CALL_CWD", "/w"), "hook_event_name": "PreToolUse" if mode == "guard" else "PostToolUse"}
 if agent != "-":
     payload["agent_id"] = agent
 print(json.dumps(payload))' "$@" | "${PY:-python3}" "${UNDER:-$GUARD}" "$1" 2>"$ERRF" || return $?
@@ -32,60 +30,66 @@ raw() { printf '%s' "$1" | "${PY:-python3}" "${UNDER:-$GUARD}" "$2" 2>"$ERRF" ||
 refuse() {
   label=$1; shift; rc=$(status guard "$@")
   if [ "$rc" -ne 2 ]; then printf 'check-standing-prompt-guard: %s exited %s, not 2\n' "$label" "$rc" >&2; failures=$((failures + 1))
-  elif [ "$(wc -l < "$ERRF" | tr -d ' ')" -ne 1 ] || ! grep -qF "Read ${RULE_UNDER:-$RULE} first" "$ERRF"; then
-    printf 'check-standing-prompt-guard: %s was refused without the one-line pointer to the rule by absolute path: %s\n' "$label" "$(cat "$ERRF")" >&2; failures=$((failures + 1))
+  elif [ "$(wc -l < "$ERRF" | tr -d ' ')" -ne 1 ] || ! grep -qF 'Invoke the `kein:standing-prompt` skill first' "$ERRF" || grep -q '/' "$ERRF"; then
+    printf 'check-standing-prompt-guard: %s was refused without the one-line pointer to the skill, or with a path in it: %s\n' "$label" "$(cat "$ERRF")" >&2; failures=$((failures + 1))
   fi
 }
 allow() { label=$1; shift; rc=$(status guard "$@"); [ "$rc" -eq 0 ] || { printf 'check-standing-prompt-guard: %s exited %s, not 0\n' "$label" "$rc" >&2; failures=$((failures + 1)); }; }
-# read_rule <session> <agent|-> [path]: the agent reads the rule, or another file.
-read_rule() { s=$1; a=$2; shift 2; rc=$(status seen "$s" "$a" Read "${1:-${RULE_UNDER:-$RULE}}"); [ "$rc" -eq 0 ] || { printf 'check-standing-prompt-guard: the seen hook exited %s, not 0\n' "$rc" >&2; failures=$((failures + 1)); }; }
+# invoke_skill <session> <agent|-> [skill]: the agent invokes the standing-prompt skill, or another skill.
+invoke_skill() { s=$1; a=$2; shift 2; rc=$(status seen "$s" "$a" Skill "${1-kein:standing-prompt}"); [ "$rc" -eq 0 ] || { printf 'check-standing-prompt-guard: the seen hook exited %s, not 0\n' "$rc" >&2; failures=$((failures + 1)); }; }
 fresh() { rm -rf "$TMPDIR"; mkdir -p "$TMPDIR"; }
 
-# Every glob in the rule's frontmatter, and names that only look like them.
+# Every glob in standing-prompt-paths.txt, and names that only look like them.
 for p in /w/AGENTS.md /w/sub/AGENTS.md /w/CLAUDE.md /w/CLAUDE.local.md /w/p/skills/x/SKILL.md /w/.claude/rules/a.md /w/.claude/rules/deep/a.txt /w/plugin/prompts/lead.md /w/plugin/prompts/a/b.md /w/.agents/kein/prompt/x.md; do
-  fresh; refuse "an edit of $p before the read" s1 - Edit "$p"
+  fresh; refuse "an edit of $p before the invocation" s1 - Edit "$p"
 done
 for p in /w/src/app.py /w/AGENTS.mdx /w/docs/agents.md /w/NOTES.md /w/prompts.md /w/plugin/prompts/x.txt /w/.claude/settings.json /w/MySKILL.md /w/README.md; do
   fresh; allow "an edit of $p, which no glob matches" s1 - Edit "$p"
 done
 
 # Each editing tool is held; Read is not.
-fresh; refuse "a Write of a new SKILL.md before the read" s1 - Write /w/new/SKILL.md
-fresh; refuse "a MultiEdit of AGENTS.md before the read" s1 - MultiEdit /w/AGENTS.md
+fresh; refuse "a Write of a new SKILL.md before the invocation" s1 - Write /w/new/SKILL.md
+fresh; refuse "a MultiEdit of AGENTS.md before the invocation" s1 - MultiEdit /w/AGENTS.md
 fresh; rc=$(status guard s1 - Read /w/AGENTS.md); [ "$rc" -eq 0 ] || { printf 'check-standing-prompt-guard: the guard refused a Read of AGENTS.md\n' >&2; failures=$((failures + 1)); }
 fresh; rc=$(status guard s1 - NotebookEdit /w/AGENTS.md); [ "$rc" -eq 0 ] || { printf 'check-standing-prompt-guard: the guard refused a tool it is not registered on\n' >&2; failures=$((failures + 1)); }
 
-# Reading the rule clears it, for that agent and for the tools alike.
-fresh; read_rule s1 -
-allow "an Edit of AGENTS.md after the read" s1 - Edit /w/AGENTS.md
-allow "a Write of a SKILL.md after the read" s1 - Write /w/new/SKILL.md
-allow "a second Edit after the read" s1 - Edit /w/CLAUDE.md
+# Invoking the skill clears it, for that agent and for the tools alike.
+fresh; invoke_skill s1 -
+allow "an Edit of AGENTS.md after the invocation" s1 - Edit /w/AGENTS.md
+allow "a Write of a SKILL.md after the invocation" s1 - Write /w/new/SKILL.md
+allow "a second Edit after the invocation" s1 - Edit /w/CLAUDE.md
 
-# Reading something else does not, and neither does a rule that sits elsewhere.
-fresh; read_rule s1 - /w/AGENTS.md
-refuse "an Edit of AGENTS.md after reading AGENTS.md" s1 - Edit /w/AGENTS.md
-mkdir -p "$tmp/other/prompts"; cp "$RULE" "$tmp/other/prompts/standing-prompt.md"
-read_rule s1 - "$tmp/other/prompts/standing-prompt.md"
-refuse "an Edit of AGENTS.md after reading another copy of the rule" s1 - Edit /w/AGENTS.md
-# A Read of the rule through a symlink is a read of the rule.
-ln -s "$RULE" "$tmp/link.md"
-read_rule s1 - "$tmp/link.md"
-allow "an Edit of AGENTS.md after reading the rule through a symlink" s1 - Edit /w/AGENTS.md
-# A tool other than Read does not record one.
-fresh; rc=$(status seen s1 - Edit "$RULE"); [ "$rc" -eq 0 ] || { printf 'check-standing-prompt-guard: seen exited %s on an Edit\n' "$rc" >&2; failures=$((failures + 1)); }
-refuse "an Edit of AGENTS.md after an Edit event named the rule" s1 - Edit /w/AGENTS.md
+# The skill is written as the model wrote it: with the plugin's prefix or bare, with a leading slash, in any case.
+for name in kein:standing-prompt standing-prompt /kein:standing-prompt Kein:Standing-Prompt ' kein:standing-prompt '; do
+  fresh; invoke_skill s1 - "$name"
+  allow "an Edit of AGENTS.md after invoking the skill as '$name'" s1 - Edit /w/AGENTS.md
+done
+# Invoking another skill does not, nor does a name that only looks like it.
+for name in kein:instructions kein:standing-prompt-x other:standing-prompt kein: ''; do
+  fresh; invoke_skill s1 - "$name"
+  refuse "an Edit of AGENTS.md after invoking '$name'" s1 - Edit /w/AGENTS.md
+done
+# A Read of anything does not record one, the skill's own file included: the skill is the one way.
+fresh; rc=$(status seen s1 - Read "$KEIN_ROOT/skills/standing-prompt/SKILL.md"); [ "$rc" -eq 0 ] || { printf 'check-standing-prompt-guard: seen exited %s on a Read\n' "$rc" >&2; failures=$((failures + 1)); }
+refuse "an Edit of AGENTS.md after a Read of the skill's file" s1 - Edit /w/AGENTS.md
+# A tool other than Skill does not record one, whatever its input names.
+fresh; rc=$(status seen s1 - Edit kein:standing-prompt); [ "$rc" -eq 0 ] || { printf 'check-standing-prompt-guard: seen exited %s on an Edit\n' "$rc" >&2; failures=$((failures + 1)); }
+refuse "an Edit of AGENTS.md after an Edit event named the skill" s1 - Edit /w/AGENTS.md
+# A Skill call with no skill name records nothing.
+fresh; raw '{"tool_name": "Skill", "tool_input": {}, "session_id": "s1"}' seen
+refuse "an Edit of AGENTS.md after a Skill call with no name" s1 - Edit /w/AGENTS.md
 
-# The key is the session and the agent: a subagent is told on its own, and the lead's read does not stand for it.
-fresh; read_rule s1 -
-allow "the lead, after its own read" s1 - Edit /w/AGENTS.md
-refuse "a subagent whose lead has read the rule" s1 a1 Edit /w/AGENTS.md
-read_rule s1 a1
-allow "that subagent, after its own read" s1 a1 Edit /w/AGENTS.md
+# The key is the session and the agent: a subagent is told on its own, and the lead's invocation does not stand for it.
+fresh; invoke_skill s1 -
+allow "the lead, after its own invocation" s1 - Edit /w/AGENTS.md
+refuse "a subagent whose lead has invoked the skill" s1 a1 Edit /w/AGENTS.md
+invoke_skill s1 a1
+allow "that subagent, after its own invocation" s1 a1 Edit /w/AGENTS.md
 refuse "a second subagent of the same session" s1 a2 Edit /w/AGENTS.md
 refuse "another session's lead" s2 - Edit /w/AGENTS.md
-fresh; read_rule s1 a1
-refuse "the lead, after only a subagent read the rule" s1 - Edit /w/AGENTS.md
-allow "the subagent that read it" s1 a1 Edit /w/AGENTS.md
+fresh; invoke_skill s1 a1
+refuse "the lead, after only a subagent invoked the skill" s1 - Edit /w/AGENTS.md
+allow "the subagent that invoked it" s1 a1 Edit /w/AGENTS.md
 
 # A relative path is read against the payload's cwd, which is /w here.
 fresh; refuse "a relative AGENTS.md" s1 - Edit AGENTS.md
@@ -125,23 +129,22 @@ for v in 0 false off OFF; do fresh; KEIN_STANDING_PROMPT_GUARD=$v allow "an edit
 fresh; KEIN_STANDING_PROMPT_GUARD=1 refuse "an edit with KEIN_STANDING_PROMPT_GUARD=1" s1 - Edit /w/AGENTS.md
 fresh; KEIN_STANDING_PROMPT_GUARD= refuse "an edit with KEIN_STANDING_PROMPT_GUARD empty" s1 - Edit /w/AGENTS.md
 
-# The globs come from the rule's own frontmatter: in a plugin copy whose list is one other name, that name is held and AGENTS.md is not.
+# The globs come from standing-prompt-paths.txt beside the hook: in a copy whose list is one other name, that name is held and AGENTS.md is not, and comment and blank lines are not globs.
 copy="$tmp/copy"
-mkdir -p "$copy/hooks" "$copy/prompts"
+mkdir -p "$copy/hooks"
 cp "$GUARD" "$copy/hooks/"
-printf -- '---\npaths:\n  - "**/ONLY.md"\n---\n\nrule\n' > "$copy/prompts/standing-prompt.md"
+printf '# a comment\n\n**/ONLY.md\n' > "$copy/hooks/standing-prompt-paths.txt"
 UNDER="$copy/hooks/standing-prompt-guard.py"
-RULE_UNDER="$(cd "$copy/prompts" && pwd -P)/standing-prompt.md"
-fresh; refuse "a copy whose rule lists ONLY.md, an edit of ONLY.md" s1 - Edit /w/ONLY.md
-fresh; allow "a copy whose rule lists ONLY.md, an edit of AGENTS.md" s1 - Edit /w/AGENTS.md
-fresh; read_rule s1 -
-allow "a copy whose rule lists ONLY.md, an edit of ONLY.md after the read" s1 - Edit /w/ONLY.md
-# A rule with no paths list, and a missing rule, hold nothing.
-printf -- '---\nname: x\n---\n\nrule\n' > "$copy/prompts/standing-prompt.md"
-fresh; allow "a copy whose rule has no paths list" s1 - Edit /w/AGENTS.md
-rm "$copy/prompts/standing-prompt.md"
-fresh; allow "a copy with no rule file" s1 - Edit /w/AGENTS.md
-unset UNDER RULE_UNDER
+fresh; refuse "a copy whose list holds ONLY.md, an edit of ONLY.md" s1 - Edit /w/ONLY.md
+fresh; allow "a copy whose list holds ONLY.md, an edit of AGENTS.md" s1 - Edit /w/AGENTS.md
+fresh; invoke_skill s1 -
+allow "a copy whose list holds ONLY.md, an edit of ONLY.md after the invocation" s1 - Edit /w/ONLY.md
+# A list with no globs, and a missing list, hold nothing.
+printf '# nothing\n\n' > "$copy/hooks/standing-prompt-paths.txt"
+fresh; allow "a copy whose list has no globs" s1 - Edit /w/AGENTS.md
+rm "$copy/hooks/standing-prompt-paths.txt"
+fresh; allow "a copy with no list" s1 - Edit /w/AGENTS.md
+unset UNDER
 
 # A marker directory that cannot be made lets the edit through, since the agent could never clear a refusal there.
 fresh; : > "$TMPDIR/kein-standing-prompt-$(id -u)"
@@ -154,12 +157,12 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 fresh
 
-# A marker more than a week old is removed when a read writes a new one, and a recent one stays.
-read_rule s1 -
+# A marker more than a week old is removed when an invocation writes a new one, and a recent one stays.
+invoke_skill s1 -
 dir="$TMPDIR/kein-standing-prompt-$(id -u)"
 : > "$dir/old"; : > "$dir/recent"
 python3 -c 'import os,sys,time; t=time.time()-8*86400; os.utime(sys.argv[1], (t, t))' "$dir/old"
-read_rule s9 -
+invoke_skill s9 -
 if [ -e "$dir/old" ] || [ ! -e "$dir/recent" ]; then printf 'check-standing-prompt-guard: a stale marker was kept, or a recent one removed\n' >&2; failures=$((failures + 1)); fi
 
 # An unreadable payload is not a refusal.
@@ -172,9 +175,9 @@ rc=0; raw '{"tool_name": "Edit", "tool_input": "x"}' guard || rc=$?; [ "$rc" -eq
 
 # Plain `python3` on PATH is what hooks.json runs, and on stock macOS that is 3.9.
 if [ -x /usr/bin/python3 ]; then
-  fresh; PY=/usr/bin/python3 refuse "under /usr/bin/python3, an edit before the read" s1 - Edit /w/AGENTS.md
-  PY=/usr/bin/python3 read_rule s1 -
-  PY=/usr/bin/python3 allow "under /usr/bin/python3, an edit after the read" s1 - Edit /w/AGENTS.md
+  fresh; PY=/usr/bin/python3 refuse "under /usr/bin/python3, an edit before the invocation" s1 - Edit /w/AGENTS.md
+  PY=/usr/bin/python3 invoke_skill s1 -
+  PY=/usr/bin/python3 allow "under /usr/bin/python3, an edit after the invocation" s1 - Edit /w/AGENTS.md
 fi
 
 # hooks.json registers the guard once on each event.
@@ -183,10 +186,10 @@ import json, sys
 hooks = json.load(open(sys.argv[1]))["hooks"]
 def registered(event, mode):
     return [e["matcher"] for e in hooks[event] for h in e["hooks"] if h["command"].endswith('hooks/standing-prompt-guard.py" ' + mode)]
-sys.exit(0 if registered("PreToolUse", "guard") == ["Write|Edit|MultiEdit"] and registered("PostToolUse", "seen") == ["Read"] else 1)
+sys.exit(0 if registered("PreToolUse", "guard") == ["Write|Edit|MultiEdit"] and registered("PostToolUse", "seen") == ["Skill"] else 1)
 PY
 then
-  printf 'check-standing-prompt-guard: hooks.json does not register guard once on Write|Edit|MultiEdit and seen once on Read\n' >&2; failures=$((failures + 1))
+  printf 'check-standing-prompt-guard: hooks.json does not register guard once on Write|Edit|MultiEdit and seen once on Skill\n' >&2; failures=$((failures + 1))
 fi
 
 if [ "$failures" -ne 0 ]; then

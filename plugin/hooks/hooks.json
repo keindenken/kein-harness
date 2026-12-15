@@ -97,7 +97,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Read",
+        "matcher": "Skill",
         "hooks": [
           {
             "type": "command",
