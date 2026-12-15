@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 #: Feed the standing-prompt guard the edits it must refuse and the ones it must not, and fail if either side moved.
 #
-# The guard is a PreToolUse hook that refuses an edit of an instruction file until the agent making it has invoked the `kein:standing-prompt` skill, and a PostToolUse hook on Skill that records the invocation. Whether Claude Code sends `agent_id` on a subagent's Write, Edit and Skill events is a live measurement (the findings store); everything here is synthetic hook input.
+# The guard is a PreToolUse hook that refuses an edit of an instruction file until the agent making it has invoked the `kein:standing-prompt` skill, or has been refused twice for that file, and a PostToolUse hook on Skill that records the invocation. Whether Claude Code sends `agent_id` on a subagent's Write, Edit and Skill events is a live measurement (the findings store); everything here is synthetic hook input.
 # The refused and allowed halves together are the discrimination: a no-op hook fails every refused case, and a hook that refuses forever fails every allowed one. Markers go to a scratch TMPDIR, so no case sees another's invocation.
 set -eu
 
@@ -79,15 +79,42 @@ refuse "an Edit of AGENTS.md after an Edit event named the skill" s1 - Edit /w/A
 fresh; raw '{"tool_name": "Skill", "tool_input": {}, "session_id": "s1"}' seen
 refuse "an Edit of AGENTS.md after a Skill call with no name" s1 - Edit /w/AGENTS.md
 
-# A session that cannot invoke the skill (no Skill tool) would be refused forever, so a key is refused twice and the third attempt passes; the count is per key, and invoking the skill still clears at once.
+# A session that cannot invoke the skill (no Skill tool) would be refused forever, so each file of a key is refused twice and its third attempt passes; the count is per file, and invoking the skill still clears at once.
 fresh
 refuse "the first attempt of an agent that never invokes the skill" s1 - Edit /w/AGENTS.md
 refuse "the second attempt of an agent that never invokes the skill" s1 - Edit /w/AGENTS.md
 allow "the third attempt of an agent that never invokes the skill" s1 - Edit /w/AGENTS.md
-allow "the fourth attempt of an agent that never invokes the skill" s1 - Edit /w/CLAUDE.md
+allow "the fourth attempt at that file of an agent that never invokes the skill" s1 - Edit /w/AGENTS.md
+refuse "a first attempt at another file of that agent, which has its own count" s1 - Edit /w/CLAUDE.md
 refuse "another agent's first attempt, which the count of the first does not cover" s1 a1 Edit /w/AGENTS.md
 invoke_skill s1 a1
 allow "that agent's second attempt, right after invoking, with its count still below the cap" s1 a1 Edit /w/AGENTS.md
+# An agent that has the Skill tool can send several edits in one message, which run back to back with no turn between them: every file of such a batch is refused, and one invocation then clears all of them.
+fresh
+refuse "the first file of a batch of edits" s1 - Edit /w/a/SKILL.md
+refuse "the second file of that batch" s1 - Edit /w/b/SKILL.md
+refuse "the third file of that batch" s1 - Edit /w/c/SKILL.md
+refuse "a fourth file of that batch" s1 - Edit /w/d/AGENTS.md
+invoke_skill s1 -
+allow "the first file of the batch after the invocation" s1 - Edit /w/a/SKILL.md
+allow "the last file of the batch after the invocation" s1 - Edit /w/d/AGENTS.md
+# A count file that cannot be written lets the edit through (root writes anywhere, so the case does not run as root).
+if [ "$(id -u)" -ne 0 ]; then
+  fresh; dir="$TMPDIR/kein-standing-prompt-$(id -u)"; mkdir -p "$dir"
+  refuse "the first attempt, which writes the count file" s1 - Edit /w/AGENTS.md
+  for f in "$dir"/*.told; do chmod 0400 "$f"; done
+  allow "an attempt whose count file cannot be written" s1 - Edit /w/AGENTS.md
+  for f in "$dir"/*.told; do chmod 0600 "$f"; done
+  # ... and one that cannot be read.
+  fresh; dir="$TMPDIR/kein-standing-prompt-$(id -u)"; mkdir -p "$dir"
+  refuse "the first attempt, which writes the count file to be made unreadable" s1 - Edit /w/AGENTS.md
+  for f in "$dir"/*.told; do chmod 0000 "$f"; done
+  allow "an attempt whose count file cannot be read" s1 - Edit /w/AGENTS.md
+  for f in "$dir"/*.told; do chmod 0600 "$f"; done
+fi
+# A path with a byte that is not UTF-8 (a lone surrogate in JSON, which Python reads back as that byte) is counted and refused like any other, and must not crash the hook: exit 1 prints a traceback.
+fresh; rc=0; raw '{"tool_name": "Edit", "tool_input": {"file_path": "/w/\udcff/AGENTS.md"}, "session_id": "s1", "cwd": "/w"}' guard || rc=$?
+[ "$rc" -eq 2 ] || { printf 'check-standing-prompt-guard: a path with a lone surrogate exited %s, not 2\n' "$rc" >&2; failures=$((failures + 1)); }
 # Housekeeping never changes the decision: an entry in the marker folder that cannot be removed (a stale directory) leaves the first two attempts refused.
 fresh; mkdir -p "$TMPDIR/kein-standing-prompt-$(id -u)/stale-dir"
 python3 -c 'import os,sys,time; t=time.time()-8*86400; os.utime(sys.argv[1], (t, t))' "$TMPDIR/kein-standing-prompt-$(id -u)/stale-dir"
