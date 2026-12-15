@@ -77,6 +77,8 @@ ocs state ralplan approved <plan.md> [--run-root <run-root>]  # exit 0 when the 
 
 `--next <text>` overrides `next_action` on every command above but `close` and `abort`.
 
+The run directory also holds files that are not state. `block` writes `round-<n>-plan.md` and `round-<n>-findings.json` for the round it blocked, and the lead may write `round-<n>-briefing.md` beside them: a change summary for a primed lane, per finding of round `n` what was wrong, what changed and where, handed over as history with the other two and never worded as what to check (`review-contract.md`, Revision and closure). It is the lead's file, so no command writes, reads or validates it, and a run without it is not incomplete.
+
 ## Filed reports
 
 A review lane files its report with `file-report`, which validates it with the checks `block` and `approve` run, writes it to `<run dir>/lane-reports/round-<N>/<lane key>.json` (the key encoded as one path component, `%3A` for `:`), and prints one line, `<lane key> <VERDICT> findings=<n> blocking=<b>`. It reads `state.json` to check the phase, the roster and the review hash, and writes nothing to it. The input is exactly one JSON object, or text holding exactly one fenced `json` block, which is how a Codex response arrives:
