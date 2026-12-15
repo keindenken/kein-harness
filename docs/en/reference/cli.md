@@ -22,6 +22,7 @@ ocs <command> [args...]
 | [`cleanroom`](#ocs-cleanroom) | Run Claude Code or Codex in a clean room: a folder whose session sees only that folder. |
 | [`doctor`](#ocs-doctor) | Report how the harness resolved itself in the current session. |
 | [`home-run`](#ocs-home-run) | Bind this Orca pane to its own home Run, creating it once, so mail reaches the lead before its first lane and after every one. |
+| [`report-back`](#ocs-report-back) | Send a run's result to the session that tossed it, when the input document names one in a `report-to:` line. |
 | [`state`](#ocs-state) | Run a workflow's state machine. |
 | [`state-dir`](#ocs-state-dir) | Print (and create) a kein state directory for the current project. |
 | [`team`](#ocs-team) | Add one supervised teammate from another vendor's CLI as a canonical role. |
@@ -134,6 +135,16 @@ ocs home-run [--hook]
 Binds this Orca terminal to its own home Run, creating it once, so that mail addressed to the terminal reaches the lead before its first lane and after every one. The record of the terminal's home Run is kept outside any repository, in `${XDG_STATE_HOME:-~/.local/state}/kein/orca-home/<terminal handle>`, because a pane outlives the worktree a lead happens to be in. Outside Orca (no `ORCA_TERMINAL_HANDLE`) there is nothing to bind and it exits 0.
 
 `--hook` is how the `SessionStart` hook calls it. With `--hook` it prints nothing, acts only for an interactive session (`CLAUDE_CODE_ENTRYPOINT` is `cli`), and rebinds only a pane that is unbound or left on a kein Run, so it does not take the binding from a Run that Orca's own orchestration loop is coordinating. `ocs team` calls it without `--hook` to rebind the pane after the dispatch attaches, after it acknowledges the lane's completion, and on exit after the lane's Run was created. `-h` prints the usage.
+
+### ocs report-back
+
+```sh
+ocs report-back <input document> --status <word> --body-file <file> [--slug <slug>]
+```
+
+Sends the report of a run that was tossed to the session that tossed it. The session is named by the `report-to: <handle>` line `/kein:toss` writes above the input document's first `## ` heading, which the command reads with `ocs state ralplan header-line --get`. It sends `orca orchestration send --to <handle> --type status`, with the subject `<slug>: <status>` and the file's text as the body; the slug defaults to the document's file name without `.md`.
+
+A document with no `report-to:` line is not an error: nobody is waiting, so the command prints a notice, sends nothing and exits 0. That lets ralplan, execute and fsd call it at the end of every run without testing for the line first. An unreadable document or a missing `--status` or `--body-file` exits 2, and a missing `orca` exits 1.
 
 ### ocs state
 

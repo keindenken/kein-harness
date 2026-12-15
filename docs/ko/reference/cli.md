@@ -22,6 +22,7 @@ ocs <command> [args...]
 | [`cleanroom`](#ocs-cleanroom) | Run Claude Code or Codex in a clean room: a folder whose session sees only that folder. |
 | [`doctor`](#ocs-doctor) | Report how the harness resolved itself in the current session. |
 | [`home-run`](#ocs-home-run) | Bind this Orca pane to its own home Run, creating it once, so mail reaches the lead before its first lane and after every one. |
+| [`report-back`](#ocs-report-back) | Send a run's result to the session that tossed it, when the input document names one in a `report-to:` line. |
 | [`state`](#ocs-state) | Run a workflow's state machine. |
 | [`state-dir`](#ocs-state-dir) | Print (and create) a kein state directory for the current project. |
 | [`team`](#ocs-team) | Add one supervised teammate from another vendor's CLI as a canonical role. |
@@ -134,6 +135,16 @@ ocs home-run [--hook]
 이 Orca 터미널을 자신의 홈 런에 묶고(한 번만 만듭니다), 터미널로 가는 메일이 리드의 첫 레인 전에도, 모든 레인 뒤에도 리드에게 닿게 합니다. 터미널의 홈 런 기록은 리포지토리 밖의 `${XDG_STATE_HOME:-~/.local/state}/kein/orca-home/<terminal handle>`에 둡니다. 창(pane)은 리드가 있게 된 워크트리보다 오래 살기 때문입니다. Orca 밖(`ORCA_TERMINAL_HANDLE` 없음)에서는 묶을 것이 없어 0으로 종료합니다.
 
 `--hook`은 `SessionStart` 훅이 호출하는 방식입니다. `--hook`이 있으면 아무것도 출력하지 않고, 대화형 세션(`CLAUDE_CODE_ENTRYPOINT`가 `cli`)에서만 동작하며, 묶이지 않았거나 kein 런에 남겨진 창만 다시 묶으므로, Orca 자체의 오케스트레이션 루프가 조율 중인 런에서 바인딩을 가져가지 않습니다. `ocs team`은 `--hook` 없이 이것을 호출해, 디스패치가 붙은 뒤, 레인의 완료를 확인한 뒤, 레인의 런이 만들어졌다면 종료 시에 창을 다시 묶습니다. `-h`는 사용법을 출력합니다.
+
+### ocs report-back
+
+```sh
+ocs report-back <input document> --status <word> --body-file <file> [--slug <slug>]
+```
+
+토스된 런의 보고를 그 런을 토스한 세션에 보냅니다. 세션은 `/kein:toss`가 입력 문서의 첫 `## ` 제목 위에 써 두는 `report-to: <handle>` 줄이 가리키며, 명령은 이 줄을 `ocs state ralplan header-line --get`으로 읽습니다. `orca orchestration send --to <handle> --type status`로 보내고, 제목은 `<slug>: <status>`, 본문은 파일의 내용입니다. slug를 생략하면 문서의 파일 이름에서 `.md`를 뺀 값을 씁니다.
+
+`report-to:` 줄이 없는 문서는 오류가 아닙니다. 기다리는 세션이 없으므로 명령은 안내 한 줄을 출력하고 아무것도 보내지 않은 채 0으로 종료합니다. 그래서 ralplan, execute, fsd가 줄이 있는지 따로 확인하지 않고 모든 런의 끝에서 이 명령을 부를 수 있습니다. 읽을 수 없는 문서나 빠진 `--status`·`--body-file`은 2로, `orca`가 없으면 1로 종료합니다.
 
 ### ocs state
 

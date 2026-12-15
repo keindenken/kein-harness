@@ -82,7 +82,7 @@ Eval run directories are created in the hub's `../eval/`, which is outside the r
 | `check-spawn-guard` | Feed the spawn guard the worker calls it must refuse and the ones it must not, and fail if either side moved. |
 | `check-stage-flags` | Fail when fsd's `STAGE_FLAGS` table, its `STAGE_FLAG_ALIASES` and the `argument-hint` lines of interview, ralplan, execute and fsd disagree on which stage takes which flag or what value it takes. |
 | `check-standing-prompt-guard` | Feed the standing-prompt guard the edits of instruction files it must refuse until the agent has invoked the `kein:standing-prompt` skill and the ones it must not, each agent keyed on its own, and fail if either side moved. |
-| `check-toss` | Drive `toss.sh` through its modes, bundled flags, refusals, the ralplan-then-execute chain and `--in` under a stub orca, and fail if any of them stops holding. |
+| `check-toss` | Drive `toss.sh` through its modes, bundled flags, refusals, the ralplan-then-execute chain, `--in` and `ocs report-back` under a stub orca, and fail if any of them stops holding. |
 | `check-waiver-lock` | Feed the waiver lock the typed lines that open it and the Bash calls it must refuse, and fail if either side moved. |
 | `eval` | Run an A/B evaluation of skill variants against a pinned fixture, or a graded case with `--case`. |
 | `render-agents` | Render the canonical role library into a vendor's agent definitions. |

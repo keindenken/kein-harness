@@ -1,0 +1,44 @@
+#!/usr/bin/env sh
+#: Send a run's result to the session that tossed it, when the input document names one in a `report-to:` line. Usage: ocs report-back <input document> --status <word> --body-file <file> [--slug <slug>]
+#
+# A session that tossed a run waits on its report, and the document the run started from says who: a `report-to: <handle>` line above its first `## ` heading, written by `toss.sh`.
+# The line is read with the ralplan state machine's `header-line --get`, the same reader `toss.sh` uses, so a document with no such line is not an error here: nobody is waiting, nothing is sent, and the command exits 0 with a notice, which lets every skill call it unconditionally.
+# The subject is `<slug>: <status>`, the slug defaulting to the document's file name without `.md`.
+set -eu
+
+usage() {
+  printf 'usage: ocs report-back <input document> --status <word> --body-file <file> [--slug <slug>]\n' >&2
+  exit "${1:-2}"
+}
+die() { printf 'ocs report-back: %s\n' "$1" >&2; exit "${2:-2}"; }
+
+doc='' status='' body_file='' slug=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -h|--help) usage 0 ;;
+    --status)    [ $# -ge 2 ] || die "--status takes a word"; status=$2; shift 2 ;;
+    --body-file) [ $# -ge 2 ] || die "--body-file takes a path"; body_file=$2; shift 2 ;;
+    --slug)      [ $# -ge 2 ] || die "--slug takes a word"; slug=$2; shift 2 ;;
+    -*) die "unknown option $1" ;;
+    *)  [ -z "$doc" ] || die "one input document only"; doc=$1; shift ;;
+  esac
+done
+[ -n "$doc" ] || usage
+[ -n "$status" ] || die "--status is required"
+[ -n "$body_file" ] || die "--body-file is required"
+[ -f "$doc" ] || die "no such file: $doc"
+[ -f "$body_file" ] || die "no such file: $body_file"
+
+handle=$(python3 "$KEIN_ROOT/skills/ralplan/scripts/state.py" header-line "$doc" report-to --get) || die "cannot read $doc" 2
+if [ -z "$handle" ]; then
+  printf 'ocs report-back: %s carries no report-to: line, so nothing was sent\n' "$doc"
+  exit 0
+fi
+
+if [ -z "$slug" ]; then
+  slug=$(basename "$doc")
+  slug=${slug%.md}
+fi
+command -v orca >/dev/null 2>&1 || die "orca is not on PATH, so the report to $handle was not sent" 1
+# The `=` form and `--body-file` keep a value that starts with `--` (a subject from such a slug, a markdown body opening with a `---` rule) from being read by Orca's parser as the next flag.
+orca orchestration send --to="$handle" --type status --subject="$slug: $status" --body-file "$body_file"

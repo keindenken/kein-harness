@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-#: Drive toss.sh through its modes, bundled flags, refusals, the ralplan-then-execute chain and `--in` under a stub orca, and fail if any of them stops holding; --list prints its sections and --only <name>[,<name>...] runs just those.
+#: Drive toss.sh through its modes, bundled flags, refusals, the ralplan-then-execute chain, `--in` and `ocs report-back` under a stub orca, and fail if any of them stops holding; --list prints its sections and --only <name>[,<name>...] runs just those.
 #
 # Every case builds its own scratch git repository and a stub `orca` on PATH that answers `status`, `worktree create`, `agent launch` and `terminal list` and records every call, so toss.sh runs end to end without Orca.
 # The ralplan runs the approval gate reads are made with the real `ocs state ralplan`, and the routing lines are written by the same `header-line` subcommand toss.sh calls.
@@ -16,6 +16,8 @@ ROOT = Path(os.environ["KEIN_ROOT"])
 TOSS = ROOT / "skills" / "toss" / "scripts" / "toss.sh"
 TOSS_SKILL = ROOT / "skills" / "toss" / "SKILL.md"
 RALPLAN = ROOT / "skills" / "ralplan" / "scripts" / "state.py"
+REPORT_BACK = ROOT / "libexec" / "ocs-report-back"
+OCS = ROOT / "bin" / "ocs"
 SCRIPT_NAME = "check-toss"
 failures = []
 # `worktree create` makes a real worktree on a branch named for the slug; `agent launch` fails while ORCA_STUB_FAIL_LAUNCH names an existing file, and deletes the toss-then: lines of the file ORCA_STUB_STEAL names, as a second --then that got there first would.
@@ -43,6 +45,7 @@ case "$1" in
     [ -n "$ORCA_STUB_STEAL" ] && sed -i.bak '/^toss-then:/d' "$ORCA_STUB_STEAL"
     printf '{"ok":true,"result":{"outcome":{"handle":"term_%s"},"prompt":{"outcome":"sent"}}}\\n' "$(basename "$PWD")"
     ;;
+  orchestration) printf '%s\\0' "$@" > "$ORCA_STUB_LOG.argv" ;;
   terminal)
     [ "$2" = list ] && printf '{"ok":true,"result":{"terminals":[{"handle":"term_blank","title":"Terminal 1"}]}}\\n'
     ;;
@@ -526,6 +529,59 @@ def section_in():
     refused("-x --in over a plan whose run is open in that worktree", env, ["-x", "--in", str(env.repo), str(env.repo / PLAN)], "is not an approved plan", "p ", cwd=elsewhere.repo, extra=extra)
 
 
+def report_back(env, *args):
+    return subprocess.run(["sh", str(REPORT_BACK), *args], cwd=str(env.repo), env=env.environ({"KEIN_ROOT": str(ROOT)}), capture_output=True, text=True)
+
+
+def sends(env):
+    return [call for call in env.calls() if call.startswith("orchestration")]
+
+
+def last_send_argv(env):
+    """The words of the last `orchestration` call, one per argument, as the stub received them, so a regression that splits or merges a word shows."""
+    path = Path(f"{env.log}.argv")
+    return path.read_bytes().decode().split("\0")[:-1] if path.exists() else None
+
+
+def section_report_back():
+    """`ocs report-back` reads the document's report-to: line and sends the report there, or says nobody is waiting and sends nothing."""
+    env = Env("report-back")
+    plan = env.repo / PLAN
+    body = env.base / "body.txt"
+    body_text = "--- a body that opens with a rule\nand holds \"quotes\", $HOME and `ticks`\n"
+    body.write_text(body_text)
+    env.ralplan("header-line", str(plan), "report-to", "term_waiting")
+    result = report_back(env, str(plan), "--status", "approved", "--body-file", str(body))
+    expect("a document with a report-to: line", result, 0)
+    if last_send_argv(env) != ["orchestration", "send", "--to=term_waiting", "--type", "status", "--subject=p: approved", "--body-file", str(body)]:
+        fail(f"a document with a report-to: line sent the words {last_send_argv(env)}, not one status report to term_waiting with the subject 'p: approved' and the body file")
+    if len(sends(env)) != 1:
+        fail(f"a document with a report-to: line made {len(sends(env))} orchestration calls, not one")
+    result = report_back(env, str(plan), "--status", "blocked", "--slug", "--other-slug", "--body-file", str(body))
+    expect("an explicit slug that opens with --", result, 0)
+    if last_send_argv(env)[2:5] != ["--to=term_waiting", "--type", "status"] or last_send_argv(env)[5:6] != ["--subject=--other-slug: blocked"]:
+        fail(f"an explicit --slug sent the words {last_send_argv(env)}")
+    sent = len(sends(env))
+    env.ralplan("header-line", str(plan), "report-to")
+    result = report_back(env, str(plan), "--status", "approved", "--body-file", str(body))
+    expect("a document with no report-to: line", result, 0, "carries no report-to: line", stream="stdout")
+    if len(sends(env)) != sent:
+        fail(f"a document with no report-to: line sent {sends(env)[sent:]}")
+    result = report_back(env, str(env.repo / "missing.md"), "--status", "approved", "--body-file", str(body))
+    expect("an unreadable document", result, 2, "no such file")
+    result = report_back(env, str(plan), "--body-file", str(body))
+    expect("a missing --status", result, 2, "--status is required")
+    if len(sends(env)) != sent:
+        fail(f"a refused call sent {sends(env)[sent:]}")
+    if not re.search(r"^#: .*report-to", REPORT_BACK.read_text(), re.MULTILINE):
+        fail("ocs-report-back has no first `#:` summary line naming report-to")
+    path = f"{env.stub}{os.pathsep}/usr/bin{os.pathsep}/bin"
+    helped = subprocess.run(["sh", str(OCS), "help"], cwd=str(env.repo), env={**env.environ(), "PATH": path}, capture_output=True, text=True)
+    expect("ocs help", helped, 0, "report-back", stream="stdout")
+    if sorted(entry.name for entry in (ROOT / "bin").iterdir()) != ["ocs"]:
+        fail(f"plugin/bin holds {sorted(entry.name for entry in (ROOT / 'bin').iterdir())}, not only ocs")
+
+
 SECTIONS = [
     ("modes", section_modes),
     ("bundling", section_bundling),
@@ -534,6 +590,7 @@ SECTIONS = [
     ("then", section_then),
     ("hint", section_hint),
     ("in", section_in),
+    ("report-back", section_report_back),
 ]
 
 
@@ -567,7 +624,7 @@ def main():
         for message in failures:
             print(f"{SCRIPT_NAME}: {message}", file=sys.stderr)
         raise SystemExit(1)
-    print(f"{SCRIPT_NAME}: ran {', '.join(names)}; the modes, bundled flags, refusals, the ralplan-then-execute chain and --in all hold")
+    print(f"{SCRIPT_NAME}: ran {', '.join(names)}; the modes, bundled flags, refusals, the ralplan-then-execute chain, --in and report-back all hold")
 
 
 if __name__ == "__main__":
