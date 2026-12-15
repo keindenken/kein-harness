@@ -24,7 +24,7 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 | [handoff](#handoff) | `/kein:handoff` | `What will the next session be used for?` | user only | `handoff/YYMMDD-<slug>.md` |
 | [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | model or user | `AGENTS.md` and `CLAUDE.md`; with `--check`, nothing |
 | [interview](#interview) | `/kein:interview` | `[idea or problem to clarify]` | model or user | a ledger under `runs/interview/`, and `requirements/YYMMDD-<slug>.md` |
-| [onboard](#onboard) | `/kein:onboard` | `[status \| apply \| remove] [--step python\|rules\|hud] [--hud-segments LIST]` | user only | four places on the machine; see below |
+| [onboard](#onboard) | `/kein:onboard` | `[status \| apply \| remove] [--step python\|hud] [--hud-segments LIST]` | user only | three places on the machine; see below |
 | [paralplan](#paralplan) | `/kein:paralplan` | `[<requirements path \| topic> ...] [--reviewer claude\|codex[,...]] [--planner codex\|lead] [--primed] [--max-rounds <n>] [--execute '<flags>']` | user only | board state under `runs/paralplan/`, `requirements/YYMMDD-<slug>.md` for each topic, and what the runs it starts write (`plans/<slug>.md`, `runs/ralplan/`, the worktrees it tosses to) |
 | [ping](#ping) | `/kein:ping` | none | user only | nothing |
 | [plan](#plan) | `/kein:plan` | `<what to plan> [--planner codex\|lead]` | model or user | `plans/<slug>.md` |
@@ -160,21 +160,19 @@ It writes an active ledger at `runs/interview/<YYMMDD-HHMMSS>-<slug>/ledger.md`,
 
 ## onboard
 
-`/kein:onboard [status | apply | remove] [--step python|rules|hud] [--hud-segments LIST]` (user only)
+`/kein:onboard [status | apply | remove] [--step python|hud] [--hud-segments LIST]` (user only)
 
-Sets up a machine for the harness through `scripts/onboard.sh`. It has three steps, and each is idempotent:
+Sets up a machine for the harness through `scripts/onboard.sh`. It has two steps, and each is idempotent:
 
 - `python` checks that a `python3` of version 3.9 or newer is on PATH, and installs nothing. The harness's Python hooks (the prompt layers, the git guard, the spawn guard and the background-shell watcher) fail silently without it, so a `blocked` result comes with install guidance.
-- `rules` links the standing-prompt rule into the config home, so Claude Code reads it in every project.
 - `hud` puts a statusline HUD in front of Orca's and arms the plugin's already-registered `UserPromptSubmit` hook, which keeps the HUD there (the marker file `hud-enabled` is what arms it). The segments are `model`, `project`, `git`, `ctx`, `5h` and `wk`. `--hud-segments model,project,ctx,wk` selects which appear; the order is fixed. The skill asks the user which segments they want before the first `apply` of this step.
 
-`status` prints what is in place and is the first thing the skill runs. `remove` takes the setup out and leaves the plugin enabled; removing the `rules` step takes more than onboarding added, so it refuses without `--yes`.
+`status` prints what is in place and is the first thing the skill runs. `remove` takes the setup out and leaves the plugin enabled; `apply` and `remove` without `--step` also delete a leftover `<config home>/rules/kein-standing-prompt.md` link from earlier versions when it points at a `prompts/standing-prompt.md`, since a hook now delivers the standing-prompt rule.
 
-It writes four places, and `~/.claude/settings.json` is never one of them. `<config home>` is `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
+It writes three places, and `~/.claude/settings.json` is never one of them. `<config home>` is `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
 
 | Location | Content |
 | :--- | :--- |
-| `<config home>/rules/kein-standing-prompt.md` | a symlink to the plugin's `prompts/standing-prompt.md` |
 | `<config home>/kein/hud.json` | the HUD segments the user chose, written only when `--hud-segments` is given |
 | `<config home>/kein/onboard/` | the marker that arms the hook, the resolved plugin path, and a backup of Orca's statusline script |
 | `~/.orca/agent-hooks/claude-statusline.sh` | a block prepended in front of Orca's own relay |

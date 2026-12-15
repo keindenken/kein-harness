@@ -1,28 +1,23 @@
 #!/bin/sh
 #: Apply, report, or remove the machine setup the harness needs.
 #
-# Three steps, `python`, `rules` and `hud`, each idempotent and each reporting `applied`, `already`,
-# `skipped` or `removed` with a reason. Not one transaction: a machine without Orca still
-# gets its rules, and a user isolating a problem removes one step and keeps the other.
+# Two steps, `python` and `hud`, each idempotent and each reporting `applied`, `already`, `skipped` or `removed` with a reason. Not one transaction: a machine without Orca still gets its Python check, and a user isolating a problem removes one step and keeps the other.
+# A third thing is not a step: the link the harness used to make under ~/.claude/rules, which `apply` and `remove` delete when they find one (see `legacy` below).
 #
-# Everything it writes lives in three places, none of them an edit that cannot be undone:
-# a symlink under ~/.claude/rules, a state directory under ~/.claude/kein/onboard, and a
-# block prepended to Orca's own statusline script, which Orca itself rewrites at every
-# launch. ~/.claude/settings.json is never touched.
+# Everything it writes lives in two places, none of them an edit that cannot be undone: a state directory under ~/.claude/kein/onboard, and a block prepended to Orca's own statusline script, which Orca itself rewrites at every launch. ~/.claude/settings.json is never touched.
 set -eu
 
 usage() {
   cat <<'EOF'
-usage: onboard.sh <status|apply|remove> [--step python|rules|hud] [--hud-segments LIST] [--yes]
+usage: onboard.sh <status|apply|remove> [--step python|hud] [--hud-segments LIST]
 
   status          what is in place, what is not, and what came undone on its own
-  apply           put the missing pieces in place
+  apply           put the missing pieces in place, and delete a leftover rules link
   remove          take them out, with the plugin left enabled
 
-  --step <name>   act on one step only: python, rules or hud. Default: every step
+  --step <name>   act on one step only: python or hud. Default: every step
   --hud-segments  with apply: the HUD segments to show, comma-separated, from
                   model,project,git,ctx,5h,wk. Default: leave the choice as it is
-  --yes           consent to a removal that takes away more than onboarding added
 EOF
 }
 
@@ -34,13 +29,13 @@ case "$command" in
 esac
 
 step=all
-consent=no
 segments=
 while [ $# -gt 0 ]; do
   case "$1" in
     --step) step=${2:-}; shift 2 || { printf 'onboard: --step wants a name\n' >&2; exit 1; } ;;
     --hud-segments) segments=${2-}; shift 2 || { printf 'onboard: --hud-segments wants a list\n' >&2; exit 1; } ;;
-    --yes) consent=yes; shift ;;
+    # The consent flag of the retired rules step, still in the uninstall command older docs gave; it asks for nothing now.
+    --yes) shift ;;
     *) printf 'onboard: unknown option %s\n' "$1" >&2; exit 1 ;;
   esac
 done
@@ -50,7 +45,11 @@ if [ -n "$segments" ]; then
     case " $HUD_SEGMENTS " in *" $name "*) ;; *) printf "onboard: no HUD segment '%s' (choose from: %s)\n" "$name" "$HUD_SEGMENTS" >&2; exit 1 ;; esac
   done
 fi
-case "$step" in all | python | rules | hud) ;; *) printf "onboard: no step '%s'\n" "$step" >&2; exit 1 ;; esac
+case "$step" in
+  all | python | hud) ;;
+  rules) printf "onboard: the rules step is retired: a hook hands the rule to an agent at its first edit of an instruction file. apply and remove (without --step) delete a leftover link\n" >&2; exit 1 ;;
+  *) printf "onboard: no step '%s'\n" "$step" >&2; exit 1 ;;
+esac
 
 # CLAUDE_PLUGIN_ROOT is set when a session runs this. The fallback is for running it by hand
 # from a clone, which is how it gets exercised without a session.
@@ -58,7 +57,6 @@ KEIN_ROOT=${CLAUDE_PLUGIN_ROOT:-$(CDPATH= cd -- "$(dirname -- "$0")/../../.." &&
 CONFIG_HOME=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 STATE="$CONFIG_HOME/kein/onboard"
 RULES_LINK="$CONFIG_HOME/rules/kein-standing-prompt.md"
-RULES_TARGET="$KEIN_ROOT/prompts/standing-prompt.md"
 # The link used to be this one, to the plugin's `rules/` directory, which no longer exists.
 LEGACY_RULES_LINK="$CONFIG_HOME/rules/kein"
 # KEIN_ORCA_STATUSLINE points at another file, which is how this gets exercised without
@@ -114,31 +112,14 @@ python_report() {
   fi
 }
 
-# --- rules ---------------------------------------------------------------------------
-# A symlink at the home level rather than inside the plugin, because these rules are meant
-# to fire in every project and a plugin-scoped copy would only fire where kein is enabled.
-# It links the one file, not `prompts/`: that directory also holds `lead.md`, which carries
-# no `paths:` and would load into every session, subagents and `claude -p` included.
+# --- legacy --------------------------------------------------------------------------
+# The harness used to put its standing-prompt rule in front of every session through a symlink at <config home>/rules/kein-standing-prompt.md. A plugin cannot ship rules, so the link was the only way. The rule now reaches an agent through a hook, at the moment it edits an instruction file, and the link would load the whole rule on every read of one as well.
+# Not a step: it has nothing to apply, so it takes no `--step`, and it runs with `apply` and `remove` for every step. The one link it deletes is one that points at a `prompts/standing-prompt.md`, which is what this harness made, wherever the checkout or cache version it names lives. A link to anything else is the user's, and is reported and left.
+# The older link at <config home>/rules/kein, to a `rules` directory the plugin no longer has, goes the same way.
 
-# A marketplace install keeps each version in its own directory, `<config>/plugins/cache/<marketplace>/<plugin>/<version>/`, so a link left by another version names a sibling of this one's directory.
-# That link is `stale` and is the one kind `apply` re-points: it is a string test on the target, so a link whose version directory is already gone qualifies too.
-# It applies only when the running plugin sits in that cache layout: beside a skills-dir install or a checkout the neighbours are other plugins and projects, not versions of this one.
-# Any other target stays `elsewhere`, because the user may have pointed it there.
-rules_state() {
+legacy_state() {
   if [ -L "$RULES_LINK" ]; then
-    target=$(readlink "$RULES_LINK")
-    if [ "$target" = "$RULES_TARGET" ]; then echo linked
-    else
-      siblings=$(dirname "$KEIN_ROOT")
-      cached=${siblings##*/plugins/cache/}
-      plugin_dir=${cached#*/}
-      rest=${target#"$siblings"/}
-      version=${rest%/prompts/standing-prompt.md}
-      # `cached` is `<marketplace>/<plugin>` exactly when the plugin runs from the marketplace cache.
-      in_cache=no
-      if [ "$cached" != "$siblings" ] && [ "$plugin_dir" != "$cached" ] && [ -n "$plugin_dir" ] && [ "${plugin_dir#*/}" = "$plugin_dir" ]; then in_cache=yes; fi
-      if [ "$in_cache" = yes ] && [ "$rest" != "$target" ] && [ "$version" != "$rest" ] && [ -n "$version" ] && [ "${version#*/}" = "$version" ] && [ "$version" != . ] && [ "$version" != .. ]; then echo stale; else echo elsewhere; fi
-    fi
+    case "$(readlink "$RULES_LINK")" in */prompts/standing-prompt.md) echo kein ;; *) echo other ;; esac
   elif [ -e "$RULES_LINK" ]; then
     echo occupied
   else
@@ -146,46 +127,33 @@ rules_state() {
   fi
 }
 
-rules_status() {
-  case "$(rules_state)" in
-    linked)    say rules already "$RULES_LINK -> $RULES_TARGET" ;;
-    stale)     say rules stale   "$RULES_LINK points at another kein version ($(readlink "$RULES_LINK")); apply re-points it" ;;
-    elsewhere) say rules other   "$RULES_LINK points at $(readlink "$RULES_LINK")" ;;
-    occupied)  say rules blocked "$RULES_LINK exists and is not a symlink" ;;
-    absent)    say rules absent  "no link at $RULES_LINK" ;;
+legacy_old_link() { [ -L "$LEGACY_RULES_LINK" ] && case "$(readlink "$LEGACY_RULES_LINK")" in */rules) return 0 ;; esac; return 1; }
+
+legacy_status() {
+  case "$(legacy_state)" in
+    kein)     say legacy found "$RULES_LINK -> $(readlink "$RULES_LINK"); the standing-prompt rule no longer loads this way, and apply or remove deletes it" ;;
+    other)    say legacy other "$RULES_LINK points at $(readlink "$RULES_LINK"), not at a standing-prompt.md; left alone" ;;
+    occupied) say legacy other "$RULES_LINK exists and is not a symlink; left alone" ;;
   esac
+  if legacy_old_link; then say legacy found "$LEGACY_RULES_LINK, the old link to the plugin's rules/ directory; apply or remove deletes it"; fi
 }
 
-rules_apply() {
-  replaced=
-  case "$(rules_state)" in
-    linked)    say rules already "$RULES_LINK" ; return 0 ;;
-    occupied)  say rules blocked "$RULES_LINK exists and is not a symlink; move it first"; return 1 ;;
-    elsewhere) say rules blocked "$RULES_LINK points elsewhere; remove it first"; return 1 ;;
-    stale)     replaced=$(readlink "$RULES_LINK"); rm "$RULES_LINK" ;;
+# Returns 1 when a link it means to delete cannot be, so that `apply` still reaches the HUD step, as every step does.
+legacy_clear() {
+  cleared=0
+  case "$(legacy_state)" in
+    kein)
+      was=$(readlink "$RULES_LINK")
+      if rm "$RULES_LINK" 2>/dev/null; then say legacy removed "$RULES_LINK, which pointed at $was"
+      else say legacy blocked "could not delete $RULES_LINK"; cleared=1; fi ;;
+    other)    say legacy other "$RULES_LINK points at $(readlink "$RULES_LINK"), not at a standing-prompt.md; left alone" ;;
+    occupied) say legacy other "$RULES_LINK exists and is not a symlink; left alone" ;;
   esac
-  if [ -L "$LEGACY_RULES_LINK" ]; then
-    case "$(readlink "$LEGACY_RULES_LINK")" in
-      */rules) rm "$LEGACY_RULES_LINK"; say rules removed "$LEGACY_RULES_LINK, the old link to the plugin's rules/ directory" ;;
-    esac
+  if legacy_old_link; then
+    if rm "$LEGACY_RULES_LINK" 2>/dev/null; then say legacy removed "$LEGACY_RULES_LINK, the old link to the plugin's rules/ directory"
+    else say legacy blocked "could not delete $LEGACY_RULES_LINK"; cleared=1; fi
   fi
-  mkdir -p "$CONFIG_HOME/rules"
-  ln -s "$RULES_TARGET" "$RULES_LINK"
-  say rules applied "$RULES_LINK -> $RULES_TARGET${replaced:+ (was $replaced)}"
-}
-
-rules_remove() {
-  case "$(rules_state)" in linked | stale) ;; *) say rules already "nothing of ours at $RULES_LINK"; return 0 ;; esac
-  if [ "$consent" != yes ]; then
-    say rules held "removing this leaves no rules at all, not the ones you had before"
-    printf '\n  The harness carries the rules it links here, so this is not the inverse of\n'
-    printf '  applying it: before onboarding they came from wherever you kept them, and that\n'
-    printf '  copy is not restored by taking the link away. Re-run with --yes, or point\n'
-    printf '  %s somewhere of your own instead.\n\n' "$RULES_LINK"
-    return 1
-  fi
-  rm "$RULES_LINK"
-  say rules removed "$RULES_LINK"
+  return "$cleared"
 }
 
 # --- hud -----------------------------------------------------------------------------
@@ -310,18 +278,18 @@ failed=0
 case "$command" in
   status)
     wants python && { python_report || :; }
-    wants rules && rules_status
+    [ "$step" = all ] && legacy_status
     wants hud   && hud_status
     ;;
   apply)
     wants python && { python_report || failed=1; }
-    wants rules && { rules_apply || failed=1; }
+    [ "$step" = all ] && { legacy_clear || failed=1; }
     wants hud   && { hud_apply   || failed=1; }
     ;;
   remove)
     # Reverse order, so the piece with a live mechanism behind it comes off first.
     wants hud   && { hud_remove   || failed=1; }
-    wants rules && { rules_remove || failed=1; }
+    [ "$step" = all ] && { legacy_clear || failed=1; }
     wants python && say python already "nothing of ours; onboarding never installed Python"
     ;;
 esac

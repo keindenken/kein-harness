@@ -109,11 +109,10 @@ Claude Code는 플러그인의 MCP 서버를 사용자와 프로젝트의 것과
 
 ### 온보딩
 
-`/kein:onboard`는 머신의 네 곳에 씁니다. `~/.claude/settings.json`은 절대 편집하지 않습니다.
+`/kein:onboard`는 머신의 세 곳에 쓰고, 이전 버전이 남긴 네 번째 것은 삭제합니다. `~/.claude/settings.json`은 절대 편집하지 않습니다.
 
 | 위치 | 내용 |
 | :--- | :--- |
-| `<config home>/rules/kein-standing-prompt.md` | 플러그인의 `prompts/standing-prompt.md`에 대한 심볼릭 링크. `kein`이 켜진 곳에서만이 아니라 모든 프로젝트에서 규칙이 적용되도록 홈 수준에 둡니다. |
 | `<config home>/kein/hud.json` | 고른 HUD 세그먼트(`--hud-segments`가 주어질 때만 씁니다)와, 사용자만 쓰는 선택 항목 `rate_limit_log` 경로. |
 | `<config home>/kein/onboard/` | 복구 훅을 켜는 마커 파일 `hud-enabled`, 확인된 플러그인 경로(`plugin-root`), Orca 상태 표시줄 스크립트의 백업. |
 | `~/.orca/agent-hooks/claude-statusline.sh` | Orca 자체 스크립트 앞에 덧붙인 블록으로, `# >>> kein hud wrapper >>>` 줄과 그 닫는 마커 줄 사이에 있습니다. Orca는 실행할 때마다 이 파일을 되돌리며, 마커 파일이 있는 동안 복구 훅이 다음 프롬프트에 블록을 복원합니다. |

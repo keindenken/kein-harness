@@ -1,13 +1,13 @@
 ---
 name: onboard
-description: Use to set up a machine for this harness, to report what of that setup is in place, or to take it back out. Covers a Python check, the rules link and the Orca statusline HUD.
-argument-hint: "[status | apply | remove] [--step python|rules|hud] [--hud-segments LIST]"
+description: Use to set up a machine for this harness, to report what of that setup is in place, or to take it back out. Covers a Python check and the Orca statusline HUD, and deletes the rules link that earlier versions made.
+argument-hint: "[status | apply | remove] [--step python|hud] [--hud-segments LIST]"
 disable-model-invocation: true
 ---
 
 # Onboarding a machine
 
-Four things have to be true before the harness works as intended, and none of them can live in the repository: a `python3` of 3.9 or newer on PATH, a link that puts the harness's rules in front of every session, a statusline HUD, and a hook that keeps that HUD alive against Orca reverting it. The Python check installs nothing: four of the five hooks run under `python3` and fail silently without it, so when it reports `blocked`, give the user its install guidance and say which guards stay off until they do.
+Three things have to be true before the harness works as intended, and none of them can live in the repository: a `python3` of 3.9 or newer on PATH, a statusline HUD, and a hook that keeps that HUD alive against Orca reverting it. The Python check installs nothing: four of the five hooks run under `python3` and fail silently without it, so when it reports `blocked`, give the user its install guidance and say which guards stay off until they do.
 
 `scripts/onboard.sh` does all of it. Run it; do not reproduce its steps by hand.
 
@@ -20,21 +20,20 @@ Start with `status` and show the user what it printed, whatever they asked for. 
 
 **Ask what the HUD should show before the first `apply` of the hud step**, and again whenever the user wants it changed. Use one multi-select question over the six segments, with all of them preselected as the recommendation: `model` (name and effort), `project`, `git` (branch, shown beside the project), `ctx` (context percent), `5h` and `wk` (usage windows; each drops itself when the plan has no such limit). The order is fixed, so the question is only which to include. Pass the answer as `--hud-segments model,project,ctx,wk`. `status` prints the current choice, and a re-run of `apply` with a new list changes it without touching anything else. If the user asked for no particular HUD, apply without the flag and every segment shows.
 
-Report what the script printed rather than restating it as success. A step can report `skipped` (its precondition is absent — no Orca, for instance) or `blocked` (something is in the way), and both are outcomes to relay, not failures to retry. Nothing here is worth a second attempt: the script is idempotent, so a step that did not take will not take on a re-run either.
+Report what the script printed rather than restating it as success. A `legacy` line is the script finding, or deleting, the link that earlier versions made at `<config home>/rules/kein-standing-prompt.md`: the standing-prompt rule now reaches an agent through a hook when it edits an instruction file, so the link is dead weight that would also load the whole rule on every read of one. A step can report `skipped` (its precondition is absent — no Orca, for instance) or `blocked` (something is in the way), and both are outcomes to relay, not failures to retry. Nothing here is worth a second attempt: the script is idempotent, so a step that did not take will not take on a re-run either.
 
 **Two things are worth saying to the user once `apply` has run**, because neither is visible from the report: the HUD appears at the next prompt rather than immediately, and Orca strips it at every launch until the plugin's hook puts it back — which it does within one message.
 
 ## Taking it out
 
-Read [removal.md](references/removal.md) before removing anything. Removal is not the mirror image of applying, it has an order that matters, and one step takes away more than onboarding put there.
+Read [removal.md](references/removal.md) before removing anything. Removal is not the mirror image of applying, it has an order that matters, and it deletes a leftover rules link as well.
 
 ## What it writes
 
-Four places, and no edit that cannot be undone. `~/.claude/settings.json` is never written.
+Three places, and no edit that cannot be undone. `~/.claude/settings.json` is never written, and the only thing it deletes is the legacy link above, when it points at a `prompts/standing-prompt.md`.
 
 | | |
 | :--- | :--- |
-| `<config home>/rules/kein-standing-prompt.md` | symlink to the plugin's `prompts/standing-prompt.md` |
 | `<config home>/kein/hud.json` | the HUD segments the user chose, written only when `--hud-segments` is given |
 | `<config home>/kein/onboard/` | the marker that arms the hook, the resolved plugin path, and a backup of Orca's statusline script |
 | `~/.orca/agent-hooks/claude-statusline.sh` | a block prepended in front of Orca's own relay |

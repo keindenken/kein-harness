@@ -109,11 +109,10 @@ Project documentation that agents keep reading is a separate tree, `.agents/docs
 
 ### Onboarding
 
-`/kein:onboard` writes four places on the machine. It never edits `~/.claude/settings.json`.
+`/kein:onboard` writes three places on the machine, and deletes a fourth when an earlier version left it. It never edits `~/.claude/settings.json`.
 
 | Location | Content |
 | :--- | :--- |
-| `<config home>/rules/kein-standing-prompt.md` | A symlink to the plugin's `prompts/standing-prompt.md`. It is at the home level so that the rule fires in every project, and not only where `kein` is enabled. |
 | `<config home>/kein/hud.json` | The chosen HUD segments, written only when `--hud-segments` is given, and the optional `rate_limit_log` path, which only the user writes. |
 | `<config home>/kein/onboard/` | The marker file `hud-enabled` that arms the repair hook, the resolved plugin path (`plugin-root`), and a backup of Orca's statusline script. |
 | `~/.orca/agent-hooks/claude-statusline.sh` | A block prepended to Orca's own script, between the lines `# >>> kein hud wrapper >>>` and its closing marker. Orca reverts this file at every launch, and the repair hook restores the block on the next prompt while the marker file exists. |

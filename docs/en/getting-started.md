@@ -86,19 +86,18 @@ Some of what the harness needs cannot live in the plugin. `/kein:onboard` sets i
 /kein:onboard remove
 ```
 
-`status` prints each step's state and the reason, and changes nothing. `apply` puts the missing pieces in place and can be run again safely, since it is idempotent. `remove` takes them out; it is described under [Uninstall](#uninstall). Every command takes `--step python|rules|hud` to act on one step only.
+`status` prints each step's state and the reason, and changes nothing. `apply` puts the missing pieces in place and can be run again safely, since it is idempotent. `remove` takes them out; it is described under [Uninstall](#uninstall). Every command takes `--step python|hud` to act on one step only.
 
-The three steps:
+The two steps:
 
 | Step | What it does |
 | :--- | :--- |
 | `python` | Reports whether `python3` 3.9 or newer is on PATH and what to do if not. It installs nothing. When it reports `blocked`, the git guard, the spawn guard and the prompt layers stay off until you fix it. |
-| `rules` | Links the harness's rule for editing agent instruction files into `~/.claude/rules/kein-standing-prompt.md`, so it applies in every project. A plugin cannot ship rules, which is why this is a link made at the home level. |
 | `hud` | Puts a statusline in front of Orca's own. It needs Orca, and reports `skipped` when Orca is not installed or has never run. |
 
 A step can report `skipped` (its precondition is absent) or `blocked` (something is in the way). Both are outcomes to act on, not failures to retry.
 
-`apply` writes to four places and never edits `~/.claude/settings.json`: the rules symlink, `~/.claude/kein/hud.json` when you chose HUD segments, `~/.claude/kein/onboard/` (the marker that arms the HUD hook, the resolved plugin path and a backup of Orca's statusline script), and a block added in front of Orca's statusline script. If you set `CLAUDE_CONFIG_DIR`, `~/.claude` above is that directory.
+`apply` writes to three places and never edits `~/.claude/settings.json`: `~/.claude/kein/hud.json` when you chose HUD segments, `~/.claude/kein/onboard/` (the marker that arms the HUD hook, the resolved plugin path and a backup of Orca's statusline script), and a block added in front of Orca's statusline script. If you set `CLAUDE_CONFIG_DIR`, `~/.claude` above is that directory.
 
 ### HUD segments
 
@@ -158,17 +157,17 @@ claude plugin update kein@kein
 
 Restart Claude Code afterwards. The update only takes effect once the plugin's version has moved; see [the version trap](#the-version-trap-in-marketplace-mode). A symlinked checkout needs only `git pull`.
 
-In marketplace mode the rules link that `/kein:onboard` made points into the plugin's cache directory for the installed version. In the other install modes a link to a neighbouring folder is never taken for an old version, so `apply` leaves it blocked. After an update it keeps serving the old rule, and later it can dangle. `status` reports such a link as `stale`, and `/kein:onboard apply --step rules` re-points it at the installed version. A link that points anywhere else, such as another checkout's `plugin/`, stays blocked, because you may have chosen it; remove `~/.claude/rules/kein-standing-prompt.md` (under `CLAUDE_CONFIG_DIR` if you set it) yourself to replace it.
+An earlier version of `/kein:onboard` also linked the harness's rule for editing agent instruction files into `~/.claude/rules/kein-standing-prompt.md`. A hook delivers that rule now, at an agent's first edit of an instruction file, so the link is not needed, and it would load the whole rule on every read of one. `status` reports a leftover link as `legacy`, and `apply` and `remove` delete it when it points at a `prompts/standing-prompt.md`; a link to anything else is yours and stays.
 
 ## Uninstall
 
 Take the machine setup out first, while the plugin is still enabled:
 
 ```
-/kein:onboard remove --yes
+/kein:onboard remove
 ```
 
-Without `--yes`, the rules step is held and the rules link survives the uninstall. Removal turns the HUD off before it touches the rules, in that order, and keeps the plugin enabled. `--yes` deletes `~/.claude/rules/kein-standing-prompt.md`, and the rules you had before onboarding are not restored by that. If you want rules to keep loading, run `/kein:onboard remove --step hud` instead and repoint the link at a file of your own. `~/.claude/kein/hud.json` stays after `remove`, since it is your choice of segments, not machine setup.
+Removal turns the HUD off and deletes a leftover rules link, and keeps the plugin enabled. `~/.claude/kein/hud.json` stays after `remove`, since it is your choice of segments, not machine setup.
 
 Then remove the plugin itself. `uninstall` defaults to user scope, so pass the scope you installed with:
 

@@ -6,7 +6,7 @@ argument-hint: "<rule to add | file or skill to audit>"
 
 # Deliberating over a prompt or a skill
 
-This decides **whether a rule should exist**. Writing the line once that is decided is governed by the `standing-prompt` rule, not by this.
+This decides **whether a rule should exist**. Writing the line once that is decided is governed by `${CLAUDE_PLUGIN_ROOT}/prompts/standing-prompt.md`, the rule for how a line is written, not by this.
 
 **It produces a verdict, not an edit.** Nothing here changes a file. Each half below ends in one of a small set of outcomes, and someone carries that outcome out afterwards — which is when the writing rules apply and when the diff gets made. What you hand back is the verdict and what settled it, not a drafted commit message: the message is written when the commit is, and someone still deciding has not agreed to the change it would describe.
 

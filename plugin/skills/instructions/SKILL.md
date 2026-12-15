@@ -6,7 +6,7 @@ argument-hint: "[--check [path]]"
 
 # A repository's agent instructions
 
-Without `--check` this authors; with it, it reviews. Both judge against `${CLAUDE_PLUGIN_ROOT}/prompts/standing-prompt.md`, so read that file whole before either, even if it loaded earlier in the session: it loads once, on the first file it matches, which may have been long ago.
+Without `--check` this authors; with it, it reviews. Both judge against `${CLAUDE_PLUGIN_ROOT}/prompts/standing-prompt.md`, so read that file whole before either: a hook hands it over only at an agent's first edit of an instruction file, and a review edits none.
 
 The content lives in AGENTS.md, and CLAUDE.md is the single line `@AGENTS.md`. Codex and other vendors read AGENTS.md directly; Claude Code reads it directly only when no CLAUDE.md or CLAUDE.local.md sits in the working directory or above and the session supports it, so the import keeps it loaded either way, and one file serves every agent working in the repository.
 

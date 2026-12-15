@@ -86,19 +86,18 @@ oh-my-claudecode를 함께 쓰는 프로젝트에서는 `kein`을 켜지 마세�
 /kein:onboard remove
 ```
 
-`status`는 각 단계의 상태와 이유를 출력하며 아무것도 바꾸지 않습니다. `apply`는 빠진 부분을 채우며, 멱등이므로 다시 실행해도 안전합니다. `remove`는 그것들을 걷어내며, [제거](#제거)에서 설명합니다. 모든 명령은 `--step python|rules|hud`를 받아 한 단계에만 작용할 수 있습니다.
+`status`는 각 단계의 상태와 이유를 출력하며 아무것도 바꾸지 않습니다. `apply`는 빠진 부분을 채우며, 멱등이므로 다시 실행해도 안전합니다. `remove`는 그것들을 걷어내며, [제거](#제거)에서 설명합니다. 모든 명령은 `--step python|hud`를 받아 한 단계에만 작용할 수 있습니다.
 
-세 단계는 다음과 같습니다.
+두 단계는 다음과 같습니다.
 
 | 단계 | 하는 일 |
 | :--- | :--- |
 | `python` | `python3` 3.9 이상이 PATH에 있는지, 없다면 무엇을 해야 하는지 보고합니다. 아무것도 설치하지 않습니다. `blocked`라고 보고하면, 고칠 때까지 git 가드, 스폰 가드, 프롬프트 레이어가 꺼진 채로 있습니다. |
-| `rules` | 에이전트 지침 파일을 편집하는 하네스 규칙을 `~/.claude/rules/kein-standing-prompt.md`에 링크해, 모든 프로젝트에 적용되게 합니다. 플러그인은 규칙을 배포할 수 없으므로, 홈 수준에서 링크를 만드는 방식을 씁니다. |
 | `hud` | Orca 자체의 상태 표시줄 앞에 상태 표시줄을 하나 둡니다. Orca가 필요하며, Orca가 설치되어 있지 않거나 한 번도 실행된 적이 없으면 `skipped`로 보고합니다. |
 
 단계는 `skipped`(전제 조건이 없음) 또는 `blocked`(무언가가 가로막고 있음)로 보고할 수 있습니다. 둘 다 재시도할 실패가 아니라, 대응해야 할 결과입니다.
 
-`apply`는 네 곳에 쓰며 `~/.claude/settings.json`은 절대 편집하지 않습니다. 규칙 심볼릭 링크, HUD 세그먼트를 골랐을 때의 `~/.claude/kein/hud.json`, `~/.claude/kein/onboard/`(HUD 훅을 작동시키는 마커, 확인된 플러그인 경로, Orca 상태 표시줄 스크립트의 백업), 그리고 Orca 상태 표시줄 스크립트 앞에 추가되는 블록입니다. `CLAUDE_CONFIG_DIR`을 설정했다면 위의 `~/.claude`는 그 디렉터리입니다.
+`apply`는 세 곳에 쓰며 `~/.claude/settings.json`은 절대 편집하지 않습니다. HUD 세그먼트를 골랐을 때의 `~/.claude/kein/hud.json`, `~/.claude/kein/onboard/`(HUD 훅을 작동시키는 마커, 확인된 플러그인 경로, Orca 상태 표시줄 스크립트의 백업), 그리고 Orca 상태 표시줄 스크립트 앞에 추가되는 블록입니다. `CLAUDE_CONFIG_DIR`을 설정했다면 위의 `~/.claude`는 그 디렉터리입니다.
 
 ### HUD 세그먼트
 
@@ -158,17 +157,17 @@ claude plugin update kein@kein
 
 그 뒤 Claude Code를 다시 시작하세요. 업데이트는 플러그인 버전이 올라가야만 적용됩니다. [버전 함정](#마켓플레이스-모드의-버전-함정)을 참고하세요. 심볼릭 링크로 연결한 체크아웃은 `git pull`만 하면 됩니다.
 
-마켓플레이스 모드에서 `/kein:onboard`가 만든 규칙 링크는 설치된 버전의 플러그인 캐시 디렉터리를 가리킵니다. 다른 설치 모드에서는 이웃 폴더를 가리키는 링크를 옛 버전으로 보지 않으므로 `apply`는 그 링크를 blocked로 남깁니다. 업데이트한 뒤에도 옛 규칙을 계속 제공하고, 나중에는 끊어질 수 있습니다. `status`는 이런 링크를 `stale`로 보고하고, `/kein:onboard apply --step rules`는 링크를 설치된 버전으로 다시 연결합니다. 다른 체크아웃의 `plugin/`처럼 그 밖의 곳을 가리키는 링크는 직접 고른 것일 수 있으므로 blocked로 남습니다. 바꾸려면 `~/.claude/rules/kein-standing-prompt.md`(`CLAUDE_CONFIG_DIR`을 설정했다면 그 아래)를 직접 지우세요.
+이전 버전의 `/kein:onboard`는 에이전트 지침 파일을 편집하는 하네스 규칙을 `~/.claude/rules/kein-standing-prompt.md`에도 링크했습니다. 이제는 훅이 에이전트가 지침 파일을 처음 편집할 때 그 규칙을 전달하므로 링크는 필요 없고, 남아 있으면 지침 파일을 읽을 때마다 규칙 전체를 로드하게 됩니다. `status`는 남은 링크를 `legacy`로 보고하고, `apply`와 `remove`는 그 링크가 `prompts/standing-prompt.md`를 가리킬 때 삭제합니다. 다른 곳을 가리키는 링크는 사용자의 것이므로 그대로 둡니다.
 
 ## 제거
 
 플러그인이 아직 켜져 있을 때 머신 설정부터 걷어냅니다.
 
 ```
-/kein:onboard remove --yes
+/kein:onboard remove
 ```
 
-`--yes`가 없으면 rules 단계는 보류되고 규칙 링크가 제거 뒤에도 남습니다. 제거는 규칙을 건드리기 전에 HUD부터 끄며, 이 순서로 진행하고 플러그인은 켜진 채로 둡니다. `--yes`는 `~/.claude/rules/kein-standing-prompt.md`를 삭제하며, 온보딩 이전에 있던 규칙은 이것으로 복원되지 않습니다. 규칙이 계속 로드되기를 원하면 `/kein:onboard remove --step hud`를 대신 실행하고 링크를 직접 만든 파일로 다시 연결하세요. `~/.claude/kein/hud.json`은 머신 설정이 아니라 세그먼트에 대한 사용자의 선택이므로 `remove` 뒤에도 남습니다.
+제거는 HUD를 끄고 남아 있는 규칙 링크를 삭제하며, 플러그인은 켜진 채로 둡니다. `~/.claude/kein/hud.json`은 머신 설정이 아니라 세그먼트에 대한 사용자의 선택이므로 `remove` 뒤에도 남습니다.
 
 그다음 플러그인 자체를 제거합니다. `uninstall`의 기본값은 사용자 스코프이므로, 설치할 때 쓴 스코프를 넘기세요.
 

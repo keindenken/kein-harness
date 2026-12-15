@@ -1,4 +1,5 @@
 ---
+# plugin/hooks/standing-prompt-guard.py reads this list to decide which edits it holds until the rule has been read; it is not dead frontmatter.
 paths:
   - "**/CLAUDE.md"
   - "**/CLAUDE.local.md"
@@ -11,7 +12,7 @@ paths:
 
 # Editing a standing prompt
 
-These rules govern any edit to a file an agent will obey — a `CLAUDE.md`, an `AGENTS.md`, a `SKILL.md`, anything under `prompts/`. They load once, when this session first opens such a file, which may have been long ago and may not be the file you are about to change. Apply them to the one you are changing now.
+These rules govern any edit to a file an agent will obey — a `CLAUDE.md`, an `AGENTS.md`, a `SKILL.md`, anything under `prompts/`. A hook hands them over once, at your first edit of such a file, which may have been long ago and may not be the file you are about to change. Apply them to the one you are changing now.
 
 Rules in such files are of two kinds. One describes an external surface — an API, a tool's behaviour, a file format — and that surface's next change will announce the rule is stale. The other describes how you want an agent to work, and nothing will ever announce it: models and environments move on, and finding out means removing the rule you put in to be followed. So write every line for the reader who must one day decide whether it can go.
 

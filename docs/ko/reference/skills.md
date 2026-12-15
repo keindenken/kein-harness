@@ -24,7 +24,7 @@
 | [handoff](#handoff) | `/kein:handoff` | `What will the next session be used for?` | 사용자 전용 | `handoff/YYMMDD-<slug>.md` |
 | [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | 모델 또는 사용자 | `AGENTS.md`와 `CLAUDE.md`. `--check`일 때는 없음 |
 | [interview](#interview) | `/kein:interview` | `[idea or problem to clarify]` | 모델 또는 사용자 | `runs/interview/` 아래의 원장, 그리고 `requirements/YYMMDD-<slug>.md` |
-| [onboard](#onboard) | `/kein:onboard` | `[status \| apply \| remove] [--step python\|rules\|hud] [--hud-segments LIST]` | 사용자 전용 | 머신의 네 곳. 아래를 참고하십시오 |
+| [onboard](#onboard) | `/kein:onboard` | `[status \| apply \| remove] [--step python\|hud] [--hud-segments LIST]` | 사용자 전용 | 머신의 세 곳. 아래를 참고하십시오 |
 | [paralplan](#paralplan) | `/kein:paralplan` | `[<requirements path \| topic> ...] [--reviewer claude\|codex[,...]] [--planner codex\|lead] [--primed] [--max-rounds <n>] [--execute '<flags>']` | 사용자 전용 | `runs/paralplan/` 아래의 보드 상태, 주제마다 `requirements/YYMMDD-<slug>.md`, 그리고 시작한 런들이 쓰는 것(`plans/<slug>.md`, `runs/ralplan/`, toss한 워크트리) |
 | [ping](#ping) | `/kein:ping` | 없음 | 사용자 전용 | 없음 |
 | [plan](#plan) | `/kein:plan` | `<what to plan> [--planner codex\|lead]` | 모델 또는 사용자 | `plans/<slug>.md` |
@@ -160,21 +160,19 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 ## onboard
 
-`/kein:onboard [status | apply | remove] [--step python|rules|hud] [--hud-segments LIST]` (사용자 전용)
+`/kein:onboard [status | apply | remove] [--step python|hud] [--hud-segments LIST]` (사용자 전용)
 
-`scripts/onboard.sh`로 머신을 하네스에 맞게 설정합니다. 단계는 셋이며, 각각 멱등입니다.
+`scripts/onboard.sh`로 머신을 하네스에 맞게 설정합니다. 단계는 둘이며, 각각 멱등입니다.
 
 - `python`은 버전 3.9 이상의 `python3`가 PATH에 있는지 확인하며, 아무것도 설치하지 않습니다. 하네스의 Python 훅(프롬프트 레이어, git 가드, 스폰 가드, 백그라운드 셸 감시기)은 이것이 없으면 조용히 실패하므로, `blocked` 결과에는 설치 안내가 따라옵니다.
-- `rules`는 상시 프롬프트 규칙을 config home에 링크해, Claude Code가 모든 프로젝트에서 그것을 읽게 합니다.
 - `hud`는 Orca의 것 앞에 상태 표시줄 HUD를 놓고, HUD를 유지하는 플러그인의 이미 등록된 `UserPromptSubmit` 훅을 켭니다(훅을 켜는 것은 마커 파일 `hud-enabled`입니다). 세그먼트는 `model`, `project`, `git`, `ctx`, `5h`, `wk`입니다. `--hud-segments model,project,ctx,wk`로 표시할 것을 고르며, 순서는 고정입니다. 스킬은 이 단계의 첫 `apply` 전에 사용자에게 어떤 세그먼트를 원하는지 묻습니다.
 
-`status`는 현재 갖춰진 것을 출력하며 스킬이 가장 먼저 실행하는 명령입니다. `remove`는 설정을 걷어내고 플러그인은 켜진 채로 둡니다. `rules` 단계를 제거하면 온보딩이 추가한 것보다 많은 것이 사라지므로 `--yes` 없이는 거부합니다.
+`status`는 현재 갖춰진 것을 출력하며 스킬이 가장 먼저 실행하는 명령입니다. `remove`는 설정을 걷어내고 플러그인은 켜진 채로 둡니다. `--step` 없이 실행한 `apply`와 `remove`는 이전 버전이 만든 `<config home>/rules/kein-standing-prompt.md` 링크가 `prompts/standing-prompt.md`를 가리키면 그것도 삭제합니다. 이제 상시 프롬프트 규칙은 훅이 전달하기 때문입니다.
 
-네 곳에 쓰며, `~/.claude/settings.json`은 그중에 절대 들어 있지 않습니다. `<config home>`은 `$CLAUDE_CONFIG_DIR`, 없으면 `~/.claude`입니다.
+세 곳에 쓰며, `~/.claude/settings.json`은 그중에 절대 들어 있지 않습니다. `<config home>`은 `$CLAUDE_CONFIG_DIR`, 없으면 `~/.claude`입니다.
 
 | 위치 | 내용 |
 | :--- | :--- |
-| `<config home>/rules/kein-standing-prompt.md` | 플러그인의 `prompts/standing-prompt.md`에 대한 심볼릭 링크 |
 | `<config home>/kein/hud.json` | 사용자가 고른 HUD 세그먼트. `--hud-segments`가 주어질 때만 씁니다 |
 | `<config home>/kein/onboard/` | 훅을 켜는 마커, 확인된 플러그인 경로, Orca 상태 표시줄 스크립트의 백업 |
 | `~/.orca/agent-hooks/claude-statusline.sh` | Orca 자체 릴레이 앞에 덧붙인 블록 |

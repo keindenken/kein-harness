@@ -59,11 +59,9 @@ There is no second rendered copy for the other vendor. `ocs ask` and `ocs team` 
 
 Drift is therefore one question: does `plugin/agents/` still equal what the renderer produces? `kein-dev check-agents` answers it by re-rendering into a scratch directory and diffing. No hash is recorded anywhere. One used to be, and `ocs ask` and `ocs team` checked it before spending anything on inference, because the library lived in a Codex home outside the repository and a machine without that home had no way to re-render. A hash answers "has this moved" where the source is out of reach. The source is in the repository now, and a re-render says what moved and to what.
 
-### Why rules ship through onboard
+### Why the standing-prompt rule is a hook
 
-A plugin cannot ship rules, since they are not a plugin component, so Claude Code reads `standing-prompt.md` only from the config home, and `/kein:onboard` links that one file there.
-
-The link sits at the home level on purpose. The rule is meant to fire in every project, and a plugin-scoped copy would fire only where `kein` is enabled. The link is to the file and not to `prompts/`, because `lead.md` beside it carries no `paths:` and would load into every session.
+A plugin cannot ship rules, since they are not a plugin component. The rule for editing agent instruction files, `standing-prompt.md`, used to reach agents through a link `/kein:onboard` made in the config home, and that delivery loaded the whole rule whenever an agent merely read an `AGENTS.md`, `CLAUDE.md` or `SKILL.md`, and once only, far from the edit it governs in a long session. A `PreToolUse` hook now refuses the first edit of such a file until the agent has read the rule, so the rule arrives at the edit, for the lead and for each subagent on its own. The file's own `paths:` frontmatter is the list of files the hook holds.
 
 ### Findings: a second plugin at user scope
 
