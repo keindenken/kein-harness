@@ -36,7 +36,7 @@ A SKILL.md body is loaded whole on every run; a reference is read only where the
 
 Each is the only text in front of the lead when the choice is made, or nothing would catch a violation. Keep them, reworded only where a finding above requires it.
 
-- **ralplan.** Never continue an existing agent for an official round (primed is the exception, by pointer). The lead edits only the `Status` line. Blind lanes go in one message; Planner gets report paths, not text. Do not open a run to re-review an amendable edit (put in the body on purpose, e9eefdd). A one-line trigger for a tossed or `report-to` run (0a898ec). The sentences `dev/libexec/check-paralplan-state` pins and `plugin/skills/paralplan/SKILL.md:65-67` quotes as collision anchors — "Default the plan to `<ocs state-dir plans>/<slug>.md`; …", "Compute both hashes and checkpoint only once it has.", "Ask the user immediately only when …", "Do not manufacture approval from repetition." — change only together with paralplan's quotes and the check.
+- **ralplan.** Never continue an existing agent for an official round, with no exception (see the owner ruling below). The lead edits only the `Status` line. Blind lanes go in one message; Planner gets report paths, not text. Do not open a run to re-review an amendable edit (put in the body on purpose, e9eefdd). A one-line trigger for a tossed or `report-to` run (0a898ec). The sentences `dev/libexec/check-paralplan-state` pins and `plugin/skills/paralplan/SKILL.md:65-67` quotes as collision anchors — "Default the plan to `<ocs state-dir plans>/<slug>.md`; …", "Compute both hashes and checkpoint only once it has.", "Ask the user immediately only when …", "Do not manufacture approval from repetition." — change only together with paralplan's quotes and the check.
 - **execute.** `dispatch` before any executor starts. Rebase before the final audit (745298f, bce7c14, 1211d0c). Commit only when no task sits between `submit` and acceptance, and read exit status without a pipe (11819a3). A newly spawned blind reviewer after a correction, primed by pointer. The amend trigger.
 - **fsd.** The ask-nothing override and its collision sentence (`:50`). Do not stop between stages (`:54-60`). `--input` carries no flags, and a refused flag is not retried without it (dc39670). A command printed in a block reason is not an order to run it (`:71`).
 
@@ -61,7 +61,7 @@ Target about 1,100 words, outline:
 7. Workflow, approve, as sub-steps of one decision each: the three REVISE routes (carry; `approve` then `fix --fixed` after reading the diff; spend a round with `block` → revise → `revised` → `open`); BLOCK deferral by pointer to the review contract; `Status: Approved` line; `approve`; `close`.
 8. After close: the do-not-open-a-run line, pointer to `state-schema.md` for `amend`.
 9. Tossed or `report-to` runs: one trigger line.
-10. Dispatch: fresh, blind, one message; primed by pointer; filing reduced to the lead's actions.
+10. Dispatch: one new agent per lane per round, blind lanes in one message; a primed lane differs only in its package, by pointer; filing reduced to the lead's actions.
 11. Evidence and decisions (unchanged).
 
 Moves: step 7's lead-author and waiver clauses → `lanes.md` "The lead as Planner" (body: "a lead-authored run: lanes.md"); `:51` → `state-schema.md` `amend`; `:53` → a toss reference (C5); `:55` and the primed clauses → `review-contract.md` "Revision and closure"; the lane-guard hole list → deleted, the hook docstring is the source. Fix the stale hash and "checkpoint" wording (finding 3), updating `paralplan/SKILL.md` and `check-paralplan-state` in the same commit when a pinned sentence changes. Update step numbers cited by `lanes.md:84-86`.
@@ -93,9 +93,9 @@ Completion: `check-fsd-state` passes.
 - `docs/en` and `docs/ko` pages that quote moved wording are updated in the same commits.
 - Behaviour check: the bodies change what a lead reads, so run the plan eval cases that exist (`dev/kein-dev eval --case plan-evidence-gate`, `plan-no-unknown`) before and after, and read one real ralplan and one real execute run made after the change against the "Rules that stay" list. There is no execute eval case; say so in the report rather than claim coverage.
 
-## Open question for the owner
+## Owner ruling: one way to dispatch a primed lane
 
-How a primed lane is dispatched is not stated in either body: as the same agent continued with `SendMessage`, or as a new agent handed the round files (`review-contract.md:85` allows either). Recommendation: continue the same agent when it is available, since it holds its own reading of the earlier text; hand a new agent the round files when it is not (a codex lane, an expired agent). C2 and C3 write whichever the owner rules.
+Ruled 2026-12-15, the owner asking for the cleanest, most uniform form: a primed lane is always a **new agent** of the same role, handed the history in its package. Neither body nor contract offers continuing the earlier agent with `SendMessage`. This is the one form that works for every lane (a codex lane or an expired agent cannot be continued), and it lets "never continue an existing agent for an official round" hold with no exception, so the body states that rule once and primed becomes a difference in the package, not in who is dispatched. On ralplan the history is the `round-<n>-plan.md` and `round-<n>-findings.json` that `block` writes, plus the lead's `round-<n>-briefing.md` when there is one. On execute it is the earlier findings and the change summary written into the package, since `hooks/lane-guard.py` refuses a reviewer that reads filed reports. Either way the package asks for a review of the whole plan or result, as T1 of the primed-briefing plan states. C2, C3 and the review contracts write this; `review-contract.md:85`'s allowance of a continued agent is removed, and the ralplan Dispatch exception "A primed run is the one exception" goes.
 
 ## Verification for the whole change
 
