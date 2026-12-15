@@ -83,7 +83,7 @@ Here this section outranks the rules that assume Planner is someone else:
 
 - `SKILL.md` step 4's limit that the lead edits only `Status`: the lead also writes the plan body, and a body edit moves the review hash like any revision.
 - Step 6's "ask Planner to revise" and Dispatch's `kein:planner`: the lead revises the same artifact itself.
-- Step 7's deferral by the lead alone and its post-approval fix, below.
+- Step 7's deferral, which the lead alone may not agree, and its post-approval `fix`, below.
 - `review-contract.md`'s "corrected in the text after approval and recorded as a fix" for a `REVISE` finding, and its "a deferral is the lead overruling the ground the lane named", which here needs the lane's agreement.
 
 **Asking a blocking lane to agree.**

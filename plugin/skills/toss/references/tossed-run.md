@@ -1,6 +1,6 @@
 # A tossed run
 
-Read this before `close` when the run's input document carries a `toss-then:` or a `report-to:` line above its first `## ` heading. `/kein:toss` writes both: `toss-then:` says the run was tossed as a chain, and `report-to:` says which session is waiting on it.
+Read this before `close`, and before stopping the run blocked or on a question, when the run's input document carries a `toss-then:` or a `report-to:` line above its first `## ` heading. `/kein:toss` writes both: `toss-then:` says the run was tossed as a chain, and `report-to:` says which session is waiting on it.
 
 A ralplan run whose state has `flow` is inside fsd and leaves the report to fsd's closeout, which calls the same `ocs report-back`; it skips this file.
 

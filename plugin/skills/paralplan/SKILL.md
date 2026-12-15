@@ -62,7 +62,7 @@ Then for each document, in this order:
 ## What this skill outranks
 
 - ralplan's "Default the plan to `<ocs state-dir plans>/<slug>.md`; follow the project's own convention instead when it already has one for plan artifacts." is replaced by the plan path that `paralplan add` printed, which is also the path `/plan` receives: it outranks the plan-path default of both skills.
-- ralplan's "Compute both hashes and checkpoint only once it has." is the `start` of the run, and that `start` gets `--input <requirements path>` and `--no-flow`, so that a run cannot join an fsd run of this worktree.
+- ralplan's "Open the run with `start` only once it has." gets `--input <requirements path>` and `--no-flow` on its `start`, so that a run cannot join an fsd run of this worktree.
 - ralplan's "Ask the user immediately only when an answer is necessary for the next approval or materially changes a review." is replaced by: record it with `paralplan ask` and put it to the owner at the next batch.
 - `/plan`'s "Ask the user immediately only when an answer materially changes the plan." is replaced by the same, because a Planner's blocking question on a first draft arises inside `/plan`, before any ralplan state exists.
 

@@ -1480,7 +1480,7 @@ def section_skill_text():
         "---\nname: x\nargument-hint: \"[a]\"\ndisable-model-invocation: true\n---\n\n## At entry\n\n- !`ocs state-dir runs/paralplan 2>&1`\n- !`ocs state paralplan status 2>&1 || true`\n\n## What this skill outranks\n\n"
         "- \"Ask the user immediately only when an answer materially changes the plan.\"\n"
         "- \"Ask the user immediately only when an answer is necessary for the next approval or materially changes a review.\"\n"
-        "- \"Default the plan to `<ocs state-dir plans>/<slug>.md`;\"\n- \"Compute both hashes and checkpoint only once it has.\"\n"
+        "- \"Default the plan to `<ocs state-dir plans>/<slug>.md`;\"\n- \"Open the run with `start` only once it has.\"\n"
     )
     if skill_text_failures(good, sources):
         fail(f"a valid skill text did not pass: {skill_text_failures(good, sources)}")
