@@ -262,7 +262,7 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 `/kein:standing-prompt`
 
-에이전트가 따를 파일, 곧 `CLAUDE.md`, `AGENTS.md`, `SKILL.md`, `.claude/rules/`나 `prompts/` 아래 파일을 쓰는 규칙입니다. 가드가 경로 없이 한 줄로 이름만 댈 수 있도록 규칙을 스킬의 형태로 둔 것입니다. `standing-prompt-guard.py`는 그런 파일에 대한 에이전트의 첫 편집을 그 에이전트가 이 스킬을 호출할 때까지(`Skill` 도구가 없는 세션은 달리 편집할 수 없으므로 파일마다 센 거부 두 번) 거부하고, 모델은 편집을 시작하기 전에 스스로 불러올 수도 있습니다. [`/kein:instructions`](#instructions)가 이 규칙에 비추어 판단하고, [`/kein:deliberate`](#deliberate)의 판정은 이 규칙에 따라 실행됩니다. Codex 워커는 호출할 수 없으므로, 그런 파일을 편집시키는 브리프는 `skills/standing-prompt/SKILL.md`를 가리킵니다. [설정](configuration.md#상시-프롬프트-규칙)을 참고하십시오.
+에이전트가 따를 파일, 곧 `CLAUDE.md`, `AGENTS.md`, `SKILL.md`, `.claude/rules/`나 `prompts/` 아래 파일을 쓰는 규칙입니다. 가드가 경로 없이 한 줄로 이름만 댈 수 있도록 규칙을 스킬의 형태로 둔 것입니다. `standing-prompt-guard.py`는 그런 파일에 대한 에이전트의 첫 편집을 그 에이전트가 이 스킬을 호출할 때까지 거부하고, 모델은 편집을 시작하기 전에 스스로 불러올 수도 있습니다. [`/kein:instructions`](#instructions)가 이 규칙에 비추어 판단하고, [`/kein:deliberate`](#deliberate)의 판정은 이 규칙에 따라 실행됩니다. Codex 워커는 호출할 수 없으므로, 그런 파일을 편집시키는 브리프는 `skills/standing-prompt/SKILL.md`를 가리킵니다. [설정](configuration.md#상시-프롬프트-규칙)을 참고하십시오.
 
 아무것도 쓰지 않습니다.
 

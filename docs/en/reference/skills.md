@@ -262,7 +262,7 @@ It writes nothing.
 
 `/kein:standing-prompt`
 
-The rule for writing any file an agent will obey: a `CLAUDE.md`, an `AGENTS.md`, a `SKILL.md`, a file under `.claude/rules/` or `prompts/`. It is a rule in the form of a skill, so that the guard can name it in a line with no path: `standing-prompt-guard.py` refuses an agent's first edit of such a file until that agent has invoked it (two counted refusals per file, since a session without the `Skill` tool could not otherwise edit one), and the model can also load it before it starts. [`/kein:instructions`](#instructions) judges against it, and the verdicts of [`/kein:deliberate`](#deliberate) are carried out under it. A Codex worker cannot invoke it, so a brief that has one edit such a file names `skills/standing-prompt/SKILL.md`. See [Configuration](configuration.md#standing-prompt-rule).
+The rule for writing any file an agent will obey: a `CLAUDE.md`, an `AGENTS.md`, a `SKILL.md`, a file under `.claude/rules/` or `prompts/`. It is a rule in the form of a skill, so that the guard can name it in a line with no path: `standing-prompt-guard.py` refuses an agent's first edit of such a file until that agent has invoked it, and the model can also load it before it starts. [`/kein:instructions`](#instructions) judges against it, and the verdicts of [`/kein:deliberate`](#deliberate) are carried out under it. A Codex worker cannot invoke it, so a brief that has one edit such a file names `skills/standing-prompt/SKILL.md`. See [Configuration](configuration.md#standing-prompt-rule).
 
 It writes nothing.
 

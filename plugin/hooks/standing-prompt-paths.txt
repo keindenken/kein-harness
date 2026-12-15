@@ -1,4 +1,4 @@
-# The globs of the files `standing-prompt-guard.py` holds an edit of until the agent has invoked the `standing-prompt` skill (or has had two refusals counted for that file), one per line; blank lines and lines starting with `#` are ignored. This is the one place they are written.
+# The globs of the files `standing-prompt-guard.py` holds an edit of until the agent has invoked the `standing-prompt` skill, one per line; blank lines and lines starting with `#` are ignored. This is the one place they are written.
 **/CLAUDE.md
 **/CLAUDE.local.md
 **/AGENTS.md
