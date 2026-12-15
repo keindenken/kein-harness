@@ -6453,6 +6453,23 @@ def _section_audit(tmp):
     if rv.candidate_path.exists():
         failures.append("opening the audit left a candidate file")
 
+    # `reconcile` says when the tree moved after the audit opened: on the tree it was opened on it keeps the run's own next action, after an edit to a tracked file its first words are the warning and it names `audit --verification`, and with the edit undone the warning is gone.
+    moved_line = "the tree moved since the audit opened; the lanes now reading it will be refused."
+    unmoved = json.loads(run(rv.repo, "reconcile", str(rv.state_path)).stdout or "{}")
+    if moved_line in str(unmoved.get("required_action")) or unmoved.get("worktree_matches") is not True:
+        failures.append(f"reconcile warned about a moved tree over the tree the audit opened on: {unmoved}")
+    seed = rv.repo / "seed.txt"
+    seed_text = seed.read_text()
+    seed.write_text(seed_text + "an edit after the audit opened\n")
+    moved = json.loads(run(rv.repo, "reconcile", str(rv.state_path)).stdout or "{}")
+    action = str(moved.get("required_action"))
+    if not action.startswith(moved_line) or "audit --verification" not in action or moved.get("worktree_matches") is not False:
+        failures.append(f"reconcile after an edit to a tracked file during the audit said {moved}, expected the moved-tree line first and audit --verification named")
+    seed.write_text(seed_text)
+    restored = json.loads(run(rv.repo, "reconcile", str(rv.state_path)).stdout or "{}")
+    if moved_line in str(restored.get("required_action")) or restored.get("worktree_matches") is not True:
+        failures.append(f"reconcile still warned of a moved tree after the edit was undone: {restored}")
+
     # A pass that blocks is recorded and not refused: `final_audit` cannot hold a blocking finding, so the pass goes into `final_audit_history` and the run leaves the phase for `task`, where the lead fixes it. The verdicts standing for the same audit go into the entry with it.
     refused("a blocking finding under REVISE", ["--lanes", str(rv.write_input([_rv_lane("critic", "REVISE", _rv_finding("it breaks", blocks="the work holds"))]))], "returned REVISE over its own blocking finding")
     refused("a BLOCK with no blocking finding behind it", ["--lanes", str(rv.write_input([_rv_lane("critic", "BLOCK", _rv_finding("it breaks"))]))], "returned BLOCK with no finding of its own citing what it blocks")

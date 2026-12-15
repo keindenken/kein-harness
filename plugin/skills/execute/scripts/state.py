@@ -2190,13 +2190,26 @@ def reconcile(state_path: Path) -> Dict[str, Any]:
     if input_value["reference"] is not None:
         input_path = Path(input_value["reference"])
         input_matches = input_path.is_file() and _sha256_bytes(input_path.read_bytes()) == input_value["sha256"]
+    live_fingerprint: Optional[str] = None
     try:
         observed = worktree_fingerprint(Path(payload["worktree"]["root"]))
-        worktree_matches = observed["fingerprint"] == payload["worktree"]["observed"]["fingerprint"]
+        live_fingerprint = observed["fingerprint"]
+        worktree_matches = live_fingerprint == payload["worktree"]["observed"]["fingerprint"]
     except (OSError, ValueError):
         worktree_matches = False
+    # An open audit was opened on one tree: the lanes read it and a verdict binds to its fingerprint, so a tree that has moved since refuses every lane still reading. The audit's own fingerprint is the run-level verification's, which `audit --verification` wrote when it opened.
+    audit_moved = False
+    if payload.get("phase") == "final_audit" and live_fingerprint is not None:
+        opened = payload.get("latest_verification") or []
+        opened_on = opened[0].get("worktree_fingerprint") if opened and isinstance(opened[0], dict) else None
+        audit_moved = isinstance(opened_on, str) and opened_on != live_fingerprint
+    moved_line = "the tree moved since the audit opened; the lanes now reading it will be refused. "
     if not input_matches:
         action = "the input changed under the run: `amend --reason` it if the change was authorized, otherwise block"
+        if audit_moved:
+            action = moved_line + "The input changed under the run too: `amend --reason` it if the change was authorized, otherwise block; then verify the current tree and open the audit again on it with `audit --verification <file>`"
+    elif audit_moved:
+        action = moved_line + "Verify the current tree, then open the audit again on it with `audit --verification <file>`; a pass already recorded stays in `final_audit_history` as voided"
     elif not worktree_matches:
         action = "inspect and verify partial worktree changes before choosing a safe continuation"
     else:
