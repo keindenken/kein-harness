@@ -103,5 +103,5 @@ The owner's reason waives the review of the fix you are about to write, in eithe
 3. Run `ocs state ralplan approve <state> --waive-review '<r>'` once. If it refuses, set the `Status` line back to the line you noted in step 1, report the refusal verbatim, and stop.
 4. Read the findings the state now stands over, its `findings`. Apply each one's `required_correction` to the plan body yourself, leaving the `Status` line alone. A finding you cannot apply without a decision the owner has not made stays carried: leave it out of the fix and name it in the report.
 5. If you applied any, run `ocs state ralplan fix <state> --fixed <lane key>#<index>` with one `--fixed` per finding applied, `<index>` counting from 0 within that lane's filed report for the round.
-6. Run `ocs state ralplan close <state>`, then do what ralplan's own skill says follows `close` for a run with a `toss-then:` or `report-to:` line.
+6. Run `ocs state ralplan close <state>`, then, for a run with a `toss-then:` or `report-to:` line, do what [tossed-run.md](../toss/references/tossed-run.md) says follows `close`.
 7. Report the receipt path, the reason its `review_waiver` records, the findings fixed and the findings carried.
