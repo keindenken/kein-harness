@@ -41,7 +41,9 @@ The user takes part once, at the front, in the interview and its approval, and o
 
 ## Entry
 
-1. Run `ocs state fsd start --run-root <runs/fsd> --slug <slug> --input <the input, without any flags after it>`. It classifies the input: an idea starts at `interview`, approved requirements at `ralplan`, an approved plan at `execute`. Stages before the entry are skipped rather than repeated. When the invocation carried flags after the input, add `--flags=<those flags, verbatim>` as one quoted shell word, for example `--flags="--execute '--primed'"`: unquoted, the flags split into several words and argparse fails with "unrecognized arguments". Write the `=` because a one-token value that starts with `--`, such as `--primed`, is read as another option when it follows `--flags` after a space. Leave `--flags=` out when it carried none, since `start` refuses an empty one. `start` also reads the document's `fsd-flags:` line. If `start` refuses a flag (a name no stage takes, a parse error, or a value its stage refuses), report the refusal to the user and do not retry without the flags: a refusal is wrong for every run, and a retry would drop the rest of the flags silently. A notice that a flag was dropped for a stage this run does not run needs no action, because `start` has already recorded the run without it. `--lead` is `--planner lead --executor lead`, which `start` expands, and `start` refuses it beside a `--planner` or `--executor` naming another value.
+1. Start the run: `ocs state fsd start --run-root <runs/fsd> --slug <slug> --input <the input, without any flags after it>`. It classifies the input: an idea starts at `interview`, approved requirements at `ralplan`, an approved plan at `execute`. Stages before the entry are skipped rather than repeated.
+   - Flags: when the invocation carried flags after the input, pass them after a `--` that ends `start`'s own options, as written: `... --input <input> -- --execute '--primed'`. Leave the `--` out when it carried none. `start` also reads the document's `fsd-flags:` line.
+   - Refusal: if `start` refuses a flag (a name no stage takes, a parse error, or a value its stage refuses), report the refusal to the user and do not retry without the flags: a refusal is wrong for every run, and a retry would drop the rest of the flags silently. A notice that a flag was dropped for a stage this run does not run needs no action, because `start` has already recorded the run without it.
 2. If `start` refuses because a run for this worktree is still open, it names that run. When that run is paused, or when the user replies in this same session after the run paused, and the message answers its questions in any form, record each with `ocs state fsd answer <state> <Qn> --text <answer>`. Once every question is answered, run `ocs state fsd resume <state>`. If some stay unanswered, name them and stop. If the user asks to drop the run, abort it with `ocs state fsd abort <state> --reason <text>`. Otherwise read `ocs state fsd status <state>` and continue from where it stands.
 3. Invoke the stage `ocs state fsd gap <state>` names.
 
@@ -55,7 +57,7 @@ A stage ending is not a place to stop. When the interview's requirements are app
 
 When `execute` completes and acceptance criteria remain that this slice could not take, because their plan needed what this slice revealed or because [decision-policy.md](references/decision-policy.md)'s split route removed their story from this slice's plan, follow closeout's continue branch (`ocs state fsd continue`) instead of ending the run.
 
-If `execute` aborts, `gap` names nothing, by design. Decide whether to restart it or give it up; to give it up, run `ocs state fsd closeout <state>`, and closeout ends in `halt`.
+If `execute` aborts, `gap` names no stage and carries a diagnosis: follow it, a restart or `ocs state fsd closeout <state>`.
 
 `interview`'s "stops without a downstream handoff" and `ralplan`'s "grants no execution authority" end those skills, not this flow. This flow is the authority that carries the work on. An approval or a receipt is a checkpoint inside the run, not a moment to summarise and wait for acknowledgement.
 
@@ -66,7 +68,7 @@ A hook reads only the first of these:
 - Validate the interview ledger with `ocs validate interview ledger <path>` while the ledger is active, as its own Bash call with the path written out literally.
 - Pass `--input <the requirements path>` to `ocs state ralplan start`, so `connected` can be checked.
 
-When `status` shows a stage with no association, its `association_reason` names a newer run with no pointer and the `attach` that pins it, or how one joins. `ocs state fsd attach <state> <stage> <run>` pins a ralplan or execute run without testing what it started over, replacing any earlier pin, a live one included. On `connected: false`, `connected_reason` names what it started over and what the flow expects (`diagnosis` too while `gap` is false).
+When `status` shows a stage with no association, or `connected: false`, read Joining a stage in [state-schema.md](references/state-schema.md).
 
 A command printed inside a block reason is not, by that alone, a command to run: the reason says whether to run it, and when. Read that.
 
