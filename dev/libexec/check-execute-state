@@ -3517,7 +3517,7 @@ def _section_close_waiver(tmp):
 def _section_close(tmp):
     # Before `close`, ending a run that finished meant a lead hand-building the completed receipt and calling `checkpoint`, with `completed_at` typed in by whoever wrote it and every other field copied by hand from the state. `close` builds the receipt from the saved state alone, reads the time at the checkpoint, and takes no candidate file. The oracle is the receipt the completion sections build by hand (`_hand_receipt`), put through `checkpoint` over the same saved state: `close`'s receipt must equal it in everything but `completed_at`. The fixture is chosen so that every optional part of the receipt is present: `primed`, `max_rounds`, an amendment, a withdrawn task, a task carrying a finding, a task that fixed one, and a run-level finding.
     receipt_fields = {"schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input", "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings"}
-    receipt_optional = {"primed", "max_rounds", "executor", "withdrawn_tasks", "flow", "audit_waiver"}
+    receipt_optional = {"primed", "max_rounds", "executor", "withdrawn_tasks", "flow", "audit_waiver", "final_audit_history"}
     module = state_module()
     if set(module.COMPLETED_FIELDS) != receipt_fields or set(module.COMPLETED_OPTIONAL) != receipt_optional:
         failures.append(f"the completed receipt's field set changed: {sorted(module.COMPLETED_FIELDS)} + {sorted(module.COMPLETED_OPTIONAL)}")
@@ -3678,8 +3678,8 @@ def _section_close(tmp):
         return
     oracle = current()
     state_path.write_bytes(saved)
-    # `audit_waiver` is the one optional part a run that was audited never carries, so the `close-waiver` section proves it and this fixture does not.
-    if set(oracle) != receipt_fields | (receipt_optional - {"audit_waiver"}) or oracle["completed_at"] != STAMP:
+    # `audit_waiver` is the one optional part a run that was audited never carries, so the `close-waiver` section proves it and this fixture does not; `final_audit_history` is carried only by a run whose audit was blocked or reopened, which the `audit` section drives.
+    if set(oracle) != receipt_fields | (receipt_optional - {"audit_waiver", "final_audit_history"}) or oracle["completed_at"] != STAMP:
         failures.append(f"the hand-built receipt does not carry every part the fixture exists to prove: {sorted(oracle)}")
         return
 
@@ -6393,8 +6393,63 @@ def _section_audit(tmp):
     if rv.candidate_path.exists():
         failures.append("opening the audit left a candidate file")
 
-    refused("a BLOCK pass", ["--lanes", str(rv.write_input([_rv_lane("critic", "BLOCK", _rv_finding("it breaks", blocks="the work holds"))]))], "cannot sit at final_audit")
-    refused("a blocking finding under REVISE", ["--lanes", str(rv.write_input([_rv_lane("critic", "REVISE", _rv_finding("it breaks", blocks="the work holds"))]))], "cannot sit at final_audit")
+    # A pass that blocks is recorded and not refused: `final_audit` cannot hold a blocking finding, so the pass goes into `final_audit_history` and the run leaves the phase for `task`, where the lead fixes it. The verdicts standing for the same audit go into the entry with it.
+    refused("a blocking finding under REVISE", ["--lanes", str(rv.write_input([_rv_lane("critic", "REVISE", _rv_finding("it breaks", blocks="the work holds"))]))], "returned REVISE over its own blocking finding")
+    refused("a BLOCK with no blocking finding behind it", ["--lanes", str(rv.write_input([_rv_lane("critic", "BLOCK", _rv_finding("it breaks"))]))], "returned BLOCK with no finding of its own citing what it blocks")
+    clean = audit("--lanes", str(rv.write_input([_rv_lane("code-reviewer")])))
+    if clean.returncode != 0:
+        failures.append(f"recording a clean pass before a blocked one was refused: {clean.stderr.strip()}")
+        return
+    first_tree = tree()
+    blocking = _rv_finding("it breaks", blocks="the work holds")
+    note = _rv_finding("a note beside the block")
+    result = audit("--lanes", str(rv.write_input([_rv_lane("critic", "BLOCK", blocking, note)])))
+    blocked = rv.current()
+    if result.returncode != 0:
+        failures.append(f"recording a BLOCK pass was refused: {result.stderr.strip()}")
+        return
+    history = blocked.get("final_audit_history") or []
+    if (blocked["phase"], blocked["final_audit"], blocked["latest_verification"]) != ("task", [], []):
+        failures.append(f"a BLOCK pass left phase {blocked['phase']}, verdicts {blocked['final_audit']}, verification {blocked['latest_verification']}, not task with both cleared")
+    if len(history) != 1 or history[0]["outcome"] != "blocked" or history[0]["worktree_fingerprint"] != first_tree or history[0]["round"] != blocked["current_round"]:
+        failures.append(f"a BLOCK pass wrote the history {history}, not one blocked entry at the tree it read")
+    elif [(v["reviewer_role"], v["verdict"]) for v in history[0]["verdicts"]] != [("code-reviewer", "PASS"), ("critic", "BLOCK")] or [f["claim"] for f in history[0]["findings"]] != ["it breaks", "a note beside the block"]:
+        failures.append(f"a BLOCK pass's history entry holds verdicts {history[0]['verdicts']} and findings {history[0]['findings']}, not the standing code-reviewer PASS, the critic BLOCK and the pass's own two findings")
+    if [f["claim"] for f in blocked["unresolved_findings"]] != ["a note beside the block"]:
+        failures.append(f"a BLOCK pass left the run-level findings {blocked['unresolved_findings']}, not only its non-blocking one")
+    if rv.candidate_path.exists():
+        failures.append("recording a BLOCK pass left a candidate file")
+    if run(rv.repo, "close", str(rv.state_path)).returncode == 0:
+        failures.append("close completed a run whose last final-audit pass blocked")
+    # A hand checkpoint cannot take the record away, nor rewrite an entry.
+    for label, edit in (("dropping the history", lambda c: c.pop("final_audit_history")),
+                        ("rewriting an entry's outcome", lambda c: c["final_audit_history"][0].update(outcome="voided"))):
+        candidate = copy.deepcopy(blocked)
+        candidate["revision"], candidate["worktree"]["observed"] = "auto", "auto"
+        edit(candidate)
+        rv.candidate_path.write_text(json.dumps(candidate))
+        attempt = run(rv.repo, "checkpoint", str(rv.state_path), str(rv.candidate_path))
+        if attempt.returncode == 0 or rv.current().get("final_audit_history") != history:
+            failures.append(f"a checkpoint {label} was accepted or changed the history: {attempt.stderr.strip()}")
+        rv.candidate_path.unlink(missing_ok=True)
+    result = audit("--verification", str(green))
+    if result.returncode != 0:
+        failures.append(f"opening the audit again after a BLOCK pass was refused: {result.stderr.strip()}")
+        return
+    # A role whose finding stands answers REVISE beside a lane that blocks, as it does when no lane blocks, and is refused for PASS: the blocked pass is held to the run-level list as any other pass is.
+    standing_history = len(rv.current().get("final_audit_history") or [])
+    refused("a PASS over a standing finding beside a blocking lane", ["--lanes", str(rv.write_input([_rv_lane("critic", "PASS"), _rv_lane("code-reviewer", "BLOCK", _rv_finding("it also breaks", blocks="the work holds"))]))], "returned PASS over its own recorded finding")
+    result = audit("--lanes", str(rv.write_input([_rv_lane("critic", "REVISE"), _rv_lane("code-reviewer", "BLOCK", _rv_finding("it also breaks", blocks="the work holds"))])))
+    if result.returncode != 0 or len(rv.current().get("final_audit_history") or []) != standing_history + 1:
+        failures.append(f"a REVISE over a standing finding beside a blocking lane was not recorded: {result.stderr.strip()}")
+    else:
+        reopened_again = audit("--verification", str(green))
+        if reopened_again.returncode != 0:
+            failures.append(f"opening the audit after the second BLOCK pass was refused: {reopened_again.stderr.strip()}")
+            return
+    reopened_once = rv.current()
+    if reopened_once["phase"] != "final_audit" or (reopened_once.get("final_audit_history") or [])[:1] != history or len(reopened_once.get("final_audit_history") or []) != 2:
+        failures.append(f"opening the audit after two BLOCK passes left phase {reopened_once['phase']} and history {reopened_once.get('final_audit_history')}, not final_audit and the first blocked entry followed by the second")
     refused("a fixed finding", ["--lanes", str(rv.write_input([_rv_lane("critic", "REVISE", _rv_finding("it was wrong", fixed=True))]))], "marked fixed")
     refused("a lanes file that is not a list", ["--lanes", str(rv.write_input({"role": "critic"}))], "non-empty JSON array")
 
@@ -6408,7 +6463,7 @@ def _section_audit(tmp):
     if [(v["reviewer_role"], v["verdict"], v["task_id"], v["round"], v["worktree_fingerprint"], v["fresh"], v["independent"]) for v in verdicts] != [
         ("code-reviewer", "PASS", "whole-change", saved["current_round"], tree(), True, True), ("critic", "REVISE", "whole-change", saved["current_round"], tree(), True, True)]:
         failures.append(f"recording a pass wrote the verdicts {verdicts}")
-    if saved["unresolved_findings"] != [_rv_saved("critic", "a minor thing")]:
+    if saved["unresolved_findings"] != [_rv_saved("critic", "a note beside the block"), _rv_saved("critic", "a minor thing")]:
         failures.append(f"recording a pass wrote the run-level findings {saved['unresolved_findings']}")
     if rv.candidate_path.exists():
         failures.append("recording a pass left a candidate file")
@@ -6418,8 +6473,8 @@ def _section_audit(tmp):
     again = rv.current()
     if result.returncode != 0:
         failures.append(f"a second pass of the same role was refused: {result.stderr.strip()}")
-    elif [v["reviewer_role"] for v in again["final_audit"]] != ["code-reviewer", "critic"] or len(again["unresolved_findings"]) != 1:
-        failures.append(f"a second pass of the same role left verdicts {[v['reviewer_role'] for v in again['final_audit']]} and {len(again['unresolved_findings'])} finding(s), not one of each")
+    elif [v["reviewer_role"] for v in again["final_audit"]] != ["code-reviewer", "critic"] or len(again["unresolved_findings"]) != 2:
+        failures.append(f"a second pass of the same role left verdicts {[v['reviewer_role'] for v in again['final_audit']]} and {len(again['unresolved_findings'])} finding(s), not the two standing ones once each")
 
     rv.edit("rv-a", "a fix after the audit")
     refused("recording a pass over a tree that moved", ["--lanes", str(rv.write_input([_rv_lane("code-reviewer")]))], "The tree has moved")
@@ -6428,8 +6483,14 @@ def _section_audit(tmp):
     if result.returncode != 0:
         failures.append(f"opening the audit again over a moved tree was refused: {result.stderr.strip()}")
         return
-    if (reopened["phase"], reopened["final_audit"]) != ("final_audit", []) or reopened["unresolved_findings"] != [_rv_saved("critic", "a minor thing")]:
-        failures.append(f"opening the audit again left phase {reopened['phase']}, verdicts {reopened['final_audit']}, findings {reopened['unresolved_findings']}, not final_audit with no verdicts and the standing finding")
+    if (reopened["phase"], reopened["final_audit"]) != ("final_audit", []) or [f["claim"] for f in reopened["unresolved_findings"]] != ["a note beside the block", "a minor thing"]:
+        failures.append(f"opening the audit again left phase {reopened['phase']}, verdicts {reopened['final_audit']}, findings {reopened['unresolved_findings']}, not final_audit with no verdicts and the two standing findings")
+    # The standing pass the reopening voided is in the history, after the blocked one, with the findings its roles raised that no earlier entry holds.
+    voided = (reopened.get("final_audit_history") or [])[2:]
+    if len(voided) != 1 or voided[0]["outcome"] != "voided" or [v["reviewer_role"] for v in voided[0]["verdicts"]] != ["code-reviewer", "critic"] or [f["claim"] for f in voided[0]["findings"]] != ["a minor thing"]:
+        failures.append(f"reopening the audit over a standing pass wrote the history {voided}, not one voided entry holding both verdicts and the minor finding")
+    if len(reopened.get("final_audit_history") or []) != 3:
+        failures.append(f"the history after two blocked passes and a voided one holds {len(reopened.get('final_audit_history') or [])} entries, not 3")
     if [e["worktree_fingerprint"] for e in reopened["latest_verification"]] != [tree()]:
         failures.append(f"opening the audit again bound the verification to {reopened['latest_verification']}, not the new tree {tree()}")
 
@@ -6437,11 +6498,25 @@ def _section_audit(tmp):
     if result.returncode != 0:
         failures.append(f"recording a pass on the new tree was refused: {result.stderr.strip()}")
         return
+    before_close = rv.current()
     result = run(rv.repo, "close", str(rv.state_path))
+    if result.returncode == 0 and rv.current().get("lifecycle") == "completed":
+        # The receipt carries the history as the run held it: a receipt without it, or with an entry changed, is refused by the transition.
+        receipt = rv.current()
+        for label, tamper in (("dropping the history", lambda r: r.pop("final_audit_history")),
+                              ("changing an entry", lambda r: r["final_audit_history"][0].update(outcome="voided"))):
+            forged = copy.deepcopy(receipt)
+            tamper(forged)
+            forged["revision"] = before_close["revision"] + 1
+            problems = state_module().validate_transition(before_close, forged, datetime.now().astimezone())
+            if not any("final_audit_history" in problem for problem in problems):
+                failures.append(f"a completion receipt {label} was not refused over final_audit_history: {problems}")
     if result.returncode != 0 or rv.current().get("lifecycle") != "completed":
         failures.append(f"close was refused over an audit the command recorded: {result.stderr.strip()}")
-    elif [f["claim"] for f in rv.current().get("carried_findings", [])] != ["a minor thing"]:
-        failures.append(f"the receipt did not carry the audit's finding: {rv.current().get('carried_findings')}")
+    elif [f["claim"] for f in rv.current().get("carried_findings", [])] != ["a note beside the block", "a minor thing"]:
+        failures.append(f"the receipt did not carry the audit's findings: {rv.current().get('carried_findings')}")
+    elif [entry["outcome"] for entry in rv.current().get("final_audit_history", [])] != ["blocked", "blocked", "voided"]:
+        failures.append(f"the receipt of a run with two blocked passes and a voided one carries the history {rv.current().get('final_audit_history')}, not two blocked entries and a voided one")
 
 
 def _section_review_routes(tmp):

@@ -99,9 +99,12 @@ NONTERMINAL_FIELDS = frozenset({
 # `primed` and `max_rounds` are the invocation's flags, fixed at `start` and unchanged for the rest of the run -- there is no dedicated round-opening command here to raise `max_rounds` against, the way `ralplan open --max-rounds` can, and `amend` moves only the input, so a run that needs a higher bound is aborted and a new run started.
 # `executor` is the run-level permission `start --executor lead` records, fixed for the run like `primed` and carried into the receipt; its one value is `lead`, and `dispatch --lead` refuses on a run without it.
 # `flow` is the pointer to the fsd run this run joined, written once at `start` and carried unchanged into every receipt.
-NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "flow"})
+# `final_audit_history` is the record of final-audit passes the run did not end on: a list of `{at, round, worktree_fingerprint, outcome, verdicts, findings}`, appended by `audit` and only ever grown, and carried into the receipt. `blocked` is a pass whose lanes returned `BLOCK` or a blocking finding, which `final_audit` cannot hold; `voided` is the standing audit a later `audit --verification` reopened on a new tree. A run whose audit was never blocked or reopened has no such key.
+NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "flow", "final_audit_history"})
+FINAL_AUDIT_HISTORY_FIELDS = frozenset({"at", "round", "worktree_fingerprint", "outcome", "verdicts", "findings"})
+FINAL_AUDIT_HISTORY_OUTCOMES = frozenset({"blocked", "voided"})
 # `audit_waiver` is written only by `close --waive-audit <reason>`: `{"reason": <non-empty text>, "waived": [<the final-audit rules that would have refused>]}`, and it is what lets a receipt carry an empty `final_audit`.
-COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "withdrawn_tasks", "flow", "audit_waiver"})
+COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "withdrawn_tasks", "flow", "audit_waiver", "final_audit_history"})
 COMPLETED_FIELDS = frozenset({
     "schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input",
     "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings",
@@ -1213,6 +1216,43 @@ def _amendment_transition_errors(previous: Any, candidate: Any) -> List[str]:
     return []
 
 
+def _validate_final_audit_history(value: Any, now: Optional[datetime] = None, existing_stamps: frozenset = frozenset(),
+                                   existing_roles: frozenset = frozenset()) -> List[str]:
+    """The shape of `final_audit_history`, which is a record and not a gate: each entry's verdicts and findings are checked as any whole-change ones are, but not against one another, because a `voided` entry holds verdicts whose findings stand on the run-level list.
+
+    A `blocked` entry holds a `BLOCK` verdict or a blocking finding and a `voided` one holds neither, since a standing final audit cannot hold a blocking finding.
+    """
+    if not isinstance(value, list) or not value:
+        return ["final_audit_history is present only as a non-empty list"]
+    errors: List[str] = []
+    for index, entry in enumerate(value):
+        label = f"final_audit_history[{index}]"
+        if not isinstance(entry, dict) or set(entry) != FINAL_AUDIT_HISTORY_FIELDS:
+            errors.append(_field_set_error(f"{label} must use the exact field set", entry, FINAL_AUDIT_HISTORY_FIELDS))
+            continue
+        if not _valid_time(entry["at"]):
+            errors.append(f"{label} requires a timezone-aware at")
+        if type(entry["round"]) is not int or entry["round"] < 0:
+            errors.append(f"{label} round must be non-negative")
+        if not _valid_hash(entry["worktree_fingerprint"]):
+            errors.append(f"{label} requires a valid worktree_fingerprint")
+        if entry["outcome"] not in FINAL_AUDIT_HISTORY_OUTCOMES:
+            errors.append(f"{label} outcome must be one of {', '.join(sorted(FINAL_AUDIT_HISTORY_OUTCOMES))}")
+        verdicts = entry["verdicts"]
+        if not isinstance(verdicts, list) or not verdicts:
+            errors.append(f"{label} requires its verdicts as a non-empty list")
+            verdicts = []
+        for verdict in verdicts:
+            errors.extend(_validate_verdict(verdict, "whole-change", entry["round"] if type(entry["round"]) is int else -1, entry["worktree_fingerprint"], now=now, existing_stamps=existing_stamps, existing_roles=existing_roles))
+        errors.extend(_validate_findings(entry["findings"], existing_roles=existing_roles))
+        blocking = _blocking(entry["findings"]) or any(isinstance(verdict, dict) and verdict.get("verdict") == "BLOCK" for verdict in verdicts)
+        if entry["outcome"] == "blocked" and not blocking:
+            errors.append(f"{label} is blocked but holds no BLOCK verdict and no blocking finding")
+        if entry["outcome"] == "voided" and blocking:
+            errors.append(f"{label} is voided and holds a BLOCK verdict or a blocking finding: that is a blocked pass")
+    return errors
+
+
 def _validate_run_options(payload: Dict[str, Any]) -> List[str]:
     errors: List[str] = []
     if "primed" in payload and payload["primed"] is not True:
@@ -1342,11 +1382,15 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
         errors.extend(_validate_findings(payload.get("unresolved_findings"), inherited=inherited if payload.get("phase") != "final_audit" else frozenset(), existing_roles=existing_roles))
         if payload.get("phase") == "final_audit" and _blocking(payload.get("unresolved_findings")):
             errors.append("Final audit cannot retain a blocking finding")
+        if "final_audit_history" in payload:
+            errors.extend(_validate_final_audit_history(payload["final_audit_history"], now, existing_stamps, existing_roles))
     elif lifecycle == "completed":
         if not COMPLETED_FIELDS <= set(payload) <= COMPLETED_FIELDS | COMPLETED_OPTIONAL:
             errors.append(_field_set_error("Completed receipt must use the exact compact field set", payload, COMPLETED_FIELDS, COMPLETED_OPTIONAL))
             return errors
         errors.extend(_validate_run_options(payload))
+        if "final_audit_history" in payload:
+            errors.extend(_validate_final_audit_history(payload["final_audit_history"], now, existing_stamps, existing_roles))
         if "flow" in payload:
             errors.extend(_flow.validate_flow(payload["flow"]))
         if not _valid_time(payload.get("completed_at")):
@@ -1809,6 +1853,13 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                 errors.append("Post-audit mutation must clear final audit verdicts")
             if candidate_phase not in {"task", "regression_verifying"}:
                 errors.append("Post-audit mutation must return to verification")
+    previous_history = previous.get("final_audit_history") or []
+    candidate_history = candidate.get("final_audit_history") or []
+    if candidate.get("lifecycle") == "completed":
+        if candidate_history != previous_history or ("final_audit_history" in candidate) != bool(previous_history):
+            errors.append("Completion receipt must carry final_audit_history as the run held it, and only when it held one")
+    elif candidate.get("lifecycle") in NONTERMINAL_LIFECYCLES and candidate_history[:len(previous_history)] != previous_history:
+        errors.append("final_audit_history only grows: an earlier pass is never removed or rewritten")
     if candidate.get("lifecycle") == "completed":
         if any(task.get("status") not in {"accepted", "withdrawn"} for task in previous.get("tasks", [])):
             errors.append("Completion requires every task accepted or withdrawn")
@@ -3174,11 +3225,26 @@ def review(destination: Path, task_id: str, lanes_path: Optional[Path], verifica
     return True
 
 
+def _voided_history_entry(state: Dict[str, Any], at: str) -> Dict[str, Any]:
+    """The `voided` entry for the standing final audit, written when the audit is reopened on a new tree.
+
+    Its findings are those on the run-level list that the standing verdicts' roles raised and no earlier entry holds, since the list does not say which pass raised which finding.
+    """
+    verdicts = copy.deepcopy(state.get("final_audit") or [])
+    roles = {_normalize_role(verdict.get("reviewer_role")) for verdict in verdicts if isinstance(verdict, dict)}
+    held = [finding for entry in state.get("final_audit_history") or [] for finding in entry.get("findings") or []]
+    findings = [finding for finding in state.get("unresolved_findings") or []
+                if isinstance(finding, dict) and _normalize_role(finding.get("reviewer_role")) in roles and finding not in held]
+    saved = state.get("latest_verification")
+    fingerprint = saved[0].get("worktree_fingerprint") if isinstance(saved, list) and saved and isinstance(saved[0], dict) else None
+    return {"at": at, "round": state.get("current_round"), "worktree_fingerprint": fingerprint, "outcome": "voided", "verdicts": verdicts, "findings": copy.deepcopy(findings)}
+
+
 def audit(destination: Path, verification_path: Optional[Path], lanes_path: Optional[Path], next_action: Optional[str]) -> None:
     """The final audit's two checkpoints, so the lead writes no run-level verification and no whole-change verdict by hand. `--verification` opens the audit on the tree as it is now, and `--lanes` records a pass of lanes that read that tree.
     `--verification` takes a file of `[{"command": ..., "exit_code": n}]`, all green, and writes the run-level `latest_verification` stamped here, at the run's `current_round` and `"auto"`, which the checkpoint fills with the whole tree's fingerprint, and enters `final_audit` with no verdicts. A run already in `final_audit` first leaves it for `task` with its verdicts and verification cleared, as the state requires once the tree has moved, and the findings standing on the run-level list stay: the next pass receives them. That is two checkpoints inside one command, the way `submit` is, and the second is refused with the first left written when the validator refuses the final-audit phase itself (a parked task, a simplifier mutation not yet through `regression_verifying`).
     `--lanes` takes the file `review` takes, `[{role, verdict, fresh, independent, findings}]`, one lane per role, and appends a verdict for each with `task_id` `whole-change`, the run's `current_round`, the fingerprint of the saved verification and `reviewed_at` stamped here, which is when the lead recorded the pass and not when the lane judged. A lane's findings join the run-level `unresolved_findings` beside the ones already there, a finding identical to a standing one is not written twice, and a role that ran again at this tree has its earlier verdict replaced by the new one, so one verdict per role stands. Nothing here supersedes a finding: a role whose finding stands answers `REVISE` and not `PASS`, and that is checked here, with the validator's own coherence message, because the validator holds a final-audit verdict to it only at `close`, where a refusal costs a run.
-    Refused before writing: a terminal run, a lifecycle other than `active`, neither or both of the two flags, a red or malformed `--verification`, `--lanes` on a run not in `final_audit` or with no verification, `--lanes` once the tree has moved from the verified one (open the audit again), a lanes file or lane of the wrong shape, a lane marked `fixed`, a `BLOCK` or a blocking finding (a blocking finding cannot sit at `final_audit`: fix it and open the audit again on the new tree, which leaves the pass's findings in the lane's own report), and a verdict that disagrees with the findings."""
+    Refused before writing: a terminal run, a lifecycle other than `active`, neither or both of the two flags, a red or malformed `--verification`, `--lanes` on a run not in `final_audit` or with no verification, `--lanes` once the tree has moved from the verified one (open the audit again), a lanes file or lane of the wrong shape, a lane marked `fixed`, and a verdict that disagrees with the findings. A `BLOCK` or a blocking finding is not refused: a blocking finding cannot sit at `final_audit`, so the pass is appended to `final_audit_history` as `blocked`, with the verdicts then standing for the same audit and the pass's findings, its non-blocking findings join the run-level list, and the run leaves `final_audit` for `task` with its verdicts and verification cleared. The lead fixes what it found and opens the audit again with `audit --verification`, which moves a standing audit that was not blocked into the history as `voided` before clearing it."""
     if (verification_path is None) == (lanes_path is None):
         raise ValueError("audit takes exactly one of --verification (open the final audit on the tree as it is now) and --lanes (record a pass of lanes that read it)")
     state = _load(destination)
@@ -3201,6 +3267,9 @@ def audit(destination: Path, verification_path: Optional[Path], lanes_path: Opti
             leaving["revision"] = AUTO
             leaving["worktree"]["observed"] = AUTO
             leaving["phase"] = "task"
+            if state.get("final_audit"):
+                # The standing pass is voided by reopening the audit, so it is moved into the history before its verdicts are cleared rather than lost with them.
+                leaving["final_audit_history"] = (state.get("final_audit_history") or []) + [_voided_history_entry(state, at)]
             leaving["final_audit"] = []
             leaving["latest_verification"] = []
             leaving["next_action"] = "open the final audit again with `audit --verification`"
@@ -3230,11 +3299,27 @@ def audit(destination: Path, verification_path: Optional[Path], lanes_path: Opti
     verdicts, findings = _lane_records(lanes, "whole-change", round_number, fingerprint, at)
     if any("fixed" in finding for finding in findings):
         raise ValueError("A finding marked fixed has no place in a final audit pass: the run-level list holds what stands, and a fixed finding is left to the lane's own report")
-    if any(verdict["verdict"] == "BLOCK" for verdict in verdicts) or _blocking(findings):
-        raise ValueError("A final audit pass returned BLOCK or a blocking finding, and a blocking finding cannot sit at final_audit: fix it, then open the audit again on the new tree with `audit --verification`. Nothing was written")
     ran = {_normalize_role(verdict["reviewer_role"]) for verdict in verdicts}
     merged_verdicts = [verdict for verdict in state.get("final_audit") or [] if _normalize_role(verdict.get("reviewer_role")) not in ran] + verdicts
     standing = [finding for finding in state.get("unresolved_findings") or []]
+    if any(verdict["verdict"] == "BLOCK" for verdict in verdicts) or _blocking(findings):
+        # A blocking finding cannot sit at `final_audit`, so the pass goes into the history and the run leaves the phase for `task`, where the lead fixes it and opens the audit again. The pass's own lanes are held to coherence against the run-level list and the pass's findings, as a pass without a block is, and the verdicts of other roles that stand from earlier in the audit are not asked again.
+        coherence = _verdict_coherence(verdicts, standing + [finding for finding in findings if finding not in standing])
+        if coherence:
+            raise ValueError("; ".join(coherence))
+        candidate = copy.deepcopy(state)
+        candidate["revision"] = AUTO
+        candidate["worktree"]["observed"] = AUTO
+        candidate["phase"] = "task"
+        candidate["final_audit"] = []
+        candidate["latest_verification"] = []
+        candidate["unresolved_findings"] = standing + [finding for finding in findings if finding.get("blocks") is None and finding not in standing]
+        candidate["final_audit_history"] = (state.get("final_audit_history") or []) + [
+            {"at": at, "round": round_number, "worktree_fingerprint": fingerprint, "outcome": "blocked", "verdicts": merged_verdicts, "findings": findings}
+        ]
+        candidate["next_action"] = next_action or "the pass blocked and is recorded in final_audit_history: fix what it found, verify again, then open the final audit on the new tree with `audit --verification`"
+        _promote(destination, candidate)
+        return
     merged_findings = standing + [finding for finding in findings if finding not in standing]
     coherence = _verdict_coherence(merged_verdicts, merged_findings)
     if coherence:
@@ -3416,7 +3501,7 @@ def close(destination: Path, waive_audit: Optional[str] = None) -> None:
         "final_audit": state.get("final_audit", []),
         "carried_findings": state.get("unresolved_findings", []),
     }
-    for key in ("primed", "max_rounds", "executor", "flow"):
+    for key in ("primed", "max_rounds", "executor", "flow", "final_audit_history"):
         if key in state:
             candidate[key] = state[key]
     withdrawn = [
