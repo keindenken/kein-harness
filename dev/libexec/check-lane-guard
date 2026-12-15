@@ -114,6 +114,21 @@ allow "a reviewer's git log --grep=reopen-lane"      sub kein:critic Bash comman
 allow "a reviewer's rg for an alternation holding reopen-lane" sub kein:critic Bash command 'rg "reopen-lane|file-report" docs'
 allow "a reviewer's sed address holding reopen-lane" sub kein:critic Bash command "sed -n '/reopen-lane/p' docs/x.md"
 
+# `state execute lanes` prints each filed lane's verdict and counts, so it is refused as the pair of words in order, as a script path ending `state.py` and as a quoted command string; the bare word, another command named lanes, and a search for the pair pass.
+refuse "a reviewer listing the filed lanes"          sub kein:critic Bash command 'ocs state execute lanes s.json t-1'
+refuse "a reviewer listing the lanes with the state left out" sub kein:critic Bash command 'ocs state execute lanes t-1'
+refuse "a reviewer listing the lanes through the script" sub kein:critic Bash command 'python3 plugin/skills/execute/scripts/state.py lanes t-1'
+refuse "a reviewer sh -c listing the lanes"          sub kein:critic Bash command "sh -c 'ocs state execute lanes t-1'"
+refuse "a reviewer listing the lanes after an earlier execute" sub kein:critic Bash command 'ocs state execute reconcile s.json; ocs state execute lanes s.json t-1'
+refuse "a task-dispatched subagent listing the lanes" sub kein:code-reviewer Bash command 'ocs state execute lanes t-1'
+allow "the planner listing the lanes"                sub kein:planner Bash command 'ocs state execute lanes t-1'
+allow "the executor listing the lanes"               sub kein:executor Bash command 'ocs state execute lanes t-1'
+allow "a reviewer searching for the word lanes"      sub kein:critic Bash command 'grep -n "lanes" plugin/skills/execute/SKILL.md'
+refuse "a reviewer's grep for the quoted pair (the accepted cost, as with reopen-lane)" sub kein:critic Bash command 'grep -n "execute lanes" docs/x.md'
+allow "a reviewer's grep that joins the pair to other characters" sub kein:critic Bash command 'grep -n "execute-lanes" docs/x.md'
+allow "a reviewer's other command named lanes"       sub kein:critic Bash command 'ocs state ralplan lanes s.json'
+allow "a reviewer reading execute then an unrelated lanes word" sub kein:critic Bash command 'ocs state execute reconcile s.json; echo lanes'
+
 # A word bounded by `/` on one side only is still refused: the directory listed, or entered with a relative path after a `cd`.
 refuse "a project's own runs/ask directory (a named false refusal: the test does not look for the state directory)" sub kein:critic Read file_path src/runs/ask/handler.py
 refuse "a project's own lane-reports directory (a named false refusal)" sub kein:critic Read file_path docs/lane-reports/index.md

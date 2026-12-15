@@ -5648,6 +5648,8 @@ EXECUTE_HELP = {
     "reopen-lane": ("reopen a lane",
                     "[-h] --role ROLE [state.json] task-id",
                     ["the lane's role"]),
+    "lanes": ("the lanes that have filed for the task's round",
+              "[-h] [state.json] task-id", []),
     "reconfirm": ("accepted -> accepted | correcting after an amendment",
                   "[-h] --lanes LANES [--next NEXT_ACTION] [state.json]",
                   ["JSON array with one entry per task, each {task_id, role, verdict, fresh, independent, input_sha256, findings}, input_sha256 being the hash of the amended input the lane judged"]),
@@ -5704,10 +5706,10 @@ def _section_legacy_commands(tmp):
     status, top, errors = _help()
     if status != 0 or errors:
         failures.append(f"--help exited {status} with stderr {errors!r}")
-    # The list is an index and not a manual: every command has a row of at most 72 characters, and the whole top-level help stays within 1,600 characters at the width argparse uses for the lead, under whichever interpreter runs this check.
+    # The list is an index and not a manual: every command has a row of at most 72 characters, and the whole top-level help stays within 1,700 characters at the width argparse uses for the lead, under whichever interpreter runs this check. The bound was 1,600 until `lanes` joined the commands and took the index to 1,632; a row is what an added command costs, so the bound moved by a command and not by whatever it took.
     narrow = subprocess.run([sys.executable, str(STATE), "--help"], capture_output=True, text=True, env=dict(os.environ, COLUMNS="80", NO_COLOR="1"))
-    if len(narrow.stdout) > 1600:
-        failures.append(f"--help prints {len(narrow.stdout)} characters under COLUMNS=80, more than the 1600 an index may take:\n{narrow.stdout}")
+    if len(narrow.stdout) > 1700:
+        failures.append(f"--help prints {len(narrow.stdout)} characters under COLUMNS=80, more than the 1700 an index may take:\n{narrow.stdout}")
     for command, (row, _, _) in EXECUTE_HELP.items():
         if row is None or len(row) > 72:
             failures.append(f"the row for {command} is {row!r}, expected one of at most 72 characters")
@@ -7855,6 +7857,70 @@ def _section_refusal_text(tmp):
 
 
 # ---------------------------------------------------------------------------
+def _section_lanes(tmp):
+    """`lanes` prints what a task's round holds, so the lead can compare it with the roles it dispatched before `review --roles`: one line per role that filed, as `file-report` printed it, and nothing it was not told, since state records no dispatch."""
+    here = "lanes"
+    rv = _ReviewRun(tmp, "lanes", ids=("ln-a", "ln-b", "ln-c", "ln-d"))
+    if not rv.ok:
+        return
+    rv.dispatch("ln-a", "ln-b", "ln-d")
+    for task_id in ("ln-a", "ln-b", "ln-d"):
+        rv.submit(task_id)
+
+    def lanes(task_id):
+        return run(rv.repo, "lanes", str(rv.state_path), task_id)
+
+    def expect(label, result, stdout):
+        if result.returncode != 0 or result.stdout != stdout or result.stderr != "":
+            failures.append(f"{here}: {label} exited {result.returncode} with stdout {result.stdout!r} and stderr {result.stderr.strip()!r}, expected exit 0 and stdout {stdout!r}")
+
+    expect("a round with nothing filed", lanes("ln-a"), "no lane has filed for ln-a round 0\n")
+    # Two lanes are dispatched and one files: the command lists that one role with its verdict, and the other is absent, which is how the lead sees it has not filed.
+    finding = _rv_finding("the check cannot fail", "important")
+    _lr_ok("the first of two lanes filing", _lr_file(rv, "ln-a", "code-reviewer", _lr_body(rv, "ln-a", "REVISE", [finding])), "code-reviewer REVISE critical=0/0 important=1/0 minor=0/0\n")
+    expect("one of two lanes filed", lanes("ln-a"), "code-reviewer REVISE critical=0/0 important=1/0 minor=0/0\n")
+    expect("another task's round while ln-a has a report", lanes("ln-b"), "no lane has filed for ln-b round 0\n")
+    _lr_ok("the second of two lanes filing", _lr_file(rv, "ln-a", "critic", _lr_body(rv, "ln-a")), "critic PASS critical=0/0 important=0/0 minor=0/0\n")
+    both = lanes("ln-a")
+    if both.returncode != 0 or sorted(both.stdout.splitlines()) != ["code-reviewer REVISE critical=0/0 important=1/0 minor=0/0", "critic PASS critical=0/0 important=0/0 minor=0/0"]:
+        failures.append(f"{here}: two filed lanes were listed as {both.stdout!r}, exit {both.returncode}, stderr {both.stderr.strip()!r}")
+    # A lane moved aside to run again is no longer listed.
+    reopened = run(rv.repo, "reopen-lane", str(rv.state_path), "ln-a", "--role", "critic")
+    if reopened.returncode != 0:
+        failures.append(f"{here}: reopening the critic lane was refused: {reopened.stderr.strip()}")
+    expect("a lane reopened to run again", lanes("ln-a"), "code-reviewer REVISE critical=0/0 important=1/0 minor=0/0\n")
+    # Any status is read, since the reports of a closed round stay on disk: a task not yet dispatched has none, an accepted one lists what it was accepted on, under a prefixed role as the lane filed it, and a BLOCK that opens round 1 leaves that round empty.
+    expect("a task not yet dispatched", lanes("ln-c"), "no lane has filed for ln-c round 0\n")
+    filed_line = _lr_file(rv, "ln-d", "kein:code-reviewer", _lr_body(rv, "ln-d"))
+    _lr_ok("a lane under a prefixed role", filed_line, filed_line.stdout)
+    accepted = _lr_review(rv, "ln-d", "--roles", "kein:code-reviewer")
+    if accepted.returncode != 0 or rv.task("ln-d")["status"] != "accepted":
+        failures.append(f"{here}: accepting ln-d on its report failed: exit {accepted.returncode}, {accepted.stderr.strip()!r}")
+    expect("an accepted task, listing the line its lane filed", lanes("ln-d"), filed_line.stdout)
+    blocker = _rv_finding("the clause is not met", "important", REVIEW_CLAUSE)
+    _lr_ok("a BLOCK report", _lr_file(rv, "ln-b", "code-reviewer", _lr_body(rv, "ln-b", "BLOCK", [blocker])), "code-reviewer BLOCK critical=0/0 important=1/1 minor=0/0\n")
+    expect("ln-b before its BLOCK is reviewed", lanes("ln-b"), "code-reviewer BLOCK critical=0/0 important=1/1 minor=0/0\n")
+    blocked = _lr_review(rv, "ln-b", "--roles", "code-reviewer")
+    if blocked.returncode != 0 or (rv.task("ln-b")["status"], rv.task("ln-b")["round"]) != ("correcting", 1):
+        failures.append(f"{here}: reviewing the BLOCK did not open round 1: exit {blocked.returncode}, {blocked.stderr.strip()!r}")
+    expect("the round a BLOCK opened", lanes("ln-b"), "no lane has filed for ln-b round 1\n")
+    # A state left out is found by default, and the answer is all that is printed: the command reads and writes nothing, so there is no path to echo.
+    default = _dr_run(rv.repo, "lanes", "ln-d", state_root=rv.repo)
+    if default.returncode != 0 or default.stdout != filed_line.stdout or default.stderr != "":
+        failures.append(f"{here}: lanes with the state left out exited {default.returncode} with stdout {default.stdout!r} and stderr {default.stderr.strip()!r}, expected exit 0 and only {filed_line.stdout!r}")
+    state_before = rv.state_path.read_bytes()
+    files_before = rv.files()
+    # Read-only: it names a task the state does not hold with the same refusal the other commands give, and it writes nothing.
+    missing = lanes("ln-zz")
+    if missing.returncode != 1 or missing.stdout != "" or "ln-zz" not in missing.stderr:
+        failures.append(f"{here}: an unknown task exited {missing.returncode} with stdout {missing.stdout!r} and stderr {missing.stderr.strip()!r}, expected exit 1 naming ln-zz")
+    if rv.state_path.read_bytes() != state_before:
+        failures.append(f"{here}: listing lanes changed state.json")
+    added = {path for path in rv.files() ^ files_before}
+    if any("lane-reports" not in str(path) for path in added):
+        failures.append(f"{here}: listing lanes wrote outside the reports the lanes filed: {sorted(added)}")
+
+
 # Section registry and CLI driver -- `--list` prints the section names below in the order they run; `--only <name>[,<name>...]` runs just those sections together with whatever earlier ones the declared dependency map names (a shared fixture an earlier section built -- the first run's own checkpoint chain, or the split run's -- is rebuilt exactly as it would be on a full run); neither flag runs every section in order exactly as running this file always has.
 
 # --- lane-reports: a review lane files its own report, and `review --roles` reads what was filed ---
@@ -8191,6 +8257,7 @@ SECTIONS = [
     ("review-input", (), _section_review_input),
     ("review-routes", (), _section_review_routes),
     ("audit", (), _section_audit),
+    ("lanes", (), _section_lanes),
     ("confidence-rungs", (), _section_confidence_rungs),
     ("instruction-citations", (), _section_instruction_citations),
     ("future-time", (), _section_future_time),

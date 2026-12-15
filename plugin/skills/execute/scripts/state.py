@@ -3066,6 +3066,19 @@ def _filed_lanes(destination: Path, task_id: str, task: Dict[str, Any]) -> Dict[
     return filed
 
 
+def lanes(destination: Path, task_id: str) -> List[str]:
+    """The lines `ocs state execute lanes` prints: one per role that has filed a report for the task's current round, in the form `file-report` printed when the lane filed.
+
+    Read-only, and what it knows is what was filed: state does not record which roles were dispatched, so a lane that never filed is absent here and not named as missing, and the lead compares the list with the roles it dispatched before `review --roles`. Any task status is read, since a round's reports stay on disk after the round closes; a task with none filed for its round gets one line saying so.
+    """
+    state = _load(destination)
+    task = _named_tasks(state, [task_id])[task_id]
+    filed = _filed_lanes(destination, task_id, task)
+    if not filed:
+        return [f"no lane has filed for {task_id} round {task.get('round')}"]
+    return [_summary_line(report["role"], report["verdict"], report["findings"]) for report in filed.values()]
+
+
 def _split_reference(reference: str, flag: str) -> Tuple[str, int]:
     role, separator, index = reference.rpartition("#")
     if not separator or not role or not index.isdigit():
@@ -3556,8 +3569,8 @@ def _close_summary(receipt: Dict[str, Any]) -> str:
 STATE_OPERAND_HELP = "the run's state.json; left out, the one live run of the default worktree (the `ocs state-dir` project, not cwd)"
 TASK_ID_HELP = "the task id(s) to act on; a first operand ending in .json is taken as the state path, so a task id that ends so needs the state named before it"
 # What each command takes after its state: the least and the most task ids, `None` for no most.
-TASK_ARITY = {"dispatch": (1, None), "park": (1, None), "unpark": (1, None), "withdraw": (1, None), "submit": (1, 1), "review": (1, 1), "file-report": (1, 1), "reopen-lane": (1, 1)}
-PER_RUN_COMMANDS = frozenset({"validate", "reconcile", "amend", "dispatch", "park", "unpark", "withdraw", "submit", "review", "file-report", "reopen-lane", "reconfirm", "audit", "abort", "close", "checkpoint"})
+TASK_ARITY = {"dispatch": (1, None), "park": (1, None), "unpark": (1, None), "withdraw": (1, None), "submit": (1, 1), "review": (1, 1), "file-report": (1, 1), "reopen-lane": (1, 1), "lanes": (1, 1)}
+PER_RUN_COMMANDS = frozenset({"validate", "reconcile", "amend", "dispatch", "park", "unpark", "withdraw", "submit", "review", "file-report", "reopen-lane", "lanes", "reconfirm", "audit", "abort", "close", "checkpoint"})
 # The state path is the first operand of every per-run command and may be left out; argparse then fails on a missing operand, and the command is parsed again with this placeholder in front, which is the old grammar with its first operand given.
 # Everything the old grammar refused, in whatever order the operands and options came, is refused here in the same words, because the first parse is the old parse.
 STATE_LEFT_OUT = "<state-left-out>"
@@ -3688,6 +3701,9 @@ def main() -> int:
     reopen_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     reopen_parser.add_argument("task_id", metavar="task-id", help=TASK_ID_HELP)
     reopen_parser.add_argument("--role", required=True, help="the lane's role")
+    lanes_parser = commands.add_parser("lanes", usage="%(prog)s [-h] [state.json] task-id", help="the lanes that have filed for the task's round", description="One summary line per lane that filed for the task's current round. State records no dispatch, so a lane that never filed is absent and not named as missing: compare the list with the roles you dispatched before `review --roles`. Reads only; writes nothing.")
+    lanes_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
+    lanes_parser.add_argument("task_id", metavar="task-id", help=TASK_ID_HELP)
 
     reconfirm_parser = commands.add_parser("reconfirm", usage="%(prog)s [-h] --lanes LANES [--next NEXT_ACTION] [state.json]", help="accepted -> accepted | correcting after an amendment")
     reconfirm_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
@@ -3835,6 +3851,10 @@ def main() -> int:
         if args.command == "reopen-lane":
             reopen_lane(args.destination, args.task_id, args.role)
             echo_state()
+            return 0
+        if args.command == "lanes":
+            for line in lanes(args.destination, args.task_id):
+                print(line)
             return 0
         if args.command == "reconfirm":
             reconfirm(args.destination, args.lanes, args.next_action)

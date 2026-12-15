@@ -9,6 +9,7 @@ What is refused:
 
 - A Read `file_path`, a Grep `path` or `glob`, or a Glob `path` or `pattern` whose `/`-separated segments hold `lane-reports`, or `runs` then `ask`. A path is tested below the project: the nearest ancestor of the payload's `cwd` that holds `.git`, and `CLAUDE_PROJECT_DIR`, are taken out first, so a checkout whose own absolute path has a `lane-reports` segment does not refuse every call.
 - A Bash command that, with heredoc bodies dropped as `spawn-guard.py` drops them, has a shell word or a text holding either of those bounded by `/` on at least one side, or a shell word that is `reopen-lane`, or that holds it as a whitespace-separated word: the code cannot tell a quoted command string such as the argument of `sh -c` from any other quoted string, so `grep -n 'run reopen-lane now' f` is refused and a pattern that joins it to other characters, `--grep=reopen-lane` or `"reopen-lane|"`, passes. A reviewer files its report through `file-report`, whose heredoc body may name those paths, and may not reopen its own lane to replace a `BLOCK`.
+- A Bash command whose shell words, in order, hold `lanes` right after `execute` or after a script ending `state.py`, or a quoted command string holding that pair as whitespace-separated words: `ocs state execute lanes` prints each filed lane's verdict and counts for the round, so a reviewer that runs it mid-round is no longer blind of the lanes beside it. The bare word `lanes` passes, and a quoted string holding the pair, `grep -n 'execute lanes' f`, is refused the way `reopen-lane` is.
 
 This is a speed bump with named holes, not a boundary:
 
@@ -16,6 +17,7 @@ This is a speed bump with named holes, not a boundary:
 - A path the shell assembles at run time, and a bare `lane-reports` word, as in `cd lane-reports` after a `cd` into the run directory. Refusing the bare word would also refuse every reviewer command that searches for it, `grep -n "lane-reports" <file>` included.
 - A heredoc body that a shell or an interpreter runs, `python3 - <<'EOF'` with a script that opens a report: the body is dropped before the test, because a reviewer's own `file-report` call carries the report in one. A `<<X` inside a comment drops the lines after it the same way, as `spawn-guard.py` reads it.
 - A project's own directory with one of those names, `src/runs/ask/handler.py` or `docs/lane-reports/index.md`: the test looks at path segments and does not look for the state directory, so a subagent other than the planner and the executor is refused it in any run, with the text that it names filed review reports. This is a false refusal the guard accepts, not a hole.
+- The `lanes` command spelled with something other than `execute` or a `state.py` path before it, a shell alias or a wrapper script of the reviewer's own, and the same text read by an interpreter from a heredoc.
 - MCP file tools, and a shell command run through another built-in tool such as Monitor, which the matcher does not reach.
 - A Codex lane, which no Claude hook reaches.
 
@@ -65,12 +67,16 @@ def refusal(tool: str, tool_input: dict, cwd: object = None) -> str | None:
     spawn_guard = _load(os.path.join(HERE, "spawn-guard.py"), "_kein_spawn_guard")
     command = lane_reports.below_project(spawn_guard._without_heredoc_bodies(str(tool_input.get("command", ""))), roots)
     # Both lexer readings, as spawn-guard reads `#`: a quote opened inside a comment must not hide the rest of the command.
-    words = list(dict.fromkeys(spawn_guard._tokens(command, "#") + spawn_guard._tokens(command, "")))
+    readings = [spawn_guard._tokens(command, "#"), spawn_guard._tokens(command, "")]
+    words = list(dict.fromkeys(readings[0] + readings[1]))
     for text in [command] + words:
         if lane_reports.text_names_guarded(text):
             return "this command names filed review reports"
     if lane_reports.names_reopen(words):
         return "this command reopens a review lane"
+    # In order, per reading: the deduplicated list above can split `execute` from `lanes`.
+    if any(lane_reports.names_lane_listing(tokens) for tokens in readings):
+        return "this command lists the lanes that have filed"
     return None
 
 
@@ -89,7 +95,7 @@ def main() -> int:
     if what is None:
         return 0
     print(
-        f"Refused: {what}. A review lane works blind of the other lanes' reports, so a reviewer does not read what another lane filed, and does not reopen a lane. "
+        f"Refused: {what}. A review lane works blind of the other lanes' reports, so a reviewer does not read what another lane filed, does not reopen a lane, and does not list what the lanes have filed. "
         "File your own report with the command in your package, when it names one, and make the line it prints your final message; the lead reads the reports it needs. "
         "Everything else you were given to review stays open to you.",
         file=sys.stderr,

@@ -31,6 +31,7 @@ def _word(name: str) -> str:
 _REPORTS_WORD = re.compile(_word(REPORTS_DIR))
 _ASK_WORD = re.compile(_word("/".join(ASK_SEGMENTS)))
 REOPEN_WORD = "reopen-lane"
+LANES_WORD = "lanes"
 
 
 def path_segments(path: str) -> List[str]:
@@ -54,6 +55,13 @@ def text_names_guarded(text: str) -> bool:
 def names_reopen(words: Iterable[str]) -> bool:
     """Whether a shell word is the `reopen-lane` subcommand, or a quoted command string such as the argument of `sh -c` holds it as a whitespace-separated word. A pattern that merely holds the text, `--grep=reopen-lane` or `reopen-lane|file-report`, is not the subcommand."""
     return any(part == REOPEN_WORD for word in words for part in str(word).split())
+
+
+def names_lane_listing(words: Iterable[str]) -> bool:
+    """Whether a command's shell words, in order, hold the `lanes` subcommand of `state execute`: the word `lanes` right after `execute`, or right after a script ending `state.py`, a quoted command string such as the argument of `sh -c` being read as its whitespace-separated words.
+    `lanes` prints each filed lane's verdict and counts, so a reviewer that runs it mid-round is no longer blind of the lanes beside it. The bare word `lanes` is not refused, since a reviewer searches for it and `execute` or a script path need not stand beside it."""
+    parts = [part for word in words for part in str(word).split()]
+    return any(after == LANES_WORD and (before == "execute" or before.endswith("state.py")) for before, after in zip(parts, parts[1:]))
 
 
 def project_roots(cwd: object) -> List[str]:
