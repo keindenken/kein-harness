@@ -3669,7 +3669,7 @@ def main() -> int:
     start_parser.add_argument("--primed", action="store_true",
                               help="after a BLOCK correction, the reviewer that raised it may review the whole result again, with the earlier findings and the lead's change summary as history, never as what to check, and its verdict counts")
     start_parser.add_argument("--executor", choices=("lead",), default=None,
-                              help="the lead may implement a task itself, citing a file in its scope at dispatch; fixed for the run's whole life")
+                              help="the lead may implement a task itself, citing at dispatch the files it read, in its scope or tracked in the worktree; fixed for the run's whole life")
     start_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",
                               help="at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them")
     flow_group = start_parser.add_mutually_exclusive_group()

@@ -1276,7 +1276,7 @@ def open_round(destination: Path, lanes: Optional[List[str]], next_action: Optio
 
     default = f"await round {upcoming} lane verdicts"
     if primed:
-        default = f"dispatch round {upcoming}: a lane that filed findings in round {upcoming - 1} may be primed, handed round-{upcoming - 1}-plan.md and round-{upcoming - 1}-findings.json as history, and round-{upcoming - 1}-briefing.md if you wrote one; every other lane is fresh; then await the verdicts"
+        default = f"dispatch round {upcoming}: a lane that filed findings in round {upcoming - 1} may be primed, handed round-{upcoming - 1}-plan.md and round-{upcoming - 1}-findings.json as history, and round-{upcoming - 1}-briefing.md if you wrote one, never as what to check; every other lane is fresh; then await the verdicts"
     _advance(destination, mutate, next_action, default)
 
 
@@ -1479,7 +1479,7 @@ def revised(destination: Path, closure_path: Optional[Path], next_action: Option
     # The file beside the run is the only surviving copy and nothing reads it back; a lead who does
     # not open it has no way to tell a finding's second appearance from its first.
     _advance(destination, mutate, next_action,
-             f"dispatch round {upcoming}: fresh reviewers{', or on this primed run a lane that filed findings last round, handed round-' + str(upcoming - 1) + '-plan.md and its findings as history, and round-' + str(upcoming - 1) + '-briefing.md if you wrote one' if state.get('primed') is True else ''}; every earlier round's findings stay beside the run, so read them before treating a finding as new, and `revised --closure` records a closure checker's per-item disposition of them")
+             f"dispatch round {upcoming}: fresh reviewers{', or on this primed run a lane that filed findings last round, handed round-' + str(upcoming - 1) + '-plan.md and its findings as history, and round-' + str(upcoming - 1) + '-briefing.md if you wrote one, never as what to check' if state.get('primed') is True else ''}; every earlier round's findings stay beside the run, so read them before treating a finding as new, and `revised --closure` records a closure checker's per-item disposition of them")
 
 
 def approve(destination: Path, overrides: Dict[str, str], findings_path: Optional[Path],
