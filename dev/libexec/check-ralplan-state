@@ -296,14 +296,14 @@ start|run slug, used with --run-root
 start|prompt-safe task summary
 start|comma-separated roster, e.g. architect@claude,critic@claude
 start|requirements path; omit to hash the summary instead
-start|after a revision, a lane that filed findings in the previous round may review the whole plan again, handed that round's text and findings as history, and its verdict counts
+start|after a revision, a lane that filed findings in the previous round may review the whole plan again, handed that round's text and findings as history, and the lead's change summary `round-<n>-briefing.md` if it wrote one, never as what to check, and its verdict counts
 start|stop unapproved when a BLOCK still stands at this round
 start|the lead writes the plan itself: a blocking lane's deferral needs that lane's agreement, and no fix follows approval unless the owner waives its review
 start|join this fsd run (its state.json) instead of detecting one
 start|do not join an fsd run
 open|a new roster for this round; a blocking role may change vendor here and may not leave
 open|raise the run's round bound, to continue past it
-open|turn priming on from this round: a lane that filed findings in the previous round may review again, handed that round's text and findings as history
+open|turn priming on from this round: a lane that filed findings in the previous round may review again, handed that round's text and findings as history, and the lead's change summary `round-<n>-briefing.md` if it wrote one, never as what to check
 block|JSON array of findings; omit to take the round's filed reports
 revised|JSON array of per-item closure dispositions from a primed reader; omit to record none
 approve|JSON array of the findings the approved plan stands over; omit to take the round's filed reports

@@ -3667,7 +3667,7 @@ def main() -> int:
     start_parser.add_argument("--tasks", type=Path, required=True, dest="tasks_path",
                               help="JSON array of tasks, each with id, title, scope, completion_condition, verification_path, rationale")
     start_parser.add_argument("--primed", action="store_true",
-                              help="after a BLOCK correction, the reviewer that raised it may review the whole result again, with the earlier findings as history, and its verdict counts")
+                              help="after a BLOCK correction, the reviewer that raised it may review the whole result again, with the earlier findings and the lead's change summary as history, never as what to check, and its verdict counts")
     start_parser.add_argument("--executor", choices=("lead",), default=None,
                               help="the lead may implement a task itself, citing a file in its scope at dispatch; fixed for the run's whole life")
     start_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",

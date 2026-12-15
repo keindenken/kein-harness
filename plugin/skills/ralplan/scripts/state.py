@@ -1938,7 +1938,7 @@ def main() -> int:
     start_parser.add_argument("--working-directory", type=Path, default=None)
     start_parser.add_argument("--repository", type=Path, default=None)
     start_parser.add_argument("--primed", action="store_true",
-                              help="after a revision, a lane that filed findings in the previous round may review the whole plan again, handed that round's text and findings as history, and its verdict counts")
+                              help="after a revision, a lane that filed findings in the previous round may review the whole plan again, handed that round's text and findings as history, and the lead's change summary `round-<n>-briefing.md` if it wrote one, never as what to check, and its verdict counts")
     start_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",
                               help="stop unapproved when a BLOCK still stands at this round")
     start_parser.add_argument("--planner", choices=("lead",), default=None,
@@ -1955,7 +1955,7 @@ def main() -> int:
     open_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",
                              help="raise the run's round bound, to continue past it")
     open_parser.add_argument("--primed", action="store_true",
-                             help="turn priming on from this round: a lane that filed findings in the previous round may review again, handed that round's text and findings as history")
+                             help="turn priming on from this round: a lane that filed findings in the previous round may review again, handed that round's text and findings as history, and the lead's change summary `round-<n>-briefing.md` if it wrote one, never as what to check")
     open_parser.add_argument("--next", dest="next_action", default=None)
 
     block_parser = subparsers.add_parser("block", help="record the round's findings; back to Planner")
