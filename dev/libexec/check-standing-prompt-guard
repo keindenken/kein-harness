@@ -79,6 +79,32 @@ refuse "an Edit of AGENTS.md after an Edit event named the skill" s1 - Edit /w/A
 fresh; raw '{"tool_name": "Skill", "tool_input": {}, "session_id": "s1"}' seen
 refuse "an Edit of AGENTS.md after a Skill call with no name" s1 - Edit /w/AGENTS.md
 
+# A session that cannot invoke the skill (no Skill tool) would be refused forever, so a key is refused twice and the third attempt passes; the count is per key, and invoking the skill still clears at once.
+fresh
+refuse "the first attempt of an agent that never invokes the skill" s1 - Edit /w/AGENTS.md
+refuse "the second attempt of an agent that never invokes the skill" s1 - Edit /w/AGENTS.md
+allow "the third attempt of an agent that never invokes the skill" s1 - Edit /w/AGENTS.md
+allow "the fourth attempt of an agent that never invokes the skill" s1 - Edit /w/CLAUDE.md
+refuse "another agent's first attempt, which the count of the first does not cover" s1 a1 Edit /w/AGENTS.md
+invoke_skill s1 a1
+allow "that agent's second attempt, right after invoking, with its count still below the cap" s1 a1 Edit /w/AGENTS.md
+# Housekeeping never changes the decision: an entry in the marker folder that cannot be removed (a stale directory) leaves the first two attempts refused.
+fresh; mkdir -p "$TMPDIR/kein-standing-prompt-$(id -u)/stale-dir"
+python3 -c 'import os,sys,time; t=time.time()-8*86400; os.utime(sys.argv[1], (t, t))' "$TMPDIR/kein-standing-prompt-$(id -u)/stale-dir"
+refuse "the first attempt with a stale directory in the marker folder" s1 - Edit /w/AGENTS.md
+refuse "the second attempt with a stale directory in the marker folder" s1 - Edit /w/AGENTS.md
+# A count file that cannot be parsed lets the edit through, and a refusal removes a stale count file of another key.
+fresh; dir="$TMPDIR/kein-standing-prompt-$(id -u)"; mkdir -p "$dir"
+: > "$dir/oldkey.told"; python3 -c 'import os,sys,time; t=time.time()-8*86400; os.utime(sys.argv[1], (t, t))' "$dir/oldkey.told"
+refuse "the first attempt, which refuses and sweeps" s1 - Edit /w/AGENTS.md
+if [ -e "$dir/oldkey.told" ]; then printf 'check-standing-prompt-guard: a refusal left a week-old count file\n' >&2; failures=$((failures + 1)); fi
+for f in "$dir"/*.told; do printf 'x' > "$f"; done
+allow "an attempt whose count file holds text that is not a number" s1 - Edit /w/AGENTS.md
+# An edit no glob matches is not counted as a refusal.
+fresh
+for i in 1 2 3; do allow "an edit of src/app.py, attempt $i" s1 - Edit /w/src/app.py; done
+refuse "an AGENTS.md edit after three unmatched edits" s1 - Edit /w/AGENTS.md
+
 # The key is the session and the agent: a subagent is told on its own, and the lead's invocation does not stand for it.
 fresh; invoke_skill s1 -
 allow "the lead, after its own invocation" s1 - Edit /w/AGENTS.md

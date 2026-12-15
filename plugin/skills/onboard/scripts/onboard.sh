@@ -47,7 +47,7 @@ if [ -n "$segments" ]; then
 fi
 case "$step" in
   all | python | hud) ;;
-  rules) printf "onboard: the rules step is retired: a hook hands the rule to an agent at its first edit of an instruction file. apply and remove (without --step) delete a leftover link\n" >&2; exit 1 ;;
+  rules) printf "onboard: the rules step is retired: the rule is now the kein:standing-prompt skill, which a hook asks an agent to invoke at its first edit of an instruction file. apply and remove (without --step) delete a leftover link\n" >&2; exit 1 ;;
   *) printf "onboard: no step '%s'\n" "$step" >&2; exit 1 ;;
 esac
 

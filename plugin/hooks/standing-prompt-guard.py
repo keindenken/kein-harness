@@ -7,11 +7,11 @@ The rule, now the `standing-prompt` skill, used to load as `prompts/standing-pro
 
 `guard` refuses an edit whose target matches a glob of `standing-prompt-paths.txt`, the one place the globs are written, until the agent making it has invoked the skill. A target below the project is matched by its path relative to the project root, so a checkout that happens to sit below a directory named `prompts` does not hold every `.md` in it, and a session whose `cwd` sits inside `plugin/prompts` still holds `plugin/prompts/lead.md`. The root is the nearest ancestor of `cwd` that holds `.git` (a file in a linked worktree), else `CLAUDE_PROJECT_DIR`; a target outside it, or with neither to go on, is matched by its absolute path. The root's own directory name is kept as the first segment of a second form, so a root that is itself `.claude` or `prompts` still holds `rules/x.md` and `foo.md`, and either form matching holds the edit. `seen` records the invocation. Both key on `session_id` and `agent_id`, so a subagent is told once on its own and the lead's invocation does not stand for it. The refusal is one line naming the skill and no path, which differs by install mode and version; the agent invokes the skill and retries the same edit.
 
-The marker is an empty file under `<tmp>/kein-standing-prompt-<uid>/`, named by a hash of the key. Nothing reads it but this hook, a leftover one is harmless, and a marker more than a week old is removed whenever one is written. If that directory cannot be created or written, the guard lets the edit through: a refusal the agent could never clear is worse than no guard.
+The marker is an empty file under `<tmp>/kein-standing-prompt-<uid>/`, named by a hash of the key, and a refused key also gets a `.told` file holding how many times it was refused. Nothing reads them but this hook, a leftover one is harmless, and one more than a week old is removed whenever one is written. If that directory cannot be created or written, the guard lets the edit through: a refusal the agent could never clear is worse than no guard.
 
-An invocation counts when the Skill call's `skill` is `kein:standing-prompt` or the bare `standing-prompt`, which is how the payload carries what the model wrote (measured on 2.1.347, for the lead and for a subagent, which also carries `agent_id`); a leading `/` and letter case are ignored. A Read of the skill's file counts for nothing, so there is one way to clear the guard.
+An invocation counts when the Skill call's `skill` is `kein:standing-prompt` or the bare `standing-prompt`, which is how the payload carries what the model wrote (measured on 2.1.347, for the lead and for a subagent, which also carries `agent_id`); a leading `/` and letter case are ignored. A Read of the skill's file counts for nothing, so there is one way to clear the guard. The bare name is accepted although a project or user skill of that name would also match it, since the hook cannot tell which one the name resolved to and a clash is far less likely than a model that writes the short form. A session that cannot invoke the skill at all (a subagent whose `tools:` allowlist leaves out Skill, `--disallowedTools Skill`, `--disable-slash-commands`) would be refused on every attempt, as measured on 2.1.347 (the findings store, `261215-skill-invocation-clears-instruction-file-edit-guard-per-agent.md`), which the old Read-based clearing never did; so a key is refused twice and the third attempt passes, and invoking the skill clears it at once. The count is a plain read and write of its file, so two edit hooks of one key running at the same instant can both read the same count and refuse once more than the cap; the guard is a speed bump, and the extra refusal is cleared the same way.
 
-`KEIN_STANDING_PROMPT_GUARD=0` (or `false`, `off`) turns the guard off. A payload that cannot be read, a missing globs file or one with no globs lets the edit through; the dev check covers each. Codex workers run no Claude hooks and cannot invoke a Claude skill, so a brief that has one edit an instruction file names the skill's `SKILL.md` itself.
+`KEIN_STANDING_PROMPT_GUARD=0` (or `false`, `off`) turns the guard off. A payload that cannot be read, a missing globs file or one with no globs, or a count file that cannot be read, parsed or written lets the edit through; the dev check covers each. Codex workers run no Claude hooks and cannot invoke a Claude skill, so a brief that has one edit an instruction file names the skill's `SKILL.md` itself.
 """
 from __future__ import annotations
 
@@ -29,6 +29,8 @@ SKILL = {"kein:standing-prompt", "standing-prompt"}
 OFF = {"0", "false", "off"}
 EDIT_TOOLS = {"Write", "Edit", "MultiEdit"}
 MARKER_TTL = 7 * 24 * 3600
+# An agent with no way to invoke the skill is refused this many times for one key, and its next attempt passes.
+REFUSALS = 2
 
 
 def globs(text: str) -> list[str]:
@@ -121,8 +123,32 @@ def guard(payload: dict) -> int:
             return 0
     except OSError:
         return 0
+    # A session without the Skill tool (a `tools:` allowlist that leaves it out, `--disallowedTools Skill`, `--disable-slash-commands`) could never clear the guard, so a key is refused only REFUSALS times and the attempt after that passes.
+    told = seen.with_name(seen.name + ".told")
+    try:
+        count = int(told.read_text()) if told.exists() else 0
+        if count >= REFUSALS:
+            return 0
+        told.write_text(str(count + 1))
+        sweep(seen.parent)
+    except (OSError, ValueError):
+        return 0
     print(f"Invoke the `kein:standing-prompt` skill first: it is the rule for editing {os.path.basename(path)}. Then retry this edit.", file=sys.stderr)
     return 2
+
+
+def sweep(folder: Path) -> None:
+    """Housekeeping only: an entry that cannot be read or removed is left, and never changes what the guard decides."""
+    try:
+        entries = list(folder.iterdir())
+    except OSError:
+        return
+    for old in entries:
+        try:
+            if old.is_file() and time.time() - old.stat().st_mtime > MARKER_TTL:
+                old.unlink()
+        except OSError:
+            pass
 
 
 def invoked(payload: dict) -> bool:
@@ -138,9 +164,7 @@ def seen(payload: dict) -> int:
         mark = marker(payload)
         mark.parent.mkdir(mode=0o700, exist_ok=True)
         mark.touch()
-        for old in mark.parent.iterdir():
-            if time.time() - old.stat().st_mtime > MARKER_TTL:
-                old.unlink()
+        sweep(mark.parent)
     except OSError:
         pass
     return 0
