@@ -3031,7 +3031,7 @@ def main() -> int:
         "interview, ralplan and execute keep that order, with ralplan between interview and execute. "
         "Any other name is a document stage, placed before them, whose skill writes one file and ends it on a Status: line; "
         "its skill defaults to kein:<name> and name=skill picks another (a built-in takes no skill)"))
-    start_parser.add_argument("--flags", default=None, metavar="<text>", help="the flags for ralplan and execute, as one string; write --flags=<text>, because argparse reads a value that starts with -- and has no space as an option, so --flags '--primed' would fail")
+    start_parser.add_argument("--flags", default=None, metavar="<text>", help="the flags for ralplan and execute, as one string; write --flags=<text>, because argparse reads a value that starts with -- and has no space as an option, so --flags '--primed' would fail; the same flags may instead follow a `--` after every other argument of `start`, one shell word each, and giving both forms is refused")
     start_parser.add_argument("--interactive", default=None, metavar="name,...", help="comma-separated document stages whose skill talks with the user (the interview is interactive by name)")
 
     enter_parser = commands.add_parser("enter", help="mark a stage entered; idempotent, leaves any existing association untouched")
@@ -3121,7 +3121,16 @@ def main() -> int:
     abort_parser.add_argument("--reason", required=True)
     abort_parser.add_argument("--next", dest="next_action", default=None)
 
-    args = parser.parse_args()
+    argv = sys.argv[1:]
+    after_separator: Optional[List[str]] = None
+    if argv[:1] == ["start"] and "--" in argv:
+        cut = argv.index("--")
+        argv, after_separator = argv[:cut], argv[cut + 1:]
+    args = parser.parse_args(argv)
+    if after_separator:
+        if args.flags is not None:
+            parser.error("the stage flags are given by --flags= or after `--`, not both")
+        args.flags = shlex.join(after_separator)
     try:
         if args.command == "validate":
             errors = validate_state(_load(args.state))

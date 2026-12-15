@@ -6386,8 +6386,8 @@ def _sf_plan(path, status, line=None):
         Path(path).write_text(re.sub(r"^(Status:.*)$", lambda match: f"{match.group(1)}\nfsd-flags: {line}", text, count=1, flags=re.MULTILINE))
 
 
-def _sf_start(base, input_text, flags=None, pipeline=None, extra=()):
-    """`start` in a fresh repository; returns (result, state or None, run root)."""
+def _sf_start(base, input_text, flags=None, pipeline=None, extra=(), trailing=None):
+    """`start` in a fresh repository; returns (result, state or None, run root). `trailing` is the words after a closing `--`, the other way to give the stage flags."""
     _SF_COUNTER[0] += 1
     work = base / f"repo{_SF_COUNTER[0]}"
     init_repo(work)
@@ -6397,6 +6397,8 @@ def _sf_start(base, input_text, flags=None, pipeline=None, extra=()):
         args.append(f"--flags={flags}")
     if pipeline is not None:
         args += ["--pipeline", pipeline]
+    if trailing is not None:
+        args += ["--", *trailing]
     result = fsd(work, *args)
     state = read_json(result.stdout.strip()) if result.returncode == 0 else None
     return result, state, run_root
@@ -6469,6 +6471,29 @@ def _section_stage_flags_start():
             state = _sf_expect(f"{label} with no flags anywhere", base, str(path), None)
             if state is not None and state["next_action"] != action:
                 failures.append(f"{label} with no flags had next_action {state['next_action']!r}, not {action!r}")
+
+        # The flags after a `--` are the same flags as `--flags=<text>`: one shell word each, so a word with a space stays one; both forms together are refused and write nothing, and a bare `--` carries none.
+        for label, words, text in (("a shared flag", ["--reviewer", "claude"], "--reviewer claude"),
+                                   ("a switch and a count", ["--primed", "--max-rounds", "2"], "--primed --max-rounds 2"),
+                                   ("a stage override whose value holds a space", ["--execute", "--executor lead"], "--execute '--executor lead'")):
+            after, after_state, _ = _sf_start(base, str(plain_requirements), trailing=words)
+            equals, equals_state, _ = _sf_start(base, str(plain_requirements), flags=text)
+            must(f"starting with {label} after --", after)
+            must(f"starting with {label} by --flags=", equals)
+            if after_state is None or equals_state is None or "stage_flags" not in after_state or after_state.get("stage_flags") != equals_state.get("stage_flags"):
+                failures.append(f"{label} after -- recorded {after_state and after_state.get('stage_flags')}, not what --flags= records: {equals_state and equals_state.get('stage_flags')}")
+            elif after_state.get("next_action") != equals_state.get("next_action") or after.stderr != equals.stderr:
+                failures.append(f"{label} after -- differs from --flags= in next_action or stderr")
+        for label, flags_text, words in (("one flag with two different values", "--reviewer claude", ["--reviewer", "codex"]), ("the same switch", "--primed", ["--primed"])):
+            both_result, _, both_root = _sf_start(base, str(plain_requirements), flags=flags_text, trailing=words)
+            refuse(f"starting with {label} given both by --flags= and after --", both_result, reason="not both")
+            if both_root.exists() and any(both_root.iterdir()):
+                failures.append(f"{label}, given both ways, was refused but left {sorted(path.name for path in both_root.iterdir())} in the run root")
+        bare, bare_state, _ = _sf_start(base, str(plain_requirements), trailing=[])
+        if must("starting with a bare --", bare).returncode == 0 and "stage_flags" in bare_state:
+            failures.append(f"a bare -- recorded stage_flags {bare_state['stage_flags']} and should record none")
+        refused_after = _sf_start(base, str(plain_requirements), trailing=["--no-such-flag"])[0]
+        refuse("starting with an unknown flag after --", refused_after, reason="no-such-flag")
 
         # The command line wins one flag at a time; an override wins within its source; the equals form carries a bare switch.
         _sf_expect("the command line over the document", base, str(flagged_requirements),
