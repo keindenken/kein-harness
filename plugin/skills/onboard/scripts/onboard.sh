@@ -113,7 +113,7 @@ python_report() {
 }
 
 # --- legacy --------------------------------------------------------------------------
-# The harness used to put its standing-prompt rule in front of every session through a symlink at <config home>/rules/kein-standing-prompt.md. A plugin cannot ship rules, so the link was the only way. The rule now reaches an agent through a hook, at the moment it edits an instruction file, and the link would load the whole rule on every read of one as well.
+# The harness used to put its standing-prompt rule in front of every session through a symlink at <config home>/rules/kein-standing-prompt.md. A plugin cannot ship rules, so the link was the only way. The rule now reaches an agent through a hook, at the moment it edits an instruction file, and the link would load the whole rule into an agent at its first read of one, editing or not.
 # Not a step: it has nothing to apply, so it takes no `--step`, and it runs with `apply` and `remove` for every step. The one link it deletes is one that points at a `prompts/standing-prompt.md`, which is what this harness made, wherever the checkout or cache version it names lives. A link to anything else is the user's, and is reported and left.
 # The older link at <config home>/rules/kein, to a `rules` directory the plugin no longer has, goes the same way.
 

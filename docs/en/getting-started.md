@@ -157,7 +157,7 @@ claude plugin update kein@kein
 
 Restart Claude Code afterwards. The update only takes effect once the plugin's version has moved; see [the version trap](#the-version-trap-in-marketplace-mode). A symlinked checkout needs only `git pull`.
 
-An earlier version of `/kein:onboard` also linked the harness's rule for editing agent instruction files into `~/.claude/rules/kein-standing-prompt.md`. A hook delivers that rule now, at an agent's first edit of an instruction file, so the link is not needed, and it would load the whole rule on every read of one. `status` reports a leftover link as `legacy`, and `apply` and `remove` delete the link, never the file it names, when it points at a `prompts/standing-prompt.md`, a copy of your own at such a path included; a link to anything else is yours and stays.
+An earlier version of `/kein:onboard` also linked the harness's rule for editing agent instruction files into `~/.claude/rules/kein-standing-prompt.md`. A hook delivers that rule now, at an agent's first edit of an instruction file, so the link is not needed, and it would load the whole rule into an agent at its first read of one, editing or not. `status` reports a leftover link as `legacy`, and `apply` and `remove` delete the link, never the file it names, when it points at a `prompts/standing-prompt.md`, a copy of your own at such a path included; a link to anything else is yours and stays.
 
 ## Uninstall
 

@@ -100,6 +100,12 @@ fresh; CALL_CWD="$proj" refuse "a prompts file inside a checkout below a prompts
 fresh; CALL_CWD="$proj/plugin/prompts" refuse "lead.md with the cwd inside plugin/prompts" s1 - Edit "$proj/plugin/prompts/lead.md"
 fresh; CALL_CWD="$proj/.claude/rules" refuse "a rules file with the cwd inside .claude/rules" s1 - Edit "$proj/.claude/rules/a.md"
 fresh; CALL_CWD="$proj/.claude" refuse "a rules file with the cwd at .claude" s1 - Edit "$proj/.claude/rules/a.md"
+# A root that is itself a directory a glob names: its own name is kept in front of the relative path as a second form.
+dotc="$tmp/dot/.claude"; mkdir -p "$dotc/.git" "$dotc/rules"
+fresh; CALL_CWD="$dotc" refuse "a rules file with the project root at .claude" s1 - Edit "$dotc/rules/x.md"
+pr="$tmp/lib/prompts"; mkdir -p "$pr/.git"
+fresh; CALL_CWD="$pr" refuse "a markdown file with the project root named prompts" s1 - Edit "$pr/foo.md"
+fresh; CALL_CWD="$pr" allow "a non-markdown file with the project root named prompts" s1 - Edit "$pr/foo.txt"
 # A linked worktree has a .git file, and the project root can come from CLAUDE_PROJECT_DIR when the cwd has no .git above it.
 wt="$tmp/wt/prompts/tree"; mkdir -p "$wt"; printf 'gitdir: /elsewhere\n' > "$wt/.git"
 fresh; CALL_CWD="$wt" allow "a README in a linked worktree below a prompts directory" s1 - Edit "$wt/README.md"

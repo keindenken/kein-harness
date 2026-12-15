@@ -164,7 +164,7 @@ It writes an active ledger at `runs/interview/<YYMMDD-HHMMSS>-<slug>/ledger.md`,
 
 Sets up a machine for the harness through `scripts/onboard.sh`. It has two steps, and each is idempotent:
 
-- `python` checks that a `python3` of version 3.9 or newer is on PATH, and installs nothing. The harness's Python hooks (the prompt layers, the git guard, the spawn guard and the background-shell watcher) fail silently without it, so a `blocked` result comes with install guidance.
+- `python` checks that a `python3` of version 3.9 or newer is on PATH, and installs nothing. The harness's Python hooks (the prompt layers, the git guard, the spawn guard, the standing-prompt guard and the background-shell watcher) fail silently without it, so a `blocked` result comes with install guidance.
 - `hud` puts a statusline HUD in front of Orca's and arms the plugin's already-registered `UserPromptSubmit` hook, which keeps the HUD there (the marker file `hud-enabled` is what arms it). The segments are `model`, `project`, `git`, `ctx`, `5h` and `wk`. `--hud-segments model,project,ctx,wk` selects which appear; the order is fixed. The skill asks the user which segments they want before the first `apply` of this step.
 
 `status` prints what is in place and is the first thing the skill runs. `remove` takes the setup out and leaves the plugin enabled; `apply` and `remove` without `--step` also delete a leftover `<config home>/rules/kein-standing-prompt.md` link from earlier versions when it points at a `prompts/standing-prompt.md`, since a hook now delivers the standing-prompt rule.
