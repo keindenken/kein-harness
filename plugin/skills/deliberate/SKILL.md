@@ -6,7 +6,7 @@ argument-hint: "<rule to check | file or skill whose rules to check one by one>"
 
 # Deliberating over a prompt or a skill
 
-This checks rules **one by one**, each to a verdict on **whether it should exist**. A whole file that looks too long, misplaced or repeated goes to `/kein:instructions --check` first, which summarises the file and names the rules to bring here. Writing the line once that is decided is governed by `${CLAUDE_PLUGIN_ROOT}/prompts/standing-prompt.md`, the rule for how a line is written, not by this.
+This checks rules **one by one**, each to a verdict on **whether it should exist**. A whole file that looks too long, misplaced or repeated goes to `/kein:instructions --check` first, which summarises the file and names the rules to bring here. Writing the line once that is decided is governed by the `kein:standing-prompt` skill, the rule for how a line is written, not by this.
 
 **It produces a verdict, not an edit.** Nothing here changes a file. Each half below ends in one of a small set of outcomes, and someone carries that outcome out afterwards — which is when the writing rules apply and when the diff gets made. What you hand back is the verdict and what settled it, not a drafted commit message: the message is written when the commit is, and someone still deciding has not agreed to the change it would describe.
 

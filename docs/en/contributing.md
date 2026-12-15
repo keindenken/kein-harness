@@ -35,7 +35,7 @@ Do not write a model name in prompt prose. The model comes from the role's `tier
 
 ## Changing a skill or a prompt
 
-Decide whether a rule should exist with `/kein:deliberate`. It reaches a verdict and edits nothing, and the edit happens afterwards under the standing-prompt rule in `plugin/prompts/standing-prompt.md`, which governs how any agent instruction file is written. A rule that describes how you want an agent to work gets no staleness signal, so adding one needs a moment of resistance and removing one needs evidence.
+Decide whether a rule should exist with `/kein:deliberate`. It reaches a verdict and edits nothing, and the edit happens afterwards under the standing-prompt rule, the `kein:standing-prompt` skill, which governs how any agent instruction file is written. A rule that describes how you want an agent to work gets no staleness signal, so adding one needs a moment of resistance and removing one needs evidence.
 
 A project skill, `/sharpen`, decides from evidence whether a skill or prompt should change, and produces a verdict, not an edit.
 
@@ -81,7 +81,7 @@ Eval run directories are created in the hub's `../eval/`, which is outside the r
 | `check-ralplan-state` | Drive a full RALPLAN run through the state machine and fail if any invariant stopped holding. |
 | `check-spawn-guard` | Feed the spawn guard the worker calls it must refuse and the ones it must not, and fail if either side moved. |
 | `check-stage-flags` | Fail when fsd's `STAGE_FLAGS` table, its `STAGE_FLAG_ALIASES` and the `argument-hint` lines of interview, ralplan, execute and fsd disagree on which stage takes which flag or what value it takes. |
-| `check-standing-prompt-guard` | Feed the standing-prompt guard the edits of instruction files it must refuse until the agent has read the rule and the ones it must not, each agent keyed on its own, and fail if either side moved. |
+| `check-standing-prompt-guard` | Feed the standing-prompt guard the edits of instruction files it must refuse until the agent has invoked the `kein:standing-prompt` skill and the ones it must not, each agent keyed on its own, and fail if either side moved. |
 | `check-toss` | Drive `toss.sh` through its modes, bundled flags, refusals, the ralplan-then-execute chain and `--in` under a stub orca, and fail if any of them stops holding. |
 | `check-waiver-lock` | Feed the waiver lock the typed lines that open it and the Bash calls it must refuse, and fail if either side moved. |
 | `eval` | Run an A/B evaluation of skill variants against a pinned fixture, or a graded case with `--case`. |

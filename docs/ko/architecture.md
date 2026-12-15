@@ -31,10 +31,10 @@ plugin/                everything Claude Code loads. The symlink points HERE,
                        as components are added
   agents/              subagent markdown files, rendered      -> kein:<name>
   skills/              <name>/SKILL.md                        -> /kein:<name>
+                       standing-prompt/ is the rule for editing agent instructions
   workflows/           workflow scripts; the directory exists and is empty today
   hooks/hooks.json     the hook registrations, and the scripts they run
-  prompts/             lead.md and worker.md, the cores of the standing prompts,
-                       and standing-prompt.md, the rule for editing agent instructions
+  prompts/             lead.md and worker.md, the cores of the standing prompts
   hud/                 the statusline renderer, the block that puts it in front
                        of Orca's, and the repair the hook runs
   bin/                 ON the Bash tool's PATH while enabled. `ocs` only.
@@ -59,9 +59,9 @@ plugin/                everything Claude Code loads. The symlink points HERE,
 
 따라서 드리프트는 질문 하나입니다. `plugin/agents/`가 렌더러가 만드는 것과 여전히 같은가? `kein-dev check-agents`는 임시 디렉터리에 다시 렌더해 diff를 떠서 답합니다. 어디에도 해시는 기록하지 않습니다. 예전에는 기록했고, `ocs ask`와 `ocs team`은 추론에 비용을 쓰기 전에 그것을 확인했습니다. 라이브러리가 리포지토리 밖의 Codex 홈에 있었고, 그 홈이 없는 머신은 다시 렌더할 방법이 없었기 때문입니다. 해시는 소스에 닿을 수 없을 때 "움직였는가"에 답합니다. 이제 소스는 리포지토리 안에 있고, 다시 렌더하면 무엇이 어디로 움직였는지 알려 줍니다.
 
-### 상시 프롬프트 규칙이 훅인 이유
+### 상시 프롬프트 규칙이 훅이 호출을 요구하는 스킬인 이유
 
-플러그인은 규칙을 배포할 수 없습니다. 규칙은 플러그인 컴포넌트가 아니기 때문입니다. 에이전트 지침 파일을 편집하는 규칙인 `standing-prompt.md`는 예전에 `/kein:onboard`가 config home에 만든 링크로 에이전트에게 닿았는데, 이 방식은 에이전트가 `AGENTS.md`, `CLAUDE.md`, `SKILL.md`를 읽기만 해도 규칙 전체를 로드했고, 한 번만 로드되므로 긴 세션에서는 그 규칙이 적용될 편집에서 멀리 떨어져 있었습니다. 이제 `PreToolUse` 훅이 그런 파일의 첫 편집을 에이전트가 규칙을 읽을 때까지 거부하므로, 규칙은 편집 시점에 리드와 각 서브에이전트에게 따로 도착합니다. 훅이 붙잡는 파일의 목록은 파일 자신의 `paths:` frontmatter입니다.
+플러그인은 규칙을 배포할 수 없습니다. 규칙은 플러그인 컴포넌트가 아니기 때문입니다. 에이전트 지침 파일을 편집하는 규칙은 예전에 `prompts/standing-prompt.md` 파일이었고 `/kein:onboard`가 config home에 만든 링크로 에이전트에게 닿았는데, 이 방식은 에이전트가 `AGENTS.md`, `CLAUDE.md`, `SKILL.md`를 읽기만 해도 규칙 전체를 로드했고, 한 번만 로드되므로 긴 세션에서는 그 규칙이 적용될 편집에서 멀리 떨어져 있었습니다. 이제 규칙은 `kein:standing-prompt` 스킬이고, `PreToolUse` 훅이 그런 파일의 첫 편집을 에이전트가 그 스킬을 호출할 때까지 거부하므로, 규칙은 편집 시점에 리드와 각 서브에이전트에게 따로 도착합니다. 거부 문구는 경로 없이 스킬 이름만 적는데, 파일 경로는 설치 방식과 버전에 따라 다르기 때문입니다. 훅이 붙잡는 파일의 목록은 `hooks/standing-prompt-paths.txt`입니다.
 
 ### Findings: 사용자 스코프의 두 번째 플러그인
 

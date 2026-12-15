@@ -31,10 +31,10 @@ plugin/                everything Claude Code loads. The symlink points HERE,
                        as components are added
   agents/              subagent markdown files, rendered      -> kein:<name>
   skills/              <name>/SKILL.md                        -> /kein:<name>
+                       standing-prompt/ is the rule for editing agent instructions
   workflows/           workflow scripts; the directory exists and is empty today
   hooks/hooks.json     the hook registrations, and the scripts they run
-  prompts/             lead.md and worker.md, the cores of the standing prompts,
-                       and standing-prompt.md, the rule for editing agent instructions
+  prompts/             lead.md and worker.md, the cores of the standing prompts
   hud/                 the statusline renderer, the block that puts it in front
                        of Orca's, and the repair the hook runs
   bin/                 ON the Bash tool's PATH while enabled. `ocs` only.
@@ -59,9 +59,9 @@ There is no second rendered copy for the other vendor. `ocs ask` and `ocs team` 
 
 Drift is therefore one question: does `plugin/agents/` still equal what the renderer produces? `kein-dev check-agents` answers it by re-rendering into a scratch directory and diffing. No hash is recorded anywhere. One used to be, and `ocs ask` and `ocs team` checked it before spending anything on inference, because the library lived in a Codex home outside the repository and a machine without that home had no way to re-render. A hash answers "has this moved" where the source is out of reach. The source is in the repository now, and a re-render says what moved and to what.
 
-### Why the standing-prompt rule is a hook
+### Why the standing-prompt rule is a skill that a hook asks for
 
-A plugin cannot ship rules, since they are not a plugin component. The rule for editing agent instruction files, `standing-prompt.md`, used to reach agents through a link `/kein:onboard` made in the config home, and that delivery loaded the whole rule whenever an agent merely read an `AGENTS.md`, `CLAUDE.md` or `SKILL.md`, and once only, far from the edit it governs in a long session. A `PreToolUse` hook now refuses the first edit of such a file until the agent has read the rule, so the rule arrives at the edit, for the lead and for each subagent on its own. The file's own `paths:` frontmatter is the list of files the hook holds.
+A plugin cannot ship rules, since they are not a plugin component. The rule for editing agent instruction files used to be a file, `prompts/standing-prompt.md`, that reached agents through a link `/kein:onboard` made in the config home, and that delivery loaded the whole rule whenever an agent merely read an `AGENTS.md`, `CLAUDE.md` or `SKILL.md`, and once only, far from the edit it governs in a long session. The rule is now the skill `kein:standing-prompt`, and a `PreToolUse` hook refuses the first edit of such a file until the agent has invoked it, so the rule arrives at the edit, for the lead and for each subagent on its own. The refusal names the skill and no path, because a file's path differs by install mode and version. The list of files the hook holds is `hooks/standing-prompt-paths.txt`.
 
 ### Findings: a second plugin at user scope
 

@@ -2,7 +2,7 @@
 
 [English](../../en/reference/skills.md) | **한국어**
 
-하네스는 스킬 스물한 개를 제공합니다. `kein` 플러그인에 스무 개(`plugin/skills/`), `kein-findings` 플러그인에 한 개(`plugin-findings/skills/`)가 있습니다. 이 페이지는 각 스킬을 어떻게 호출하는지, 무엇을 하는지, 무엇을 쓰는지 정리합니다. 스킬이 호출하는 명령은 [CLI 레퍼런스](cli.md)를, 스킬이 디스패치하는 역할은 [에이전트 레퍼런스](agents.md)를 참고하십시오.
+하네스는 스킬 스물두 개를 제공합니다. `kein` 플러그인에 스물한 개(`plugin/skills/`), `kein-findings` 플러그인에 한 개(`plugin-findings/skills/`)가 있습니다. 이 페이지는 각 스킬을 어떻게 호출하는지, 무엇을 하는지, 무엇을 쓰는지 정리합니다. 스킬이 호출하는 명령은 [CLI 레퍼런스](cli.md)를, 스킬이 디스패치하는 역할은 [에이전트 레퍼런스](agents.md)를 참고하십시오.
 
 스킬은 `/<plugin>:<name>` 형태로 호출합니다. 그래서 `kein` 스킬은 `/kein:<name>`이고 findings 스킬은 `/kein-findings:findings`입니다. 스킬에는 두 종류가 있습니다. 모델 호출 가능 스킬은 `description`이 작업과 맞으면 Claude가 스스로 불러올 수 있습니다. 사용자 전용 스킬은 frontmatter에 `disable-model-invocation: true`를 설정하므로, 사용자가 슬래시 명령을 직접 입력할 때만 실행됩니다.
 
@@ -32,6 +32,7 @@
 | [research](#research) | `/kein:research` | `<what to find out>` | 모델 또는 사용자 | `research/<YYMMDD>-<slug>.md` |
 | [review](#review) | `/kein:review` | `[#<n> \| <PR URL> \| issue <n> \| deps [<pkg>\|#<n>] \| ui [<url or route>] \| <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude\|codex\|claude,codex] [--run]` | 사용자 전용 | 초안을 쓸 때만 `runs/review/` 아래의 초안 파일. 게시 명령은 출력할 뿐 실행하지 않음 |
 | [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | 모델 또는 사용자 | 없음 |
+| [standing-prompt](#standing-prompt) | `/kein:standing-prompt` | 없음 | 모델 또는 사용자 | 없음 |
 | [toss](#toss) | `/kein:toss` | `<requirements or plan path> [-f \| -r \| -x \| -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [worktree name] [flags of the run]` | 사용자 전용 | 새 Orca 워크트리, `-f`에 아이디어만 줬을 때는 `requirements/`도, `-f`에 플래그나 `-l`을 줬을 때는 문서의 `fsd-flags:` 줄도, `report-to:` 줄도(`--in`, `--here`, `--then`에서는 계획 문서 자체에), `-rx`에서는 `toss-then:` 줄도 |
 
 ## cancel
@@ -148,7 +149,7 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 `--check`가 없으면 리포지토리의 에이전트 지침을 `AGENTS.md`에 쓰고, `CLAUDE.md`는 한 줄 `@AGENTS.md`로 둡니다. Codex와 다른 벤더는 `AGENTS.md`를 직접 읽습니다. Claude Code는 `CLAUDE.md`도 `CLAUDE.local.md`도 없고 세션이 지원할 때만 `AGENTS.md`를 직접 읽으므로, 이 import가 어느 경우든 `AGENTS.md`를 싣게 합니다. 먼저 두 파일을 정리하고(`CLAUDE.md`만 내용이 있으면 `AGENTS.md`로 옮기고, 둘 다 있으면 사용자에게 묻습니다), 묻기 전에 리포지토리를 살펴보고, 살펴봐서는 알 수 없는 것을 한 번에 한 질문씩 묻고, 답을 상시 프롬프트 규칙에 따라 씁니다.
 
-`--check`가 있으면 지침 파일 전체를 상시 프롬프트 규칙에 비추어 리뷰하고, 어긴 조항과 고칠 내용을 담은 finding을 보고한 뒤 옮기거나 고치거나 합치거나 잘라낼 것을 요약합니다. 규칙이 존재해야 하는지가 문제인 규칙은 이름을 들어 [`/kein:deliberate`](#deliberate)로 넘깁니다. 리뷰 중에는 아무것도 편집하지 않습니다. 경로는 규칙 frontmatter의 `paths:` 목록과 일치할 때만 리뷰합니다.
+`--check`가 있으면 지침 파일 전체를 상시 프롬프트 규칙에 비추어 리뷰하고, 어긴 조항과 고칠 내용을 담은 finding을 보고한 뒤 옮기거나 고치거나 합치거나 잘라낼 것을 요약합니다. 규칙이 존재해야 하는지가 문제인 규칙은 이름을 들어 [`/kein:deliberate`](#deliberate)로 넘깁니다. 리뷰 중에는 아무것도 편집하지 않습니다. 경로는 `hooks/standing-prompt-paths.txt`, 곧 규칙이 붙잡는 파일의 목록에 있는 glob과 일치할 때만 리뷰합니다.
 
 ## interview
 
@@ -167,7 +168,7 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 - `python`은 버전 3.9 이상의 `python3`가 PATH에 있는지 확인하며, 아무것도 설치하지 않습니다. 하네스의 Python 훅(프롬프트 레이어, git 가드, 스폰 가드, 상시 프롬프트 가드, 백그라운드 셸 감시기)은 이것이 없으면 조용히 실패하므로, `blocked` 결과에는 설치 안내가 따라옵니다.
 - `hud`는 Orca의 것 앞에 상태 표시줄 HUD를 놓고, HUD를 유지하는 플러그인의 이미 등록된 `UserPromptSubmit` 훅을 켭니다(훅을 켜는 것은 마커 파일 `hud-enabled`입니다). 세그먼트는 `model`, `project`, `git`, `ctx`, `5h`, `wk`입니다. `--hud-segments model,project,ctx,wk`로 표시할 것을 고르며, 순서는 고정입니다. 스킬은 이 단계의 첫 `apply` 전에 사용자에게 어떤 세그먼트를 원하는지 묻습니다.
 
-`status`는 현재 갖춰진 것을 출력하며 스킬이 가장 먼저 실행하는 명령입니다. `remove`는 설정을 걷어내고 플러그인은 켜진 채로 둡니다. `--step` 없이 실행한 `apply`와 `remove`는 이전 버전이 만든 `<config home>/rules/kein-standing-prompt.md` 링크가 `prompts/standing-prompt.md`를 가리키면 그것도 삭제합니다. 이제 상시 프롬프트 규칙은 훅이 전달하기 때문입니다.
+`status`는 현재 갖춰진 것을 출력하며 스킬이 가장 먼저 실행하는 명령입니다. `remove`는 설정을 걷어내고 플러그인은 켜진 채로 둡니다. `--step` 없이 실행한 `apply`와 `remove`는 이전 버전이 만든 `<config home>/rules/kein-standing-prompt.md` 링크가 `prompts/standing-prompt.md`를 가리키면 그것도 삭제합니다. 이제 상시 프롬프트 규칙은 훅이 에이전트에게 호출을 요구하는 스킬이기 때문입니다.
 
 세 곳에 쓰며, `~/.claude/settings.json`은 그중에 절대 들어 있지 않습니다. `<config home>`은 `$CLAUDE_CONFIG_DIR`, 없으면 `~/.claude`입니다.
 
@@ -254,6 +255,14 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 `/kein:role-prompts [lead | worker]`
 
 리드와 워커의 상시 프롬프트가 어디서 오는지, 역할에 대한 사용자 전체 규칙이나 프로젝트 규칙을 어디에 두는지, 세션에서 어느 프롬프트가 적용 중인지 설명합니다. 세 파일이 순서대로 이어 붙습니다. 플러그인의 기본 프롬프트(`plugin/prompts/<role>.md`), 그다음 `~/.agents/kein/prompts/<role>.md`, 그다음 `<project>/.agents/kein/prompts/<role>.md`입니다. 뒤의 둘은 선택입니다. `KEIN_LEAD_PROMPT`와 `KEIN_WORKER_PROMPT`는 기본 프롬프트를 교체하며, `none`으로 설정하면 그 역할의 모든 프롬프트를 끕니다. [설정](configuration.md#프롬프트-레이어)을 참고하십시오.
+
+아무것도 쓰지 않습니다.
+
+## standing-prompt
+
+`/kein:standing-prompt`
+
+에이전트가 따를 파일, 곧 `CLAUDE.md`, `AGENTS.md`, `SKILL.md`, `.claude/rules/`나 `prompts/` 아래 파일을 쓰는 규칙입니다. 가드가 경로 없이 한 줄로 이름만 댈 수 있도록 규칙을 스킬의 형태로 둔 것입니다. `standing-prompt-guard.py`는 그런 파일에 대한 에이전트의 첫 편집을 그 에이전트가 이 스킬을 호출할 때까지 거부하고, 모델은 편집을 시작하기 전에 스스로 불러올 수도 있습니다. [`/kein:instructions`](#instructions)가 이 규칙에 비추어 판단하고, [`/kein:deliberate`](#deliberate)의 판정은 이 규칙에 따라 실행됩니다. Codex 워커는 호출할 수 없으므로, 그런 파일을 편집시키는 브리프는 `skills/standing-prompt/SKILL.md`를 가리킵니다. [설정](configuration.md#상시-프롬프트-규칙)을 참고하십시오.
 
 아무것도 쓰지 않습니다.
 

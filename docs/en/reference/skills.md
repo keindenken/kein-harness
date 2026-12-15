@@ -2,7 +2,7 @@
 
 **English** | [한국어](../../ko/reference/skills.md)
 
-The harness ships twenty-one skills: twenty in the `kein` plugin (`plugin/skills/`) and one in the `kein-findings` plugin (`plugin-findings/skills/`). This page lists each one with how to invoke it, what it does, and what it writes. For the commands the skills call, see the [CLI reference](cli.md). For the roles they dispatch, see the [agents reference](agents.md).
+The harness ships twenty-two skills: twenty-one in the `kein` plugin (`plugin/skills/`) and one in the `kein-findings` plugin (`plugin-findings/skills/`). This page lists each one with how to invoke it, what it does, and what it writes. For the commands the skills call, see the [CLI reference](cli.md). For the roles they dispatch, see the [agents reference](agents.md).
 
 A skill is invoked as `/<plugin>:<name>`, so the `kein` skills are `/kein:<name>` and the findings skill is `/kein-findings:findings`. Two kinds of skill exist. A model-invocable skill can be loaded by Claude on its own when its `description` matches the work. A user-only skill sets `disable-model-invocation: true` in its frontmatter, so it runs only when you type its slash command.
 
@@ -32,6 +32,7 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 | [research](#research) | `/kein:research` | `<what to find out>` | model or user | `research/<YYMMDD>-<slug>.md` |
 | [review](#review) | `/kein:review` | `[#<n> \| <PR URL> \| issue <n> \| deps [<pkg>\|#<n>] \| ui [<url or route>] \| <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude\|codex\|claude,codex] [--run]` | user only | draft files under `runs/review/`, only when a draft is written; posting commands are printed, not run |
 | [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | model or user | nothing |
+| [standing-prompt](#standing-prompt) | `/kein:standing-prompt` | none | model or user | nothing |
 | [toss](#toss) | `/kein:toss` | `<requirements or plan path> [-f \| -r \| -x \| -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [worktree name] [flags of the run]` | user only | a new Orca worktree, `requirements/` when `-f` is given only an idea, the document's `fsd-flags:` line when `-f` is given flags or `-l`, its `report-to:` line (in the plan itself under `--in`, `--here` and `--then`), and a `toss-then:` line under `-rx` |
 
 ## cancel
@@ -148,7 +149,7 @@ It writes `handoff/YYMMDD-<slug>.md` under the state directory, so the next agen
 
 Without `--check`, it writes a repository's agent instructions into `AGENTS.md`, with `CLAUDE.md` as the single line `@AGENTS.md`. Codex and other vendors read `AGENTS.md` directly. Claude Code reads it directly only when there is no `CLAUDE.md` or `CLAUDE.local.md` and the session supports it, so the import keeps it loaded either way. It settles the two files first (moving an existing `CLAUDE.md` into `AGENTS.md` when only that one has content, and asking the user when both do), inspects the repository before asking, asks one question at a time about what inspection could not establish, and writes the answers under the standing-prompt rule.
 
-With `--check`, it reviews a whole instruction file against the standing-prompt rule and reports findings, each with the clause it fails and the change it would make, then a summary of what to move, reword, merge or cut. A rule whose existence is in question is handed to [`/kein:deliberate`](#deliberate) by name. It edits nothing during review. A path is reviewed only when it matches the `paths:` list in the rule's frontmatter.
+With `--check`, it reviews a whole instruction file against the standing-prompt rule and reports findings, each with the clause it fails and the change it would make, then a summary of what to move, reword, merge or cut. A rule whose existence is in question is handed to [`/kein:deliberate`](#deliberate) by name. It edits nothing during review. A path is reviewed only when it matches a glob of `hooks/standing-prompt-paths.txt`, the list of files the rule holds.
 
 ## interview
 
@@ -167,7 +168,7 @@ Sets up a machine for the harness through `scripts/onboard.sh`. It has two steps
 - `python` checks that a `python3` of version 3.9 or newer is on PATH, and installs nothing. The harness's Python hooks (the prompt layers, the git guard, the spawn guard, the standing-prompt guard and the background-shell watcher) fail silently without it, so a `blocked` result comes with install guidance.
 - `hud` puts a statusline HUD in front of Orca's and arms the plugin's already-registered `UserPromptSubmit` hook, which keeps the HUD there (the marker file `hud-enabled` is what arms it). The segments are `model`, `project`, `git`, `ctx`, `5h` and `wk`. `--hud-segments model,project,ctx,wk` selects which appear; the order is fixed. The skill asks the user which segments they want before the first `apply` of this step.
 
-`status` prints what is in place and is the first thing the skill runs. `remove` takes the setup out and leaves the plugin enabled; `apply` and `remove` without `--step` also delete a leftover `<config home>/rules/kein-standing-prompt.md` link from earlier versions when it points at a `prompts/standing-prompt.md`, since a hook now delivers the standing-prompt rule.
+`status` prints what is in place and is the first thing the skill runs. `remove` takes the setup out and leaves the plugin enabled; `apply` and `remove` without `--step` also delete a leftover `<config home>/rules/kein-standing-prompt.md` link from earlier versions when it points at a `prompts/standing-prompt.md`, since the standing-prompt rule is now a skill that a hook asks an agent to invoke.
 
 It writes three places, and `~/.claude/settings.json` is never one of them. `<config home>` is `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
 
@@ -254,6 +255,14 @@ It changes no file the repository tracks. Drafts of a pull-request review or an 
 `/kein:role-prompts [lead | worker]`
 
 Explains where the lead's and the worker's standing prompts come from, where a user-wide or project rule for a role belongs, and which prompt is in effect in a session. The three files are joined in order: the plugin's base prompt (`plugin/prompts/<role>.md`), then `~/.agents/kein/prompts/<role>.md`, then `<project>/.agents/kein/prompts/<role>.md`. The last two are optional. `KEIN_LEAD_PROMPT` and `KEIN_WORKER_PROMPT` replace the base prompt or, set to `none`, turn off all of that role's prompts. See [Configuration](configuration.md#prompt-layers).
+
+It writes nothing.
+
+## standing-prompt
+
+`/kein:standing-prompt`
+
+The rule for writing any file an agent will obey: a `CLAUDE.md`, an `AGENTS.md`, a `SKILL.md`, a file under `.claude/rules/` or `prompts/`. It is a rule in the form of a skill, so that the guard can name it in a line with no path: `standing-prompt-guard.py` refuses an agent's first edit of such a file until that agent has invoked it, and the model can also load it before it starts. [`/kein:instructions`](#instructions) judges against it, and the verdicts of [`/kein:deliberate`](#deliberate) are carried out under it. A Codex worker cannot invoke it, so a brief that has one edit such a file names `skills/standing-prompt/SKILL.md`. See [Configuration](configuration.md#standing-prompt-rule).
 
 It writes nothing.
 

@@ -37,7 +37,7 @@ The full flag lists are in `ocs ask -h` and `ocs team -h`.
 1. **`ocs ask` injects no repository instructions.** Only the caller knows whether a repository's conventions bear on the question, so put them in the brief.
 2. **A codex worker cannot commit, stash or check out.** Git stays with the lead.
 3. **A worker from another vendor gets no base worker prompt, only the user-wide and project worker prompts.** Write those two vendor-neutral.
-4. **A Codex worker runs none of this plugin's hooks.** A brief that has it edit an instruction file (`AGENTS.md`, `CLAUDE.md`, a `SKILL.md`, a file under `prompts/`) names `${CLAUDE_PLUGIN_ROOT}/prompts/standing-prompt.md`, which a Claude agent is handed by a hook at its first such edit.
+4. **A Codex worker runs none of this plugin's hooks.** A brief that has it edit an instruction file (`AGENTS.md`, `CLAUDE.md`, a `SKILL.md`, a file under `prompts/`) names `${CLAUDE_PLUGIN_ROOT}/skills/standing-prompt/SKILL.md`, the rule text, because a hook makes a Claude agent invoke the `kein:standing-prompt` skill at its first such edit, and a Codex worker runs no such hook and cannot invoke a Claude skill.
 
 ## Model
 

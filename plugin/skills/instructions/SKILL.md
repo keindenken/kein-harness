@@ -8,7 +8,7 @@ argument-hint: "[--check [path]]"
 
 A review works on a whole instruction file. Whether one rule in it should exist is `/kein:deliberate`'s question, so a file that looks too long goes through `--check` first, which names the rules to take there.
 
-Without `--check` this authors; with it, it reviews. Both judge against `${CLAUDE_PLUGIN_ROOT}/prompts/standing-prompt.md`, so read that file whole before either: a hook hands it over only at an agent's first edit of an instruction file, and a review edits none.
+Without `--check` this authors; with it, it reviews. Both judge against the `kein:standing-prompt` skill, so invoke it and read it whole before either: a hook asks for it only at an agent's first edit of an instruction file, and a review edits none.
 
 The content lives in AGENTS.md, and CLAUDE.md is the single line `@AGENTS.md`. Codex and other vendors read AGENTS.md directly; Claude Code reads it directly only when no CLAUDE.md or CLAUDE.local.md sits in the working directory or above and the session supports it, so the import keeps it loaded either way, and one file serves every agent working in the repository.
 
@@ -35,7 +35,7 @@ The move changes no byte of the moved text. Whatever in it deserves changing bec
 
 ## Review (`--check`)
 
-With no path, the targets are AGENTS.md and CLAUDE.md at the repository root. With a path, review it only if it matches the `paths:` frontmatter of the standing-prompt rule; otherwise say so and stop, because the rule was written for those files and holding other text to it produces findings nobody should act on.
+With no path, the targets are AGENTS.md and CLAUDE.md at the repository root. With a path, review it only if it matches a glob of `${CLAUDE_PLUGIN_ROOT}/hooks/standing-prompt-paths.txt`, the list of files the standing-prompt rule holds; otherwise say so and stop, because the rule was written for those files and holding other text to it produces findings nobody should act on.
 
 Read each target whole. For every line that fails the rule, report where it is, the clause it fails (by the clause's bold lead), why it fails, and the change you would make, deletion included. A finding that the repository already shows something must name where it shows it. Paths and commands the target names are checked for existence too, since a dead one is a mechanical failure no reading catches. No findings is a valid result.
 
