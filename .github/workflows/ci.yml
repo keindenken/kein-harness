@@ -41,6 +41,7 @@ jobs:
           - check-ralplan-state
           - check-spawn-guard
           - check-stage-flags
+          - check-standing-prompt-guard
           - check-toss
           - check-waiver-lock
           - check-eval-launch

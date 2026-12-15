@@ -7,7 +7,7 @@ This page takes you from nothing installed to a Claude Code session with the `ke
 ## Requirements
 
 - Claude Code.
-- `python3` 3.9 or newer on PATH. The hooks and most of `ocs` run under it. A hook that cannot start fails without blocking anything, so the git guard, the spawn guard and the prompt layers go quiet with nothing saying so. `/kein:onboard` checks for it.
+- `python3` 3.9 or newer on PATH. The hooks and most of `ocs` run under it. A hook that cannot start fails without blocking anything, so the git guard, the spawn guard, the prompt layers and the standing-prompt guard go quiet with nothing saying so. `/kein:onboard` checks for it.
 - Orca, optional. `/kein:toss` and the statusline HUD need Orca installed. `ocs team` and the pane binding that lets a worker's mail reach the lead also need Orca's orchestration turned on (Settings > Experimental). `ocs doctor` reporting `ready` only means Orca answers `orca status`; it does not check that setting.
 - Codex CLI, optional, for `ocs ask codex` and `ocs team codex`. Antigravity CLI (`agy`), optional, for `ocs ask antigravity`, which runs on macOS only.
 
@@ -92,7 +92,7 @@ The two steps:
 
 | Step | What it does |
 | :--- | :--- |
-| `python` | Reports whether `python3` 3.9 or newer is on PATH and what to do if not. It installs nothing. When it reports `blocked`, the git guard, the spawn guard and the prompt layers stay off until you fix it. |
+| `python` | Reports whether `python3` 3.9 or newer is on PATH and what to do if not. It installs nothing. When it reports `blocked`, the git guard, the spawn guard, the prompt layers and the standing-prompt guard stay off until you fix it. |
 | `hud` | Puts a statusline in front of Orca's own. It needs Orca, and reports `skipped` when Orca is not installed or has never run. |
 
 A step can report `skipped` (its precondition is absent) or `blocked` (something is in the way). Both are outcomes to act on, not failures to retry.
@@ -157,7 +157,7 @@ claude plugin update kein@kein
 
 Restart Claude Code afterwards. The update only takes effect once the plugin's version has moved; see [the version trap](#the-version-trap-in-marketplace-mode). A symlinked checkout needs only `git pull`.
 
-An earlier version of `/kein:onboard` also linked the harness's rule for editing agent instruction files into `~/.claude/rules/kein-standing-prompt.md`. A hook delivers that rule now, at an agent's first edit of an instruction file, so the link is not needed, and it would load the whole rule on every read of one. `status` reports a leftover link as `legacy`, and `apply` and `remove` delete it when it points at a `prompts/standing-prompt.md`; a link to anything else is yours and stays.
+An earlier version of `/kein:onboard` also linked the harness's rule for editing agent instruction files into `~/.claude/rules/kein-standing-prompt.md`. A hook delivers that rule now, at an agent's first edit of an instruction file, so the link is not needed, and it would load the whole rule on every read of one. `status` reports a leftover link as `legacy`, and `apply` and `remove` delete the link, never the file it names, when it points at a `prompts/standing-prompt.md`, a copy of your own at such a path included; a link to anything else is yours and stays.
 
 ## Uninstall
 

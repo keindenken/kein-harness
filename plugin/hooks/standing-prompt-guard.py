@@ -5,7 +5,7 @@ Run as `standing-prompt-guard.py guard` from PreToolUse on Write, Edit and Multi
 
 The rule, `prompts/standing-prompt.md`, used to load through a link in `~/.claude/rules/` with `paths:` globs. Claude Code injects such a rule once per agent, on the first Read of a matching file, so reading an `AGENTS.md` only to consult it loaded the whole rule, and in a long session the rule sat far behind by the time an edit came. A plugin cannot ship rules, and a hook does reach a subagent: its PreToolUse events fire.
 
-`guard` refuses an edit whose target matches the `paths:` list in `standing-prompt.md`'s own frontmatter, the one place the globs are written, until the agent making it has read that file. A target under the payload's `cwd` is matched by its path relative to `cwd`, so a checkout that happens to sit below a directory named `prompts` does not hold every `.md` in it; any other target is matched by its absolute path. `seen` records the read. Both key on `session_id` and `agent_id`, so a subagent is told once on its own and the lead's read does not stand for it. The refusal is one line naming the file by absolute path; the agent reads it and retries the same edit.
+`guard` refuses an edit whose target matches the `paths:` list in `standing-prompt.md`'s own frontmatter, the one place the globs are written, until the agent making it has read that file. A target below the project is matched by its path relative to the project root, so a checkout that happens to sit below a directory named `prompts` does not hold every `.md` in it, and a session whose `cwd` sits inside `plugin/prompts` still holds `plugin/prompts/lead.md`. The root is the nearest ancestor of `cwd` that holds `.git` (a file in a linked worktree), else `CLAUDE_PROJECT_DIR`; a target outside it, or with neither to go on, is matched by its absolute path. `seen` records the read. Both key on `session_id` and `agent_id`, so a subagent is told once on its own and the lead's read does not stand for it. The refusal is one line naming the file by absolute path; the agent reads it and retries the same edit.
 
 The marker is an empty file under `<tmp>/kein-standing-prompt-<uid>/`, named by a hash of the key. Nothing reads it but this hook, a leftover one is harmless, and a marker more than a week old is removed whenever one is written. If that directory cannot be created or written, the guard lets the edit through: a refusal the agent could never clear is worse than no guard.
 
@@ -79,11 +79,25 @@ def marker(payload: dict) -> Path:
     return folder / hashlib.sha256(key.encode()).hexdigest()[:32]
 
 
-def under(path: str, payload: dict) -> str:
-    """The path the globs are matched against: relative to `cwd` when the target is below it, else as given."""
-    cwd = payload.get("cwd")
+def project_root(cwd: object) -> str | None:
     if isinstance(cwd, str) and os.path.isabs(cwd):
-        relative = os.path.relpath(path, cwd)
+        here = cwd
+        while True:
+            if os.path.exists(os.path.join(here, ".git")):
+                return here
+            parent = os.path.dirname(here)
+            if parent == here:
+                break
+            here = parent
+    env = os.environ.get("CLAUDE_PROJECT_DIR")
+    return env if env and os.path.isabs(env) else None
+
+
+def under(path: str, payload: dict) -> str:
+    """The path the globs are matched against: relative to the project root when the target is below it, else as given."""
+    root = project_root(payload.get("cwd"))
+    if root:
+        relative = os.path.relpath(path, root)
         if not relative.startswith(".."):
             return relative
     return path

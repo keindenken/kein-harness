@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # Onboarding a machine
 
-Three things have to be true before the harness works as intended, and none of them can live in the repository: a `python3` of 3.9 or newer on PATH, a statusline HUD, and a hook that keeps that HUD alive against Orca reverting it. The Python check installs nothing: four of the five hooks run under `python3` and fail silently without it, so when it reports `blocked`, give the user its install guidance and say which guards stay off until they do.
+Three things have to be true before the harness works as intended, and none of them can live in the repository: a `python3` of 3.9 or newer on PATH, a statusline HUD, and a hook that keeps that HUD alive against Orca reverting it. The Python check installs nothing: the Python hooks run under `python3` and fail silently without it, so when it reports `blocked`, give the user its install guidance and say which guards stay off until they do.
 
 `scripts/onboard.sh` does all of it. Run it; do not reproduce its steps by hand.
 

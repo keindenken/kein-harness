@@ -70,7 +70,7 @@ say() { printf '  %-8s %-7s %s\n' "$1" "$2" "$3"; }
 wants() { [ "$step" = all ] || [ "$step" = "$1" ]; }
 
 # --- python --------------------------------------------------------------------------
-# Four of the five hooks and most of `ocs` run under `python3`. A hook that cannot start fails with "command not found", which Claude Code does not treat as blocking, so the git guard, the spawn guard and the prompt layers go quiet with nothing saying so. This step exists to say so.
+# Most of the hooks and of `ocs` run under `python3`. A hook that cannot start fails with "command not found", which Claude Code does not treat as blocking, so the git guard, the spawn guard, the prompt layers and the standing-prompt guard go quiet with nothing saying so. This step exists to say so.
 # It installs nothing: the interpreter is the machine's, and onboarding does not manage vendor runtimes.
 # The floor is 3.9 because every .py parses there; the checks that run them have been run on it (see the commit that added this).
 PY_MIN_MAJOR=3
@@ -96,7 +96,7 @@ python_guidance() {
 python_report() {
   py=$(command -v python3 2>/dev/null || true)
   if [ -z "$py" ]; then
-    say python blocked "no \`python3\` on PATH; the hooks (git guard, spawn guard, prompt layers) and ocs will not run. $(python_guidance)"
+    say python blocked "no \`python3\` on PATH; the hooks (git guard, spawn guard, prompt layers, standing-prompt guard) and ocs will not run. $(python_guidance)"
     return 1
   fi
   # On a Mac without the Command Line Tools /usr/bin/python3 is a stub that opens an install dialog when run, so it is not run.

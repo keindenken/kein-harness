@@ -7,7 +7,7 @@
 ## 요구 사항
 
 - Claude Code.
-- PATH에 `python3` 3.9 이상. 훅과 `ocs`의 대부분이 이것으로 실행됩니다. 시작하지 못하는 훅은 아무것도 막지 않은 채 실패하므로, git 가드, 스폰 가드, 프롬프트 레이어가 아무 알림 없이 조용해집니다. `/kein:onboard`가 확인합니다.
+- PATH에 `python3` 3.9 이상. 훅과 `ocs`의 대부분이 이것으로 실행됩니다. 시작하지 못하는 훅은 아무것도 막지 않은 채 실패하므로, git 가드, 스폰 가드, 프롬프트 레이어, 상시 프롬프트 가드가 아무 알림 없이 조용해집니다. `/kein:onboard`가 확인합니다.
 - Orca(선택). `/kein:toss`와 상태 표시줄 HUD에는 Orca가 설치되어 있어야 합니다. `ocs team`과, 워커의 메일이 리드에게 닿게 하는 pane 바인딩에는 Orca의 오케스트레이션도 켜져 있어야 합니다(Settings > Experimental). `ocs doctor`가 `ready`라고 보고하는 것은 Orca가 `orca status`에 응답한다는 뜻일 뿐이며, 그 설정은 확인하지 않습니다.
 - Codex CLI(선택). `ocs ask codex`와 `ocs team codex`에 필요합니다. Antigravity CLI(`agy`, 선택)는 `ocs ask antigravity`에 필요하며, macOS에서만 실행됩니다.
 
@@ -92,7 +92,7 @@ oh-my-claudecode를 함께 쓰는 프로젝트에서는 `kein`을 켜지 마세�
 
 | 단계 | 하는 일 |
 | :--- | :--- |
-| `python` | `python3` 3.9 이상이 PATH에 있는지, 없다면 무엇을 해야 하는지 보고합니다. 아무것도 설치하지 않습니다. `blocked`라고 보고하면, 고칠 때까지 git 가드, 스폰 가드, 프롬프트 레이어가 꺼진 채로 있습니다. |
+| `python` | `python3` 3.9 이상이 PATH에 있는지, 없다면 무엇을 해야 하는지 보고합니다. 아무것도 설치하지 않습니다. `blocked`라고 보고하면, 고칠 때까지 git 가드, 스폰 가드, 프롬프트 레이어, 상시 프롬프트 가드가 꺼진 채로 있습니다. |
 | `hud` | Orca 자체의 상태 표시줄 앞에 상태 표시줄을 하나 둡니다. Orca가 필요하며, Orca가 설치되어 있지 않거나 한 번도 실행된 적이 없으면 `skipped`로 보고합니다. |
 
 단계는 `skipped`(전제 조건이 없음) 또는 `blocked`(무언가가 가로막고 있음)로 보고할 수 있습니다. 둘 다 재시도할 실패가 아니라, 대응해야 할 결과입니다.
@@ -157,7 +157,7 @@ claude plugin update kein@kein
 
 그 뒤 Claude Code를 다시 시작하세요. 업데이트는 플러그인 버전이 올라가야만 적용됩니다. [버전 함정](#마켓플레이스-모드의-버전-함정)을 참고하세요. 심볼릭 링크로 연결한 체크아웃은 `git pull`만 하면 됩니다.
 
-이전 버전의 `/kein:onboard`는 에이전트 지침 파일을 편집하는 하네스 규칙을 `~/.claude/rules/kein-standing-prompt.md`에도 링크했습니다. 이제는 훅이 에이전트가 지침 파일을 처음 편집할 때 그 규칙을 전달하므로 링크는 필요 없고, 남아 있으면 지침 파일을 읽을 때마다 규칙 전체를 로드하게 됩니다. `status`는 남은 링크를 `legacy`로 보고하고, `apply`와 `remove`는 그 링크가 `prompts/standing-prompt.md`를 가리킬 때 삭제합니다. 다른 곳을 가리키는 링크는 사용자의 것이므로 그대로 둡니다.
+이전 버전의 `/kein:onboard`는 에이전트 지침 파일을 편집하는 하네스 규칙을 `~/.claude/rules/kein-standing-prompt.md`에도 링크했습니다. 이제는 훅이 에이전트가 지침 파일을 처음 편집할 때 그 규칙을 전달하므로 링크는 필요 없고, 남아 있으면 지침 파일을 읽을 때마다 규칙 전체를 로드하게 됩니다. `status`는 남은 링크를 `legacy`로 보고하고, `apply`와 `remove`는 그 링크가 `prompts/standing-prompt.md`를 가리킬 때 링크만 삭제하고 가리키던 파일은 지우지 않습니다. 그런 경로에 둔 사용자 자신의 사본도 같습니다. 다른 곳을 가리키는 링크는 사용자의 것이므로 그대로 둡니다.
 
 ## 제거
 

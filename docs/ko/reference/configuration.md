@@ -50,7 +50,7 @@
 
 ### 상시 프롬프트 규칙
 
-`plugin/prompts/standing-prompt.md`는 에이전트 지침 파일을 편집하는 규칙입니다. 플러그인은 규칙을 배포할 수 없으므로 파일을 읽을 때가 아니라 편집하는 순간에 훅이 이 규칙을 전달합니다. `standing-prompt-guard.py`는 frontmatter의 `paths:`가 나열하는 파일에 대한 `Write`, `Edit`, `MultiEdit`을, 그 에이전트가 규칙을 읽을 때까지 규칙의 절대 경로를 적은 한 줄과 함께 거부합니다. 세션의 작업 디렉터리 아래에 있는 파일은 그 디렉터리에 대한 상대 경로로 대조하므로, `prompts`라는 이름의 디렉터리 밑에 놓인 체크아웃의 모든 `.md`가 걸리지는 않습니다. 그 밖의 파일은 절대 경로로 대조합니다. glob은 frontmatter에만 적혀 있습니다. `**/CLAUDE.md`, `**/CLAUDE.local.md`, `**/AGENTS.md`, `**/SKILL.md`, `**/.claude/rules/**`, `**/prompts/**/*.md`, `**/prompt/**/*.md`입니다.
+`plugin/prompts/standing-prompt.md`는 에이전트 지침 파일을 편집하는 규칙입니다. 플러그인은 규칙을 배포할 수 없으므로 파일을 읽을 때가 아니라 편집하는 순간에 훅이 이 규칙을 전달합니다. `standing-prompt-guard.py`는 frontmatter의 `paths:`가 나열하는 파일에 대한 `Write`, `Edit`, `MultiEdit`을, 그 에이전트가 규칙을 읽을 때까지 규칙의 절대 경로를 적은 한 줄과 함께 거부합니다. 프로젝트 아래에 있는 파일은 프로젝트 루트(작업 디렉터리의 조상 중 `.git`이 있는 가장 가까운 곳, 없으면 `CLAUDE_PROJECT_DIR`)에 대한 상대 경로로 대조하므로, `prompts`라는 이름의 디렉터리 밑에 놓인 체크아웃의 모든 `.md`가 걸리지는 않고, 작업 디렉터리가 `plugin/prompts` 안에 있는 세션도 그 안의 파일은 여전히 걸립니다. 기준이 될 루트가 없거나 루트 밖의 파일은 절대 경로로 대조합니다. glob은 frontmatter에만 적혀 있습니다. `**/CLAUDE.md`, `**/CLAUDE.local.md`, `**/AGENTS.md`, `**/SKILL.md`, `**/.claude/rules/**`, `**/prompts/**/*.md`, `**/prompt/**/*.md`입니다.
 
 규칙을 경로로 `Read`하거나 그 규칙을 가리키는 심볼릭 링크로 `Read`하면, 읽은 에이전트에 대해 가드가 풀립니다. 키는 세션과 에이전트이므로, 서브에이전트는 따로 한 번 안내받고 리드가 읽은 것은 그 서브에이전트를 대신하지 않습니다. 기록은 `<tmp>/kein-standing-prompt-<uid>/` 아래의 빈 파일이며, 훅 외에는 아무도 읽지 않습니다. 남은 파일은 해롭지 않고, 일주일이 넘은 것은 새 기록을 쓸 때마다 지워집니다. 그 디렉터리를 만들 수 없으면 가드는 편집을 통과시킵니다. `KEIN_STANDING_PROMPT_GUARD=0`으로 끕니다.
 

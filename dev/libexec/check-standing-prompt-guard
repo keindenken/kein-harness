@@ -91,14 +91,28 @@ allow "the subagent that read it" s1 a1 Edit /w/AGENTS.md
 fresh; refuse "a relative AGENTS.md" s1 - Edit AGENTS.md
 fresh; allow "a relative src/app.py" s1 - Edit src/app.py
 
-# The globs are matched below the payload's cwd, so a checkout under a directory named prompts or prompt does not hold every .md in it.
-fresh; CALL_CWD=/home/u/prompts/repo allow "a README under a checkout below a prompts directory" s1 - Edit /home/u/prompts/repo/README.md
-fresh; CALL_CWD=/home/u/prompt/repo allow "a docs page under a checkout below a prompt directory" s1 - Edit /home/u/prompt/repo/docs/a.md
-fresh; CALL_CWD=/home/u/prompts/repo refuse "an AGENTS.md in a checkout below a prompts directory" s1 - Edit /home/u/prompts/repo/AGENTS.md
-fresh; CALL_CWD=/home/u/prompts/repo refuse "a prompts file inside a checkout below a prompts directory" s1 - Edit /home/u/prompts/repo/plugin/prompts/lead.md
-# A target outside the cwd is matched as given.
-fresh; CALL_CWD=/home/u/repo refuse "an AGENTS.md outside the cwd" s1 - Edit /home/u/other/AGENTS.md
-fresh; CALL_CWD=/home/u/repo refuse "a sibling directory whose name starts like the cwd" s1 - Edit /home/u/repo-two/AGENTS.md
+# The globs are matched below the project root (the nearest ancestor of the cwd that holds .git, else CLAUDE_PROJECT_DIR), so a checkout under a directory named prompts or prompt does not hold every .md in it, and a cwd inside plugin/prompts or .claude/rules does not hide the files there.
+proj="$tmp/home/prompts/repo"; mkdir -p "$proj/.git" "$proj/plugin/prompts" "$proj/.claude/rules" "$proj/docs"
+fresh; CALL_CWD="$proj" allow "a README under a checkout below a prompts directory" s1 - Edit "$proj/README.md"
+fresh; CALL_CWD="$proj/docs" allow "a docs page, with the cwd inside the checkout" s1 - Edit "$proj/docs/a.md"
+fresh; CALL_CWD="$proj" refuse "an AGENTS.md in a checkout below a prompts directory" s1 - Edit "$proj/AGENTS.md"
+fresh; CALL_CWD="$proj" refuse "a prompts file inside a checkout below a prompts directory" s1 - Edit "$proj/plugin/prompts/lead.md"
+fresh; CALL_CWD="$proj/plugin/prompts" refuse "lead.md with the cwd inside plugin/prompts" s1 - Edit "$proj/plugin/prompts/lead.md"
+fresh; CALL_CWD="$proj/.claude/rules" refuse "a rules file with the cwd inside .claude/rules" s1 - Edit "$proj/.claude/rules/a.md"
+fresh; CALL_CWD="$proj/.claude" refuse "a rules file with the cwd at .claude" s1 - Edit "$proj/.claude/rules/a.md"
+# A linked worktree has a .git file, and the project root can come from CLAUDE_PROJECT_DIR when the cwd has no .git above it.
+wt="$tmp/wt/prompts/tree"; mkdir -p "$wt"; printf 'gitdir: /elsewhere\n' > "$wt/.git"
+fresh; CALL_CWD="$wt" allow "a README in a linked worktree below a prompts directory" s1 - Edit "$wt/README.md"
+nogit="$tmp/nogit/prompts/p"; mkdir -p "$nogit"
+fresh; CALL_CWD="$nogit" refuse "with no root to go on, a README below a prompts directory is matched by its absolute path (the accepted cost)" s1 - Edit "$nogit/README.md"
+fresh; CLAUDE_PROJECT_DIR="$nogit" CALL_CWD="$nogit" allow "with CLAUDE_PROJECT_DIR, a README below a prompts directory" s1 - Edit "$nogit/README.md"
+fresh; CLAUDE_PROJECT_DIR="$nogit" CALL_CWD="$nogit" refuse "with CLAUDE_PROJECT_DIR, an AGENTS.md" s1 - Edit "$nogit/AGENTS.md"
+# A target outside the project root is matched as given.
+fresh; CALL_CWD="$proj" refuse "an AGENTS.md outside the project" s1 - Edit "$tmp/other/AGENTS.md"
+fresh; CALL_CWD="$proj" refuse "a sibling directory whose name starts like the project" s1 - Edit "${proj}-two/AGENTS.md"
+
+# A prefix assignment before a shell function may outlive the call under some sh, and the cases below take the default cwd.
+unset CALL_CWD CLAUDE_PROJECT_DIR
 
 # The off-switch.
 for v in 0 false off OFF; do fresh; KEIN_STANDING_PROMPT_GUARD=$v allow "an edit with KEIN_STANDING_PROMPT_GUARD=$v" s1 - Edit /w/AGENTS.md; done
