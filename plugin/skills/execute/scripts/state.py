@@ -131,7 +131,7 @@ TASK_FIELDS = frozenset({
 # `route` and `diverged_paths` are a further, optional pair on top of that: they exist only for a park that left `implementing` or `correcting` by the second route into a park -- one or more paths in the scope no longer hash to their `dispatch_scope_fingerprint` entry, but every path that does not is clean against HEAD, carrying no staged or unstaged modification and nothing visibly untracked, so `checkpoint` parks it anyway and the record says which route it took and which paths still differ from the seal. A park whose scope matched its seal outright never diverged from anything to report, and a park `from` `pending` never held a seal to diverge from in the first place, so neither field appears on those; both are optional together, never one without the other, and a state written before this pair existed still validates.
 # The normalized `reviewer_role`s that blocked when the current correction round opened -- filled by `_autofill` from the candidate's own `unresolved_findings` at that transition, so it needs no lead bookkeeping, and carried unchanged through the round until acceptance.
 # `--primed` reads it to bind a non-fresh verdict to the role that actually raised the round's `BLOCK`, rather than admitting any role at all; a task with none recorded -- one never blocked, or a state predating this field -- closes primed for no role and takes a fresh lane.
-# `lead_citations` records that the lead implemented the task itself: the files it cited at `dispatch`, each a key of the task's `dispatch_scope_fingerprint` with an optional `:line` suffix. It follows the seal's lifecycle (set on `pending -> implementing`, dropped where the seal is dropped), so its absence means the task was delegated.
+# `lead_citations` records that the lead implemented the task itself: the files it cited at `dispatch`, each a key of the task's `dispatch_scope_fingerprint` or a file git tracks in the worktree outside the scope, with an optional `:line` suffix. It follows the seal's lifecycle (set on `pending -> implementing`, dropped where the seal is dropped), so its absence means the task was delegated.
 TASK_OPTIONAL = frozenset({"scope_fingerprint", "dispatch_scope_fingerprint", "parked", "blocking_roles", "withdrawn", "diverged_paths", "lead_citations"})
 PARKED_FIELDS = frozenset({"question", "from", "decision_ref", "at"})
 # `withdrawn` carries `reason`, `from`, `at`: required exactly when `status` is `withdrawn`, refused otherwise. A task is withdrawn only from `pending` or `parked` -- states in which it holds no writes of its own, except a park that carries `route` -- so withdrawing one cannot strand partial work. That holds for a park whose scope still matches the seal taken at dispatch, and for a pending task; a park that left a path diverged from the seal (`parked.route`, which reads clean against HEAD because the task's own write was committed) holds the task's work in the tree, and such a task is not withdrawn. It occupies no scope and counts as done for completion, and the completed receipt names it with its reason, so a task that left the plan is a recorded decision.
@@ -893,6 +893,15 @@ def _split_citation(citation: str) -> Tuple[str, Optional[int]]:
     return citation, None
 
 
+def _citation_path_shape_error(path: str) -> Optional[str]:
+    """What is wrong with a citation's path before any tree is read: a citation is a repository-relative file, so an absolute path, a `..` segment, and a trailing `/` (a directory) are not one."""
+    if path.startswith("/") or any(segment == ".." for segment in path.split("/")):
+        return "is not a path inside the worktree"
+    if path.endswith("/"):
+        return "names a directory"
+    return None
+
+
 def _line_count(content: bytes) -> int:
     return content.count(b"\n") + (1 if content and not content.endswith(b"\n") else 0)
 
@@ -983,9 +992,14 @@ def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = f
             if not isinstance(seal, dict) or _is_legacy_dispatch_seal(seal):
                 errors.append(f"{task_label} lead_citations {citations!r} need the task's current dispatch_scope_fingerprint to cite against")
             else:
+                # A path outside the seal is a file the lead read that the task does not change. Whether git tracks it is a question for the tree, which this pure check never reads: the checkpoint that dispatches the task asks it, and the citations cannot change after.
                 for citation in citations:
-                    if _split_citation(citation)[0] not in seal:
-                        errors.append(f"{task_label} citation {citation!r} is not a file inside the task's scope at dispatch; a directory, an ignored file, or a file the task creates cannot be cited")
+                    cited_path = _split_citation(citation)[0]
+                    if cited_path in seal:
+                        continue
+                    shape_error = _citation_path_shape_error(cited_path)
+                    if shape_error is not None:
+                        errors.append(f"{task_label} citation {citation!r} {shape_error}; cite a file inside the task's scope at dispatch or a file git tracks in the worktree")
     parked = task.get("parked")
     if task.get("status") == "parked":
         if not isinstance(parked, dict) or set(parked) - PARKED_OPTIONAL != PARKED_FIELDS:
@@ -2386,10 +2400,17 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
                     fresh = _scope_content_digest(root, scope)
                     if fresh != task["dispatch_scope_fingerprint"]:
                         raise ValueError(f"{task['id']} dispatch_scope_fingerprint does not match the scope's content at this checkpoint")
-                # A line citation needs the file itself: the seal proves the path is in the scope, and the line must fall inside the content as it is now, which the seal check above has just tied to the sealed content. A symlink has no lines of its own to cite.
+                # A line citation needs the file itself, and the line must fall inside the content as it is now. For a path in the scope the seal check above has just tied that content to the sealed one; a tracked path outside the scope has no seal, and is read only as it stands at this checkpoint. A symlink has no lines of its own to cite.
                 if old_status == "pending" and new_status == "implementing" and isinstance(task.get("lead_citations"), list):
+                    dispatched_seal = task.get("dispatch_scope_fingerprint")
                     for citation in task["lead_citations"]:
                         cited_path, cited_line = _split_citation(citation) if isinstance(citation, str) else ("", None)
+                        # A citation records what the lead read and not what it changes, so a file outside the scope is cited when git tracks it and the worktree still holds it; one inside the scope is a key of the seal, which already tells it from a directory and from an ignored file. An untracked file outside the scope is not the repository's, and a path that is not a file has no content to have read.
+                        if isinstance(dispatched_seal, dict) and cited_path not in dispatched_seal:
+                            cited_on_disk = root / cited_path
+                            tracked = _git_bytes(root, ["ls-files", "--cached", "-z", "--", f":(literal){cited_path}"]) == cited_path.encode() + b"\0"
+                            if not tracked or not (cited_on_disk.is_file() or cited_on_disk.is_symlink()):
+                                raise ValueError(f"{task['id']} citation {citation!r} is neither a file inside the task's scope nor a file git tracks in the worktree; a directory, an ignored or untracked file outside the scope, and a file that does not exist cannot be cited")
                         if cited_line is None:
                             continue
                         cited_file = root / cited_path
@@ -2669,7 +2690,7 @@ def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str],
 
     This command is the seal: it reads the worktree and writes the checkpoint synchronously, and only once it has returned does the lead tell an executor to start writing that task's scope. Nothing else orders those two events, so a lead that dispatches the executor first and runs this afterward has already broken the guarantee -- the ledger contract states the order because the state machine cannot enforce it from here.
 
-    `lead` takes one task the lead implements itself, on a run started with `--executor lead`, and records `cites` on it as `lead_citations`; whether each citation is a file inside the task's scope is the checkpoint's validation, which this builder runs.
+    `lead` takes one task the lead implements itself, on a run started with `--executor lead`, and records `cites` on it as `lead_citations`; whether each citation is a file inside the task's scope or one git tracks in the worktree is the checkpoint's validation, which this builder runs.
     """
     state = _load(destination)
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
@@ -2683,7 +2704,7 @@ def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str],
         if state.get("executor") != "lead":
             raise ValueError("this run was not started with --executor lead, so the task is delegated: dispatch it without --lead")
         if not cites:
-            raise ValueError("--lead needs at least one --cite <path[:line]> of a file in the task's scope; with none, delegate the task instead")
+            raise ValueError("--lead needs at least one --cite <path[:line]> of a file you read, in the task's scope or tracked in the worktree; with none, delegate the task instead")
         for cite in cites:
             while cite.startswith("./"):
                 cite = cite[2:]
@@ -3654,7 +3675,7 @@ def main() -> int:
     dispatch_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     dispatch_parser.add_argument("task_ids", nargs="+", metavar="task-id", help=TASK_ID_HELP)
     dispatch_parser.add_argument("--lead", action="store_true", help="the lead implements this one task itself; needs a run started with --executor lead and at least one --cite")
-    dispatch_parser.add_argument("--cite", action="append", default=None, metavar="PATH[:LINE]", help="a repository-relative path of a file in the task's scope the lead read, repeatable; only with --lead")
+    dispatch_parser.add_argument("--cite", action="append", default=None, metavar="PATH[:LINE]", help="a repository-relative path of a file the lead read, repeatable; only with --lead: one inside the task's scope, or any file git tracks in the worktree")
     dispatch_parser.add_argument("--next", dest="next_action", default=None)
 
     park_parser = commands.add_parser("park", usage="%(prog)s [-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending|implementing|correcting -> parked")

@@ -28,9 +28,9 @@ For a task the lead implemented it also outranks step 5's choice of Executor and
 The flag is a permission, not a mandate: per task the lead implements it or delegates it, and a delegated task goes to one native `kein:executor`.
 The lead implements a task by default, and delegates it when its scope is disjoint from the lead's own work and can run at the same time, or when its exploration or output would crowd the lead's context: a delegate first re-gathers context the lead already holds, so delegation pays through concurrency or by keeping that context small.
 
-The lead takes a task, before writing anything in its scope, with `ocs state execute dispatch <task-id> --lead --cite <path[:line]>...`, citing by repository-relative path files in the task's scope it read.
-A refusal about whether the run allows lead dispatch, or whether the scope holds a file the lead read that it can cite, means the task is delegated: a run not started with `--executor lead`, or a scope with no file to cite, which a scope of only new files is.
-A refusal about how the command was written is corrected and retried: flag pairing, task count, an empty, duplicated or misspelt value, a line on a symlink.
+The lead takes a task, before writing anything in its scope, with `ocs state execute dispatch <task-id> --lead --cite <path[:line]>...`, citing by repository-relative path files it read: files in the task's scope, or any file git tracks in the worktree, since a citation records what the lead read and not what it changes.
+A refusal about whether the run allows lead dispatch means the task is delegated: a run not started with `--executor lead`. A task whose scope is only new files can still be taken by the lead, which cites the tracked files it read around them.
+A refusal about how the command was written is corrected and retried: flag pairing, task count, an empty, duplicated or misspelt value, a line on a symlink, a path that is a directory, untracked or missing.
 
 The lead's self-verification is running the task's verification path and recording it with `submit`, as an Executor's is.
 
