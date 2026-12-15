@@ -3,6 +3,7 @@
 Status: Draft — direction agreed with the owner in conversation, 2026-12-15 ("clean it up"); synthesised from the lead's read and a fresh critic's read of the three bodies; not separately reviewed
 
 ---
+report-to: term_9333cb5b-011d-4f04-8f50-9de5636ec870
 
 ## Context
 
