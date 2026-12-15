@@ -38,6 +38,9 @@ allow() { label=$1; shift; rc=$(status guard "$@"); [ "$rc" -eq 0 ] || { printf 
 # invoke_skill <session> <agent|-> [skill]: the agent invokes the standing-prompt skill, or another skill.
 invoke_skill() { s=$1; a=$2; shift 2; rc=$(status seen "$s" "$a" Skill "${1-kein:standing-prompt}"); [ "$rc" -eq 0 ] || { printf 'check-standing-prompt-guard: the seen hook exited %s, not 0\n' "$rc" >&2; failures=$((failures + 1)); }; }
 fresh() { rm -rf "$TMPDIR"; mkdir -p "$TMPDIR"; }
+# next_turn: the agent's next model turn, which is later than the guard's TURN_GAP after the last counted refusal; attempts made without it arrive in the same turn.
+next_turn() { python3 -c 'import glob,os,sys,time; t=time.time()-30
+for f in glob.glob(os.path.join(sys.argv[1], "kein-standing-prompt-*", "*.told")): os.utime(f, (t, t))' "$TMPDIR"; }
 
 # Every glob in standing-prompt-paths.txt, and names that only look like them.
 for p in /w/AGENTS.md /w/sub/AGENTS.md /w/CLAUDE.md /w/CLAUDE.local.md /w/p/skills/x/SKILL.md /w/.claude/rules/a.md /w/.claude/rules/deep/a.txt /w/plugin/prompts/lead.md /w/plugin/prompts/a/b.md /w/.agents/kein/prompt/x.md; do
@@ -82,13 +85,41 @@ refuse "an Edit of AGENTS.md after a Skill call with no name" s1 - Edit /w/AGENT
 # A session that cannot invoke the skill (no Skill tool) would be refused forever, so each file of a key is refused twice and its third attempt passes; the count is per file, and invoking the skill still clears at once.
 fresh
 refuse "the first attempt of an agent that never invokes the skill" s1 - Edit /w/AGENTS.md
+next_turn
 refuse "the second attempt of an agent that never invokes the skill" s1 - Edit /w/AGENTS.md
+next_turn
 allow "the third attempt of an agent that never invokes the skill" s1 - Edit /w/AGENTS.md
 allow "the fourth attempt at that file of an agent that never invokes the skill" s1 - Edit /w/AGENTS.md
 refuse "a first attempt at another file of that agent, which has its own count" s1 - Edit /w/CLAUDE.md
 refuse "another agent's first attempt, which the count of the first does not cover" s1 a1 Edit /w/AGENTS.md
 invoke_skill s1 a1
 allow "that agent's second attempt, right after invoking, with its count still below the cap" s1 a1 Edit /w/AGENTS.md
+# Several edits of one file in one message arrive back to back too, and count as one refusal: the third of them is not written unseen, the next turn's refusal is the second, and the turn after that passes.
+fresh
+refuse "the first of three edits of one file in one message" s1 - Edit /w/AGENTS.md
+refuse "the second of three edits of one file in one message" s1 - Edit /w/AGENTS.md
+refuse "the third of three edits of one file in one message" s1 - Edit /w/AGENTS.md
+# An uncounted refusal does not move the window: the count file's mtime stays where the counted refusal put it, so a retry after the gap is counted and the cap is reached.
+dir="$TMPDIR/kein-standing-prompt-$(id -u)"; told=$(ls "$dir"/*.told)
+before=$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$told")
+sleep 1
+refuse "an edit of that file in the same turn, refused uncounted" s1 - Edit /w/AGENTS.md
+after=$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$told")
+[ "$before" = "$after" ] || { printf 'check-standing-prompt-guard: an uncounted refusal moved the count file mtime\n' >&2; failures=$((failures + 1)); }
+next_turn
+refuse "the first edit of that file in the next turn, the second counted refusal" s1 - Edit /w/AGENTS.md
+refuse "its peer in the same turn, which the cap does not let through yet" s1 - Edit /w/AGENTS.md
+next_turn
+allow "the edit of that file in the turn after" s1 - Edit /w/AGENTS.md
+# A count file whose mtime lies in the future (the clock moved back) is not the same turn, so the count cannot stick.
+fresh
+refuse "the first attempt, before the clock moves back" s1 - Edit /w/AGENTS.md
+future() { python3 -c 'import glob,os,sys,time; t=time.time()+3600
+for f in glob.glob(os.path.join(sys.argv[1], "kein-standing-prompt-*", "*.told")): os.utime(f, (t, t))' "$TMPDIR"; }
+future
+refuse "the second attempt, with the count file's mtime in the future" s1 - Edit /w/AGENTS.md
+future
+allow "the third attempt, with the count file's mtime in the future" s1 - Edit /w/AGENTS.md
 # An agent that has the Skill tool can send several edits in one message, which run back to back with no turn between them: every file of such a batch is refused, and one invocation then clears all of them.
 fresh
 refuse "the first file of a batch of edits" s1 - Edit /w/a/SKILL.md
@@ -102,6 +133,7 @@ allow "the last file of the batch after the invocation" s1 - Edit /w/d/AGENTS.md
 if [ "$(id -u)" -ne 0 ]; then
   fresh; dir="$TMPDIR/kein-standing-prompt-$(id -u)"; mkdir -p "$dir"
   refuse "the first attempt, which writes the count file" s1 - Edit /w/AGENTS.md
+  next_turn
   for f in "$dir"/*.told; do chmod 0400 "$f"; done
   allow "an attempt whose count file cannot be written" s1 - Edit /w/AGENTS.md
   for f in "$dir"/*.told; do chmod 0600 "$f"; done
