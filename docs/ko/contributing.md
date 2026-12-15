@@ -81,7 +81,7 @@ eval 런 디렉터리는 허브의 `../eval/`에 만들어지며 리포지토리
 | `check-ralplan-state` | 전체 RALPLAN 런을 상태 머신으로 구동하고, 불변식이 더 이상 성립하지 않으면 실패합니다. |
 | `check-spawn-guard` | 스폰 가드에 거부해야 하는 워커 호출과 그렇지 않은 호출을 주고, 어느 쪽이든 움직이면 실패합니다. |
 | `check-stage-flags` | fsd의 `STAGE_FLAGS` 표, `STAGE_FLAG_ALIASES`와 interview, ralplan, execute, fsd의 `argument-hint` 줄이 어느 단계가 어떤 플래그를 받는지, 그 플래그가 어떤 값을 받는지에 대해 서로 어긋나면 실패합니다. |
-| `check-standing-prompt-guard` | 상시 프롬프트 가드에 에이전트가 `kein:standing-prompt` 스킬을 호출할 때까지(파일마다 최대 두 번) 거부해야 하는 지침 파일 편집과 그렇지 않은 편집을 각 에이전트별로 주고, 어느 쪽이든 움직이면 실패합니다. |
+| `check-standing-prompt-guard` | 상시 프롬프트 가드에 에이전트가 `kein:standing-prompt` 스킬을 호출할 때까지(파일마다 센 거부 두 번) 거부해야 하는 지침 파일 편집과 그렇지 않은 편집을 각 에이전트별로 주고, 어느 쪽이든 움직이면 실패합니다. |
 | `check-toss` | `toss.sh`를 스텁 orca 아래에서 모드, 묶인 플래그, 거부, ralplan 뒤 execute 체인, `--in`으로 구동하고, 어느 하나라도 성립하지 않으면 실패합니다. |
 | `check-waiver-lock` | waiver 잠금에 그것을 여는 입력 줄과 거부해야 하는 Bash 호출을 주고, 어느 쪽이든 움직이면 실패합니다. |
 | `eval` | 고정된 픽스처에 대해 스킬 변형의 A/B 평가를 실행하거나, `--case`로 채점되는 케이스를 실행합니다. |

@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 #: Feed the standing-prompt guard the edits it must refuse and the ones it must not, and fail if either side moved.
 #
-# The guard is a PreToolUse hook that refuses an edit of an instruction file until the agent making it has invoked the `kein:standing-prompt` skill, or has been refused twice for that file, and a PostToolUse hook on Skill that records the invocation. Whether Claude Code sends `agent_id` on a subagent's Write, Edit and Skill events is a live measurement (the findings store); everything here is synthetic hook input.
+# The guard is a PreToolUse hook that refuses an edit of an instruction file until the agent making it has invoked the `kein:standing-prompt` skill, or has had two refusals counted for that file, and a PostToolUse hook on Skill that records the invocation. Whether Claude Code sends `agent_id` on a subagent's Write, Edit and Skill events is a live measurement (the findings store); everything here is synthetic hook input.
 # The refused and allowed halves together are the discrimination: a no-op hook fails every refused case, and a hook that refuses forever fails every allowed one. Markers go to a scratch TMPDIR, so no case sees another's invocation.
 set -eu
 
