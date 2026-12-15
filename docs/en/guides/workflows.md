@@ -55,7 +55,7 @@ For each task, an executor implements it and records its own fresh verification,
 
 Each reviewer files its own report to disk and the lead reads one summary line per reviewer (`code-reviewer REVISE critical=0/0 important=1/0 minor=0/0`), which carries counts and no claim. The report's path follows from the run's layout; `review --roles` consumes the filed reports directly, and the executor is handed their paths. The reviewers cannot read one another's reports: a hook refuses it, as a speed bump rather than a lock (see [Configuration](../reference/configuration.md)).
 
-`--reviewer claude|codex` and `--executor claude|codex` move lanes to Codex; `--executor lead` (or `--lead`) lets the lead implement a task itself, citing the files it read, from the task's scope or any file git tracks in the worktree, or delegate it to `kein:executor`, and does not combine with `--executor codex`; `--max-rounds <n>` caps correction rounds, and a task that reaches the cap with a `BLOCK` still open is reported to you rather than accepted.
+`--reviewer claude|codex` and `--executor claude|codex` move lanes to Codex; `--executor lead` (or `--lead`) lets the lead implement a task itself, citing the files it read, from the task's scope or any file git tracks in the worktree, or delegate it to `kein:executor` with `--delegated-because <reason>`, and does not combine with `--executor codex`; `--max-rounds <n>` caps correction rounds, and a task that reaches the cap with a `BLOCK` still open is reported to you rather than accepted.
 
 ## fsd: the whole flow, unattended
 

@@ -131,8 +131,9 @@ TASK_FIELDS = frozenset({
 # `route` and `diverged_paths` are a further, optional pair on top of that: they exist only for a park that left `implementing` or `correcting` by the second route into a park -- one or more paths in the scope no longer hash to their `dispatch_scope_fingerprint` entry, but every path that does not is clean against HEAD, carrying no staged or unstaged modification and nothing visibly untracked, so `checkpoint` parks it anyway and the record says which route it took and which paths still differ from the seal. A park whose scope matched its seal outright never diverged from anything to report, and a park `from` `pending` never held a seal to diverge from in the first place, so neither field appears on those; both are optional together, never one without the other, and a state written before this pair existed still validates.
 # The normalized `reviewer_role`s that blocked when the current correction round opened -- filled by `_autofill` from the candidate's own `unresolved_findings` at that transition, so it needs no lead bookkeeping, and carried unchanged through the round until acceptance.
 # `--primed` reads it to bind a non-fresh verdict to the role that actually raised the round's `BLOCK`, rather than admitting any role at all; a task with none recorded -- one never blocked, or a state predating this field -- closes primed for no role and takes a fresh lane.
-# `lead_citations` records that the lead implemented the task itself: the files it cited at `dispatch`, each a key of the task's `dispatch_scope_fingerprint` or a file git tracks in the worktree outside the scope, with an optional `:line` suffix. It follows the seal's lifecycle (set on `pending -> implementing`, dropped where the seal is dropped), so its absence means the task was delegated.
-TASK_OPTIONAL = frozenset({"scope_fingerprint", "dispatch_scope_fingerprint", "parked", "blocking_roles", "withdrawn", "diverged_paths", "lead_citations"})
+# `lead_citations` records that the lead implemented the task itself: the files it cited at `dispatch`, each a key of the task's `dispatch_scope_fingerprint` or a file git tracks in the worktree outside the scope, with an optional `:line` suffix. It follows the seal's lifecycle (set on `pending -> implementing`, dropped where the seal is dropped), so its absence means the task was delegated, unless `delegated_because` says so.
+# `delegated_because` is the reason a task of a run started with `--executor lead` was delegated and not implemented by the lead, written by `dispatch --delegated-because` and following the seal the same way; it is never on a task that also holds `lead_citations`.
+TASK_OPTIONAL = frozenset({"scope_fingerprint", "dispatch_scope_fingerprint", "parked", "blocking_roles", "withdrawn", "diverged_paths", "lead_citations", "delegated_because"})
 PARKED_FIELDS = frozenset({"question", "from", "decision_ref", "at"})
 # `withdrawn` carries `reason`, `from`, `at`: required exactly when `status` is `withdrawn`, refused otherwise. A task is withdrawn only from `pending` or `parked` -- states in which it holds no writes of its own, except a park that carries `route` -- so withdrawing one cannot strand partial work. That holds for a park whose scope still matches the seal taken at dispatch, and for a pending task; a park that left a path diverged from the seal (`parked.route`, which reads clean against HEAD because the task's own write was committed) holds the task's work in the tree, and such a task is not withdrawn. It occupies no scope and counts as done for completion, and the completed receipt names it with its reason, so a task that left the plan is a recorded decision.
 # `diverged_paths` on a task is what `unpark` keeps of a park that took the second route: the paths whose own write was committed, so that they read clean against HEAD while still holding the task's unaccepted work. A park record is dropped when the task is unparked, and nothing else remembered that work was in the tree, which let `unpark` then `withdraw` get around the refusal. The field only grows -- `unpark` is the one writer, adding to what it already holds -- and a task that carries it is not withdrawn; it is finished, or the run is aborted.
@@ -174,7 +175,7 @@ ACCEPTANCE_OPTIONAL = frozenset({"fixed", "input_sha256"})
 COMPLETED_INPUT_FIELDS = frozenset({"reference", "sha256"})
 COMPLETED_WORKTREE_FIELDS = frozenset({"root", "final_fingerprint"})
 ACCEPTED_TASK_FIELDS = frozenset({"id", "title", "completion_condition", "carried_findings"})
-ACCEPTED_TASK_OPTIONAL = frozenset({"fixed_findings", "lead_citations"})
+ACCEPTED_TASK_OPTIONAL = frozenset({"fixed_findings", "lead_citations", "delegated_because"})
 # The refusal a completed receipt gets when the tree no longer matches the fingerprint the final audit saw; `close` matches on this text to add its hint.
 FINGERPRINT_MISMATCH = "Completed fingerprint does not match the worktree"
 # The two completion refusals that mean the final audit is not checkpointed; `close` matches on their text to say whether only a checkpoint is missing.
@@ -980,6 +981,15 @@ def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = f
         blocking_roles_value = task["blocking_roles"]
         if not isinstance(blocking_roles_value, list) or not all(isinstance(role, str) and role.strip() for role in blocking_roles_value):
             errors.append("Task blocking_roles must be a list of non-empty role strings")
+    if "delegated_because" in task:
+        delegated = task["delegated_because"]
+        delegated_label = f"Task {task.get('id', '?')}"
+        if not isinstance(delegated, str) or not delegated.strip():
+            errors.append(f"{delegated_label} delegated_because must be a non-empty string")
+        if task.get("status") in {"pending", "withdrawn"}:
+            errors.append(f"{delegated_label} delegated_because cannot be held by a {task.get('status')} task: dispatch writes it and the transitions that drop the seal drop it")
+        if "lead_citations" in task:
+            errors.append(f"{delegated_label} holds both lead_citations and delegated_because: a task is implemented by the lead or delegated, not both")
     if "lead_citations" in task:
         citations = task["lead_citations"]
         task_label = f"Task {task.get('id', '?')}"
@@ -1356,6 +1366,8 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
                 identifiers.append(task.get("id"))
                 if "lead_citations" in task and payload.get("executor") != "lead":
                     errors.append(f"Task {task.get('id', '?')} carries lead_citations but the run was not started with --executor lead")
+                if "delegated_because" in task and payload.get("executor") != "lead":
+                    errors.append(f"Task {task.get('id', '?')} carries delegated_because but the run was not started with --executor lead")
         if len(identifiers) != len(set(identifiers)):
             errors.append("Task ids must be unique")
         # At the round bound, a task still reviewing a `BLOCK` cannot open another correction round --
@@ -1442,6 +1454,11 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
                     errors.extend(_lead_citations_shape_errors(task["lead_citations"], f"Accepted task summary {task.get('id', '?')}"))
                     if payload.get("executor") != "lead":
                         errors.append(f"Accepted task summary {task.get('id', '?')} carries lead_citations but the run was not started with --executor lead")
+                if "delegated_because" in task:
+                    if not isinstance(task["delegated_because"], str) or not task["delegated_because"].strip():
+                        errors.append(f"Accepted task summary {task.get('id', '?')} delegated_because must be a non-empty string")
+                    if payload.get("executor") != "lead":
+                        errors.append(f"Accepted task summary {task.get('id', '?')} carries delegated_because but the run was not started with --executor lead")
                 if _blocking(task.get("carried_findings")):
                     errors.append("Accepted task summary cannot carry a blocking finding")
             if len(accepted_ids) != len(set(accepted_ids)):
@@ -1807,6 +1824,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             # `lead_citations` follows the seal: it is written at dispatch, dropped where the seal is dropped, and carried unchanged everywhere else, correction rounds included.
             if not seal_may_change and old.get("lead_citations") != task.get("lead_citations"):
                 errors.append(f"{task['id']} lead_citations cannot change except when dispatched or unparked")
+            if not seal_may_change and old.get("delegated_because") != task.get("delegated_because"):
+                errors.append(f"{task['id']} delegated_because cannot change except when dispatched or unparked")
             # `blocking_roles` is sealed the same way: `_autofill` derives it fresh from the candidate's
             # own `unresolved_findings` on exactly one transition, `entering_correction`, and it is
             # frozen everywhere else. Without this, dropping it, rewriting it to name an uninvolved role,
@@ -1931,7 +1950,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             {**{key: task.get(key) for key in ACCEPTED_TASK_FIELDS - {"carried_findings"}},
              "carried_findings": task.get("unresolved_findings", []),
              **({"fixed_findings": task["acceptance"]["fixed"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("fixed") else {}),
-             **({"lead_citations": task["lead_citations"]} if "lead_citations" in task else {})}
+             **({"lead_citations": task["lead_citations"]} if "lead_citations" in task else {}),
+             **({"delegated_because": task["delegated_because"]} if "delegated_because" in task else {})}
             for task in previous.get("tasks", []) if task.get("status") == "accepted"
         ]
         if candidate.get("accepted_tasks") != expected_tasks:
@@ -2698,12 +2718,19 @@ def _named_tasks(state: Dict[str, Any], task_ids: List[str]) -> Dict[str, Dict[s
     return by_id
 
 
-def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str], lead: bool = False, cites: Optional[List[str]] = None) -> None:
+DELEGATION_REFUSAL = ("this run was started with --executor lead, so the lead implements a task itself by default (`dispatch <task> --lead --cite <path>`); "
+                      "delegate it to a native executor only for one of two grounds, a scope disjoint from the lead's own work that can run at the same time, or exploration or output that would crowd the lead's context, "
+                      "and say which with `--delegated-because <reason>`")
+
+
+def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str], lead: bool = False, cites: Optional[List[str]] = None, delegated_because: Optional[str] = None) -> None:
     """`pending -> implementing`, sealing `dispatch_scope_fingerprint` before any executor is dispatched.
 
     This command is the seal: it reads the worktree and writes the checkpoint synchronously, and only once it has returned does the lead tell an executor to start writing that task's scope. Nothing else orders those two events, so a lead that dispatches the executor first and runs this afterward has already broken the guarantee -- the ledger contract states the order because the state machine cannot enforce it from here.
 
     `lead` takes one task the lead implements itself, on a run started with `--executor lead`, and records `cites` on it as `lead_citations`; whether each citation is a file inside the task's scope or one git tracks in the worktree is the checkpoint's validation, which this builder runs.
+
+    On a run started with `--executor lead` a task dispatched without `--lead` is delegated, and `delegated_because` is the reason, required there and stored on the task; on any other run it is refused, as `--lead` is.
     """
     state = _load(destination)
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
@@ -2711,6 +2738,15 @@ def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str],
     citations: List[str] = []
     if cites and not lead:
         raise ValueError("--cite is only for a task dispatched with --lead")
+    reason = None
+    if delegated_because is not None:
+        if lead:
+            raise ValueError("--delegated-because is for a delegated task, not one the lead implements with --lead")
+        if state.get("executor") != "lead":
+            raise ValueError("this run was not started with --executor lead, so there is no default to delegate against: dispatch without --delegated-because")
+        reason = delegated_because.strip()
+    if not lead and state.get("executor") == "lead" and not reason:
+        raise ValueError(DELEGATION_REFUSAL)
     if lead:
         if len(task_ids) != 1:
             raise ValueError("--lead takes exactly one task, so the citations bind to that task")
@@ -2749,8 +2785,11 @@ def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str],
             task["status"] = "implementing"
             task["dispatch_scope_fingerprint"] = AUTO
             task.pop("lead_citations", None)
+            task.pop("delegated_because", None)
             if citations:
                 task["lead_citations"] = citations
+            if reason:
+                task["delegated_because"] = reason
     candidate["next_action"] = next_action or f"await verification for {', '.join(task_ids)}"
     _promote(destination, candidate)
 
@@ -2810,6 +2849,7 @@ def unpark(destination: Path, task_ids: List[str], next_action: Optional[str]) -
             task.pop("parked", None)
             task.pop("dispatch_scope_fingerprint", None)
             task.pop("lead_citations", None)
+            task.pop("delegated_because", None)
     candidate["next_action"] = next_action or f"dispatch {', '.join(task_ids)}"
     _promote(destination, candidate)
 
@@ -2839,6 +2879,7 @@ def withdraw(destination: Path, task_ids: List[str], reason: str, next_action: O
             task.pop("parked", None)
             task.pop("dispatch_scope_fingerprint", None)
             task.pop("lead_citations", None)
+            task.pop("delegated_because", None)
             task["latest_verification"] = []
             task["acceptance"] = None
     candidate["next_action"] = next_action or f"{', '.join(task_ids)} withdrawn: {reason.strip()}"
@@ -3542,7 +3583,8 @@ def close(destination: Path, waive_audit: Optional[str] = None) -> None:
             {**{key: task.get(key) for key in ACCEPTED_TASK_FIELDS - {"carried_findings"}},
              "carried_findings": task.get("unresolved_findings", []),
              **({"fixed_findings": task["acceptance"]["fixed"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("fixed") else {}),
-             **({"lead_citations": task["lead_citations"]} if "lead_citations" in task else {})}
+             **({"lead_citations": task["lead_citations"]} if "lead_citations" in task else {}),
+             **({"delegated_because": task["delegated_because"]} if "delegated_because" in task else {})}
             for task in tasks if task.get("status") == "accepted"
         ],
         "final_verification": state.get("latest_verification", []),
@@ -3686,11 +3728,12 @@ def main() -> int:
     amend_parser.add_argument("--summary", default=None, help="the new text, for a brief input; a plan input is re-read from its path")
     amend_parser.add_argument("--next", dest="next_action", default=None)
 
-    dispatch_parser = commands.add_parser("dispatch", usage="%(prog)s [-h] [--lead] [--cite PATH[:LINE]] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending -> implementing, sealing the scope")
+    dispatch_parser = commands.add_parser("dispatch", usage="%(prog)s [-h] [--lead] [--cite PATH[:LINE]] [--delegated-because REASON] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending -> implementing, sealing the scope")
     dispatch_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     dispatch_parser.add_argument("task_ids", nargs="+", metavar="task-id", help=TASK_ID_HELP)
     dispatch_parser.add_argument("--lead", action="store_true", help="the lead implements this one task itself; needs a run started with --executor lead and at least one --cite")
     dispatch_parser.add_argument("--cite", action="append", default=None, metavar="PATH[:LINE]", help="a repository-relative path of a file the lead read, repeatable; only with --lead: one inside the task's scope, or any file git tracks in the worktree")
+    dispatch_parser.add_argument("--delegated-because", dest="delegated_because", default=None, metavar="REASON", help="why the lead delegates this task instead of implementing it; required on a run started with --executor lead for a task dispatched without --lead, refused on any other run")
     dispatch_parser.add_argument("--next", dest="next_action", default=None)
 
     park_parser = commands.add_parser("park", usage="%(prog)s [-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending|implementing|correcting -> parked")
@@ -3852,7 +3895,7 @@ def main() -> int:
             echo_state()
             return 0
         if args.command == "dispatch":
-            dispatch(args.destination, args.task_ids, args.next_action, args.lead, args.cite)
+            dispatch(args.destination, args.task_ids, args.next_action, args.lead, args.cite, args.delegated_because)
             echo_state()
             return 0
         if args.command == "park":

@@ -2908,11 +2908,23 @@ def _section_lead_dispatch(tmp):
     elif by_id(current(), "ld-a").get("lead_citations") != ["src/a.py:3", "src/b.py"]:
         failures.append(f"ld-a recorded lead_citations {by_id(current(), 'ld-a').get('lead_citations')!r}")
 
+    # On a run started with --executor lead a delegation says why: the refusal names the default and the two grounds, a blank reason is no reason, and the reason belongs to a delegated task, never to one the lead implements.
+    refused_dispatch("a delegation on a lead run with no reason", "crowd the lead's context", "ld-del")
+    refused_dispatch("a delegation with a blank reason", "crowd the lead's context", "ld-del", "--delegated-because", "   ")
+    refused_dispatch("a reason beside --lead", "not one the lead implements", "ld-del", "--lead", "--cite", "del/d.txt", "--delegated-because", "x")
     result = run(repo, "dispatch", str(state_path), "ld-del")
+    for needle in ("--executor lead", "implements a task itself by default", "disjoint from the lead's own work", "--delegated-because <reason>"):
+        if needle not in result.stderr:
+            failures.append(f"the refusal of a delegation with no reason does not say {needle!r}: {result.stderr.strip()}")
+    result = run(repo, "dispatch", str(state_path), "ld-del", "--delegated-because", "  scope disjoint from the lead's own work, run at the same time  ")
     if result.returncode != 0:
-        failures.append(f"delegating ld-del was refused: {result.stderr.strip()}")
+        failures.append(f"delegating ld-del with a reason was refused: {result.stderr.strip()}")
     elif "lead_citations" in by_id(current(), "ld-del"):
         failures.append("a delegated task recorded lead_citations")
+    elif by_id(current(), "ld-del").get("delegated_because") != "scope disjoint from the lead's own work, run at the same time":
+        failures.append(f"ld-del recorded delegated_because {by_id(current(), 'ld-del').get('delegated_because')!r}")
+    elif "delegated_because" in by_id(current(), "ld-a"):
+        failures.append("a task the lead implemented recorded delegated_because")
 
     def validate_errors(label, edit, *reasons, base=None):
         value = json.loads(json.dumps(current() if base is None else base))
@@ -2935,12 +2947,18 @@ def _section_lead_dispatch(tmp):
     validate_errors("a citation above the worktree", lambda v: by_id(v, "ld-a").update(lead_citations=["../seed.txt"]), "Task ld-a citation '../seed.txt' is not a path inside the worktree")
     validate_errors("a citation naming a directory outside the seal", lambda v: by_id(v, "ld-a").update(lead_citations=["w/"]), "Task ld-a citation 'w/' names a directory")
     validate_errors("an executor that is not lead", lambda v: v.update(executor="codex"), "`executor` is present only as lead")
+    validate_errors("a blank delegated_because", lambda v: by_id(v, "ld-del").update(delegated_because=" "), "Task ld-del delegated_because must be a non-empty string")
+    validate_errors("a non-string delegated_because", lambda v: by_id(v, "ld-del").update(delegated_because=3), "Task ld-del delegated_because must be a non-empty string")
+    validate_errors("a task holding lead_citations and delegated_because", lambda v: by_id(v, "ld-a").update(delegated_because="x"), "Task ld-a holds both lead_citations and delegated_because")
+    validate_errors("delegated_because on a run without the permission", lambda v: v.pop("executor"), "Task ld-del carries delegated_because but the run was not started with --executor lead")
 
-    refuse("a hand checkpoint adding lead_citations to an implementing task", lambda state: by_id(state, "ld-del").update(lead_citations=["del/d.txt"]), "lead_citations cannot change")
+    refuse("a hand checkpoint changing a delegated task's delegated_because", lambda state: by_id(state, "ld-del").update(delegated_because="another reason"), "delegated_because cannot change")
+    refuse("a hand checkpoint adding delegated_because to a lead task", lambda state: by_id(state, "ld-a").update(delegated_because="x"), "holds both lead_citations and delegated_because")
+    refuse("a hand checkpoint adding lead_citations to a delegated task", lambda state: by_id(state, "ld-del").update(lead_citations=["del/d.txt"]), "holds both lead_citations and delegated_because")
     refuse("a hand checkpoint changing a lead task's lead_citations", lambda state: by_id(state, "ld-a").update(lead_citations=["src/a.py"]), "lead_citations cannot change")
     refuse("a hand checkpoint dispatching with an untracked citation outside the seal", lambda state: both(lambda s: s.update(phase="task"), lambda s: by_id(s, "ld-new").update(status="implementing", lead_citations=["nowhere.txt"]))(state), "neither a file inside the task's scope nor a file git tracks in the worktree")
 
-    result = run(repo, "dispatch", str(state_path), "ld-new")
+    result = run(repo, "dispatch", str(state_path), "ld-new", "--delegated-because", "output that would crowd the lead's context")
     if result.returncode != 0:
         failures.append(f"delegating ld-new after the refused citations was refused: {result.stderr.strip()}")
 
@@ -2975,7 +2993,7 @@ def _section_lead_dispatch(tmp):
         carried.pop("parked")
         write(state_path, written)
         written_bytes = state_path.read_bytes()
-        result = run(repo, "dispatch", str(state_path), "ld-new")
+        result = run(repo, "dispatch", str(state_path), "ld-new", "--delegated-because", "output that would crowd the lead's context")
         if result.returncode == 0 or "Previous state is invalid" not in result.stderr or "lead_citations ['seed.txt'] cannot be held by a pending task" not in result.stderr or state_path.read_bytes() != written_bytes:
             failures.append(f"a plain dispatch over a pending task carrying citations was not refused cleanly: {result.stderr.strip()}")
         state_path.write_bytes(saved_state)
@@ -3009,6 +3027,8 @@ def _section_lead_dispatch(tmp):
         failures.append(f"the receipt's lead_citations by task are {[(t['id'], t.get('lead_citations')) for t in receipt['accepted_tasks']]!r}")
     if "lead_citations" in receipt["accepted_tasks"][1]:
         failures.append("the delegated task's receipt summary holds a lead_citations key")
+    if [t.get("delegated_because") for t in receipt["accepted_tasks"]] != [None, "scope disjoint from the lead's own work, run at the same time"]:
+        failures.append(f"the receipt's delegated_because by task are {[(t['id'], t.get('delegated_because')) for t in receipt['accepted_tasks']]!r}")
     if receipt.get("executor") != "lead":
         failures.append(f"the receipt's executor is {receipt.get('executor')!r}")
     result = run(repo, "validate", str(state_path))
@@ -3034,6 +3054,7 @@ def _section_lead_dispatch(tmp):
     if not any("Accepted task summary ld-a lead_citations item 'src/a.py' is listed twice" in error for error in summary_errors):
         failures.append(f"a receipt summary with a duplicate citation was not refused by its shape check: {summary_errors!r}")
 
+    tampered("a receipt dropping delegated_because", lambda v: v["accepted_tasks"][1].pop("delegated_because"), "must exactly project accepted tasks")
     tampered("a receipt dropping lead_citations", lambda v: v["accepted_tasks"][0].pop("lead_citations"), "must exactly project accepted tasks")
     tampered("a receipt altering lead_citations", lambda v: v["accepted_tasks"][0].update(lead_citations=["src/b.py"]), "must exactly project accepted tasks")
     tampered("a receipt dropping executor", lambda v: v.pop("executor"), "was not started with --executor lead")
@@ -3058,6 +3079,9 @@ def _section_lead_dispatch(tmp):
     if "executor" in plain_current() or run(plain, "validate", str(plain_state)).returncode != 0:
         failures.append("a run started without --executor carries an executor key or does not validate")
     before = plain_state.read_bytes()
+    result = run(plain, "dispatch", str(plain_state), "pl-a", "--delegated-because", "a reason on a run with no permission")
+    if result.returncode == 0 or "not started with --executor lead" not in result.stderr or plain_state.read_bytes() != before:
+        failures.append(f"--delegated-because on a run without the permission was not refused cleanly: {result.stderr.strip()}")
     result = run(plain, "dispatch", str(plain_state), "pl-a", "--lead", "--cite", "src/a.py")
     if result.returncode == 0 or "not started with --executor lead" not in result.stderr or plain_state.read_bytes() != before:
         failures.append(f"--lead on a run without the permission was not refused cleanly: {result.stderr.strip()}")
@@ -5693,7 +5717,7 @@ EXECUTE_HELP = {
               ["what changed and who ruled it",
                "the new text, for a brief input; a plan input is re-read from its path"]),
     "dispatch": ("pending -> implementing, sealing the scope",
-                 "[-h] [--lead] [--cite PATH[:LINE]] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", []),
+                 "[-h] [--lead] [--cite PATH[:LINE]] [--delegated-because REASON] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", []),
     "park": ("pending|implementing|correcting -> parked",
              "[-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] [state.json] task-id [task-id ...]",
              ["the decision, as asked", "the caller's id for the decision, e.g. Q1"]),
