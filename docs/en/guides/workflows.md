@@ -135,12 +135,12 @@ Three skills help when you maintain the instructions that agents read.
 /kein:deliberate "add a rule: always run the formatter before committing"
 /kein:instructions
 /kein:instructions --check AGENTS.md
-/kein:role-prompts worker
+/kein:guide prompts
 ```
 
 - `/kein:deliberate <rule to check | file or skill whose rules to check one by one>` checks rules one by one, each to a verdict on whether it should exist, with what settled it, and never edits a file. A whole file that looks too long goes to `/kein:instructions --check` first.
 - `/kein:instructions` writes a repository's agent instructions into `AGENTS.md`, with `CLAUDE.md` reduced to the single line `@AGENTS.md` so every vendor reads one file. It inspects the repository first and asks only about what it could not establish. With `--check [path]` it reviews a whole instruction file against the harness's standing-prompt rule (the `kein:standing-prompt` skill), reports findings and a summary of what to move, reword, merge or cut, and names the rules to take to `/kein:deliberate`, without editing anything.
-- `/kein:role-prompts [lead | worker]` tells you where the lead's and worker's prompts come from and where a rule for a role belongs.
+- `/kein:guide prompts` tells you where the lead's and worker's prompts come from and where a rule for a role belongs.
 
 ## Choosing a path
 

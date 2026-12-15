@@ -2,7 +2,7 @@
 
 **English** | [한국어](../../ko/reference/skills.md)
 
-The harness ships twenty-two skills: twenty-one in the `kein` plugin (`plugin/skills/`) and one in the `kein-findings` plugin (`plugin-findings/skills/`). This page lists each one with how to invoke it, what it does, and what it writes. For the commands the skills call, see the [CLI reference](cli.md). For the roles they dispatch, see the [agents reference](agents.md).
+The harness ships twenty-one skills: twenty in the `kein` plugin (`plugin/skills/`) and one in the `kein-findings` plugin (`plugin-findings/skills/`). This page lists each one with how to invoke it, what it does, and what it writes. For the commands the skills call, see the [CLI reference](cli.md). For the roles they dispatch, see the [agents reference](agents.md).
 
 A skill is invoked as `/<plugin>:<name>`, so the `kein` skills are `/kein:<name>` and the findings skill is `/kein-findings:findings`. Two kinds of skill exist. A model-invocable skill can be loaded by Claude on its own when its `description` matches the work. A user-only skill sets `disable-model-invocation: true` in its frontmatter, so it runs only when you type its slash command.
 
@@ -16,11 +16,11 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 | [cleanroom](#cleanroom) | `/kein:cleanroom` | `<what to run> [claude \| codex]` | model or user | a folder per session, and launcher state under `~/.cache/cleanroom/` |
 | [deliberate](#deliberate) | `/kein:deliberate` | `<rule to check \| file or skill whose rules to check one by one>` | model or user | nothing |
 | [diagnose](#diagnose) | `/kein:diagnose` | `<symptom>` | model or user | a scratch folder under `runs/diagnose/` and, when the reproduction is a test, that test in the repository's test tree; both stay when it ends, and once the chosen path finishes the folder is deleted and the test deleted or promoted to the regression test |
-| [dispatch](#dispatch) | `/kein:dispatch` | `[ask \| team \| model]` | model or user | nothing |
 | [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex\|lead] [--lead] [--primed] [--max-rounds <n>]` | model or user | run state under `runs/execute/`, plus the code changes themselves |
 | [findings](#findings) | `/kein-findings:findings` | none | model or user | a finding file in the findings root, when recording |
 | [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path> [--reviewer claude\|codex] [--planner codex\|lead] [--executor claude\|codex\|lead] [--lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` | user only | run state under `runs/fsd/`, a retrospective under `retros/`, and everything its stages write |
 | [generate-verify-skill](#generate-verify-skill) | `/kein:generate-verify-skill` | `[maintain] [<app>]` | user only | `.claude/skills/verify-<app>/` in the project, an ignored evidence location, and a `.gitignore` line for it when needed |
+| [guide](#guide) | `/kein:guide` | `[dispatch \| model \| prompts \| skills \| <skill name>]` | model or user | nothing |
 | [handoff](#handoff) | `/kein:handoff` | `What will the next session be used for?` | user only | `handoff/YYMMDD-<slug>.md` |
 | [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | model or user | `AGENTS.md` and `CLAUDE.md`; with `--check`, nothing |
 | [interview](#interview) | `/kein:interview` | `[idea or problem to clarify]` | model or user | a ledger under `runs/interview/`, and `requirements/YYMMDD-<slug>.md` |
@@ -31,7 +31,6 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 | [ralplan](#ralplan) | `/kein:ralplan` | `[what to plan] [--reviewer claude\|codex] [--planner codex\|lead] [--lead] [--primed] [--max-rounds <n>]` | model or user | `plans/<slug>.md`, and run state under `runs/ralplan/` |
 | [research](#research) | `/kein:research` | `<what to find out>` | model or user | `research/<YYMMDD>-<slug>.md` |
 | [review](#review) | `/kein:review` | `[#<n> \| <PR URL> \| issue <n> \| deps [<pkg>\|#<n>] \| ui [<url or route>] \| <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude\|codex\|claude,codex] [--run]` | user only | draft files under `runs/review/`, only when a draft is written; posting commands are printed, not run |
-| [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | model or user | nothing |
 | [standing-prompt](#standing-prompt) | `/kein:standing-prompt` | none | model or user | nothing |
 | [toss](#toss) | `/kein:toss` | `<requirements or plan path> [-f \| -r \| -x \| -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [worktree name] [flags of the run]` | user only | a new Orca worktree, `requirements/` when `-f` is given only an idea, the document's `fsd-flags:` line when `-f` is given flags or `-l`, its `report-to:` line (in the plan itself under `--in`, `--here` and `--then`), and a `toss-then:` line under `-rx` |
 
@@ -78,14 +77,6 @@ Finds the root cause of something that is broken, failing, flaky or slower than 
 The skill is built around a feedback loop: a command that goes red only on this bug and that has already been run once. Building it is the first step, and the lead stops theorizing from the code until it exists. The remaining steps reproduce and shrink the scenario, rank three to five hypotheses with a prediction each, and instrument one variable per probe. The skill ends there, with the cause, the red reproduction and a fix brief in the report and no source changed, and the user chooses whether to fix it here, hand the brief to `/kein:execute`, or leave it; inside a running `execute` or `fsd` task the fix goes to that run instead. When no cause is established, the report carries the remaining hypotheses and the next probe instead of a fix brief. A fix made here gets a regression test that is written first and seen red before any source change. A flaky bug gets a measured reproduction rate and a repeat count for the fix, and a performance symptom gets a threshold and a noise limit before anything is changed. When no loop can be built, a script that a human runs once, or `kein:tracer` over the evidence that remains, takes its place, and otherwise the skill stops and asks. Debug output carries a unique tag, and `check-tags.sh` must find none left in the tree before the run ends. The final report must show the loop and its red output, the regression test's red output (when it ends at the diagnosis, the red of the reproduction it leaves), the cause and the hypothesis that held, the steps skipped, whether an independent review happened, and any step the lead did itself in place of a role.
 
 It writes its scratch (throwaway scripts, harnesses, captures, the `tags` file) in a folder under `runs/diagnose/<slug>`, which it deletes as a whole once the chosen path finishes. When it fixes, it leaves a regression test in the repository's test tree. When the repository forbids adding tests, or no layer fits one, the report says so instead.
-
-## dispatch
-
-`/kein:dispatch [ask | team | model]`
-
-Guidance for handing work to another vendor's CLI. It covers when to use `ocs ask` (one read-only question or review) and when to use `ocs team` (a supervised, write-capable worker), the flags that matter, the cautions (`ask` injects no repository instructions, a Codex worker cannot commit, stash or check out, and a worker from another vendor gets only the user-wide and project worker prompts), and how a worker's model is chosen from the role's tier.
-
-It writes nothing.
 
 ## execute
 
@@ -134,6 +125,14 @@ A feature is marked proven only after the lead has listed the evidence directory
 The skill does not fix a checkout that will not build or start, and it generates nothing for a repository that is only a library or a mobile app that needs a device, unless a harness to drive it already exists. Tests, CI configuration and product code are never written, and the skill and its workers do not commit. The user is told before the first write to `.claude/skills/verify-<app>/`.
 
 It writes `.claude/skills/verify-<app>/` and an evidence location. When the target is a Git checkout, it also adds one `.gitignore` line for the evidence location if that location is not already ignored. It also writes the side-effect check's marker and list of differences, and throwaway run directories under `$TMPDIR`.
+
+## guide
+
+`/kein:guide [dispatch | model | prompts | skills | <skill name>]`
+
+Answers questions about using the harness itself, from one reference per topic that it reads only when asked. `dispatch` covers handing work to another vendor's CLI: when to use `ocs ask` (one read-only question or review) and when to use `ocs team` (a supervised, write-capable worker), the flags that matter, the cautions (`ask` injects no repository instructions, a Codex worker cannot commit, stash or check out, and a worker from another vendor gets only the user-wide and project worker prompts), and how a worker's model is chosen from the role's tier. `model` adds the tier table and the evidence for choosing a model or effort by hand. `prompts` explains where the lead's and the worker's standing prompts come from, where a user-wide or project rule for a role belongs, and which prompt is in effect in a session: the plugin's base prompt (`plugin/prompts/<role>.md`), then `~/.agents/kein/prompts/<role>.md`, then `<project>/.agents/kein/prompts/<role>.md`, the last two optional, with `KEIN_LEAD_PROMPT` and `KEIN_WORKER_PROMPT` replacing the base prompt or, set to `none`, turning off all of that role's prompts (see [Configuration](configuration.md#prompt-layers)). `skills` covers the skills only you can start, which are hidden from the model, one short entry each: what it does, when to reach for it, its arguments and what it needs. A session asked about one of them answers from that catalogue and tells you to type it.
+
+It writes nothing.
 
 ## handoff
 
@@ -249,14 +248,6 @@ The lead resolves the target, writes a record of it with full-length SHAs, dispa
 The skill is read-only. It never fixes, commits, pushes, approves, merges, closes, or writes to GitHub. It prints the posting commands for the user to run, and prints no command that approves, requests changes, merges, closes, reopens, assigns or transfers. To fix what it finds, hand the findings to `/kein:execute`.
 
 It changes no file the repository tracks. Drafts of a pull-request review or an issue reply, and run notes, go under `runs/review/`, and only when a draft is written. The target record, worktrees and other scratch live in a temporary folder outside the checkout that it removes at the end.
-
-## role-prompts
-
-`/kein:role-prompts [lead | worker]`
-
-Explains where the lead's and the worker's standing prompts come from, where a user-wide or project rule for a role belongs, and which prompt is in effect in a session. The three files are joined in order: the plugin's base prompt (`plugin/prompts/<role>.md`), then `~/.agents/kein/prompts/<role>.md`, then `<project>/.agents/kein/prompts/<role>.md`. The last two are optional. `KEIN_LEAD_PROMPT` and `KEIN_WORKER_PROMPT` replace the base prompt or, set to `none`, turn off all of that role's prompts. See [Configuration](configuration.md#prompt-layers).
-
-It writes nothing.
 
 ## standing-prompt
 

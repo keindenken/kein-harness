@@ -1,4 +1,6 @@
-# `dispatch`: what is still open
+# `guide`: what is still open
+
+This folder was `.agents/docs/skills/dispatch/` until the `dispatch` and `role-prompts` skills became the `guide` skill on 2026-12-16. Records below that say `dispatch` or `plugin/skills/dispatch/` name the skill as it was on their date; its text now lives in `plugin/skills/guide/references/dispatch.md` and `models.md`.
 
 ## Whether the `standard` and `fast` mappings still fit the current generation
 
@@ -11,7 +13,7 @@ The tiers were set against what DeepSWE showed of the previous generation: `sonn
 
 ## Models with no DeepSWE row
 
-`gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6-luna`, Haiku, the Claude 5.5 generation and `fable` 5.1 have no DeepSWE row, so the catalog has no effort curve for them. Arena has rows for luna, `opus`, `sonnet` and `fable` and, for sol and astra, rows for their predecessors (gpt-6.1-sol, gpt-6-astra); terra and Haiku are on none of the sources, as `plugin/skills/dispatch/references/models.md` says. The Sonnet 5.5 launch page charts both 5.5 models at every effort (`261201-claude-5-5-effort-curves.md`), but only on the vendor's harness and with no margin.
+`gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra`, `gpt-6-luna`, Haiku, the Claude 5.5 generation and `fable` 5.1 have no DeepSWE row, so the catalog has no effort curve for them. Arena has rows for luna, `opus`, `sonnet` and `fable` and, for sol and astra, rows for their predecessors (gpt-6.1-sol, gpt-6-astra); terra and Haiku are on none of the sources, as `plugin/skills/guide/references/models.md` says. The Sonnet 5.5 launch page charts both 5.5 models at every effort (`261201-claude-5-5-effort-curves.md`), but only on the vendor's harness and with no margin.
 
 **Reopen when** DeepSWE publishes any of them.
 

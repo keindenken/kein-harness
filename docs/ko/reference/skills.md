@@ -2,7 +2,7 @@
 
 [English](../../en/reference/skills.md) | **한국어**
 
-하네스는 스킬 스물두 개를 제공합니다. `kein` 플러그인에 스물한 개(`plugin/skills/`), `kein-findings` 플러그인에 한 개(`plugin-findings/skills/`)가 있습니다. 이 페이지는 각 스킬을 어떻게 호출하는지, 무엇을 하는지, 무엇을 쓰는지 정리합니다. 스킬이 호출하는 명령은 [CLI 레퍼런스](cli.md)를, 스킬이 디스패치하는 역할은 [에이전트 레퍼런스](agents.md)를 참고하십시오.
+하네스는 스킬 스물한 개를 제공합니다. `kein` 플러그인에 스무 개(`plugin/skills/`), `kein-findings` 플러그인에 한 개(`plugin-findings/skills/`)가 있습니다. 이 페이지는 각 스킬을 어떻게 호출하는지, 무엇을 하는지, 무엇을 쓰는지 정리합니다. 스킬이 호출하는 명령은 [CLI 레퍼런스](cli.md)를, 스킬이 디스패치하는 역할은 [에이전트 레퍼런스](agents.md)를 참고하십시오.
 
 스킬은 `/<plugin>:<name>` 형태로 호출합니다. 그래서 `kein` 스킬은 `/kein:<name>`이고 findings 스킬은 `/kein-findings:findings`입니다. 스킬에는 두 종류가 있습니다. 모델 호출 가능 스킬은 `description`이 작업과 맞으면 Claude가 스스로 불러올 수 있습니다. 사용자 전용 스킬은 frontmatter에 `disable-model-invocation: true`를 설정하므로, 사용자가 슬래시 명령을 직접 입력할 때만 실행됩니다.
 
@@ -16,11 +16,11 @@
 | [cleanroom](#cleanroom) | `/kein:cleanroom` | `<what to run> [claude \| codex]` | 모델 또는 사용자 | 세션마다 폴더 하나, 그리고 `~/.cache/cleanroom/` 아래의 실행기 상태 |
 | [deliberate](#deliberate) | `/kein:deliberate` | `<rule to check \| file or skill whose rules to check one by one>` | 모델 또는 사용자 | 없음 |
 | [diagnose](#diagnose) | `/kein:diagnose` | `<symptom>` | 모델 또는 사용자 | `runs/diagnose/` 아래의 임시 폴더, 그리고 재현이 테스트라면 저장소 테스트 트리의 그 테스트. 스킬이 끝날 때 둘 다 남고, 고른 쪽이 끝나면 폴더는 지우고 테스트는 지우거나 회귀 테스트로 올림 |
-| [dispatch](#dispatch) | `/kein:dispatch` | `[ask \| team \| model]` | 모델 또는 사용자 | 없음 |
 | [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex\|lead] [--lead] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `runs/execute/` 아래의 런 상태와 코드 변경 자체 |
 | [findings](#findings) | `/kein-findings:findings` | 없음 | 모델 또는 사용자 | 기록할 때 findings 루트에 finding 파일 하나 |
 | [fsd](#fsd) | `/kein:fsd` | `<idea \| requirements path \| plan path> [--reviewer claude\|codex] [--planner codex\|lead] [--executor claude\|codex\|lead] [--lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']` | 사용자 전용 | `runs/fsd/` 아래의 런 상태, `retros/` 아래의 회고, 각 단계가 쓰는 모든 것 |
 | [generate-verify-skill](#generate-verify-skill) | `/kein:generate-verify-skill` | `[maintain] [<app>]` | 사용자 전용 | 프로젝트의 `.claude/skills/verify-<app>/`, 무시되는 증거 위치, 필요하면 그 위치의 `.gitignore` 한 줄 |
+| [guide](#guide) | `/kein:guide` | `[dispatch \| model \| prompts \| skills \| <skill name>]` | 모델 또는 사용자 | 없음 |
 | [handoff](#handoff) | `/kein:handoff` | `What will the next session be used for?` | 사용자 전용 | `handoff/YYMMDD-<slug>.md` |
 | [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | 모델 또는 사용자 | `AGENTS.md`와 `CLAUDE.md`. `--check`일 때는 없음 |
 | [interview](#interview) | `/kein:interview` | `[idea or problem to clarify]` | 모델 또는 사용자 | `runs/interview/` 아래의 원장, 그리고 `requirements/YYMMDD-<slug>.md` |
@@ -31,7 +31,6 @@
 | [ralplan](#ralplan) | `/kein:ralplan` | `[what to plan] [--reviewer claude\|codex] [--planner codex\|lead] [--lead] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `plans/<slug>.md`, 그리고 `runs/ralplan/` 아래의 런 상태 |
 | [research](#research) | `/kein:research` | `<what to find out>` | 모델 또는 사용자 | `research/<YYMMDD>-<slug>.md` |
 | [review](#review) | `/kein:review` | `[#<n> \| <PR URL> \| issue <n> \| deps [<pkg>\|#<n>] \| ui [<url or route>] \| <path, .patch file or branch/ref>] [--base <ref>] [--head <ref>] [--prove] [--reviewer claude\|codex\|claude,codex] [--run]` | 사용자 전용 | 초안을 쓸 때만 `runs/review/` 아래의 초안 파일. 게시 명령은 출력할 뿐 실행하지 않음 |
-| [role-prompts](#role-prompts) | `/kein:role-prompts` | `[lead \| worker]` | 모델 또는 사용자 | 없음 |
 | [standing-prompt](#standing-prompt) | `/kein:standing-prompt` | 없음 | 모델 또는 사용자 | 없음 |
 | [toss](#toss) | `/kein:toss` | `<requirements or plan path> [-f \| -r \| -x \| -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [worktree name] [flags of the run]` | 사용자 전용 | 새 Orca 워크트리, `-f`에 아이디어만 줬을 때는 `requirements/`도, `-f`에 플래그나 `-l`을 줬을 때는 문서의 `fsd-flags:` 줄도, `report-to:` 줄도(`--in`, `--here`, `--then`에서는 계획 문서 자체에), `-rx`에서는 `toss-then:` 줄도 |
 
@@ -78,14 +77,6 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 스킬은 피드백 루프를 중심으로 짜여 있습니다. 루프는 이 버그에서만 빨갛게 되고 이미 한 번 돌려 본 명령입니다. 이것을 만드는 것이 첫 단계이고, 리드는 루프가 생기기 전에는 코드를 읽으며 원인을 짐작하는 일을 멈춥니다. 이어지는 단계는 시나리오를 재현하고 줄이기, 예측을 하나씩 붙인 가설 3~5개의 순위 매기기, probe마다 변수 하나씩 계측하기입니다. 스킬은 거기서 끝납니다. 보고에는 원인, 빨간 재현, 수정 브리프가 담기고 소스는 바뀌지 않으며, 여기서 고칠지, 브리프를 `/kein:execute`에 넘길지, 그대로 둘지는 사용자가 고릅니다. 실행 중인 `execute`나 `fsd` 작업 안이면 수정은 그 런으로 갑니다. 원인이 서지 않았으면 수정 브리프 대신 남은 가설과 다음 probe를 적습니다. 여기서 고칠 때는 회귀 테스트를 먼저 쓰고 소스를 고치기 전에 빨간 것을 확인합니다. 간헐 버그에는 재현률을 숫자로 재고 수정 뒤에 반복할 횟수를 정하며, 성능 증상에는 무엇이든 바꾸기 전에 임계값과 노이즈 한계를 정합니다. 루프를 만들 수 없으면 사람이 한 번 돌리는 스크립트나, 남은 증거를 `kein:tracer`로 살피는 것이 대신하고, 그것도 안 되면 멈추고 요청합니다. 디버그 출력에는 고유한 태그를 붙이고, 끝나기 전에 `check-tags.sh`가 트리에 태그가 남아 있지 않다고 확인해야 합니다. 마지막 보고에는 루프와 그 빨간 출력, 회귀 테스트의 빨간 출력(진단에서 끝났으면 남겨 둔 재현의 빨강), 원인과 맞았던 가설, 건너뛴 단계, 독립 리뷰 여부, 리드가 역할 대신 직접 한 단계가 모두 보여야 합니다.
 
 임시 파일(버릴 스크립트, 하네스, 캡처, `tags` 파일)은 `runs/diagnose/<slug>` 아래 폴더에 쓰고, 고른 쪽이 끝나면 그 폴더를 통째로 지웁니다. 고쳤을 때는 저장소의 테스트 트리에 회귀 테스트를 남깁니다. 저장소가 테스트 추가를 막거나 맞는 층이 없으면, 대신 보고에 그 사실을 적습니다.
-
-## dispatch
-
-`/kein:dispatch [ask | team | model]`
-
-다른 벤더의 CLI에 작업을 넘기는 방법을 안내합니다. 다음을 다룹니다. `ocs ask`(읽기 전용 질문이나 리뷰 한 번)와 `ocs team`(감독받는 쓰기 가능 워커)을 각각 언제 쓰는지, 중요한 플래그, 주의점(`ask`는 리포지토리 지침을 주입하지 않고, Codex 워커는 커밋·스태시·체크아웃을 할 수 없으며, 다른 벤더의 워커는 사용자 전체 및 프로젝트 워커 프롬프트만 받습니다), 그리고 역할의 티어에서 워커의 모델이 정해지는 방식입니다.
-
-아무것도 쓰지 않습니다.
 
 ## execute
 
@@ -134,6 +125,14 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 이 스킬은 빌드되지 않거나 뜨지 않는 체크아웃을 고치지 않습니다. 라이브러리뿐인 저장소나 기기 연결이 필요한 모바일 앱은, 몰 하네스가 이미 있지 않으면 아무것도 만들지 않습니다. 테스트, CI 설정, 제품 코드는 쓰지 않으며, 스킬과 그 워커는 커밋하지 않습니다. `.claude/skills/verify-<app>/`에 처음 쓰기 전에 사용자에게 알립니다.
 
 `.claude/skills/verify-<app>/`와 증거 위치를 씁니다. 대상이 Git 체크아웃이면 증거 위치가 이미 무시되고 있지 않을 때 그것을 무시하는 `.gitignore` 한 줄도 더합니다. 그 밖에 바깥 쓰기 점검의 표지와 차이 목록, 그리고 `$TMPDIR` 아래의 일회용 실행 디렉터리를 씁니다.
+
+## guide
+
+`/kein:guide [dispatch | model | prompts | skills | <skill name>]`
+
+하네스 자체를 쓰는 방법에 대한 질문에 답합니다. 주제마다 레퍼런스가 하나씩 있고, 물을 때만 읽습니다. `dispatch`는 다른 벤더의 CLI에 작업을 넘기는 방법을 다룹니다. `ocs ask`(읽기 전용 질문이나 리뷰 한 번)와 `ocs team`(감독받는 쓰기 가능 워커)을 각각 언제 쓰는지, 중요한 플래그, 주의점(`ask`는 리포지토리 지침을 주입하지 않고, Codex 워커는 커밋·스태시·체크아웃을 할 수 없으며, 다른 벤더의 워커는 사용자 전체 및 프로젝트 워커 프롬프트만 받습니다), 그리고 역할의 티어에서 워커의 모델이 정해지는 방식입니다. `model`은 티어 표와, 티어 대신 모델이나 effort를 직접 고를 때의 근거를 더합니다. `prompts`는 리드와 워커의 상시 프롬프트가 어디서 오는지, 역할에 대한 사용자 전체 규칙이나 프로젝트 규칙을 어디에 두는지, 세션에서 어느 프롬프트가 적용 중인지 설명합니다. 플러그인의 기본 프롬프트(`plugin/prompts/<role>.md`), 그다음 `~/.agents/kein/prompts/<role>.md`, 그다음 `<project>/.agents/kein/prompts/<role>.md`가 순서대로 이어 붙고 뒤의 둘은 선택입니다. `KEIN_LEAD_PROMPT`와 `KEIN_WORKER_PROMPT`는 기본 프롬프트를 교체하며, `none`으로 설정하면 그 역할의 모든 프롬프트를 끕니다([설정](configuration.md#프롬프트-레이어) 참고). `skills`는 사용자만 시작할 수 있어 모델에게는 보이지 않는 스킬을 다룹니다. 스킬마다 짧은 항목이 하나씩 있고, 무엇을 하는지, 언제 쓰는지, 인자와 필요한 것을 적습니다. 이 중 하나를 물은 세션은 그 목록에서 답하고, 직접 입력하라고 안내합니다.
+
+아무것도 쓰지 않습니다.
 
 ## handoff
 
@@ -249,14 +248,6 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 이 스킬은 읽기 전용입니다. 고치거나, 커밋하거나, push하거나, 승인하거나, 머지하거나, 닫거나, GitHub에 쓰지 않습니다. 사용자가 실행할 게시 명령을 출력할 뿐이며, 승인, 변경 요청, 머지, 닫기, 다시 열기, 배정, 이전의 명령은 출력하지 않습니다. 발견한 것을 고치려면 `/kein:execute`에 넘기십시오.
 
 저장소가 추적하는 파일은 하나도 바꾸지 않습니다. PR 리뷰나 이슈 답글의 초안과 실행 메모는 `runs/review/` 아래에 두며, 초안을 쓸 때만 만듭니다. 대상 기록, 워크트리 같은 임시 파일은 체크아웃 밖의 임시 폴더에 두고 끝날 때 지웁니다.
-
-## role-prompts
-
-`/kein:role-prompts [lead | worker]`
-
-리드와 워커의 상시 프롬프트가 어디서 오는지, 역할에 대한 사용자 전체 규칙이나 프로젝트 규칙을 어디에 두는지, 세션에서 어느 프롬프트가 적용 중인지 설명합니다. 세 파일이 순서대로 이어 붙습니다. 플러그인의 기본 프롬프트(`plugin/prompts/<role>.md`), 그다음 `~/.agents/kein/prompts/<role>.md`, 그다음 `<project>/.agents/kein/prompts/<role>.md`입니다. 뒤의 둘은 선택입니다. `KEIN_LEAD_PROMPT`와 `KEIN_WORKER_PROMPT`는 기본 프롬프트를 교체하며, `none`으로 설정하면 그 역할의 모든 프롬프트를 끕니다. [설정](configuration.md#프롬프트-레이어)을 참고하십시오.
-
-아무것도 쓰지 않습니다.
 
 ## standing-prompt
 

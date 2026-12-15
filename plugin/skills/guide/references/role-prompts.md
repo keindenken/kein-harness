@@ -1,9 +1,3 @@
----
-name: role-prompts
-description: Use to find where the lead's and the worker's standing prompts come from, where a user-wide or project rule for a role belongs, or which prompt is in effect in a session.
-argument-hint: "[lead | worker]"
----
-
 # Role prompts
 
 CLAUDE.md and AGENTS.md are read by both the lead (the main session) and its workers (subagents). Content only the lead needs reaches the workers too. The kein harness lets content for the lead be read by the lead alone, and content for a worker by workers alone.

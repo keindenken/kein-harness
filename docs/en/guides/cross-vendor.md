@@ -16,7 +16,7 @@ The `ocs` command lets a Claude Code session hand work to another vendor's CLI a
 | Ends | Answers once | Blocks until the worker finishes (default 3600 seconds) |
 | Output | The response, printed | A report file the worker writes; the command prints its path |
 
-The `/kein:dispatch` skill (`/kein:dispatch [ask | team | model]`) puts this choice, the flags and the pitfalls in front of the session.
+The `/kein:guide` skill (`/kein:guide dispatch` and `/kein:guide model`) puts this choice, the flags and the pitfalls in front of the session.
 
 Without `--agent`, either command sends only your worker layers and the task to the vendor's plain agent, on the `deep` tier's model.
 

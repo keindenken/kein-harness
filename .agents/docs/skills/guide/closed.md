@@ -1,4 +1,6 @@
-# `dispatch`: closed
+# `guide`: closed
+
+This folder was `.agents/docs/skills/dispatch/` until the `dispatch` and `role-prompts` skills became the `guide` skill on 2026-12-16. Records below that say `dispatch` or `plugin/skills/dispatch/` name the skill as it was on their date; its text now lives in `plugin/skills/guide/references/dispatch.md` and `models.md`.
 
 ## Whether Claude can set a subagent's reasoning effort — closed 2026-12-01
 

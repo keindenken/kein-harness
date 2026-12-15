@@ -28,7 +28,7 @@
 
 `SessionStart` 훅이 리드 프롬프트를, `SubagentStart` 훅이 워커 프롬프트를 전달합니다. 이것들은 대화형 세션과 그 서브에이전트에 적용됩니다. 헤드리스 `claude -p` 실행은 아무것도 받지 못합니다. `ocs ask`나 `ocs team`으로 시작한 다른 벤더의 워커는 사용자 전역 워커 레이어와 프로젝트 워커 레이어는 받지만 플러그인의 코어는 받지 않습니다. 코어는 Claude 런타임을 기준으로 쓰였기 때문이므로, 이 두 레이어는 Claude에 한정된 표현 없이 쓰세요.
 
-환경 변수 `KEIN_LEAD_PROMPT`와 `KEIN_WORKER_PROMPT`는 역할의 코어 파일을 다른 파일로 바꾸거나, `none`으로 두면 그 역할의 모든 프롬프트를 끕니다. 레이어를 추가하는 방법은 [커스터마이징](guides/customizing.md)에 있고, 어떤 프롬프트가 적용 중인지는 `/kein:role-prompts` 스킬이 세션에 알려 줍니다.
+환경 변수 `KEIN_LEAD_PROMPT`와 `KEIN_WORKER_PROMPT`는 역할의 코어 파일을 다른 파일로 바꾸거나, `none`으로 두면 그 역할의 모든 프롬프트를 끕니다. 레이어를 추가하는 방법은 [커스터마이징](guides/customizing.md)에 있고, 어떤 프롬프트가 적용 중인지는 `/kein:guide prompts` 스킬이 세션에 알려 줍니다.
 
 ## 스킬과 에이전트
 

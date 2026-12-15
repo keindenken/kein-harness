@@ -1,10 +1,4 @@
----
-name: dispatch
-description: Use when handing work to another vendor's CLI with `ocs ask` or `ocs team`, or when choosing a worker's model or reasoning effort by hand instead of taking the role's tier.
-argument-hint: "[ask | team | model]"
----
-
-# Dispatch
+# Handing work to another vendor and choosing a model
 
 `ocs ask` and `ocs team` start another vendor's CLI as a worker under a canonical role. This file covers which to use, the flags that matter, what to watch for, and how a worker's model is chosen.
 
@@ -52,4 +46,4 @@ Each role has a default tier. `ocs ask` and `ocs team` use it to pick the other 
 Codex effort, in `ocs ask` and `ocs team` alike: `medium` for `deep`, `high` for `standard`, `medium` for `fast`. A `--model` with no `--effort` runs at `medium`, because a tier's effort was chosen for that tier's model. Claude effort is in each subagent's definition: `medium` for `deep`, `high` for `standard`, `medium` for `fast`, and `high` for `analyst`, `architect`, `code-reviewer` and `critic`. The per-role overrides live in the tier source, `plugin/libexec/lib/tiers.sh`, and not in a role's frontmatter.
 
 - fable and astra are a class above opus and sol but have no tier. A higher class and price do not guarantee better results, and by the numbers and by feel fable can come out below the same generation's opus.
-- The tier is a default. Replace it with `--model` and `--effort` above, or with `model` and `effort` on the `Agent` tool for Claude. How the models compare is in [models.md](references/models.md).
+- The tier is a default. Replace it with `--model` and `--effort` above, or with `model` and `effort` on the `Agent` tool for Claude. How the models compare is in [models.md](models.md).

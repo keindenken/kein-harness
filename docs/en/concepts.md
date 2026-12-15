@@ -28,7 +28,7 @@ Why two prompts: `CLAUDE.md` and `AGENTS.md` are read by the lead and its worker
 
 The `SessionStart` hook delivers the lead prompt and the `SubagentStart` hook delivers the worker prompt. They apply to interactive sessions and their subagents. A headless `claude -p` run gets none. A worker of another vendor, started by `ocs ask` or `ocs team`, receives your user-wide and project worker layers but not the plugin's core, which is written about the Claude runtime, so write those two layers without Claude-specific wording.
 
-The environment variables `KEIN_LEAD_PROMPT` and `KEIN_WORKER_PROMPT` replace a role's core file with another file, or turn all of that role's prompts off when set to `none`. [Customizing](guides/customizing.md) shows how to add a layer; the `/kein:role-prompts` skill tells a session which prompt is in effect.
+The environment variables `KEIN_LEAD_PROMPT` and `KEIN_WORKER_PROMPT` replace a role's core file with another file, or turn all of that role's prompts off when set to `none`. [Customizing](guides/customizing.md) shows how to add a layer; the `/kein:guide prompts` skill tells a session which prompt is in effect.
 
 ## Skills and agents
 
