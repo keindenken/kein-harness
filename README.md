@@ -23,7 +23,7 @@ Most agent harnesses grow by adding: more personas, more rules, more reminders. 
 }
 ```
 
-**Rules have to earn their place.** Before a line is added to a standing prompt or a skill, `/kein:deliberate` asks who consumes it, what good output it would forbid, what mechanism makes it work, and how to switch it off. When a rule that is already written keeps being broken, it steers the fix to a hook or a check rather than more prose.
+**Rules have to earn their place.** For each rule proposed for a standing prompt or a skill, and each already written, `/kein:deliberate` asks who consumes it, what good output it would forbid, what mechanism makes it work, and how to switch it off. When a rule that is already written keeps being broken, it steers the fix to a hook or a check rather than more prose.
 
 **Beliefs about the runtime are looked up, not remembered.** The companion plugin `kein-findings` keeps recorded measurements of how Claude Code, Codex, Orca, hooks and subagents actually behave, each with the versions it was measured on and the command that reproduces it. A session looks a belief up before it designs on it.
 

@@ -1,12 +1,12 @@
 ---
 name: deliberate
-description: Use before adding a rule to a standing prompt or a skill, or when auditing rules already there. Reaches a verdict on whether a rule should exist; writes nothing.
-argument-hint: "<rule to add | file or skill to audit>"
+description: Use to check rules one by one, each rule proposed for a standing prompt or a skill and each rule already in one, to a verdict on whether it should exist. Writes nothing; a whole file that looks too long, misplaced or repetitive goes to /kein:instructions --check first.
+argument-hint: "<rule to check | file or skill whose rules to check one by one>"
 ---
 
 # Deliberating over a prompt or a skill
 
-This decides **whether a rule should exist**. Writing the line once that is decided is governed by `${CLAUDE_PLUGIN_ROOT}/prompts/standing-prompt.md`, the rule for how a line is written, not by this.
+This checks rules **one by one**, each to a verdict on **whether it should exist**. A whole file that looks too long, misplaced or repeated goes to `/kein:instructions --check` first, which summarises the file and names the rules to bring here. Writing the line once that is decided is governed by `${CLAUDE_PLUGIN_ROOT}/prompts/standing-prompt.md`, the rule for how a line is written, not by this.
 
 **It produces a verdict, not an edit.** Nothing here changes a file. Each half below ends in one of a small set of outcomes, and someone carries that outcome out afterwards — which is when the writing rules apply and when the diff gets made. What you hand back is the verdict and what settled it, not a drafted commit message: the message is written when the commit is, and someone still deciding has not agreed to the change it would describe.
 
@@ -14,8 +14,8 @@ A rule that describes how you want an agent to work gets no staleness signal. No
 
 Two modes, and both handle addition and removal:
 
-- **Before.** A rule is about to be added or a prompt is about to change.
-- **After.** A prompt already has rules and nobody has re-argued them.
+- **Before.** A rule is about to be added or changed.
+- **After.** A prompt already holds rules that nobody has re-argued, taken one at a time.
 
 ## Adding
 
@@ -54,7 +54,7 @@ That is easy to get wrong in one direction only. Having just written a paragraph
 
 Reaching for cut-or-keep first is how a real finding gets thrown out alongside a rule that needed one condition.
 
-Two of those four add text rather than remove it, so a pass that set out to shrink a prompt can honestly end with it longer. That is a real outcome and not a failed removal — but say which of the four you chose, because "made it conditional" and "could not bring myself to cut it" produce the same diff.
+Two of those four add text rather than remove it, so a pass that set out to cut rules can honestly end with the prompt longer. That is a real outcome and not a failed removal — but say which of the four you chose, because "made it conditional" and "could not bring myself to cut it" produce the same diff.
 
 **Warrants a single command settles.** Each of these is a command to run rather than a judgement to make, so run them:
 

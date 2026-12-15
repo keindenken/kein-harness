@@ -14,7 +14,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | [cancel](#cancel) | `/kein:cancel` | `[<reason>] \| --complete <reason>` | 사용자 전용 | ralplan complete 모드가 고치는 계획 말고는 자체로 쓰는 것은 없음. 끝내거나 닫는 런은 각자의 `abort`, `approve`, `fix`, `close` 명령이 쓰고, waiver 잠금의 일회용 토큰은 `runs/cancel/` 아래에 놓임 |
 | [cleanroom](#cleanroom) | `/kein:cleanroom` | `<what to run> [claude \| codex]` | 모델 또는 사용자 | 세션마다 폴더 하나, 그리고 `~/.cache/cleanroom/` 아래의 실행기 상태 |
-| [deliberate](#deliberate) | `/kein:deliberate` | `<rule to add \| file or skill to audit>` | 모델 또는 사용자 | 없음 |
+| [deliberate](#deliberate) | `/kein:deliberate` | `<rule to check \| file or skill whose rules to check one by one>` | 모델 또는 사용자 | 없음 |
 | [diagnose](#diagnose) | `/kein:diagnose` | `<symptom>` | 모델 또는 사용자 | `runs/diagnose/` 아래의 임시 폴더, 그리고 재현이 테스트라면 저장소 테스트 트리의 그 테스트. 스킬이 끝날 때 둘 다 남고, 고른 쪽이 끝나면 폴더는 지우고 테스트는 지우거나 회귀 테스트로 올림 |
 | [dispatch](#dispatch) | `/kein:dispatch` | `[ask \| team \| model]` | 모델 또는 사용자 | 없음 |
 | [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex\|lead] [--lead] [--primed] [--max-rounds <n>]` | 모델 또는 사용자 | `runs/execute/` 아래의 런 상태와 코드 변경 자체 |
@@ -62,9 +62,9 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 ## deliberate
 
-`/kein:deliberate <rule to add | file or skill to audit>`
+`/kein:deliberate <rule to check | file or skill whose rules to check one by one>`
 
-상시 프롬프트나 스킬에 규칙이 있어야 하는지 판단합니다. 모드는 둘입니다. 규칙을 추가하기 전, 그리고 프롬프트에 이미 있는 규칙을 다시 따질 때입니다. 두 모드 모두 추가와 제거를 다루며, 각각 판정과 그것을 결정한 증거로 끝납니다.
+상시 프롬프트나 스킬의 규칙을 하나씩, 그 규칙이 존재해야 하는지 판정에 이르도록 검토합니다. 모드는 둘입니다. 추가하려는 규칙, 그리고 프롬프트에 이미 있는 규칙을 다시 따질 때입니다. 두 모드 모두 추가와 제거를 다루며, 각각 판정과 그것을 결정한 증거로 끝납니다. 너무 길거나 자리가 맞지 않거나 반복돼 보이는 파일 전체는 먼저 [`/kein:instructions --check`](#instructions)로 보내고, 거기서 이름이 나온 규칙을 여기로 가져옵니다.
 
 아무것도 쓰지 않습니다. 판정은 나중에 누군가가, 줄을 쓰는 방식을 규정하는 상시 프롬프트 규칙에 따라 실행합니다. 언제 쓰는지는 [기여하기](../contributing.md)를 참고하십시오.
 
@@ -148,7 +148,7 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 `--check`가 없으면 리포지토리의 에이전트 지침을 `AGENTS.md`에 쓰고, `CLAUDE.md`는 한 줄 `@AGENTS.md`로 둡니다. Codex와 다른 벤더는 `AGENTS.md`를 직접 읽습니다. Claude Code는 `CLAUDE.md`도 `CLAUDE.local.md`도 없고 세션이 지원할 때만 `AGENTS.md`를 직접 읽으므로, 이 import가 어느 경우든 `AGENTS.md`를 싣게 합니다. 먼저 두 파일을 정리하고(`CLAUDE.md`만 내용이 있으면 `AGENTS.md`로 옮기고, 둘 다 있으면 사용자에게 묻습니다), 묻기 전에 리포지토리를 살펴보고, 살펴봐서는 알 수 없는 것을 한 번에 한 질문씩 묻고, 답을 상시 프롬프트 규칙에 따라 씁니다.
 
-`--check`가 있으면 지침 파일을 상시 프롬프트 규칙에 비추어 리뷰하고, 어긴 조항과 고칠 내용을 담은 finding을 보고합니다. 리뷰 중에는 아무것도 편집하지 않습니다. 경로는 규칙 frontmatter의 `paths:` 목록과 일치할 때만 리뷰합니다.
+`--check`가 있으면 지침 파일 전체를 상시 프롬프트 규칙에 비추어 리뷰하고, 어긴 조항과 고칠 내용을 담은 finding을 보고한 뒤 옮기거나 고치거나 합치거나 잘라낼 것을 요약합니다. 규칙이 존재해야 하는지가 문제인 규칙은 이름을 들어 [`/kein:deliberate`](#deliberate)로 넘깁니다. 리뷰 중에는 아무것도 편집하지 않습니다. 경로는 규칙 frontmatter의 `paths:` 목록과 일치할 때만 리뷰합니다.
 
 ## interview
 

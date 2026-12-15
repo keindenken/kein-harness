@@ -138,8 +138,8 @@ Orca가 설치되어 실행 중이어야 합니다. 세션은 `orca agent launch
 /kein:role-prompts worker
 ```
 
-- `/kein:deliberate <rule to add | file or skill to audit>`는 규칙이 존재해야 하는지를 판단합니다. 판정과 그것을 가른 근거를 돌려주며, 파일은 절대 편집하지 않습니다.
-- `/kein:instructions`는 저장소의 에이전트 지침을 `AGENTS.md`에 쓰고 `CLAUDE.md`는 한 줄 `@AGENTS.md`로 줄여, 모든 벤더가 파일 하나를 읽게 합니다. 먼저 저장소를 살펴보고, 확인하지 못한 것만 묻습니다. `--check [path]`를 주면 지침 파일을 하네스의 상시 프롬프트 규칙에 비추어 리뷰하고, 아무것도 편집하지 않은 채 finding을 보고합니다.
+- `/kein:deliberate <rule to check | file or skill whose rules to check one by one>`는 규칙을 하나씩, 그 규칙이 존재해야 하는지 판단합니다. 판정과 그것을 가른 근거를 돌려주며, 파일은 절대 편집하지 않습니다. 너무 길어 보이는 파일 전체는 먼저 `/kein:instructions --check`로 보냅니다.
+- `/kein:instructions`는 저장소의 에이전트 지침을 `AGENTS.md`에 쓰고 `CLAUDE.md`는 한 줄 `@AGENTS.md`로 줄여, 모든 벤더가 파일 하나를 읽게 합니다. 먼저 저장소를 살펴보고, 확인하지 못한 것만 묻습니다. `--check [path]`를 주면 지침 파일 전체를 하네스의 상시 프롬프트 규칙에 비추어 리뷰하고, 아무것도 편집하지 않은 채 finding과 옮기거나 고치거나 합치거나 잘라낼 것의 요약을 보고하며, `/kein:deliberate`로 가져갈 규칙의 이름을 댑니다.
 - `/kein:role-prompts [lead | worker]`는 리드와 워커의 프롬프트가 어디서 오는지, 역할의 규칙이 어디에 속하는지 알려 줍니다.
 
 ## 경로 고르기

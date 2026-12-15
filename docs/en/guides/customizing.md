@@ -23,7 +23,7 @@ Write these files without Claude-specific wording, particularly the worker file.
 
 These layers apply to interactive sessions and their subagents only. A headless `claude -p` run gets none of them.
 
-To see which prompt is in effect, or to ask where a rule belongs, run `/kein:role-prompts lead` or `/kein:role-prompts worker`. Before adding a rule at all, `/kein:deliberate "<rule>"` is the check on whether it should exist.
+To see which prompt is in effect, or to ask where a rule belongs, run `/kein:role-prompts lead` or `/kein:role-prompts worker`. To check whether a rule, proposed or already written, should exist at all, run `/kein:deliberate "<rule>"`; it takes rules one by one.
 
 To replace a role's core file with your own, or to turn a role's prompts off entirely:
 

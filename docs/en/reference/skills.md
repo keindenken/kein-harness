@@ -14,7 +14,7 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 | :--- | :--- | :--- | :--- | :--- |
 | [cancel](#cancel) | `/kein:cancel` | `[<reason>] \| --complete <reason>` | user only | nothing of its own beyond the plan a ralplan complete mode edits; the runs it ends or closes are written by their own `abort`, `approve`, `fix` and `close` commands, and the waiver lock's one-shot token goes under `runs/cancel/` |
 | [cleanroom](#cleanroom) | `/kein:cleanroom` | `<what to run> [claude \| codex]` | model or user | a folder per session, and launcher state under `~/.cache/cleanroom/` |
-| [deliberate](#deliberate) | `/kein:deliberate` | `<rule to add \| file or skill to audit>` | model or user | nothing |
+| [deliberate](#deliberate) | `/kein:deliberate` | `<rule to check \| file or skill whose rules to check one by one>` | model or user | nothing |
 | [diagnose](#diagnose) | `/kein:diagnose` | `<symptom>` | model or user | a scratch folder under `runs/diagnose/` and, when the reproduction is a test, that test in the repository's test tree; both stay when it ends, and once the chosen path finishes the folder is deleted and the test deleted or promoted to the regression test |
 | [dispatch](#dispatch) | `/kein:dispatch` | `[ask \| team \| model]` | model or user | nothing |
 | [execute](#execute) | `/kein:execute` | `[plan path or task brief] [--reviewer claude\|codex] [--executor claude\|codex\|lead] [--lead] [--primed] [--max-rounds <n>]` | model or user | run state under `runs/execute/`, plus the code changes themselves |
@@ -62,9 +62,9 @@ Runs a Claude or Codex session that must not see this machine's existing context
 
 ## deliberate
 
-`/kein:deliberate <rule to add | file or skill to audit>`
+`/kein:deliberate <rule to check | file or skill whose rules to check one by one>`
 
-Decides whether a rule should exist in a standing prompt or a skill. It has two modes: before a rule is added, and after, when the rules already in a prompt are being re-argued. Both modes handle addition and removal, and each ends in a verdict with the evidence that settled it.
+Checks rules one by one, each to a verdict on whether it should exist in a standing prompt or a skill. It has two modes: a rule that is about to be added, and the rules already in a prompt when they are being re-argued. Both modes handle addition and removal, and each ends in a verdict with the evidence that settled it. A whole file that looks too long, misplaced or repetitive goes to [`/kein:instructions --check`](#instructions) first, which names the rules to bring here.
 
 It writes nothing. Someone carries the verdict out afterwards, under the standing-prompt rule that governs how a line is written. See [Contributing](../contributing.md) for when to use it.
 
@@ -148,7 +148,7 @@ It writes `handoff/YYMMDD-<slug>.md` under the state directory, so the next agen
 
 Without `--check`, it writes a repository's agent instructions into `AGENTS.md`, with `CLAUDE.md` as the single line `@AGENTS.md`. Codex and other vendors read `AGENTS.md` directly. Claude Code reads it directly only when there is no `CLAUDE.md` or `CLAUDE.local.md` and the session supports it, so the import keeps it loaded either way. It settles the two files first (moving an existing `CLAUDE.md` into `AGENTS.md` when only that one has content, and asking the user when both do), inspects the repository before asking, asks one question at a time about what inspection could not establish, and writes the answers under the standing-prompt rule.
 
-With `--check`, it reviews an instruction file against the standing-prompt rule and reports findings, each with the clause it fails and the change it would make. It edits nothing during review. A path is reviewed only when it matches the `paths:` list in the rule's frontmatter.
+With `--check`, it reviews a whole instruction file against the standing-prompt rule and reports findings, each with the clause it fails and the change it would make, then a summary of what to move, reword, merge or cut. A rule whose existence is in question is handed to [`/kein:deliberate`](#deliberate) by name. It edits nothing during review. A path is reviewed only when it matches the `paths:` list in the rule's frontmatter.
 
 ## interview
 

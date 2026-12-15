@@ -1,10 +1,12 @@
 ---
 name: instructions
-description: Use to write a repository's agent instructions into AGENTS.md, or with --check to review an agent instruction file against the standing-prompt rule. Review reports findings and edits nothing.
+description: Use to write a repository's agent instructions into AGENTS.md, or with --check to review a whole instruction file and summarise what in it to move, reword, merge or cut, handing the rules whose existence is in question to /kein:deliberate by name. Review edits nothing.
 argument-hint: "[--check [path]]"
 ---
 
 # A repository's agent instructions
+
+A review works on a whole instruction file. Whether one rule in it should exist is `/kein:deliberate`'s question, so a file that looks too long goes through `--check` first, which names the rules to take there.
 
 Without `--check` this authors; with it, it reviews. Both judge against `${CLAUDE_PLUGIN_ROOT}/prompts/standing-prompt.md`, so read that file whole before either: a hook hands it over only at an agent's first edit of an instruction file, and a review edits none.
 
@@ -37,6 +39,8 @@ With no path, the targets are AGENTS.md and CLAUDE.md at the repository root. Wi
 
 Read each target whole. For every line that fails the rule, report where it is, the clause it fails (by the clause's bold lead), why it fails, and the change you would make, deletion included. A finding that the repository already shows something must name where it shows it. Paths and commands the target names are checked for existence too, since a dead one is a mechanical failure no reading catches. No findings is a valid result.
 
-Where the question is whether a rule should exist at all rather than how it is written, the finding names `/kein:deliberate` instead of proposing an edit; that decision is not this skill's.
+Where the question is whether a rule should exist at all rather than how it is written, the finding names `/kein:deliberate` instead of proposing an edit; that decision is not this skill's. A cut is a line that fails the writing rule (derivable from the repository, misplaced, duplicated), and a hand-off is a rule that passes it but whose worth is disputed.
+
+End with a summary of the file by what each finding asks: lines to move (to configuration, a skill or a reference), to reword, to merge with another line, to cut, and the rules handed to `/kein:deliberate`. A reader deciding what to do with the file reads this and not the list.
 
 Edit nothing during review. The user approves findings afterwards and the edit follows then, so every change is read by someone before it lands.
