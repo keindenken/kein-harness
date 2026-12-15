@@ -1122,6 +1122,12 @@ def _section_scenario8_guard_action_clears_failure_restart():
         gap_between_abort_and_start = json.loads(fsd(work, "gap", str(state_path)).stdout)
         if gap_between_abort_and_start["gap"]:
             failures.append(f"gap reported a gap in the window between guard's abort and the replacement's start: {gap_between_abort_and_start}")
+        # The aborted run is named, with the two ways on: a restart, or `closeout`, which ends in `halt`. Nothing else about the answer moves.
+        window_diagnosis = (gap_between_abort_and_start.get("diagnosis") or {}).get("execute", "")
+        if str(execute_state_1) not in window_diagnosis or "aborted" not in window_diagnosis or "restart" not in window_diagnosis or f"ocs state fsd closeout {state_path}" not in window_diagnosis or "halt" not in window_diagnosis:
+            failures.append(f"gap did not diagnose the aborted execute run with the restart and closeout ways on: {gap_between_abort_and_start}")
+        if gap_between_abort_and_start.get("action") != "no gap" or gap_between_abort_and_start.get("next") is not None:
+            failures.append(f"gap's diagnosis of an aborted execute run changed its action or next: {gap_between_abort_and_start}")
         guard_between_abort_and_start = json.loads(fsd(work, "guard", str(state_path)).stdout)
         if not guard_between_abort_and_start["clean"]:
             failures.append(f"guard was not clean over the stale aborted link, which carries no tasks to violate: {guard_between_abort_and_start}")
@@ -1145,6 +1151,40 @@ def _section_scenario8_guard_action_clears_failure_restart():
         guard_3 = json.loads(fsd(work, "guard", str(state_path)).stdout)
         if not guard_3["clean"]:
             failures.append(f"guard did not read clean once attached to the restarted run without the bad task: {guard_3}")
+
+# ---------------------------------------------------------------------------
+# An aborted joined `execute` run: `gap` stays a no-gap answer, since an aborted receipt reads the same whether a restart is about to start or the lead gave up, and carries a `diagnosis` for execute that names the two ways on; once `closeout` is entered the text names `halt`, because `close` refuses an aborted run and `closeout` is not run again.
+
+def _section_gap_aborted_execute():
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        work = (tmp / "repo").resolve()
+        init_repo(work)
+        plan_path = work / "plan-aborted-execute.md"
+        write_plan(plan_path, "Approved")
+        state_path = require_path(must("starting the aborted-execute case", fsd(work, "start", "--run-root", str(work / ".agents" / "kein" / "runs" / "fsd"), "--slug", "abortedexecute", "--input", str(plan_path), "--worktree", str(work))))
+        execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", "abortedexecute-1", [execute_task("task-good", ["README.md"])], plan_path=plan_path)
+        must("entering execute", fsd(work, "enter", str(state_path), "execute"))
+        must("attaching the execute run", fsd(work, "attach", str(state_path), "execute", str(execute_state)))
+        live = json.loads(fsd(work, "gap", str(state_path)).stdout)
+        if live["diagnosis"] is not None:
+            failures.append(f"gap diagnosed a live execute run: {live}")
+        must("aborting the execute run", execute(work, "abort", str(execute_state), "--reason", "the fixture gives up"))
+        answer = json.loads(fsd(work, "gap", str(state_path)).stdout)
+        text = (answer.get("diagnosis") or {}).get("execute", "")
+        if answer["gap"] or answer["action"] != "no gap" or answer["next"] is not None:
+            failures.append(f"gap named a stage for an aborted execute run: {answer}")
+        for needle in (str(execute_state), "aborted", "restart", f"ocs state fsd closeout {state_path}", "halt"):
+            if needle not in text:
+                failures.append(f"the diagnosis of an aborted execute run does not hold {needle!r}: {answer}")
+        if json.loads(fsd(work, "status", str(state_path)).stdout).get("diagnosis", {}).get("execute") != text:
+            failures.append("status did not carry the same diagnosis of an aborted execute run as gap")
+        must("entering closeout", fsd(work, "closeout", str(state_path)))
+        after = json.loads(fsd(work, "gap", str(state_path)).stdout)
+        text = (after.get("diagnosis") or {}).get("execute", "")
+        if after["gap"] or f"ocs state fsd halt {state_path} --reason" not in text or "fsd closeout" in text or "restart" in text:
+            failures.append(f"once closeout is entered the diagnosis should name halt and not closeout or a restart: {after}")
+
 
 # ---------------------------------------------------------------------------
 # Scenario 8d: `guard`'s own recovery text (`_guard_action`) prints one chained Bash command -- abort, then start the replacement without the offending task, joined with `&&` -- naming `--kind plan --input <the actual plan path>` rather than a `<plan|brief>` placeholder, and no marker file or `attach` step at all. A `--kind brief` replacement stores a `null` input.reference, which the matching rule can never call a match, reopening exactly the gap the chained command exists to close.
@@ -7584,6 +7624,7 @@ SECTIONS = [
     ("scenario7-ralplan-non-convergence-deferrals", (), _section_scenario7_ralplan_non_convergence_deferrals),
     ("scenario7b-lead-round5-refused-deferral", (), _section_scenario7b_lead_round5_refused_deferral),
     ("scenario8-guard-action-clears-failure-restart", (), _section_scenario8_guard_action_clears_failure_restart),
+    ("gap-aborted-execute", (), _section_gap_aborted_execute),
     ("scenario8d-guard-action-literal-recovery-text", (), _section_scenario8d_guard_action_literal_recovery_text),
     ("guard-withdraw", (), _section_guard_withdraw),
     ("scenario9-guard-clean-no-run-yet-then-unreadable", (), _section_scenario9_guard_clean_no_run_yet_then_unreadable),
