@@ -353,6 +353,31 @@ def _section_revision_guard(tmp):
     result = run(work, "checkpoint", str(destination), str(candidate))
     if result.returncode == 0:
         failures.append("a stale observed fingerprint was accepted and must not be")
+    elif "leave `observed` out" not in result.stderr or '"auto"' not in result.stderr:
+        failures.append(f"the refusal of a stale observed fingerprint does not say to leave it out or write auto: {result.stderr.strip()}")
+
+    # 6 - a candidate that leaves `worktree.observed` out is read as `"auto"` while the run is live, so a candidate copied from the saved state with the key dropped checkpoints after an edit to the tree, and the saved observed fingerprint is this tree's. Written explicitly and stale, as in 5 above, it is still refused.
+    (work / "file.txt").write_text("three\n")
+    omitted = state_for(work, "auto", next_action="observed left out")
+    omitted["worktree"]["baseline"] = second["worktree"]["baseline"]
+    del omitted["worktree"]["observed"]
+    write(candidate, omitted)
+    result = run(work, "checkpoint", str(destination), str(candidate))
+    saved = json.loads(destination.read_text())
+    if result.returncode != 0:
+        failures.append(f"a candidate without worktree.observed was refused after an edit to the tree: {result.stderr.strip()}")
+    elif saved["worktree"]["observed"] != state_module().worktree_fingerprint(work) or saved["next_action"] != "observed left out":
+        failures.append(f"a candidate without worktree.observed was saved with observed {saved['worktree'].get('observed')!r}, not this tree's fingerprint")
+    # Only an absent key is read as `"auto"`: a key written as null, as an empty object or as a malformed string is a value, and is refused as it was.
+    for label, value in (("null", None), ("an empty object", {}), ("a malformed string", "abc")):
+        malformed = state_for(work, "auto", next_action=f"observed written as {label}")
+        malformed["worktree"]["baseline"] = second["worktree"]["baseline"]
+        malformed["worktree"]["observed"] = value
+        write(candidate, malformed)
+        before = destination.read_bytes()
+        result = run(work, "checkpoint", str(destination), str(candidate))
+        if result.returncode == 0 or destination.read_bytes() != before:
+            failures.append(f"a candidate with worktree.observed written as {label} was accepted or changed the state")
 
 
 def _section_review_and_amend_gate(tmp):

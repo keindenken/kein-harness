@@ -2145,7 +2145,7 @@ def _refusal_hints(destination: Path, candidate: Dict[str, Any], written_observe
         worktree = candidate.get("worktree")
         root = worktree.get("root") if isinstance(worktree, dict) else None
         if isinstance(written_observed, str) and isinstance(root, str) and worktree_fingerprint(Path(root))["fingerprint"] != written_observed:
-            hints.append("`worktree.observed` is the saved state's, not this tree's; write `\"observed\": \"auto\"` and checkpoint again")
+            hints.append("`worktree.observed` is the saved state's, not this tree's; leave `observed` out of `worktree`, or write `\"observed\": \"auto\"`, and checkpoint again")
         previous = _load(destination) if destination.exists() else None
         candidate_input = candidate.get("input")
         if previous is None or not isinstance(candidate_input, dict):
@@ -2215,7 +2215,8 @@ def _autofill(candidate: Dict[str, Any], destination: Path, root: Optional[Path]
     prints = worktree_fingerprint(root)
     worktree = candidate.get("worktree")
     if isinstance(worktree, dict):
-        if worktree.get("observed") == AUTO:
+        # A candidate that leaves `observed` out is read as `"auto"` while the run is live, as `revision` is: the field is derived and no author can supply a right value but the one the tree already gives. A completed receipt has no `observed` to fill, so a candidate for one is left as written. A fingerprint written explicitly is not touched here and is still refused when it is not this tree's.
+        if worktree.get("observed") == AUTO or ("observed" not in worktree and candidate.get("lifecycle") in NONTERMINAL_LIFECYCLES):
             worktree["observed"] = prints
         # The baseline is what the run started against and must not move, so it fills only where there
         # is nothing to move away from. `"auto"` on any later checkpoint is refused rather than
