@@ -14,7 +14,7 @@ Use:
 ocs state execute validate [<state.json>]
 ocs state execute reconcile [<state.json>]
 ocs state execute check-worktree [<run-root> [<worktree>]]
-ocs state execute start [--run-root <runs/execute>] --slug <slug> --kind plan --input <path> [--worktree <path>] --tasks <tasks.json> [--primed] [--max-rounds <n>] [--executor lead] [--flow <fsd state.json> | --no-flow]
+ocs state execute start [--run-root <runs/execute>] --slug <slug> --kind plan --input <path> [--worktree <path>] --tasks <tasks.json> [--primed] [--max-rounds <n>] [--executor lead | --lead] [--flow <fsd state.json> | --no-flow]
 ocs state execute checkpoint [<state.json>] <candidate.json>
 ocs state execute amend [<state.json>] --reason <text> [--summary <text>]
 ocs state execute dispatch [<state.json>] <task-id>...

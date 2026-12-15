@@ -3670,6 +3670,8 @@ def main() -> int:
                               help="after a BLOCK correction, the reviewer that raised it may review the whole result again, with the earlier findings and the lead's change summary as history, never as what to check, and its verdict counts")
     start_parser.add_argument("--executor", choices=("lead",), default=None,
                               help="the lead may implement a task itself, citing at dispatch the files it read, in its scope or tracked in the worktree; fixed for the run's whole life")
+    start_parser.add_argument("--lead", action="store_true",
+                              help="shorthand for --executor lead; an --executor naming another value is refused")
     start_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",
                               help="at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them")
     flow_group = start_parser.add_mutually_exclusive_group()
@@ -3909,6 +3911,10 @@ def main() -> int:
             print(_close_summary(_load(args.destination)), file=sys.stderr)
             return 0
         if args.command == "start":
+            if args.lead:
+                if args.executor not in (None, "lead"):
+                    parser.error(f"--lead is --executor lead and cannot go beside --executor {args.executor}")
+                args.executor = "lead"
             destination = _resolve_start_destination(args)
             if args.worktree is None:
                 args.worktree = default_worktree(default_run_root(), "pass --worktree")

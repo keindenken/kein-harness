@@ -52,7 +52,7 @@ Allowed nonterminal phases are `initializing`, `drafting`, `drafted`, `reviewing
 ocs state ralplan validate-plan <plan.md>       # the artifact's shape alone
 ocs state ralplan reconcile <state.json>         # recompute the hashes on disk and print the exact next action, as one JSON line
 ocs state ralplan checkpoint <state.json> <candidate.json>  # promote a hand-authored state for a shape no command writes
-ocs state ralplan start   --run-root <run-root> --slug <slug> --plan <path> --summary <text> --lanes architect@claude,critic@claude [--input <path>] [--primed] [--max-rounds <n>] [--planner lead] [--flow <fsd state.json> | --no-flow]
+ocs state ralplan start   --run-root <run-root> --slug <slug> --plan <path> --summary <text> --lanes architect@claude,critic@claude [--input <path>] [--primed] [--max-rounds <n>] [--planner lead | --lead] [--flow <fsd state.json> | --no-flow]
 ocs state ralplan open    <state.json> [--lanes <roster>] [--max-rounds <higher>] [--primed] # the next official round; a blocking role may change vendor here
 ocs state ralplan file-report  <state.json> --lane <lane key> [--file <path>]  # a review lane files its report; prints one summary line
 ocs state ralplan reopen-lane  <state.json> --lane <lane key>                  # move that lane's report aside so it can file again

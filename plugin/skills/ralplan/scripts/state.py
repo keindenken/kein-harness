@@ -1943,6 +1943,8 @@ def main() -> int:
                               help="stop unapproved when a BLOCK still stands at this round")
     start_parser.add_argument("--planner", choices=("lead",), default=None,
                               help="the lead writes the plan itself: a blocking lane's deferral needs that lane's agreement, and no fix follows approval unless the owner waives its review")
+    start_parser.add_argument("--lead", action="store_true",
+                              help="shorthand for --planner lead; a --planner naming another value is refused")
     flow_group = start_parser.add_mutually_exclusive_group()
     flow_group.add_argument("--flow", type=str, default=None, metavar="FSD_STATE",
                             help="join this fsd run (its state.json) instead of detecting one")
@@ -2032,6 +2034,10 @@ def main() -> int:
     if args.command in builders:
         try:
             if args.command == "start":
+                if args.lead:
+                    if args.planner not in (None, "lead"):
+                        parser.error(f"--lead is --planner lead and cannot go beside --planner {args.planner}")
+                    args.planner = "lead"
                 here = Path.cwd()
                 destination = _resolve_start_destination(args)
                 repository = args.repository or here

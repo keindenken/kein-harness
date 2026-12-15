@@ -231,11 +231,11 @@ def _seeded_repo(tmp, name):
     return repo
 
 
-def _start_lane(repo, run_name, tasks, summary, plan=None, max_rounds=None, primed=False, executor=None):
+def _start_lane(repo, run_name, tasks, summary, plan=None, max_rounds=None, primed=False, executor=None, lead_flag=False):
     """Start a fresh execute run in `repo` with exactly `tasks` pending, the same `start` call every
     standalone-repo section already makes over its own `tasks.json` -- hoisted for the same reason
     `_seeded_repo` is: many small lanes now make this call where one section used to make it once.
-    `plan` is the path of a plan file to start a plan input from instead of the brief `summary`, `max_rounds` the `--max-rounds` bound to start the run with, `primed` whether it starts `--primed`, and `executor` the `--executor` value to start it with."""
+    `plan` is the path of a plan file to start a plan input from instead of the brief `summary`, `max_rounds` the `--max-rounds` bound to start the run with, `primed` whether it starts `--primed`, `executor` the `--executor` value to start it with, and `lead_flag` whether it starts with the shorthand `--lead`."""
     run_dir = repo / ".agents" / "kein" / "runs" / "execute" / run_name
     run_dir.parent.mkdir(parents=True, exist_ok=True)
     tasks_path = run_dir.parent / f"{run_name}-tasks.json"
@@ -243,7 +243,7 @@ def _start_lane(repo, run_name, tasks, summary, plan=None, max_rounds=None, prim
     state_path = run_dir / "state.json"
     input_args = ["--kind", "brief", "--summary", summary] if plan is None else ["--kind", "plan", "--input", str(plan)]
     result = run(repo, "start", str(state_path), *input_args,
-                 "--worktree", str(repo), "--tasks", str(tasks_path), *([] if max_rounds is None else ["--max-rounds", str(max_rounds)]), *(["--primed"] if primed else []), *([] if executor is None else ["--executor", executor]))
+                 "--worktree", str(repo), "--tasks", str(tasks_path), *([] if max_rounds is None else ["--max-rounds", str(max_rounds)]), *(["--primed"] if primed else []), *([] if executor is None else ["--executor", executor]), *(["--lead"] if lead_flag else []))
     if result.returncode != 0:
         failures.append(f"the {run_name} fixture did not start: {result.stderr.strip()}")
     candidate_path = run_dir / "candidate.json"
@@ -3073,6 +3073,18 @@ def _section_lead_dispatch(tmp):
     if result.returncode == 0 or codex_state.exists() or "invalid choice: 'codex'" not in result.stderr:
         failures.append(f"start --executor codex was accepted, wrote a state, or was refused for another reason than argparse's choices: {result.stderr.strip()}")
 
+    # `start --lead` is `start --executor lead`: the same run-level permission, and it is refused beside an --executor naming another value.
+    shorthand = _seeded_repo(tmp, "lead-shorthand")
+    short_state, _ = _start_lane(shorthand, "260101-000005-short", [task("sh-a", ["seed.txt"])], "shorthand fixture", lead_flag=True)
+    if short_state.exists():
+        if json.loads(short_state.read_text()).get("executor") != "lead" or run(shorthand, "validate", str(short_state)).returncode != 0:
+            failures.append("start --lead did not record executor lead in a state that validates")
+    mixed_state = shorthand / ".agents" / "kein" / "runs" / "execute" / "260101-000006-mixed" / "state.json"
+    mixed_state.parent.mkdir(parents=True, exist_ok=True)
+    result = run(shorthand, "start", str(mixed_state), "--kind", "brief", "--summary", "mixed", "--worktree", str(shorthand), "--tasks", str(short_state.parent.parent / "260101-000005-short-tasks.json"), "--lead", "--executor", "codex")
+    if result.returncode == 0 or mixed_state.exists() or "invalid choice: 'codex'" not in result.stderr:
+        failures.append(f"start --lead --executor codex was accepted, wrote a state, or was refused for another reason than argparse's choices: {result.stderr.strip()}")
+
     # An aborted receipt does not carry the run's permission.
     aborted = _seeded_repo(tmp, "lead-dispatch-abort")
     abort_state, _ = _start_lane(aborted, "260101-000003-abort", [task("ab-a", ["seed.txt"])], "abort fixture", executor="lead")
@@ -5657,7 +5669,7 @@ EXECUTE_HELP = {
     "reconcile": ("check a state against its input and tree", "[-h] [state.json]", []),
     "check-worktree": ("name the run that holds a worktree", "[-h] [run_root [worktree]]", []),
     "start": ("first checkpoint of a run",
-              "[-h] [--run-root RUN_ROOT] [--slug SLUG] --kind {plan,brief} [--input REFERENCE] [--summary SUMMARY] [--declared-status DECLARED_STATUS] [--worktree WORKTREE] --tasks TASKS_PATH [--primed] [--executor {lead}] [--max-rounds MAX_ROUNDS] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]",
+              "[-h] [--run-root RUN_ROOT] [--slug SLUG] --kind {plan,brief} [--input REFERENCE] [--summary SUMMARY] [--declared-status DECLARED_STATUS] [--worktree WORKTREE] --tasks TASKS_PATH [--primed] [--executor {lead}] [--lead] [--max-rounds MAX_ROUNDS] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]",
               ["state.json path; omit and pass --slug (with --run-root, or alone) to have one named for you",
                "mint <run-root>/<YYMMDD-HHMMSS>-<slug>/state.json instead of naming it; used with --slug",
                "run slug, which mints the state path under --run-root, or under `ocs state-dir runs/execute` without it",
@@ -5668,6 +5680,7 @@ EXECUTE_HELP = {
                "JSON array of tasks, each with id, title, scope, completion_condition, verification_path, rationale",
                "after a BLOCK correction, the reviewer that raised it may review the whole result again, with the earlier findings and the lead's change summary as history, never as what to check, and its verdict counts",
                "the lead may implement a task itself, citing at dispatch the files it read, in its scope or tracked in the worktree; fixed for the run's whole life",
+               "shorthand for --executor lead; an --executor naming another value is refused",
                "at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them",
                "join this fsd run (its state.json) instead of detecting one",
                "do not join an fsd run"]),

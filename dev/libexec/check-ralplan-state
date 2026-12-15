@@ -258,7 +258,7 @@ done <<'EOF'
 validate-plan|check a plan file's shape|[-h] path
 reconcile|check a state against its plan and input|[-h] path
 checkpoint|promote a hand-authored candidate state|[-h] destination candidate
-start|first checkpoint of a run|[-h] [--run-root RUN_ROOT] [--slug SLUG] --plan PLAN --summary SUMMARY --lanes LANES [--input REFERENCE] [--working-directory WORKING_DIRECTORY] [--repository REPOSITORY] [--primed] [--max-rounds MAX_ROUNDS] [--planner {lead}] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]
+start|first checkpoint of a run|[-h] [--run-root RUN_ROOT] [--slug SLUG] --plan PLAN --summary SUMMARY --lanes LANES [--input REFERENCE] [--working-directory WORKING_DIRECTORY] [--repository REPOSITORY] [--primed] [--max-rounds MAX_ROUNDS] [--planner {lead}] [--lead] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]
 open|open the next round|[-h] [--lanes LANES] [--max-rounds MAX_ROUNDS] [--primed] [--next NEXT_ACTION] destination
 block|record the round's findings; back to Planner|[-h] [--findings FINDINGS] [--next NEXT_ACTION] destination
 revised|Planner's revision landed; clears findings|[-h] [--closure CLOSURE] [--next NEXT_ACTION] destination
@@ -614,10 +614,20 @@ ST5="$WORK/260101-000004-lead/state.json"
 LEAD_ROSTER=architect@claude,critic@claude,critic@codex:advisory
 refuse "a planner other than lead at start" start "$WORK/260101-000098-codex/state.json" --plan "$PLAN" --summary "Lead task" --lanes "$LEAD_ROSTER" --planner codex
 header Draft "Drafted." "lead body v0"
+# The plan is a Draft here, so the flag pair is the only reason `start` can refuse; the refusal names the planner value and writes no state.
+capture start "$WORK/260101-000096-leadmix/state.json" --plan "$PLAN" --summary "Lead task" --lanes "$LEAD_ROSTER" --lead --planner codex
+{ [ "$status" -ne 0 ] && [ ! -e "$WORK/260101-000096-leadmix/state.json" ] && grep -qF "invalid choice: 'codex'" "$WORK/err"; } || fail "--lead beside a planner other than lead at start was accepted, wrote a state, or was refused for another reason: exit $status, stderr $(cat "$WORK/err")"
 must start "$ST5" --plan "$PLAN" --summary "Lead task" --lanes "$LEAD_ROSTER" --planner lead
 header "In Review" "" "lead body v0"
 must open "$ST5"
 want_json "lead run (after open)" "$ST5" planner '"lead"'
+
+# `--lead` is `--planner lead`: the same mode, written in the same place, and refused beside a --planner naming another value.
+ST5S="$WORK/260101-000097-leadshort/state.json"
+header Draft "Drafted." "lead body v0"
+must start "$ST5S" --plan "$PLAN" --summary "Lead task" --lanes "$LEAD_ROSTER" --lead
+want_json "lead shorthand run (after start)" "$ST5S" planner '"lead"'
+header "In Review" "" "lead body v0"
 
 # The mode is fixed for the run: a candidate that drops it is refused by name.
 python3 -c 'import json, sys
