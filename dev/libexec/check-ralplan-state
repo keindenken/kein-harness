@@ -88,9 +88,26 @@ refuse "a BLOCK with nothing blocking behind it" approve "$ST" --verdict archite
 printf '[{"lane":"critic@codex",%s,"blocking":null}]\n' "$F" > "$WORK/f-stranger.json"
 refuse "a finding from a lane outside the roster" approve "$ST" --findings "$WORK/f-stranger.json"
 
-# The word is checked the moment it is recorded, whatever the artifact's Status says. The run that found this approved under `In Review` and learned at `close` that nothing could rewrite the word.
+# An approval is recorded only over a plan whose Status line reads Approved. The run that found this approved under `In Review`, was told nothing, saw `reconcile` offer the receipt, and learned at `close` that nothing could rewrite the word. The refusal comes before any write, so the state stays as it was and says the fix.
 header "In Review" "" "body v2, closed"
-refuse "a PASS over the lane's own finding while Status is still In Review" approve "$ST" --findings "$WORK/f-carry.json" --verdict critic@claude=PASS
+cp "$ST" "$WORK/st-before-status.json"
+refuse "approval while Status is still In Review" approve "$ST" --findings "$WORK/f-carry.json"
+# The same refusal with a verdict override. Verdict coherence under a Status that is not Approved is no longer reachable through `approve`, and the cases above that run under Approved (a PASS over the lane's own finding) hold the coherence rule itself.
+refuse "a verdict override while Status is still In Review" approve "$ST" --findings "$WORK/f-carry.json" --verdict critic@claude=PASS
+if $CMD approve "$ST" --findings "$WORK/f-carry.json" 2>&1 | grep -qF "set the plan's Status line to Approved first"; then :; else
+  printf 'check-ralplan-state: approve under an In Review Status did not name the fix\n' >&2
+  failures=$((failures + 1))
+fi
+if ! cmp -s "$WORK/st-before-status.json" "$ST"; then
+  printf 'check-ralplan-state: a refused approve under an In Review Status changed the state\n' >&2
+  failures=$((failures + 1))
+fi
+if $CMD reconcile "$ST" 2>&1 | grep -qF "compact to the completed receipt"; then
+  printf 'check-ralplan-state: reconcile offers the receipt for a run whose plan is not Approved\n' >&2
+  failures=$((failures + 1))
+fi
+header Draft "Drafted." "body v2, closed"
+refuse "approval while Status is Draft" approve "$ST" --findings "$WORK/f-carry.json"
 header Approved "Approved at round 3." "body v2, closed"
 
 # The word is derived from the findings, so an approval needs no --verdict to say REVISE or BLOCK; and an approval standing on the same round and hash may be restated, findings and words together.
@@ -848,6 +865,14 @@ fr_report "$WORK/fr5-crit.json" BLOCK "$FHASH" "[$(fr_find k0 $FR_GROUND)]"
 filing architect@claude "$WORK/fr5-arch.json"; filing critic@claude "$WORK/fr5-crit.json"
 printf '[{"finding":"critic@claude#0","reason":"the ground does not hold","caught_by":"S1"}]\n' > "$WORK/fr5-defer.json"
 printf '[{"finding":"critic@claude#5","reason":"r","caught_by":"S1"}]\n' > "$WORK/fr5-unknown.json"
+# Both lanes have filed and the deferral is sound, so the Status line is the only thing wrong: approve says so and writes nothing.
+cp "$FST" "$WORK/fr5-status-before.json"
+for shown in "In Review" "Draft — filed"; do
+  fr_plan "$FPLAN" "$shown" "$FBODY"
+  status=0; $CMD approve "$FST" --deferrals "$WORK/fr5-defer.json" >/dev/null 2>"$WORK/err" || status=$?
+  { [ "$status" -eq 1 ] && grep -qF "set the plan's Status line to Approved first" "$WORK/err" && cmp -s "$WORK/fr5-status-before.json" "$FST"; } || fail "filed reports: approve under Status '$shown' exited $status, said '$(cat "$WORK/err")' or changed the state"
+done
+$CMD reconcile "$FST" 2>/dev/null | grep -qF "compact to the completed receipt" && fail "filed reports: reconcile offers the receipt while the plan's Status is not Approved"
 printf '[{"finding":"architect@claude#0","reason":"r","caught_by":"S1"}]\n' > "$WORK/fr5-noground.json"
 fr_plan "$FPLAN" "Approved — filed" "$FBODY"
 cp "$FST" "$WORK/fr5-before.json"
@@ -892,6 +917,7 @@ raise SystemExit(0 if len(fixed) == 1 and fixed[0]["claim"] == "a0" and state["f
 fr_start seven architect@claude,critic@claude
 status=0; $CMD block "$FST" >/dev/null 2>"$WORK/err" || status=$?
 { [ "$status" -ne 0 ] && grep -qF 'no lane has filed for round' "$WORK/err"; } || fail "filed reports: a bare block with nothing filed exited $status and said '$(cat "$WORK/err")'"
+fr_plan "$FPLAN" "Approved — filed" "$FBODY"
 status=0; $CMD approve "$FST" --deferrals "$WORK/fr5-defer.json" >/dev/null 2>"$WORK/err" || status=$?
 { [ "$status" -ne 0 ] && grep -qF 'none is filed for round' "$WORK/err"; } || fail "filed reports: --deferrals with nothing filed exited $status and said '$(cat "$WORK/err")'"
 fr_plan "$FPLAN" "Approved — filed" "$FBODY"

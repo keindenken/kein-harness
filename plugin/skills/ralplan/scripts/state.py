@@ -1276,7 +1276,7 @@ def open_round(destination: Path, lanes: Optional[List[str]], next_action: Optio
 
     default = f"await round {upcoming} lane verdicts"
     if primed:
-        default = f"dispatch round {upcoming}: a lane that filed findings in round {upcoming - 1} may be primed, handed round-{upcoming - 1}-plan.md and round-{upcoming - 1}-findings.json as history; every other lane is fresh; then await the verdicts"
+        default = f"dispatch round {upcoming}: a lane that filed findings in round {upcoming - 1} may be primed, handed round-{upcoming - 1}-plan.md and round-{upcoming - 1}-findings.json as history, and round-{upcoming - 1}-briefing.md if you wrote one; every other lane is fresh; then await the verdicts"
     _advance(destination, mutate, next_action, default)
 
 
@@ -1479,7 +1479,7 @@ def revised(destination: Path, closure_path: Optional[Path], next_action: Option
     # The file beside the run is the only surviving copy and nothing reads it back; a lead who does
     # not open it has no way to tell a finding's second appearance from its first.
     _advance(destination, mutate, next_action,
-             f"dispatch round {upcoming}: fresh reviewers{', or on this primed run a lane that filed findings last round, handed round-' + str(upcoming - 1) + '-plan.md and its findings as history' if state.get('primed') is True else ''}; every earlier round's findings stay beside the run, so read them before treating a finding as new, and `revised --closure` records a closure checker's per-item disposition of them")
+             f"dispatch round {upcoming}: fresh reviewers{', or on this primed run a lane that filed findings last round, handed round-' + str(upcoming - 1) + '-plan.md and its findings as history, and round-' + str(upcoming - 1) + '-briefing.md if you wrote one' if state.get('primed') is True else ''}; every earlier round's findings stay beside the run, so read them before treating a finding as new, and `revised --closure` records a closure checker's per-item disposition of them")
 
 
 def approve(destination: Path, overrides: Dict[str, str], findings_path: Optional[Path],
@@ -1501,8 +1501,11 @@ def approve(destination: Path, overrides: Dict[str, str], findings_path: Optiona
         raise ValueError("--waive-review needs the owner's reason")
     if waive_review is not None and "review_waiver" in state:
         raise ValueError("the owner's review waiver is already recorded on this run")
-    if waive_review is not None and parse_plan_text(Path(state["plan"]["path"]).read_text())["status"] != "Approved":
-        raise ValueError("--waive-review rides on an approval: set the plan's Status line to Approved first")
+    plan_status = parse_plan_text(Path(state["plan"]["path"]).read_text())["status"]
+    if plan_status != "Approved":
+        # Checked before anything is written. An approval recorded under another `Status` leaves `reconcile` offering the receipt for a plan the artifact does not show approved, and the first command to refuse is `fix` or `close`, one step after the cause.
+        reading = "the plan's Status line reads `" + plan_status + "`" if plan_status else "the plan has no valid Status line"
+        raise ValueError(f"approve records an approval and {reading}: set the plan's Status line to Approved first (`Status: Approved — <who agreed, and when>`), then run approve again. Nothing was written")
     filed = _filed(destination, state)
     if filed:
         # The round's filed reports are the findings, and the lead adds only its own dispositions to them by reference.
