@@ -571,8 +571,18 @@ def section_report_back():
     expect("an unreadable document", result, 2, "no such file")
     result = report_back(env, str(plan), "--body-file", str(body))
     expect("a missing --status", result, 2, "--status is required")
+    result = report_back(env, str(plan), "--status", "approved")
+    expect("a missing --body-file", result, 2, "--body-file is required")
+    result = report_back(env, str(plan), "--status", "approved", "--body-file", str(env.base / "absent.txt"))
+    expect("a body file that does not exist", result, 2, "no such file")
     if len(sends(env)) != sent:
         fail(f"a refused call sent {sends(env)[sent:]}")
+    # With the stub off the path there is no orca: the report was not sent, and the command says so rather than exiting 0.
+    env.ralplan("header-line", str(plan), "report-to", "term_waiting")
+    result = subprocess.run(["sh", str(REPORT_BACK), str(plan), "--status", "approved", "--body-file", str(body)], cwd=str(env.repo), env=env.environ({"KEIN_ROOT": str(ROOT), "PATH": "/usr/bin:/bin"}), capture_output=True, text=True)
+    expect("a report-to: line and no orca on PATH", result, 1, "orca is not on PATH")
+    if len(sends(env)) != sent:
+        fail(f"a call with no orca sent {sends(env)[sent:]}")
     if not re.search(r"^#: .*report-to", REPORT_BACK.read_text(), re.MULTILINE):
         fail("ocs-report-back has no first `#:` summary line naming report-to")
     path = f"{env.stub}{os.pathsep}/usr/bin{os.pathsep}/bin"

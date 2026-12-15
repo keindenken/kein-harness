@@ -3955,8 +3955,6 @@ def main() -> int:
             return 0
         if args.command == "start":
             if args.lead:
-                if args.executor not in (None, "lead"):
-                    parser.error(f"--lead is --executor lead and cannot go beside --executor {args.executor}")
                 args.executor = "lead"
             destination = _resolve_start_destination(args)
             if args.worktree is None:

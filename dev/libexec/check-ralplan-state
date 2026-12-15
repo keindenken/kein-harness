@@ -614,7 +614,7 @@ ST5="$WORK/260101-000004-lead/state.json"
 LEAD_ROSTER=architect@claude,critic@claude,critic@codex:advisory
 refuse "a planner other than lead at start" start "$WORK/260101-000098-codex/state.json" --plan "$PLAN" --summary "Lead task" --lanes "$LEAD_ROSTER" --planner codex
 header Draft "Drafted." "lead body v0"
-# The plan is a Draft here, so the flag pair is the only reason `start` can refuse; the refusal names the planner value and writes no state.
+# `--planner` takes only lead, so argparse's choices refuse the other vendor with or without `--lead`; the refusal names the planner value and writes no state.
 capture start "$WORK/260101-000096-leadmix/state.json" --plan "$PLAN" --summary "Lead task" --lanes "$LEAD_ROSTER" --lead --planner codex
 { [ "$status" -ne 0 ] && [ ! -e "$WORK/260101-000096-leadmix/state.json" ] && grep -qF "invalid choice: 'codex'" "$WORK/err"; } || fail "--lead beside a planner other than lead at start was accepted, wrote a state, or was refused for another reason: exit $status, stderr $(cat "$WORK/err")"
 must start "$ST5" --plan "$PLAN" --summary "Lead task" --lanes "$LEAD_ROSTER" --planner lead

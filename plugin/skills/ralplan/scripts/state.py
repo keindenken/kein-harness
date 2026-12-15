@@ -2035,8 +2035,6 @@ def main() -> int:
         try:
             if args.command == "start":
                 if args.lead:
-                    if args.planner not in (None, "lead"):
-                        parser.error(f"--lead is --planner lead and cannot go beside --planner {args.planner}")
                     args.planner = "lead"
                 here = Path.cwd()
                 destination = _resolve_start_destination(args)
