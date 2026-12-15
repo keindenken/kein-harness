@@ -1162,7 +1162,7 @@ def _section_gap_aborted_execute():
         init_repo(work)
         plan_path = work / "plan-aborted-execute.md"
         write_plan(plan_path, "Approved")
-        state_path = require_path(must("starting the aborted-execute case", fsd(work, "start", "--run-root", str(work / ".agents" / "kein" / "runs" / "fsd"), "--slug", "abortedexecute", "--input", str(plan_path), "--worktree", str(work))))
+        state_path = require_path(must("starting the aborted-execute case", fsd(work, "start", "--run-root", str(work / ".agents" / "kein" / "runs" / "fsd"), "--slug", "abortedexecute", "--input", str(plan_path), "--worktree", str(work), "--", "--max-rounds", "2")))
         execute_state = execute_start(work, work / ".agents" / "kein" / "runs" / "execute", "abortedexecute-1", [execute_task("task-good", ["README.md"])], plan_path=plan_path)
         must("entering execute", fsd(work, "enter", str(state_path), "execute"))
         must("attaching the execute run", fsd(work, "attach", str(state_path), "execute", str(execute_state)))
@@ -1177,6 +1177,9 @@ def _section_gap_aborted_execute():
         for needle in (str(execute_state), "aborted", "restart", f"ocs state fsd closeout {state_path}", "halt"):
             if needle not in text:
                 failures.append(f"the diagnosis of an aborted execute run does not hold {needle!r}: {answer}")
+        # The restart is the stage's own invocation: the plan the run started over and the flags the flow recorded, so a lead following it does not drop the round bound.
+        if f"/kein:execute {plan_path} --max-rounds 2" not in text:
+            failures.append(f"the restart in the diagnosis of an aborted execute run is not the stage's invocation with the recorded flags: {text}")
         if json.loads(fsd(work, "status", str(state_path)).stdout).get("diagnosis", {}).get("execute") != text:
             failures.append("status did not carry the same diagnosis of an aborted execute run as gap")
         must("entering closeout", fsd(work, "closeout", str(state_path)))

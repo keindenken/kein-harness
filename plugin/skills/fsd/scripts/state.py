@@ -1624,17 +1624,20 @@ def _stage_diagnosis(state: Dict[str, Any], stage: str, state_path: Path) -> Opt
     if seam is not None and seam[0] is False:
         return _false_seam_text(stage, seam[1])
     if stage == "execute" and _lifecycle_of(_read_child(joined[0])) == "aborted":
-        return _aborted_execute_text(joined[0], state_path, state["stages"]["closeout"]["status"] == "pending")
+        return _aborted_execute_text(state, joined[0], state_path, state["stages"]["closeout"]["status"] == "pending")
     return None
 
 
-def _aborted_execute_text(execute_run: Path, state_path: Path, closeout_pending: bool) -> str:
+def _aborted_execute_text(state: Dict[str, Any], execute_run: Path, state_path: Path, closeout_pending: bool) -> str:
     """The sentence `gap` carries as its diagnosis for an `execute` run that aborted. It stays advice on a no-gap answer, because an aborted receipt is the same whether a restart is about to start or the lead has given up, and `gap` cannot tell the two apart; the lead decides, and this names both ways. Once `closeout` has been entered the lead has given up and `closeout` is not run again: `close` refuses an aborted run, so the text names `halt`, the end state for a run `close` refused."""
     if not closeout_pending:
         return (f"execute: the joined run {shlex.quote(str(execute_run))} aborted and closeout is entered. `close` refuses a flow whose execute run aborted, so end it with "
                 f"`ocs state fsd halt {shlex.quote(str(state_path))} --reason <text>`.")
+    flow = (_read_child(execute_run) or {}).get("flow")
+    plan = flow.get("input") if isinstance(flow, dict) else None
+    restart = _stage_invocation(state, "execute", plan).replace("invoke ", "", 1) if isinstance(plan, str) and plan else "/kein:execute over the same plan" + _stage_flag_args(state, "execute")
     return (f"execute: the joined run {shlex.quote(str(execute_run))} aborted, and gap names no next stage for it, since a restart may be about to start. "
-            f"To restart, start a new execute run (`/kein:execute` over the same plan); to give the flow up, run `ocs state fsd closeout {shlex.quote(str(state_path))}`, which ends in `halt`.")
+            f"To restart, start a new execute run with the flow's own flags (`{restart}`); to give the flow up, run `ocs state fsd closeout {shlex.quote(str(state_path))}`, which ends in `halt`.")
 
 
 def _gap_diagnosis(state: Dict[str, Any], state_path: Path) -> Optional[Dict[str, str]]:
