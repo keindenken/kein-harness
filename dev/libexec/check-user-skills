@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+#: Fail when a skill with disable-model-invocation: true has no entry in the guide skill's user-skills catalogue, an entry names no such skill, or an entry quotes an outdated argument hint; then prove the check fails on a mutated copy.
+#
+# The catalogue is `skills/guide/references/user-skills.md`: one `## <skill name>` entry per user-only skill, whose `Arguments:` line quotes the skill's own `argument-hint` in backticks, or says `none` for a skill without one.
+# The `Arguments:` line is exactly that quoted hint, or exactly `none; the skill has no argument hint.`, so an entry carries no flag detail of its own.
+# A skill is user-only when `disable-model-invocation` is `true` ignoring case, quotes and an inline comment; `false` or no key is not, and any other value is reported.
+# The check runs its own mutation case on copies in a temporary directory: it removes each entry from the catalogue, renames one entry to a skill that does not exist, edits one quoted hint, appends text after one hint, and marks a copy of a model-invocable skill `True`, `true # note`, `'TRUE'` and `maybe`, and requires the same validator to fail on every copy.
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+CATALOGUE = Path("skills") / "guide" / "references" / "user-skills.md"
+HEADING = re.compile(r"^## (.+?)\s*$")
+ARGUMENTS = re.compile(r"^Arguments:\s*(.*?)\s*$")
+NO_HINT = "none; the skill has no argument hint."
+
+
+def unquote(value):
+    """Removes one pair of surrounding quotes."""
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
+
+
+def frontmatter(text):
+    """Returns the top-level `key: value` pairs of a SKILL.md frontmatter, each value as written."""
+    if not text.startswith("---"):
+        return {}
+    head = text.split("\n---", 1)[0]
+    pairs = {}
+    for line in head.splitlines()[1:]:
+        match = re.match(r"^([\w-]+):\s*(.*?)\s*$", line)
+        if match:
+            pairs[match.group(1)] = match.group(2)
+    return pairs
+
+
+def skills(root, problems):
+    """Returns the argument-hint (None when absent) of every user-only skill, and the names of all skills.
+    A skill is user-only when its disable-model-invocation, without an inline `# comment` and one pair of quotes and ignoring case, is `true`; `false` or no key is not, and any other value is a problem."""
+    user_only = {}
+    names = set()
+    for path in sorted((root / "skills").glob("*/SKILL.md")):
+        name = path.parent.name
+        names.add(name)
+        pairs = frontmatter(path.read_text(encoding="utf-8"))
+        raw = pairs.get("disable-model-invocation")
+        if raw is None:
+            continue
+        value = unquote(re.sub(r"\s+#.*$", "", raw).strip()).lower()
+        if value == "true":
+            hint = pairs.get("argument-hint")
+            user_only[name] = None if hint is None else unquote(hint)
+        elif value != "false":
+            problems.append(f"{name}: disable-model-invocation is {raw!r}, which is neither true nor false")
+    return user_only, names
+
+
+def entries(text, problems):
+    """Maps each `## <name>` heading of the catalogue to the text of its `Arguments:` line, or None when the entry has none."""
+    found = {}
+    current = None
+    for line in text.splitlines():
+        heading = HEADING.match(line)
+        if heading:
+            current = heading.group(1)
+            if current in found:
+                problems.append(f"{current}: the catalogue has two entries for it")
+            found[current] = None
+            continue
+        arguments = ARGUMENTS.match(line)
+        if current is not None and arguments:
+            found[current] = arguments.group(1)
+    return found
+
+
+def validate(root, catalogue):
+    """Returns one message per disagreement between the user-only skills under root and the catalogue file."""
+    problems = []
+    user_only, names = skills(root, problems)
+    if not user_only:
+        return problems + [f"no skill under {root / 'skills'} has disable-model-invocation: true, so there is nothing to check"]
+    try:
+        text = catalogue.read_text(encoding="utf-8")
+    except OSError as error:
+        return problems + [f"cannot read the catalogue: {error}"]
+    listed = entries(text, problems)
+    for name in sorted(set(user_only) - set(listed)):
+        problems.append(f"{name}: has disable-model-invocation: true and no entry in the catalogue")
+    for name in sorted(set(listed) - set(user_only)):
+        reason = "is not user-only" if name in names else "names no existing skill"
+        problems.append(f"{name}: the catalogue has an entry for it, which {reason}")
+    for name in sorted(set(listed) & set(user_only)):
+        line, hint = listed[name], user_only[name]
+        if line is None:
+            problems.append(f"{name}: its entry has no Arguments line")
+        else:
+            expected = NO_HINT if hint is None else f"`{hint}`"
+            if line != expected:
+                problems.append(f"{name}: its Arguments line is {line!r}, and it must be exactly {expected!r}, which carries no detail beyond the skill's argument-hint")
+    return problems
+
+
+def split_entries(text):
+    """Returns the text before the first entry and the text of each entry keyed by its name."""
+    preface, blocks, current = [], {}, None
+    for line in text.splitlines(keepends=True):
+        heading = HEADING.match(line)
+        if heading:
+            current = heading.group(1)
+            blocks[current] = []
+        (blocks[current] if current else preface).append(line)
+    return "".join(preface), {name: "".join(lines) for name, lines in blocks.items()}
+
+
+def mutations(text, user_only):
+    """Yields a description and the text of a catalogue that the validator must fail on, one per way an entry can go missing, be misnamed or drift."""
+    preface, blocks = split_entries(text)
+    for name in blocks:
+        yield f"removing the entry for {name}", preface + "".join(block for key, block in blocks.items() if key != name)
+    first = next(iter(blocks))
+    renamed = dict(blocks)
+    renamed[first] = blocks[first].replace(f"## {first}", "## no-such-skill-for-the-mutation-case", 1)
+    yield f"renaming the entry for {first} to a skill that does not exist", preface + "".join(renamed.values())
+    drifting = next((name for name in blocks if user_only.get(name)), None)
+    if drifting:
+        changed = blocks[drifting].replace("Arguments: `", "Arguments: `--mutated ", 1)
+        yield f"changing the quoted hint of {drifting}", text.replace(blocks[drifting], changed, 1)
+        appended = re.sub(r"^(Arguments: .*`)$", r"\1 and a note on what the flags do", blocks[drifting], count=1, flags=re.MULTILINE)
+        yield f"appending text after the hint of {drifting}", text.replace(blocks[drifting], appended, 1)
+
+
+def with_flag(text, value):
+    """Returns a SKILL.md text whose frontmatter carries `disable-model-invocation: <value>` in place of any such line."""
+    lines = [line for line in text.splitlines(keepends=True) if not line.startswith("disable-model-invocation:")]
+    return lines[0] + f"disable-model-invocation: {value}\n" + "".join(lines[1:])
+
+
+def main(root):
+    catalogue = root / CATALOGUE
+    problems = validate(root, catalogue)
+    if problems:
+        for problem in problems:
+            print(f"check-user-skills: {problem}", file=sys.stderr)
+        return 1
+    user_only, names = skills(root, [])
+    text = catalogue.read_text(encoding="utf-8")
+    count = 0
+    with tempfile.TemporaryDirectory() as scratch:
+        copy = Path(scratch) / catalogue.name
+        for description, mutated in mutations(text, user_only):
+            copy.write_text(mutated, encoding="utf-8")
+            count += 1
+            if not validate(root, copy):
+                print(f"check-user-skills: the validator passed a catalogue copy made by {description}", file=sys.stderr)
+                return 1
+        # A copy of a skill that is not user-only, marked user-only in a spelling a strict `true` match would miss, must be required to have an entry.
+        # A value that is neither true nor false must be reported.
+        scratch_root = Path(scratch) / "plugin"
+        for path in (root / "skills").glob("*/SKILL.md"):
+            (scratch_root / "skills" / path.parent.name).mkdir(parents=True)
+            (scratch_root / "skills" / path.parent.name / "SKILL.md").write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+        target = next((name for name in sorted(names - set(user_only))), None)
+        if target is None:
+            print("check-user-skills: every skill is user-only, so the spelling mutation has no skill to copy", file=sys.stderr)
+            return 1
+        target_file = scratch_root / "skills" / target / "SKILL.md"
+        original = target_file.read_text(encoding="utf-8")
+        for value in ("True", "true # note", "'TRUE'", "maybe"):
+            target_file.write_text(with_flag(original, value), encoding="utf-8")
+            count += 1
+            if not validate(scratch_root, catalogue):
+                print(f"check-user-skills: the validator passed a copy of {target} marked disable-model-invocation: {value}", file=sys.stderr)
+                return 1
+    print(f"checked {len(user_only)} user-only skills against {len(entries(text, []))} catalogue entries; the validator failed on all {count} mutated copies")
+    return 0
+
+
+if __name__ == "__main__":
+    root = Path(os.environ.get("KEIN_ROOT") or Path(__file__).resolve().parent.parent.parent / "plugin")
+    try:
+        sys.exit(main(root))
+    except (OSError, ValueError) as error:
+        print(f"check-user-skills: {error}", file=sys.stderr)
+        sys.exit(1)
