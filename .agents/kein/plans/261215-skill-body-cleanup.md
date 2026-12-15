@@ -88,6 +88,17 @@ Completion: `check-fsd-state` passes.
 - The filed-reports section in both bodies reduced to the lead's actions: lanes file their own report; a refusal that the text or tree moved means dispatch again; `reopen-lane`; the lead files for a codex or malformed lane; never name a report path in a reviewer's package. The hole list is deleted from both bodies.
 - Remove changelog voice wherever finding 3 lists it.
 
+### C7 — A delegation on a `--executor lead` run records why
+
+Added 2026-12-16 after a sweep of 43 `--executor lead` runs: before 2026-12-14, 1 of 26 runs never took a task with `dispatch --lead`; on 2026-12-14..15, 6 of 17 did not, all of them delegating every task with no reason written anywhere (descvi `core-engine-4-s3` and sports `w2-lane-d-booking` among them). `lanes.md` makes the flag a permission with "implements by default", and delegation leaves no trace of which of its two grounds was used, so whether the default held cannot be checked. Decided with `/kein:deliberate`.
+
+- On a run started with `--executor lead`, `ocs state execute dispatch <task>` without `--lead` refuses unless it carries `--delegated-because <reason>` (non-empty). The reason is stored on the task as `delegated_because` and carried into the receipt. On a run without `--executor lead` the flag is refused, as `--lead` is.
+- The refusal text names the two grounds `lanes.md` allows (a disjoint scope that runs at the same time; output that would crowd the lead's context) and the default, so the lead meets the rule at the moment it delegates. `lanes.md` gains one clause naming the flag; the grounds themselves are not reworded in this plan.
+- `state-schema.md` documents the field; the validator allows it only on a delegated task of a lead run.
+- Cases in `check-execute-state`: refused without the reason, accepted with it, refused on a non-lead run, carried into the receipt.
+
+Completion: a lead run cannot delegate silently; the receipt shows each delegated task's reason. Verification: `check-execute-state`, `check-fsd-state` (fsd drives execute).
+
 ### C6 — Docs and measurement
 
 - `docs/en` and `docs/ko` pages that quote moved wording are updated in the same commits.
