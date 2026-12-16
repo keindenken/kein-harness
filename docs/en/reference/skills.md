@@ -24,7 +24,7 @@ Paths such as `requirements/` and `plans/` below are relative to the state direc
 | [handoff](#handoff) | `/kein:handoff` | `What will the next session be used for?` | user only | `handoff/YYMMDD-<slug>.md` |
 | [instructions](#instructions) | `/kein:instructions` | `[--check [path]]` | model or user | `AGENTS.md` and `CLAUDE.md`; with `--check`, nothing |
 | [interview](#interview) | `/kein:interview` | `[idea or problem to clarify]` | model or user | a ledger under `runs/interview/`, and `requirements/YYMMDD-<slug>.md` |
-| [onboard](#onboard) | `/kein:onboard` | `[status \| apply \| remove] [--step python\|hud] [--hud-segments LIST]` | user only | three places on the machine; see below |
+| [onboard](#onboard) | `/kein:onboard` | `[status \| apply \| remove] [--step python\|hud\|prompts\|findings] [--hud-hook on\|off] [--hud-segments LIST] [--prompts lead,worker]` | user only | four places on the machine; see below |
 | [paralplan](#paralplan) | `/kein:paralplan` | `[<requirements path \| topic> ...] [--reviewer claude\|codex[,...]] [--planner codex\|lead] [--primed] [--max-rounds <n>] [--execute '<flags>']` | user only | board state under `runs/paralplan/`, `requirements/YYMMDD-<slug>.md` for each topic, and what the runs it starts write (`plans/<slug>.md`, `runs/ralplan/`, the worktrees it tosses to) |
 | [ping](#ping) | `/kein:ping` | none | user only | nothing |
 | [plan](#plan) | `/kein:plan` | `<what to plan> [--planner codex\|lead]` | model or user | `plans/<slug>.md` |
@@ -160,24 +160,29 @@ It writes an active ledger at `runs/interview/<YYMMDD-HHMMSS>-<slug>/ledger.md`,
 
 ## onboard
 
-`/kein:onboard [status | apply | remove] [--step python|hud] [--hud-segments LIST]` (user only)
+`/kein:onboard [status | apply | remove] [--step python|hud|prompts|findings] [--hud-hook on|off] [--hud-segments LIST] [--prompts lead,worker]` (user only)
 
-Sets up a machine for the harness through `scripts/onboard.sh`. It has two steps, and each is idempotent:
+Sets up a machine for the harness through `scripts/onboard.sh`. It has four steps, and each is idempotent. `python` and `findings` only check. `hud` and `prompts` write only what the skill's questions, passed to `apply` as flags, ask for.
 
 - `python` checks that a `python3` of version 3.9 or newer is on PATH, and installs nothing. The harness's Python hooks (the prompt layers, the git guard, the spawn guard, the standing-prompt guard and the background-shell watcher) fail silently without it, so a `blocked` result comes with install guidance.
-- `hud` puts a statusline HUD in front of Orca's and arms the plugin's already-registered `UserPromptSubmit` hook, which keeps the HUD there (the marker file `hud-enabled` is what arms it). The segments are `model`, `project`, `git`, `ctx`, `5h` and `wk`. `--hud-segments model,project,ctx,wk` selects which appear; the order is fixed. The skill asks the user which segments they want before the first `apply` of this step.
+- `findings` runs only when the kein-findings `findings` command is on PATH, and reports the findings root or that there is none. Without that command it prints nothing.
+- `hud` puts a statusline HUD in front of Orca's and arms the plugin's already-registered `UserPromptSubmit` hook, which keeps the HUD there (the marker file `hud-enabled` is what arms it). The segments are `model`, `project`, `git`, `ctx`, `5h` and `wk`. `apply` touches the HUD only when it is given `--hud-hook`, `--hud-segments` or `--step hud`; a bare `apply` reports the HUD's state and leaves it, so declining the HUD means leaving those flags out. `--hud-hook on` arms the hook and `--hud-hook off` puts the HUD on once and leaves the marker absent, so Orca strips it at its next launch; `status` reports that state as `once`, and `off` once Orca has stripped it (`apply --step hud` then puts it on once again). `--hud-hook off` on a HUD whose hook is armed disarms the hook and leaves the HUD on once. The answer is kept in the file `hud-hook-off`, so without `--hud-hook` the last answer stands, even after Orca stripped a HUD that was on once; a HUD going in for the first time, with no answer kept, gets the hook armed. `--hud-hook on` clears the kept answer. `--hud-segments model,project,ctx,wk` selects which segments appear; the order is fixed.
+- `prompts` creates empty `~/.agents/kein/prompts/lead.md` and `worker.md`, the user-wide [prompt layers](configuration.md#prompt-layers), for the roles named in `--prompts lead,worker`. A file that exists is never overwritten, and `status` reports each as `already`, `empty` (it holds only whitespace, the test the layer readers apply) or `absent`.
 
-`status` prints what is in place and is the first thing the skill runs. `remove` takes the setup out and leaves the plugin enabled; `apply` and `remove` without `--step` also delete a leftover `<config home>/rules/kein-standing-prompt.md` link from earlier versions when it points at a `prompts/standing-prompt.md`, since the standing-prompt rule is now a skill that a hook asks an agent to invoke.
+The skill starts with `status`, then asks, in one round, about what `status` shows is missing or what the user wants changed, and runs `apply` once with the flags the answers give. It asks whether to put the HUD in (when Orca is present), whether to arm its repair hook, which segments to show, and whether to create each prompt layer that is absent, telling the user what a layer is for and that what goes in it is theirs to write.
 
-It writes three places, and `~/.claude/settings.json` is never one of them. `<config home>` is `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
+`remove` takes the setup out and leaves the plugin enabled. It leaves the prompt layers in place, since they are the user's text (it reports `left` only when a layer file exists). It also clears the kept hook-off answer, and takes out a HUD put on with the hook off the same way as any other. `apply` and `remove` without `--step` also delete a leftover `<config home>/rules/kein-standing-prompt.md` link from earlier versions when it points at a `prompts/standing-prompt.md`, since the standing-prompt rule is now a skill that a hook asks an agent to invoke.
+
+It writes four places, and `~/.claude/settings.json` is never one of them. `<config home>` is `$CLAUDE_CONFIG_DIR`, else `~/.claude`.
 
 | Location | Content |
 | :--- | :--- |
 | `<config home>/kein/hud.json` | the HUD segments the user chose, written only when `--hud-segments` is given |
-| `<config home>/kein/onboard/` | the marker that arms the hook, the resolved plugin path, and a backup of Orca's statusline script |
+| `<config home>/kein/onboard/` | the marker that arms the hook (absent with `--hud-hook off`), the file `hud-hook-off` that keeps that answer, the resolved plugin path, and a backup of Orca's statusline script |
 | `~/.orca/agent-hooks/claude-statusline.sh` | a block prepended in front of Orca's own relay |
+| `~/.agents/kein/prompts/lead.md`, `worker.md` | empty files, created only for the roles `--prompts` names |
 
-The last file is Orca's, and Orca rewrites it at every launch. The plugin's `UserPromptSubmit` hook puts the block back within one message, so the HUD appears at the next prompt after `apply`.
+The third file is Orca's, and Orca rewrites it at every launch. With the hook armed, the plugin's `UserPromptSubmit` hook puts the block back within one message, so the HUD appears at the next prompt after `apply`.
 
 ## paralplan
 

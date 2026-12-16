@@ -42,7 +42,7 @@ The lead and the workers get a standing prompt assembled from three files, in th
 | 2 | `~/.agents/kein/prompts/<role>.md` | User-wide layer. Optional. |
 | 3 | `<repo>/.agents/kein/prompts/<role>.md` | Project layer. Optional. |
 
-A missing layer is skipped silently. Each layer arrives under a comment naming its path. A missing core file is reported to the user, because a session without the prompt looks the same as one with it. A layer's project root is resolved in the order `KEIN_STATE_ROOT`, `CLAUDE_PROJECT_DIR`, then git, without `ocs state-dir`'s config-home fallback.
+A missing layer is skipped silently. So is an empty one, which holds only whitespace, such as the file `/kein:onboard` creates: it hands in nothing, not even its path comment, whether it is read by the hook for a Claude session or by `ocs ask` and `ocs team` for a worker of another vendor. Each other layer arrives under a comment naming its path. A missing core file is reported to the user, because a session without the prompt looks the same as one with it. A layer's project root is resolved in the order `KEIN_STATE_ROOT`, `CLAUDE_PROJECT_DIR`, then git, without `ocs state-dir`'s config-home fallback.
 
 The layers sit under `.agents/` because they are meant to be vendor-neutral. They apply to interactive sessions and their subagents only: a headless `claude -p` run gets none, because the hook acts only when `CLAUDE_CODE_ENTRYPOINT` is `cli`. A worker from another vendor started by `ocs ask` or `ocs team` receives layers 2 and 3 but not the plugin's core, which describes the Claude runtime and the plugin's hooks. Write those two layers without Claude-specific wording.
 
@@ -109,13 +109,14 @@ Project documentation that agents keep reading is a separate tree, `.agents/docs
 
 ### Onboarding
 
-`/kein:onboard` writes three places on the machine, and deletes a fourth when an earlier version left it. It never edits `~/.claude/settings.json`.
+`/kein:onboard` writes four places on the machine, and deletes a leftover link when an earlier version made one. It never edits `~/.claude/settings.json`.
 
 | Location | Content |
 | :--- | :--- |
 | `<config home>/kein/hud.json` | The chosen HUD segments, written only when `--hud-segments` is given, and the optional `rate_limit_log` path, which only the user writes. |
-| `<config home>/kein/onboard/` | The marker file `hud-enabled` that arms the repair hook, the resolved plugin path (`plugin-root`), and a backup of Orca's statusline script. |
+| `<config home>/kein/onboard/` | The marker file `hud-enabled` that arms the repair hook (absent when the HUD was put on with `--hud-hook off`), the file `hud-hook-off`, written by `--hud-hook off` and cleared by `--hud-hook on` and `remove`, which keeps that answer, the resolved plugin path (`plugin-root`), and a backup of Orca's statusline script. |
 | `~/.orca/agent-hooks/claude-statusline.sh` | A block prepended to Orca's own script, between the lines `# >>> kein hud wrapper >>>` and its closing marker. Orca reverts this file at every launch, and the repair hook restores the block on the next prompt while the marker file exists. |
+| `~/.agents/kein/prompts/lead.md`, `worker.md` | Empty files, the user-wide [prompt layers](#prompt-layers), created only for the roles `--prompts` names and never overwritten. `remove` leaves them. |
 
 `remove` takes the HUD off before the rules and clears the marker before restoring Orca's script. The order matters: reversed, the hook would put the wrapper back on the next prompt. `<config home>/kein/hud.json` stays after `remove`, since it is the user's choice and not machine setup.
 

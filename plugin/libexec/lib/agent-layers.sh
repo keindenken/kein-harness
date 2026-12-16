@@ -2,7 +2,7 @@
 #
 # The user's and the project's prompt layers for a role, the same files `hooks/prompt-layers.py` appends on the Claude side: `~/.agents/kein/prompts/<role>.md`, then `<project>/.agents/kein/prompts/<role>.md`, the project resolved in `ocs state-dir`'s order without its config-home fallback.
 # The plugin's own `prompts/<role>.md` is not among them. It carries what the Claude runtime and the plugin's hooks make true, which a vendor lane does not run under; the layers live under `.agents/` because they are meant to be vendor-neutral.
-# Prints nothing when neither exists. An unreadable layer is reported on stderr and skipped.
+# Prints nothing when neither exists or holds anything but whitespace. An unreadable layer is reported on stderr and skipped.
 
 # Prefixed locals: this is sourced into someone else's shell, and POSIX sh has no `local`.
 agent_layers() {
@@ -26,6 +26,8 @@ agent_layers() {
     [ "$_al_key" != "$_al_seen" ] || continue
     _al_seen=$_al_key
     if [ -r "$_al_path" ] && [ -f "$_al_path" ]; then
+      # An empty layer, such as the one onboarding creates, hands nothing in, as in hooks/prompt-layers.py.
+      grep -q '[^[:space:]]' "$_al_path" || continue
       printf '<!-- kein %s layer: %s -->\n' "$_al_role" "$_al_path"
       cat "$_al_path"
       printf '\n'

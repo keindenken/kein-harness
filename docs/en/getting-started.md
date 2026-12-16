@@ -86,18 +86,20 @@ Some of what the harness needs cannot live in the plugin. `/kein:onboard` sets i
 /kein:onboard remove
 ```
 
-`status` prints each step's state and the reason, and changes nothing. `apply` puts the missing pieces in place and can be run again safely, since it is idempotent. `remove` takes them out; it is described under [Uninstall](#uninstall). Every command takes `--step python|hud` to act on one step only.
+`status` prints each step's state and the reason, and changes nothing. `apply` puts the missing pieces in place and can be run again safely, since it is idempotent. It touches the HUD only when you pass `--hud-hook`, `--hud-segments` or `--step hud`; a bare `apply` reports the HUD's state and leaves it. Claude runs `status` first and asks you before `apply` puts in anything optional: whether to install the HUD, whether to arm the hook that keeps it, which segments to show, and whether to create the prompt-layer files. It then runs `apply` once with your answers as flags. `remove` takes the setup out; it is described under [Uninstall](#uninstall). Every command takes `--step python|hud|prompts|findings` to act on one step only.
 
-The two steps:
+The four steps:
 
 | Step | What it does |
 | :--- | :--- |
 | `python` | Reports whether `python3` 3.9 or newer is on PATH and what to do if not. It installs nothing. When it reports `blocked`, the git guard, the spawn guard, the prompt layers and the standing-prompt guard stay off until you fix it. |
-| `hud` | Puts a statusline in front of Orca's own. It needs Orca, and reports `skipped` when Orca is not installed or has never run. |
+| `findings` | Where the kein-findings `findings` command is on PATH, reports the findings root or that there is none. Without that command it prints nothing. It creates nothing. |
+| `hud` | Puts a statusline in front of Orca's own. It needs Orca, and reports `skipped` when Orca is not installed or has never run. Claude asks before it goes in, and `apply` leaves the HUD alone unless it is given one of the HUD flags. |
+| `prompts` | Creates empty `~/.agents/kein/prompts/lead.md` and `worker.md`, the user-wide [prompt layers](reference/configuration.md#prompt-layers), for the roles you name with `--prompts lead,worker`. A file that exists is never overwritten, and an empty layer hands nothing to the session until you write in it. What goes in a layer is yours to write: text added to every lead or every worker prompt in every project, such as the language to talk in. |
 
 A step can report `skipped` (its precondition is absent) or `blocked` (something is in the way). Both are outcomes to act on, not failures to retry.
 
-`apply` writes to three places and never edits `~/.claude/settings.json`: `~/.claude/kein/hud.json` when you chose HUD segments, `~/.claude/kein/onboard/` (the marker that arms the HUD hook, the resolved plugin path and a backup of Orca's statusline script), and a block added in front of Orca's statusline script. If you set `CLAUDE_CONFIG_DIR`, `~/.claude` above is that directory.
+`apply` writes to four places and never edits `~/.claude/settings.json`: `~/.claude/kein/hud.json` when you chose HUD segments, `~/.claude/kein/onboard/` (the marker that arms the HUD hook, the resolved plugin path and a backup of Orca's statusline script), a block added in front of Orca's statusline script, and the prompt-layer files you asked for under `~/.agents/kein/prompts/`. If you set `CLAUDE_CONFIG_DIR`, `~/.claude` above is that directory.
 
 ### HUD segments
 
@@ -112,13 +114,13 @@ The HUD is one line. These are its segments, in this fixed order:
 | `5h` | Usage in the 5-hour window and when it resets |
 | `wk` | Usage in the weekly window and when it resets |
 
-A segment that is turned off, or has no data (for example a plan with no weekly limit), is dropped without moving the others. When you run `/kein:onboard apply` for the first time, Claude asks which segments you want. To choose them yourself, pass a comma-separated list, and run it again any time to change the choice:
+A segment that is turned off, or has no data (for example a plan with no weekly limit), is dropped without moving the others. When you run `/kein:onboard apply`, Claude asks which segments you want if the HUD is going in. To choose them yourself, pass a comma-separated list, and run it again any time to change the choice:
 
 ```
 /kein:onboard apply --step hud --hud-segments model,project,ctx,wk
 ```
 
-The HUD appears at your next prompt, not immediately. Orca removes it every time Orca launches, and the plugin's hook puts it back within one message.
+The HUD appears at your next prompt, not immediately. Orca removes it every time Orca launches, and the plugin's hook puts it back within one message. If you decline the hook (`--hud-hook off`), the HUD goes on once, the marker that arms the hook stays absent, and Orca strips the HUD at its next launch; `status` reports that state as `once`. Your answer is kept, so without `--hud-hook` the last one stands, and a HUD going in for the first time gets the hook. After Orca strips a HUD that was on once, `status` reports `off`, and `apply --step hud` puts it on once again.
 
 ## Verify
 
@@ -167,7 +169,7 @@ Take the machine setup out first, while the plugin is still enabled:
 /kein:onboard remove
 ```
 
-Removal turns the HUD off and deletes a leftover rules link, and keeps the plugin enabled. `~/.claude/kein/hud.json` stays after `remove`, since it is your choice of segments, not machine setup.
+Removal turns the HUD off, including one put on with the hook off, and deletes a leftover rules link, and keeps the plugin enabled. `~/.claude/kein/hud.json` stays after `remove`, since it is your choice of segments, not machine setup, and so do the prompt-layer files under `~/.agents/kein/prompts/`, which are your text; delete them by hand if they should go.
 
 Then remove the plugin itself. `uninstall` defaults to user scope, so pass the scope you installed with:
 

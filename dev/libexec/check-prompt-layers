@@ -102,6 +102,11 @@ py_layers=$(ROLE=worker run CLAUDE_CODE_ENTRYPOINT=cli KEIN_WORKER_PROMPT="$tmp/
 [ "$(sh_layers | grep -v '^$')" = "$py_layers" ] || fail "lib/agent-layers.sh and prompt-layers.py disagree on the worker layers"
 n=$(env -u KEIN_STATE_ROOT HOME="$tmp/home" CLAUDE_PROJECT_DIR="$tmp/home" sh -c '. "$1/libexec/lib/agent-layers.sh"; agent_layers worker' _ "$KEIN_ROOT" | grep -c USER_WORKER_MARKER || true)
 [ "$n" -eq 1 ] || fail "agent-layers.sh gave a project rooted at home the user layer $n times"
+# An empty or whitespace-only layer hands nothing in through either reader, not even its path comment.
+printf ' \n\n' > "$tmp/proj/.agents/kein/prompts/worker.md"
+ROLE=worker run CLAUDE_CODE_ENTRYPOINT=cli | field context | grep -q 'kein worker layer: '"$tmp/proj" && fail "prompt-layers.py handed in an empty project worker layer"
+sh_layers | grep -q 'kein worker layer: '"$tmp/proj" && fail "agent-layers.sh handed in an empty project worker layer"
+wlayer "$tmp/proj" PROJECT_WORKER_MARKER
 chmod 000 "$tmp/home/.agents/kein"
 sh_layers 2>&1 >/dev/null | grep -q unreadable || fail "agent-layers.sh was silent about a layer behind an unreadable directory"
 chmod 755 "$tmp/home/.agents/kein"

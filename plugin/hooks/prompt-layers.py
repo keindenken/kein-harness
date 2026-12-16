@@ -9,7 +9,7 @@ A headless `claude -p` runs both events, and a layer's language rule would land 
 
 SessionStart fires again on resume, clear and compact, and the lead prompt goes in each time: after clear and compact it is gone otherwise, and after resume it is in the transcript twice, which costs less than a lead that lost it.
 
-The plugin's `prompts/<role>.md` is the core, and two optional layers follow it: the user's `~/.agents/kein/prompts/<role>.md`, then the project's `.agents/kein/prompts/<role>.md`, the project resolved in `ocs state-dir`'s order, minus its config-home fallback and with git asked from the hook input's `cwd`. They sit under `.agents/` rather than `.claude/` because the text is vendor-neutral and another vendor's harness can read the same files. A layer that does not exist is skipped silently; that is the ordinary case. Each layer arrives under a comment naming its path, so the reader can find the file it came from.
+The plugin's `prompts/<role>.md` is the core, and two optional layers follow it: the user's `~/.agents/kein/prompts/<role>.md`, then the project's `.agents/kein/prompts/<role>.md`, the project resolved in `ocs state-dir`'s order, minus its config-home fallback and with git asked from the hook input's `cwd`. They sit under `.agents/` rather than `.claude/` because the text is vendor-neutral and another vendor's harness can read the same files. A layer that does not exist, or holds nothing but whitespace, is skipped silently; that is the ordinary case. Each layer that is handed in arrives under a comment naming its path, so the reader can find the file it came from.
 
 `KEIN_LEAD_PROMPT` and `KEIN_WORKER_PROMPT` pin a different core file, or `none` turns that role's prompt off, layers included. A missing core file is reported to the user rather than skipped, because a session without the prompt looks exactly like one with it.
 """
@@ -49,7 +49,11 @@ def layers(role: str, cwd: str) -> tuple[list[str], list[str]]:
             if key in seen:
                 continue
             seen.add(key)
-            texts.append(f"<!-- kein {role} layer: {path} -->\n{path.read_text(encoding='utf-8')}")
+            text = path.read_text(encoding='utf-8')
+            # An empty layer, such as the one onboarding creates, hands nothing in, not even its path comment.
+            if not text.strip():
+                continue
+            texts.append(f"<!-- kein {role} layer: {path} -->\n{text}")
         except (FileNotFoundError, NotADirectoryError):
             continue
         except (OSError, RuntimeError, ValueError) as exc:

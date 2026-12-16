@@ -1,23 +1,29 @@
 #!/bin/sh
 #: Apply, report, or remove the machine setup the harness needs.
 #
-# Two steps, `python` and `hud`, each idempotent and each reporting `applied`, `already`, `skipped` or `removed` with a reason. Not one transaction: a machine without Orca still gets its Python check, and a user isolating a problem removes one step and keeps the other.
-# A third thing is not a step: the link the harness used to make under ~/.claude/rules, which `apply` and `remove` delete when they find one (see `legacy` below).
+# Four steps, each idempotent and each reporting `applied`, `already`, `skipped` or `removed` with a reason: `python` and `findings` only check, and `hud` and `prompts` write only what their flags ask for. Not one transaction: a machine without Orca still gets its Python check, and a user isolating a problem removes one step and keeps the other.
+# One more thing is not a step: the link the harness used to make under ~/.claude/rules, which `apply` and `remove` delete when they find one (see `legacy` below).
 #
-# Everything it writes lives in two places, none of them an edit that cannot be undone: a state directory under ~/.claude/kein/onboard, and a block prepended to Orca's own statusline script, which Orca itself rewrites at every launch. ~/.claude/settings.json is never touched.
+# Everything it writes lives in four places, none of them an edit that cannot be undone: the HUD segment choice in ~/.claude/kein/hud.json, a state directory under ~/.claude/kein/onboard, a block prepended to Orca's own statusline script, which Orca itself rewrites at every launch, and empty prompt-layer files under ~/.agents/kein/prompts, created only when asked for and never overwritten. ~/.claude/settings.json is never touched.
 set -eu
 
 usage() {
   cat <<'EOF'
-usage: onboard.sh <status|apply|remove> [--step python|hud] [--hud-segments LIST]
+usage: onboard.sh <status|apply|remove> [--step python|hud|prompts|findings] [--hud-hook on|off] [--hud-segments LIST] [--prompts LIST]
 
   status          what is in place, what is not, and what came undone on its own
   apply           put the missing pieces in place, and delete a leftover rules link
   remove          take them out, with the plugin left enabled
 
-  --step <name>   act on one step only: python or hud. Default: every step
+  --step <name>   act on one step only: python, hud, prompts or findings. Default: every step
+  --hud-hook      with apply: on arms the hook that puts the HUD back after Orca strips
+                  it at launch; off puts the HUD on once and disarms the hook. Without it
+                  the last answer stands, and a HUD going in for the first time gets the hook.
+                  apply touches the HUD only with --hud-hook, --hud-segments or --step hud
   --hud-segments  with apply: the HUD segments to show, comma-separated, from
                   model,project,git,ctx,5h,wk. Default: leave the choice as it is
+  --prompts       with apply: the user-wide prompt layers to create empty, comma-separated,
+                  from lead,worker. A layer that exists is left as it is. Default: none
 EOF
 }
 
@@ -30,10 +36,14 @@ esac
 
 step=all
 segments=
+hud_hook=
+prompts=
 while [ $# -gt 0 ]; do
   case "$1" in
     --step) step=${2:-}; shift 2 || { printf 'onboard: --step wants a name\n' >&2; exit 1; } ;;
     --hud-segments) segments=${2-}; shift 2 || { printf 'onboard: --hud-segments wants a list\n' >&2; exit 1; } ;;
+    --hud-hook) hud_hook=${2:-}; shift 2 || { printf 'onboard: --hud-hook wants on or off\n' >&2; exit 1; } ;;
+    --prompts) prompts=${2-}; shift 2 || { printf 'onboard: --prompts wants a list\n' >&2; exit 1; } ;;
     # The consent flag of the retired rules step, still in the uninstall command older docs gave; it asks for nothing now.
     --yes) shift ;;
     *) printf 'onboard: unknown option %s\n' "$1" >&2; exit 1 ;;
@@ -45,8 +55,12 @@ if [ -n "$segments" ]; then
     case " $HUD_SEGMENTS " in *" $name "*) ;; *) printf "onboard: no HUD segment '%s' (choose from: %s)\n" "$name" "$HUD_SEGMENTS" >&2; exit 1 ;; esac
   done
 fi
+case "$hud_hook" in '' | on | off) ;; *) printf "onboard: --hud-hook is on or off, not '%s'\n" "$hud_hook" >&2; exit 1 ;; esac
+for name in $(printf '%s' "$prompts" | tr ',' ' '); do
+  case "$name" in lead | worker) ;; *) printf "onboard: no prompt layer '%s' (choose from: lead worker)\n" "$name" >&2; exit 1 ;; esac
+done
 case "$step" in
-  all | python | hud) ;;
+  all | python | hud | prompts | findings) ;;
   rules) printf "onboard: the rules step is retired: the rule is now the kein:standing-prompt skill, which a hook asks an agent to invoke at its first edit of an instruction file. apply and remove (without --step) delete a leftover link\n" >&2; exit 1 ;;
   *) printf "onboard: no step '%s'\n" "$step" >&2; exit 1 ;;
 esac
@@ -64,6 +78,8 @@ LEGACY_RULES_LINK="$CONFIG_HOME/rules/kein"
 ORCA_STATUSLINE=${KEIN_ORCA_STATUSLINE:-$HOME/.orca/agent-hooks/claude-statusline.sh}
 MARKER='# >>> kein hud wrapper'
 HUD_CONFIG="$CONFIG_HOME/kein/hud.json"
+# The user-wide prompt layers hooks/prompt-layers.py reads, which it resolves from the home directory and not from CLAUDE_CONFIG_DIR.
+PROMPT_LAYERS="$HOME/.agents/kein/prompts"
 
 say() { printf '  %-8s %-7s %s\n' "$1" "$2" "$3"; }
 
@@ -218,7 +234,8 @@ hud_status() {
     if hud_wrapped; then say hud already "rendering, and the hook will keep it that way"
     else say hud pending "enabled; the wrapper goes back on the next prompt"; fi
   else
-    if hud_wrapped; then say hud stale "wrapper present but disabled; Orca strips it at its next launch"
+    if hud_wrapped; then say hud once "on with the hook off; Orca strips it at its next launch"
+    elif [ -f "$STATE/hud-hook-off" ]; then say hud off "stripped by Orca, hook off; apply --step hud puts it on once again"
     else say hud absent "not enabled"; fi
   fi
 }
@@ -232,11 +249,31 @@ hud_apply() {
     return 1
   fi
   hud_write_segments || return 1
-  if [ -f "$STATE/hud-enabled" ] && hud_wrapped; then say hud already "rendering"; return 0; fi
+  hook=$hud_hook
+  # Not asked about the hook: the last answer, kept in hud-hook-off because Orca's strip erases every other trace of it, and the hook for a HUD going in for the first time.
+  if [ -z "$hook" ]; then
+    if [ -f "$STATE/hud-hook-off" ]; then hook=off; else hook=on; fi
+  fi
   mkdir -p "$STATE"
+  if [ "$hook" = off ]; then
+    : > "$STATE/hud-hook-off"
+    if hud_wrapped && [ ! -f "$STATE/hud-enabled" ]; then say hud already "on once with the hook off"; return 0; fi
+    was_armed=no; [ -f "$STATE/hud-enabled" ] && was_armed=yes
+    # The marker is what arms the hook, so it is set for this one run of the hook's own code and taken away again.
+    : > "$STATE/hud-enabled"
+    CLAUDE_PLUGIN_ROOT="$KEIN_ROOT" sh "$KEIN_ROOT/hud/repair.sh" || :
+    rm -f "$STATE/hud-enabled"
+    if hud_wrapped; then
+      if [ "$was_armed" = yes ]; then say hud applied "hook disarmed; the HUD stays on once, until Orca's next launch"
+      else say hud applied "on once with the hook off; Orca strips it at its next launch"; fi
+    else say hud blocked "the wrapper did not go on; the hook is not armed"; return 1; fi
+    return 0
+  fi
+  rm -f "$STATE/hud-hook-off"
+  if [ -f "$STATE/hud-enabled" ] && hud_wrapped; then say hud already "rendering"; return 0; fi
   : > "$STATE/hud-enabled"
   # The same code path the hook runs, so applying and self-healing cannot drift apart.
-  sh "$KEIN_ROOT/hud/repair.sh" || :
+  CLAUDE_PLUGIN_ROOT="$KEIN_ROOT" sh "$KEIN_ROOT/hud/repair.sh" || :
   if hud_wrapped; then
     say hud applied "wrapper on; backup at $STATE/orca-statusline.original"
   else
@@ -247,6 +284,7 @@ hud_apply() {
 hud_remove() {
   removed=no
   if [ -f "$STATE/hud-enabled" ]; then rm -f "$STATE/hud-enabled"; removed=yes; fi
+  if [ -f "$STATE/hud-hook-off" ]; then rm -f "$STATE/hud-hook-off"; removed=yes; fi
   # Order matters: the marker goes first. Restoring the script while the hook is still armed
   # is undone by the next prompt.
   if hud_wrapped; then
@@ -259,10 +297,36 @@ hud_remove() {
     fi
     return 0
   fi
-  if [ "$removed" = yes ]; then say hud removed "hook disarmed; the wrapper was not on"
+  if [ "$removed" = yes ]; then say hud removed "the hook and its kept answer cleared; the wrapper was not on"
   else say hud already "nothing of ours in place"; fi
 }
 
+# --- prompts -------------------------------------------------------------------------
+# The user-wide layers hold the user's own text. This step creates an empty file for a layer the user asked for, so the place exists and can be found, and writes no content of its own. The hook skips an empty layer, so creating one changes nothing until the user writes in it.
+prompts_status() {
+  for role in lead worker; do
+    # The test the hook applies: a layer with no character but whitespace hands nothing in, so it is reported empty.
+    if [ -f "$PROMPT_LAYERS/$role.md" ] && grep -q '[^[:space:]]' "$PROMPT_LAYERS/$role.md" 2>/dev/null; then say prompts already "$PROMPT_LAYERS/$role.md"
+    elif [ -e "$PROMPT_LAYERS/$role.md" ]; then say prompts empty "$PROMPT_LAYERS/$role.md exists and holds nothing yet"
+    else say prompts absent "$PROMPT_LAYERS/$role.md"; fi
+  done
+}
+prompts_apply() {
+  if [ -z "$prompts" ]; then prompts_status; return 0; fi
+  for role in $(printf '%s' "$prompts" | tr ',' ' '); do
+    target="$PROMPT_LAYERS/$role.md"
+    if [ -e "$target" ]; then say prompts already "$target; left as it is"; continue; fi
+    if mkdir -p "$PROMPT_LAYERS" 2>/dev/null && touch "$target" 2>/dev/null; then say prompts applied "$target, empty"
+    else say prompts blocked "could not create $target"; return 1; fi
+  done
+}
+# --- findings ------------------------------------------------------------------------
+# A check that runs only where the kein-findings plugin is enabled, which is when its `findings` command is on PATH. Without it the step prints nothing, since that plugin is optional.
+findings_report() {
+  command -v findings >/dev/null 2>&1 || return 0
+  if where=$(findings where 2>/dev/null); then say findings already "$where"
+  else say findings absent "no findings root; create ~/.agents/findings, or set KEIN_FINDINGS_DIR to the directory to use"; fi
+}
 # --- run -----------------------------------------------------------------------------
 
 printf 'kein onboard: %s\n' "$command"
@@ -280,17 +344,27 @@ case "$command" in
     wants python && { python_report || :; }
     [ "$step" = all ] && legacy_status
     wants hud   && hud_status
+    wants prompts && prompts_status
+    wants findings && findings_report
     ;;
   apply)
     wants python && { python_report || failed=1; }
     [ "$step" = all ] && { legacy_clear || failed=1; }
-    wants hud   && { hud_apply   || failed=1; }
+    # The HUD is put in, or changed, only when asked: a bare apply reports it and leaves it.
+    if wants hud; then
+      if [ "$step" = hud ] || [ -n "$hud_hook" ] || [ -n "$segments" ]; then hud_apply || failed=1; else hud_status; fi
+    fi
+    wants prompts && { prompts_apply || failed=1; }
+    wants findings && findings_report
     ;;
   remove)
     # Reverse order, so the piece with a live mechanism behind it comes off first.
     wants hud   && { hud_remove   || failed=1; }
     [ "$step" = all ] && { legacy_clear || failed=1; }
     wants python && say python already "nothing of ours; onboarding never installed Python"
+    if wants prompts && { [ -e "$PROMPT_LAYERS/lead.md" ] || [ -e "$PROMPT_LAYERS/worker.md" ]; }; then
+      say prompts left "the prompt layers are the user's text; delete them by hand if they should go"
+    fi
     ;;
 esac
 

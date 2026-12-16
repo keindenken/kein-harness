@@ -42,7 +42,7 @@
 | 2 | `~/.agents/kein/prompts/<role>.md` | 사용자 전체 레이어. 선택입니다. |
 | 3 | `<repo>/.agents/kein/prompts/<role>.md` | 프로젝트 레이어. 선택입니다. |
 
-없는 레이어는 조용히 건너뜁니다. 각 레이어는 자신의 경로를 적은 주석 아래에 도착합니다. 코어 파일이 없으면 사용자에게 보고하는데, 프롬프트가 없는 세션은 있는 세션과 똑같아 보이기 때문입니다. 레이어의 프로젝트 루트는 `KEIN_STATE_ROOT`, `CLAUDE_PROJECT_DIR`, git 순으로 해석되며, `ocs state-dir`의 config home 폴백은 쓰지 않습니다.
+없는 레이어는 조용히 건너뜁니다. 비어 있는 레이어, 곧 공백만 담은 레이어도 건너뛰며 `/kein:onboard`가 만드는 파일이 그런 경우입니다. 이런 레이어는 Claude 세션을 위해 훅이 읽을 때도, 다른 벤더의 워커를 위해 `ocs ask`와 `ocs team`이 읽을 때도 경로 주석조차 넘기지 않습니다. 그 밖의 각 레이어는 자신의 경로를 적은 주석 아래에 도착합니다. 코어 파일이 없으면 사용자에게 보고하는데, 프롬프트가 없는 세션은 있는 세션과 똑같아 보이기 때문입니다. 레이어의 프로젝트 루트는 `KEIN_STATE_ROOT`, `CLAUDE_PROJECT_DIR`, git 순으로 해석되며, `ocs state-dir`의 config home 폴백은 쓰지 않습니다.
 
 레이어가 `.agents/` 아래에 있는 것은 벤더 중립이 되도록 의도했기 때문입니다. 레이어는 대화형 세션과 그 서브에이전트에만 적용됩니다. 헤드리스 `claude -p` 런은 받지 않는데, 훅이 `CLAUDE_CODE_ENTRYPOINT`가 `cli`일 때만 동작하기 때문입니다. `ocs ask`나 `ocs team`이 시작한 다른 벤더의 워커는 레이어 2와 3을 받지만, Claude 런타임과 플러그인의 훅을 설명하는 플러그인 코어는 받지 않습니다. 이 두 레이어는 Claude 전용 표현 없이 쓰십시오.
 
@@ -109,13 +109,14 @@ Claude Code는 플러그인의 MCP 서버를 사용자와 프로젝트의 것과
 
 ### 온보딩
 
-`/kein:onboard`는 머신의 세 곳에 쓰고, 이전 버전이 남긴 네 번째 것은 삭제합니다. `~/.claude/settings.json`은 절대 편집하지 않습니다.
+`/kein:onboard`는 머신의 네 곳에 쓰고, 이전 버전이 남긴 링크는 삭제합니다. `~/.claude/settings.json`은 절대 편집하지 않습니다.
 
 | 위치 | 내용 |
 | :--- | :--- |
 | `<config home>/kein/hud.json` | 고른 HUD 세그먼트(`--hud-segments`가 주어질 때만 씁니다)와, 사용자만 쓰는 선택 항목 `rate_limit_log` 경로. |
-| `<config home>/kein/onboard/` | 복구 훅을 켜는 마커 파일 `hud-enabled`, 확인된 플러그인 경로(`plugin-root`), Orca 상태 표시줄 스크립트의 백업. |
+| `<config home>/kein/onboard/` | 복구 훅을 켜는 마커 파일 `hud-enabled`(`--hud-hook off`로 HUD를 놓았을 때는 없음), 그 답을 남기는 파일 `hud-hook-off`(`--hud-hook off`가 쓰고 `--hud-hook on`과 `remove`가 지움), 확인된 플러그인 경로(`plugin-root`), Orca 상태 표시줄 스크립트의 백업. |
 | `~/.orca/agent-hooks/claude-statusline.sh` | Orca 자체 스크립트 앞에 덧붙인 블록으로, `# >>> kein hud wrapper >>>` 줄과 그 닫는 마커 줄 사이에 있습니다. Orca는 실행할 때마다 이 파일을 되돌리며, 마커 파일이 있는 동안 복구 훅이 다음 프롬프트에 블록을 복원합니다. |
+| `~/.agents/kein/prompts/lead.md`, `worker.md` | 빈 파일이며, 사용자 전체 [프롬프트 레이어](#프롬프트-레이어)입니다. `--prompts`가 가리킨 역할에 대해서만 만들고 덮어쓰지 않습니다. `remove`는 이 파일을 그대로 둡니다. |
 
 `remove`는 규칙보다 HUD를 먼저 걷어내고, Orca의 스크립트를 복원하기 전에 마커를 지웁니다. 순서가 중요합니다. 거꾸로 하면 훅이 다음 프롬프트에 래퍼를 다시 넣어 버립니다. `<config home>/kein/hud.json`은 머신 설정이 아니라 사용자의 선택이므로 `remove` 뒤에도 남습니다.
 

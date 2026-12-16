@@ -34,9 +34,9 @@ Needs: `ocs` on PATH to find the handoff directory; nothing else.
 
 ## onboard
 
-What it does: sets up a machine for this harness, reports what of that setup is in place, or takes it back out; it covers a Python check and the Orca statusline HUD.
+What it does: sets up a machine for this harness, reports what of that setup is in place, or takes it back out. It checks Python and the findings root without asking, and asks before putting in the Orca statusline HUD, its repair hook and the user-wide lead and worker prompt layers (created empty).
 Reach for it when: you installed the harness on a new machine, want to know what is set up, or want the HUD changed or removed.
-Arguments: `[status | apply | remove] [--step python|hud] [--hud-segments LIST]`
+Arguments: `[status | apply | remove] [--step python|hud|prompts|findings] [--hud-hook on|off] [--hud-segments LIST] [--prompts lead,worker]`
 Needs: `python3` 3.9 or newer on PATH, and Orca for the HUD step.
 
 ## paralplan
