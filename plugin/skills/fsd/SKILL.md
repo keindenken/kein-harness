@@ -59,7 +59,7 @@ When `execute` completes and acceptance criteria remain that this slice could no
 
 If `execute` aborts, `gap` names no stage and carries a diagnosis: follow it, a restart or `ocs state fsd closeout <state>`.
 
-`interview`'s "stops without a downstream handoff" and `ralplan`'s "grants no execution authority" end those skills, not this flow. This flow is the authority that carries the work on. An approval or a receipt is a checkpoint inside the run, not a moment to summarise and wait for acknowledgement.
+`interview`'s "stops without a downstream handoff" and `ralplan`'s "grants no execution authority" end those skills, not this flow, and neither skill's closing suggestion of a next route applies here, since this flow invokes the next stage itself. This flow is the authority that carries the work on. An approval or a receipt is a checkpoint inside the run, not a moment to summarise and wait for acknowledgement.
 
 ## What the hooks need from you
 

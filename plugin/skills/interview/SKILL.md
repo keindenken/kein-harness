@@ -35,7 +35,7 @@ Do not use this workflow to plan, implement, review an already complete requirem
 - Do not use numeric clarity thresholds, question quotas, or routine progress displays.
 - Distinguish descriptive repository facts, inferences that require confirmation, and human decisions.
 - Obtain explicit consolidated approval before marking an artifact `Approved`.
-- Write the requirements document and stop after reporting its path and explicit deferrals.
+- Write the requirements document and stop after reporting its path, its explicit deferrals and, for an Approved artifact, the routes that fit it.
 
 </Non_Negotiable_Boundaries>
 
@@ -125,6 +125,8 @@ Generate prose only from the approved summary and ledger. Do not introduce a new
 
 Validate the generated document against the approved summary and active ledger, then run `ocs validate interview requirements <path>`. If validation or comparison fails, keep the ledger active, correct the document, and revalidate before reporting completion.
 
+After an Approved artifact validates, end the final response with the routes that fit it: `/kein:ralplan` or `/kein:plan` to plan it in this session, `/kein:fsd <path>` to carry it through planning, execution and audit, and `/kein:toss <path> -r` or `-rx` to hand it to a fresh session in a new worktree. Where one clearly fits, say which and why in one line, for example ralplan for a contested architecture and plan for a settled one. This suggests the next stage and does not start it: `/kein:fsd` and `/kein:toss` are typed by the user, and `/kein:guide skills` says what they do. A Draft artifact has a blocking gap to close first, so it gets no routes.
+
 </Requirements_Artifact>
 
 <Interruption_And_Failure>
@@ -150,6 +152,6 @@ Validate the generated document against the approved summary and active ledger, 
 - Draft status exposes every blocking gap and leaves the ledger active.
 - The requirements artifact passes `ocs validate interview requirements`.
 - The ledger passes `ocs validate interview ledger` and is active or collapsed consistently with artifact status.
-- The final response reports the artifact path and explicit deferrals, then stops without a downstream handoff.
+- The final response reports the artifact path and explicit deferrals, names the routes that fit an Approved artifact, then stops without a downstream handoff.
 
 </Final_Checklist>

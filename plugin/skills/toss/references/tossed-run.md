@@ -25,4 +25,4 @@ ocs report-back <input document> --status <word> --body-file <file>
 
 The command reads the `report-to:` line and sends nothing, exiting 0, when the document has none, so call it unconditionally. The status word is the run's outcome as named above; the subject carries it after the document's slug.
 
-The body is the final report the run gives its own user, and it names the worktree path and, for ralplan, the plan's absolute path. When a ralplan run ends approved and you did not run `toss.sh --then`, it also gives the command that starts execute: `/kein:toss <absolute plan path> -x --in <worktree>`.
+The body is the final report the run gives its own user, and it names the worktree path and, for ralplan, the plan's absolute path. When a ralplan run ends approved and you did not run `toss.sh --then`, the report gives the command that starts execute, `/kein:toss <absolute plan path> -x --in <worktree>`, in place of the routes in ralplan's closing paragraph, which address the user of the run's own session.

@@ -154,7 +154,7 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 `/kein:interview [idea or problem to clarify]`
 
-자유로운 형식의 아이디어를, 중요한 결정이 명시된 요구사항 문서로 바꿉니다. 메시지당 질문은 최대 하나이고, 리포지토리 조사로 답할 수 없는 것만 묻고, 중요한 결정이 가정에 기대고 있을 때만 답변을 압박 검증하며, 문서를 `Approved`로 표시하기 전에 통합 승인을 한 번 요청합니다. 계획, 구현, 커밋은 하지 않습니다.
+자유로운 형식의 아이디어를, 중요한 결정이 명시된 요구사항 문서로 바꿉니다. 메시지당 질문은 최대 하나이고, 리포지토리 조사로 답할 수 없는 것만 묻고, 중요한 결정이 가정에 기대고 있을 때만 답변을 압박 검증하며, 문서를 `Approved`로 표시하기 전에 통합 승인을 한 번 요청합니다. 계획, 구현, 커밋은 하지 않습니다. `Approved` 문서가 나오면 마지막 응답에서 어울리는 경로(`/kein:ralplan` 또는 `/kein:plan`, `/kein:fsd`, `/kein:toss -r` 또는 `-rx`)를 알려 주고, 하나가 분명히 맞으면 어느 것인지 말하지만 어느 것도 시작하지는 않습니다.
 
 `runs/interview/<YYMMDD-HHMMSS>-<slug>/ledger.md`에 활성 원장을 쓰며, 이를 통해 어느 벤더든 중단된 인터뷰를 이어갈 수 있습니다. 요구사항 문서는 `requirements/YYMMDD-<slug>.md`에 씁니다. 대상 프로젝트에 요구사항 문서에 대한 자체 관례가 있으면 그것을 따릅니다. `ocs validate interview requirements|ledger <path>`가 두 산출물을 검사합니다.
 
@@ -223,7 +223,7 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 `close` 뒤에 승인된 계획의 기계적인 편집은 새 런 대신 `ocs state ralplan amend <state.json> --reason <text>`로 기록합니다. 기계적이라는 것은 결정, scope 항목, 태스크, 수락 기준, 증거 주장 어느 것도 바꾸지 않는다는 뜻이며, 같은 글이 이제 있는 곳으로 인용을 다시 가리키는 것이 흔한 경우입니다. 이를 판단하는 것은 리드이고, diff를 읽고 정합니다. 영수증의 리뷰 해시가 편집된 본문을 따라가고 `{at, reason, from, to}` 항목이 `amendments`에 더해지며 `amendments/<k>-before.md`, `<k>-after.md`, `<k>.diff`가 런 옆에 남으므로, `ocs state ralplan approved`와 `toss --execute`가 편집된 계획을 받아들이고 나중에 읽는 사람은 편집이 사유만큼 작았는지 확인할 수 있습니다. `--planner lead` 런에서는 리드가 자기 편집의 유일한 독자가 되므로 거부하고, 기계적이지 않은 편집은 새 런의 새 라운드가 필요합니다. 기계적인 편집을 재검토하려고 연 런을 어떤 레인도 보고서를 내기 전에 중단했다면 승인은 취소되지 않습니다.
 
-`plans/<slug>.md`와 `runs/ralplan/` 아래의 런 상태를 쓰며, 각 런이 제출받은 보고서는 그 아래 `lane-reports/`에 있습니다. 닫힌 런 옆에는 `approved-plan.md`와 `amendments/`가 남습니다. `/kein:toss`가 토스한 런(입력의 첫 `##` 제목 위에 `report-to:` 줄이 있고 상태에 `flow`가 없는 런)은 승인으로, 막힘으로, 또는 질문에서 끝날 때 그곳으로 보고를 한 번 보내고, `toss-then:` 줄이 있으면 승인으로 끝날 때 같은 워크트리에서 execute를 시작합니다([toss](#toss) 참고).
+`plans/<slug>.md`와 `runs/ralplan/` 아래의 런 상태를 쓰며, 각 런이 제출받은 보고서는 그 아래 `lane-reports/`에 있습니다. 닫힌 런 옆에는 `approved-plan.md`와 `amendments/`가 남습니다. `/kein:toss`가 토스한 런(입력의 첫 `##` 제목 위에 `report-to:` 줄이 있고 상태에 `flow`가 없는 런)은 승인으로, 막힘으로, 또는 질문에서 끝날 때 그곳으로 보고를 한 번 보내고, `toss-then:` 줄이 있으면 승인으로 끝날 때 같은 워크트리에서 execute를 시작합니다([toss](#toss) 참고). 승인으로 끝나면 마지막 응답에서 계획을 이어 갈 경로(`/kein:execute`, `/kein:toss -x`, 계획이 있는 워크트리에서 계획을 읽은 뒤 쓰는 `/kein:toss -x --in <worktree>`)를 알려 주고, 하나가 분명히 맞으면 어느 것인지 말하지만 어느 것도 시작하지는 않습니다. `fsd`나 `paralplan`이 이끄는 런, 또는 `toss-then:` 줄로 execute에 이어지는 런은 이 경로 없이 끝납니다.
 
 ## research
 
