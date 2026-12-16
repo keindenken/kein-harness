@@ -72,6 +72,8 @@ def entries(text, problems):
             continue
         arguments = ARGUMENTS.match(line)
         if current is not None and arguments:
+            if found[current] is not None:
+                problems.append(f"{current}: its entry has more than one Arguments line")
             found[current] = arguments.group(1)
     return found
 
@@ -130,6 +132,8 @@ def mutations(text, user_only):
         yield f"changing the quoted hint of {drifting}", text.replace(blocks[drifting], changed, 1)
         appended = re.sub(r"^(Arguments: .*`)$", r"\1 and a note on what the flags do", blocks[drifting], count=1, flags=re.MULTILINE)
         yield f"appending text after the hint of {drifting}", text.replace(blocks[drifting], appended, 1)
+        doubled = re.sub(r"^(Arguments: .*)$", r"Arguments: `--stale`\n\1", blocks[drifting], count=1, flags=re.MULTILINE)
+        yield f"adding a second Arguments line before the hint of {drifting}", text.replace(blocks[drifting], doubled, 1)
 
 
 def with_flag(text, value):

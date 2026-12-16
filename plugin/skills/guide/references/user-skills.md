@@ -2,11 +2,11 @@
 
 These skills are hidden from the model by `disable-model-invocation: true`, so a user must type them as `/kein:<name>`.
 An agent that is asked about one answers from this catalogue and tells the user to type it, and does not start it.
-Each entry's arguments line quotes the skill's own `argument-hint` and nothing more, so the skill's SKILL.md stays the one place that says what a flag does; `dev/kein-dev check-user-skills` fails when an entry is missing, names no user-only skill, or quotes an outdated hint.
+Each entry's arguments line quotes the skill's own `argument-hint` and nothing more, so the skill's SKILL.md stays the one place that says what a flag does.
 
 ## cancel
 
-What it does: ends this worktree's live fsd, ralplan and execute runs, children first, and records why; in its completion form it instead closes a finished run that the owner waives, and records the waiver.
+What it does: ends this worktree's live fsd, ralplan and execute runs, children first, and records why; in its completion form it instead closes a run that the owner waives, either a finished one or a live ralplan run whose standing REVISE findings the lead has applied, and records the waiver.
 Reach for it when: a run should stop now, or a run is finished but its audit or review can no longer pass and you accept that.
 Arguments: `[<reason>] | --complete <reason>`
 Needs: `ocs` on PATH and a live run in this worktree; with none it says `nothing to cancel`.
