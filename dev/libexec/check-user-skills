@@ -4,7 +4,7 @@
 # The catalogue is `skills/guide/references/user-skills.md`: one `## <skill name>` entry per user-only skill, whose `Arguments:` line quotes the skill's own `argument-hint` in backticks, or says `none` for a skill without one.
 # The `Arguments:` line is exactly that quoted hint, or exactly `none; the skill has no argument hint.`, so an entry carries no flag detail of its own.
 # A skill is user-only when `disable-model-invocation` is `true` ignoring case, quotes and an inline comment; `false` or no key is not, and any other value is reported.
-# The check runs its own mutation case on copies in a temporary directory: it removes each entry from the catalogue, renames one entry to a skill that does not exist, edits one quoted hint, appends text after one hint, and marks a copy of a model-invocable skill `True`, `true # note`, `'TRUE'` and `maybe`, and requires the same validator to fail on every copy.
+# The check runs its own mutation case on copies in a temporary directory: it removes each entry from the catalogue, renames one entry to a skill that does not exist, edits one quoted hint, appends text after one hint, gives one entry a second Arguments line, and marks a copy of a model-invocable skill `True`, `true # note`, `'TRUE'` and `maybe`, and requires the same validator to fail on every copy.
 import os
 import re
 import sys
