@@ -1525,6 +1525,11 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
                         and isinstance(task.get("round"), int) and task["round"] + 1 >= max_rounds
                         and _blocking(task.get("unresolved_findings")) and payload.get("phase") not in {"blocked", "interrupted"}):
                     errors.append(f"{task.get('id', '?')} is at --max-rounds {max_rounds}'s bound with an open BLOCK; checkpoint phase blocked and report the open findings")
+        # The same stop for the final audit of a `final` run, where `--max-rounds` bounds the audit passes the run records as `blocked` instead of the rounds of a task: once the history holds that many, the run rests in `blocked` (or `interrupted`) and its exit is `abort`. The history only grows, so no later checkpoint can return the run to `task`.
+        if type(max_rounds) is int and _review_mode(payload) == "final":
+            held_blocked = [entry for entry in payload.get("final_audit_history") or [] if isinstance(entry, dict) and entry.get("outcome") == "blocked"]
+            if len(held_blocked) >= max_rounds and payload.get("phase") not in {"blocked", "interrupted"}:
+                errors.append(f"final audit blocked at --max-rounds {max_rounds}: {len(held_blocked)} blocked pass(es) are on record; checkpoint phase blocked and abort the run")
         # The active-scope collision rule (tasks written at once only where their scopes do not meet, and never ahead of an earlier task whose scope meets theirs) is checked in `validate_transition`, not here, and only against tasks a transition newly dispatches or reopens into a write-active status -- see the comment there. Checking it as a standing fact about a snapshot in isolation would strand a run whose already-active tasks predate the root-scope reading `_scopes_collide` now gives an empty-parts entry (`.`, `./`, `""`): `validate_state` runs on the predecessor of every transition, including `abort`, so a run in that shape could never be checkpointed again, not even to end it.
         if payload.get("current_task_id") is not None and payload.get("current_task_id") not in identifiers:
             errors.append("current_task_id must identify a task")
@@ -3623,11 +3628,12 @@ def _voided_history_entry(state: Dict[str, Any], at: str) -> Dict[str, Any]:
     return {"at": at, "round": state.get("current_round"), "worktree_fingerprint": fingerprint, "outcome": "voided", "verdicts": verdicts, "findings": copy.deepcopy(findings)}
 
 
-def audit(destination: Path, verification_path: Optional[Path], lanes_path: Optional[Path], next_action: Optional[str]) -> None:
+def audit(destination: Path, verification_path: Optional[Path], lanes_path: Optional[Path], next_action: Optional[str]) -> bool:
     """The final audit's two checkpoints, so the lead writes no run-level verification and no whole-change verdict by hand. `--verification` opens the audit on the tree as it is now, and `--lanes` records a pass of lanes that read that tree.
     `--verification` takes a file of `[{"command": ..., "exit_code": n}]`, all green, and writes the run-level `latest_verification` stamped here, at the run's `current_round` and `"auto"`, which the checkpoint fills with the whole tree's fingerprint, and enters `final_audit` with no verdicts. A run already in `final_audit` first leaves it for `task` with its verdicts and verification cleared, as the state requires once the tree has moved, and the findings standing on the run-level list stay: the next pass receives them. That is two checkpoints inside one command, the way `submit` is, and the second is refused with the first left written when the validator refuses the final-audit phase itself (a parked task, a simplifier mutation not yet through `regression_verifying`).
     `--lanes` takes the file `review` takes, `[{role, verdict, fresh, independent, findings}]`, one lane per role, and appends a verdict for each with `task_id` `whole-change`, the run's `current_round`, the fingerprint of the saved verification and `reviewed_at` stamped here, which is when the lead recorded the pass and not when the lane judged. A lane's findings join the run-level `unresolved_findings` beside the ones already there, a finding identical to a standing one is not written twice, and a role that ran again at this tree has its earlier verdict replaced by the new one, so one verdict per role stands. Nothing here supersedes a finding: a role whose finding stands answers `REVISE` and not `PASS`, and that is checked here, with the validator's own coherence message, because the validator holds a final-audit verdict to it only at `close`, where a refusal costs a run.
-    Refused before writing: a terminal run, a lifecycle other than `active`, neither or both of the two flags, a red or malformed `--verification`, `--lanes` on a run not in `final_audit` or with no verification, `--lanes` once the tree has moved from the verified one (open the audit again), a lanes file or lane of the wrong shape, a lane marked `fixed`, and a verdict that disagrees with the findings. A `BLOCK` or a blocking finding is not refused: a blocking finding cannot sit at `final_audit`, so the pass is appended to `final_audit_history` as `blocked`, with the verdicts then standing for the same audit and the pass's findings, its non-blocking findings join the run-level list, and the run leaves `final_audit` for `task` with its verdicts and verification cleared. The lead fixes what it found and opens the audit again with `audit --verification`, which moves a standing audit that was not blocked into the history as `voided` before clearing it."""
+    Refused before writing: a terminal run, a lifecycle other than `active`, neither or both of the two flags, a red or malformed `--verification`, `--lanes` on a run not in `final_audit` or with no verification, `--lanes` once the tree has moved from the verified one (open the audit again), a lanes file or lane of the wrong shape, a lane marked `fixed`, and a verdict that disagrees with the findings. A `BLOCK` or a blocking finding is not refused: a blocking finding cannot sit at `final_audit`, so the pass is appended to `final_audit_history` as `blocked`, with the verdicts then standing for the same audit and the pass's findings, its non-blocking findings join the run-level list, and the run leaves `final_audit` for `task` with its verdicts and verification cleared. The lead fixes what it found and opens the audit again with `audit --verification`, which moves a standing audit that was not blocked into the history as `voided` before clearing it.
+    On a final run with `--max-rounds n`, the pass that brings the `blocked` entries of the history to n instead writes `lifecycle` and `phase` `blocked`, prints that the bound is reached and returns False, which is exit 1; the validator refuses such a run in any phase but `blocked` or `interrupted`, so its exit is `abort`."""
     if (verification_path is None) == (lanes_path is None):
         raise ValueError("audit takes exactly one of --verification (open the final audit on the tree as it is now) and --lanes (record a pass of lanes that read it)")
     state = _load(destination)
@@ -3666,7 +3672,7 @@ def audit(destination: Path, verification_path: Optional[Path], lanes_path: Opti
         candidate["latest_verification"] = [{"command": item["command"], "exit_code": item["exit_code"], "observed_at": at, "round": round_number, "worktree_fingerprint": AUTO} for item in commands]
         candidate["next_action"] = next_action or "dispatch the final audit lanes over this tree, then record them with `audit --lanes`"
         _promote(destination, candidate)
-        return
+        return True
     if state.get("phase") != "final_audit":
         raise ValueError(f"The run is in {state.get('phase')}, not final_audit; open the final audit on the tree the lanes will read with `audit --verification` first")
     saved_verification = state.get("latest_verification")
@@ -3701,8 +3707,18 @@ def audit(destination: Path, verification_path: Optional[Path], lanes_path: Opti
             {"at": at, "round": round_number, "worktree_fingerprint": fingerprint, "outcome": "blocked", "verdicts": merged_verdicts, "findings": findings}
         ]
         candidate["next_action"] = next_action or "the pass blocked and is recorded in final_audit_history: fix what it found, verify again, then open the final audit on the new tree with `audit --verification`"
+        max_rounds = state.get("max_rounds")
+        blocked_passes = sum(1 for entry in candidate["final_audit_history"] if entry.get("outcome") == "blocked")
+        if _review_mode(state) == "final" and type(max_rounds) is int and blocked_passes >= max_rounds:
+            # The bounded pass: the run rests in `blocked` and the way out is `abort`, since the history only grows and the validator refuses `task` from here.
+            candidate["lifecycle"] = "blocked"
+            candidate["phase"] = "blocked"
+            candidate["next_action"] = next_action or f"final audit blocked at --max-rounds {max_rounds}: abort the run"
+            _promote(destination, candidate)
+            print(f"final audit pass {blocked_passes} blocked, which is what --max-rounds {max_rounds} allows; the findings are on record and the run is blocked", file=sys.stderr)
+            return False
         _promote(destination, candidate)
-        return
+        return True
     merged_findings = standing + [finding for finding in findings if finding not in standing]
     coherence = _verdict_coherence(merged_verdicts, merged_findings)
     if coherence:
@@ -3714,6 +3730,7 @@ def audit(destination: Path, verification_path: Optional[Path], lanes_path: Opti
     candidate["unresolved_findings"] = merged_findings
     candidate["next_action"] = next_action or "run `ocs state execute close` before committing, or fix what a pass found and open the audit again with `audit --verification`"
     _promote(destination, candidate)
+    return True
 
 
 def _reconfirm_by_verification(destination: Path, state: Dict[str, Any], task_id: Optional[str], verification_path: Path, next_action: Optional[str], at: str) -> bool:
@@ -4324,9 +4341,9 @@ def main() -> int:
             echo_state()
             return 0 if confirmed else 1
         if args.command == "audit":
-            audit(args.destination, args.verification, args.lanes, args.next_action)
+            audited = audit(args.destination, args.verification, args.lanes, args.next_action)
             echo_state()
-            return 0
+            return 0 if audited else 1
         if args.command == "abort":
             abort(args.destination, args.reason)
             echo_state()

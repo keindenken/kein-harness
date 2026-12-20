@@ -5768,6 +5768,87 @@ def _section_final_reconfirm(tmp):
         check("a green re-run closing the correction with no reviewer", lane.review("rc-a", items=_fa_ran("true")), 0)
         state_is("the round-2 acceptance", lane, "rc-a", "accepted", 2)
 
+def _section_final_audit_bound(tmp):
+    # `--max-rounds n` bounds the blocked passes of a final run's final audit: the pass that brings the blocked entries of `final_audit_history` to n blocks the run, exits 1 and names `abort`, and the validator refuses every later phase but `blocked` and `interrupted`. A `task` run keeps returning to `task`, and slice lanes of one role close the audit as they did.
+    def check(label, result, code, *says):
+        if (result.returncode == 0) != (code == 0):
+            failures.append(f"final-audit-bound: {label} exited {result.returncode}, expected {'0' if code == 0 else 'non-zero'}: {result.stderr.strip()}")
+        for text in says:
+            if text not in result.stderr:
+                failures.append(f"final-audit-bound: {label} does not say {text!r}: {result.stderr.strip()}")
+        if "Traceback" in result.stderr:
+            failures.append(f"final-audit-bound: {label} raised a traceback: {result.stderr.strip()}")
+
+    def accepted_lane(name, review, **start):
+        lane = _FaLane(tmp, name, [_fa_task("fz-a")], review=review, lead=True, **start)
+        if lane.ok:
+            lane.to_reviewing("fz-a")
+            if review == "task":
+                lane.report("fz-a", "code-reviewer", "PASS")
+                check(f"{name}: accepting fz-a", lane.review("fz-a", "--roles", "code-reviewer"), 0)
+            else:
+                check(f"{name}: accepting fz-a", lane.review("fz-a"), 0)
+            # The input files sit in the repository, so they are all written before the audit opens on the tree.
+            lane.verification_file = lane.write(_fa_ran("true"))
+            lane.block_file = lane.write([_fa_lane_entry("critic", "BLOCK", _FA_BLOCKS)])
+            lane.slice_file = lane.write([_fa_lane_entry("code-reviewer@claude:slice-a", "PASS"), _fa_lane_entry("code-reviewer@claude:slice-b", "PASS")])
+        return lane
+
+    def open_audit(lane):
+        check("opening the audit", lane.command("audit", "--verification", lane.verification_file), 0)
+
+    def blocked_pass(lane):
+        return lane.command("audit", "--lanes", lane.block_file)
+
+    def blocked_entries(lane):
+        return [entry for entry in lane.current().get("final_audit_history") or [] if entry.get("outcome") == "blocked"]
+
+    # A final run with --max-rounds 2: the first blocked pass returns to task, the second blocks the run.
+    lane = accepted_lane("final-audit-bound-final", "final", max_rounds=2)
+    if lane.ok:
+        open_audit(lane)
+        check("the first blocked pass", blocked_pass(lane), 0)
+        state = lane.current()
+        if (state["lifecycle"], state["phase"], len(blocked_entries(lane))) != ("active", "task", 1):
+            failures.append(f"final-audit-bound: the first blocked pass left {state['lifecycle']}/{state['phase']} with {len(blocked_entries(lane))} blocked entries")
+        open_audit(lane)
+        check("the second blocked pass", blocked_pass(lane), 1, "--max-rounds 2")
+        state = lane.current()
+        if (state["lifecycle"], state["phase"], len(blocked_entries(lane))) != ("blocked", "blocked", 2):
+            failures.append(f"final-audit-bound: the bounded pass left {state['lifecycle']}/{state['phase']} with {len(blocked_entries(lane))} blocked entries")
+        if state["next_action"] != "final audit blocked at --max-rounds 2: abort the run":
+            failures.append(f"final-audit-bound: the bounded pass's next_action is {state['next_action']!r}")
+        lane.refuse("a hand checkpoint returning the bounded run to task", lambda state: state.update(lifecycle="active", phase="task"), "final audit blocked at --max-rounds 2")
+        check("audit --verification on the blocked run", lane.command("audit", "--verification", lane.verification_file), 1)
+        check("abort from the blocked run", lane.command("abort", "--reason", "the final audit reached its bound"), 0)
+        receipt = lane.current()
+        if receipt.get("lifecycle") != "aborted" or receipt.get("review") != "final":
+            failures.append(f"final-audit-bound: the aborted receipt is {receipt.get('lifecycle')} with review {receipt.get('review')!r}")
+
+    # A task run with --max-rounds 2 is as it was: both blocked passes return the run to task, and a hand checkpoint may rest it blocked and bring it back.
+    lane = accepted_lane("final-audit-bound-task", "task", max_rounds=2)
+    if lane.ok:
+        for ordinal in (1, 2):
+            open_audit(lane)
+            check(f"blocked pass {ordinal} of a task run", blocked_pass(lane), 0)
+            state = lane.current()
+            if (state["lifecycle"], state["phase"]) != ("active", "task"):
+                failures.append(f"final-audit-bound: blocked pass {ordinal} of a task run left {state['lifecycle']}/{state['phase']}")
+        if len(blocked_entries(lane)) != 2:
+            failures.append(f"final-audit-bound: the task run holds {len(blocked_entries(lane))} blocked entries, not 2")
+        lane.must("resting the task run blocked", lambda state: state.update(lifecycle="blocked", phase="blocked"))
+        lane.must("bringing the task run back to task", lambda state: state.update(lifecycle="active", phase="task"))
+
+    # Slice lanes of one role are two verdicts, and the audit closes.
+    lane = accepted_lane("final-audit-bound-slices", "final", max_rounds=2)
+    if lane.ok:
+        open_audit(lane)
+        check("slice lanes", lane.command("audit", "--lanes", lane.slice_file), 0)
+        if len(lane.current()["final_audit"]) != 2:
+            failures.append(f"final-audit-bound: the slice lanes gave {len(lane.current()['final_audit'])} verdicts, not 2")
+        check("close after the slice lanes", lane.command("close"), 0)
+
+
 def _section_final_acceptance(tmp):
     # Under `--review final` a task is accepted on the lead's re-run of its verification, with an optional reviewer; every rule here binds only there, and a `task` run keeps today's semantics. Each case drives a repository of its own with the real commands, and a refusal is held to its words.
     def check(label, result, code, *says, absent=()):
@@ -9029,6 +9110,7 @@ SECTIONS = [
     ("review-mode", (), _section_review_mode),
     ("final-acceptance", (), _section_final_acceptance),
     ("final-reconfirm", (), _section_final_reconfirm),
+    ("final-audit-bound", (), _section_final_audit_bound),
     ("lead-dispatch", (), _section_lead_dispatch),
     ("submit", (), _section_submit),
     ("revision-confirmation", (), _section_revision_confirmation),
