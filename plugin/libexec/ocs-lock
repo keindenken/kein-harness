@@ -11,6 +11,7 @@ A ticket is one JSON file per holder or waiter, numbered under a flock; the lowe
 `ocs lock` is the OUTERMOST lock: put it outside any lock wrapper a project has, never inside one.
 """
 import calendar
+import collections
 import contextlib
 import errno
 import fcntl
@@ -396,6 +397,9 @@ def next_number(qdir):
 # Admission (D4). `admit` is a pure function of its arguments: no clock, no file, no sampler.
 
 
+Sample = collections.namedtuple("Sample", "load1 cores mem")  # mem: 1 normal, 2 warn, 4 critical (the OS's own pressure levels)
+
+
 def effective_max(settings, holders):
     """The strictest holder wins: the head's own max, lowered by every holder's recorded one."""
     values = [settings["max"]]
@@ -407,16 +411,116 @@ def effective_max(settings, holders):
 
 
 def admit(sample, holders, settings, now, last_admit):
-    """-> (admit?, reason word)."""
+    """-> (admit?, reason word). The rules run in this order, and only rule 1 admits past the load and memory signals."""
     if not holders:
-        return True, "empty"
+        return True, "empty"  # progress under any load: nothing holds, so nothing can be made worse
+    if sample.mem >= 4:
+        return False, "memory critical"
     if len(holders) >= effective_max(settings, holders):
         return False, "at max"
+    if now - last_admit < settings["settle"]:
+        return False, "settling"
+    if sample.load1 / max(sample.cores, 1) >= settings["load_per_core"]:
+        return False, "load"
+    if sample.mem >= 2:
+        return False, "memory warn"
     return True, "room"
+
+
+def read_memory_pressure(env):
+    """1 normal, 2 warn, 4 critical. darwin: the kernel's own level; Linux: PSI against OCS_LOCK_MEM_PSI. Anything unreadable is normal."""
+    try:
+        if sys.platform == "darwin":
+            done = subprocess.run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+            level = int(done.stdout.decode().strip())
+            return level if level in (1, 2, 4) else 1
+        if os.path.exists("/proc/pressure/memory"):
+            limit = read_settings(env)["mem_psi"]
+            worst = 1
+            for line in open("/proc/pressure/memory").read().splitlines():
+                kind, _, rest = line.partition(" ")
+                fields = dict(item.split("=", 1) for item in rest.split() if "=" in item)
+                avg10 = float(fields.get("avg10", 0))
+                if avg10 >= limit:
+                    worst = max(worst, 4 if kind == "full" else 2)
+            return worst
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return 1
+
+
+def sample_system(env):
+    seam = env.get("OCS_LOCK_TEST_SAMPLE")
+    if seam and testing(env):
+        try:
+            load1, cores, mem = seam.split()
+            return Sample(float(load1), int(cores), int(mem))
+        except ValueError:
+            say("ocs lock: ignoring OCS_LOCK_TEST_SAMPLE=%s (want '<load1> <cores> <mem>')" % seam)
+    try:
+        load1 = os.getloadavg()[0]
+    except OSError:
+        load1 = 0.0
+    return Sample(load1, os.cpu_count() or 1, read_memory_pressure(env))
+
+
+def read_last_admit(qdir):
+    try:
+        return float(open(os.path.join(qdir, "last-admit")).read().strip())
+    except (OSError, ValueError):
+        return 0.0
+
+
+def write_last_admit(qdir, now):
+    tmp = os.path.join(qdir, "last-admit.tmp")
+    with open(tmp, "w") as fh:
+        fh.write("%.3f\n" % now)
+    os.replace(tmp, os.path.join(qdir, "last-admit"))
 
 
 def holders_of(tickets, now):
     return [t for _, t in tickets if t.get("state") == "held"]
+
+
+def recent_cpu(tree_before, tree_after, ps_before, ps_after, seconds):
+    """CPU cores a holder used between two samples: the CPU time gained by every process in its tree, over the interval.
+
+    A process that was in the tree at the first sample counts what it gained; one that joined later counts whole, since the first sample never saw it in the tree.
+    One that left before the second sample has no row there and counts nothing: its last figure is unknown, not guessed."""
+    first = set(tree_before)
+    gained = 0.0
+    for pid in tree_after:
+        row = ps_after.get(pid)
+        if row is None:
+            continue
+        base = 0.0
+        before = ps_before.get(pid)
+        if pid in first and before is not None and before["start"] == row["start"]:
+            base = before["cpu"]
+        gained += max(0.0, row["cpu"] - base)
+    return gained / seconds if seconds > 0 else 0.0
+
+
+def all_stopped(members, table):
+    return bool(members) and all(table[p]["stat"].startswith("T") for p in members if p in table)
+
+
+def make_key(repo, argv):
+    return hashlib.sha256((repo + "\0" + "\0".join(argv)).encode("utf-8", "replace")).hexdigest()
+
+
+def read_history(qdir):
+    entries = []
+    try:
+        with open(os.path.join(qdir, "history.jsonl")) as fh:
+            for line in fh:
+                try:
+                    entries.append(json.loads(line))
+                except ValueError:
+                    continue
+    except OSError:
+        pass
+    return entries
 
 
 # ---------------------------------------------------------------------------
@@ -433,7 +537,7 @@ class Run(object):
         self.test = testing(env)
         self.cwd = os.getcwd()
         self.repo = repo_of(self.cwd)
-        self.key = hashlib.sha256((self.repo + "\0" + "\0".join(argv)).encode("utf-8", "replace")).hexdigest()
+        self.key = make_key(self.repo, argv)
         self.name = None
         self.ticket = None
         self.mode = "waiting"
@@ -546,11 +650,12 @@ def poll_once(run):
         if not any(name == run.name for name, _ in tickets):
             return "released", None
         waiting = [(n, t) for n, t in tickets if t.get("state") == "waiting"]
+        names = [n for n, _ in waiting]
         holders = holders_of(tickets, now)
-        position = [n for n, _ in waiting].index(run.name) + 1 if any(n == run.name for n, _ in waiting) else 1
-        info = {"position": position, "queued": len(waiting), "holders": holders, "reason": None}
-        if waiting and waiting[0][0] == run.name:
-            ok, reason = admit(None, holders, run.settings, now, 0.0)
+        position = names.index(run.name) + 1 if run.name in names else 1
+        info = {"position": position, "queued": len(waiting), "holders": holders, "reason": None, "table": table, "now": now, "head_stopped": None}
+        if names and names[0] == run.name:
+            ok, reason = admit(sample_system(run.env), holders, run.settings, now, read_last_admit(run.qdir))
             info["reason"] = reason
             if ok:
                 def become_holder(ticket):
@@ -558,35 +663,57 @@ def poll_once(run):
                     ticket["heldAt"] = now
                 if not rewrite_ticket(run.qdir, run.name, become_holder):
                     return "released", None
+                write_last_admit(run.qdir, now)
                 run.ticket["state"] = "held"
                 run.ticket["heldAt"] = now
                 run.event("admitted %s" % reason)
                 return "admitted", info
         else:
             info["reason"] = "behind %d" % (position - 1)
+            head_name, head = waiting[0]
+            row = table.get(head.get("pid")) if table else None
+            if row is not None and row["stat"].startswith("T"):
+                info["head_stopped"] = head_name
         return "wait", info
 
 
-def wait_note(info, now):
-    holders = info["holders"]
-    who = describe(holders[0], now) if holders else "nobody"
+def wait_note(info, previous):
+    holders, now, table = info["holders"], info["now"], info["table"]
+    if holders:
+        first = holders[0]
+        detail = describe(first, now)
+        members = original_group(first, table) if table else []
+        if table and previous and previous["table"] and now > previous["now"]:
+            cpu = recent_cpu(holder_tree(first, previous["table"]), holder_tree(first, table), previous["table"], table, now - previous["now"])
+            detail = detail[:-1] + ", cpu %.2f cores" % cpu + (", stopped" if all_stopped(members, table) else "") + ")"
+        elif all_stopped(members, table or {}):
+            detail = detail[:-1] + ", stopped)"
+        who = detail + (" and %d more" % (len(holders) - 1) if len(holders) > 1 else "")
+    else:
+        who = "nobody"
+    stopped = ""
+    if info["head_stopped"]:
+        stopped = " The head waiter %s is stopped, so nothing behind it is admitted: ocs lock release %s frees its place." % (info["head_stopped"], info["head_stopped"])
     say(
-        "ocs lock: waiting, position %d of %d; holding: %s; limit: %s. "
+        "ocs lock: waiting, position %d of %d; holding: %s; limit: %s.%s "
         "OCS_LOCK=off runs without queuing; ocs lock release <ticket> frees a stuck holder's slot."
-        % (info["position"], info["queued"], who, info["reason"])
+        % (info["position"], info["queued"], who, info["reason"], stopped)
     )
 
 
 def wait_for_turn(run):
     last_note = None
+    previous = None
     while True:
         outcome, info = poll_once(run)
         if outcome != "wait":
             return outcome
         now = time.monotonic()
-        if last_note is None or now - last_note >= NOTE_EVERY_S:
-            wait_note(info, time.time())
+        # The first note waits for a second poll, so it can say how much CPU the holder is using.
+        if previous is not None and (last_note is None or now - last_note >= NOTE_EVERY_S):
+            wait_note(info, previous)
             last_note = now
+        previous = info
         time.sleep(POLL_S)
 
 
@@ -815,6 +942,133 @@ def remove_own_ticket(run):
 
 
 # ---------------------------------------------------------------------------
+# status and release (D7).
+
+
+def running_entry(name, ticket, table_before, table_after, seconds, now, history, settings):
+    tree_before = holder_tree(ticket, table_before) if table_before else []
+    tree_after = holder_tree(ticket, table_after) if table_after else []
+    members = original_group(ticket, table_after) if table_after else []
+    cpu = recent_cpu(tree_before, tree_after, table_before, table_after, seconds) if table_before is not None and table_after is not None else 0.0
+    total = sum(table_after[p]["cpu"] for p in tree_after if p in table_after) if table_after else 0.0
+    since = ticket.get("expressAt") if ticket.get("state") == "express" else ticket.get("heldAt")
+    elapsed = max(0.0, now - since) if since else 0.0
+    overran = ticket.get("state") == "express" and elapsed > float(ticket.get("grace") or settings["grace"])
+    durations = [e.get("durationS", 0) for e in history if e.get("key") == ticket.get("key")]
+    limit = max(durations) if durations else 600.0
+    return {
+        "ticket": name, "label": ticket.get("label"), "repo": ticket.get("repo"), "cwd": ticket.get("cwd"), "pid": ticket.get("pid"),
+        "pgid": ticket.get("pgid"), "state": ticket.get("state"), "overran": overran, "elapsedS": round(elapsed, 1),
+        "recentCpu": round(cpu, 2), "cpuTimeS": round(total, 1), "members": len(tree_after), "stopped": all_stopped(members, table_after or {}),
+        "possiblyStuck": bool(cpu < 0.05 and elapsed > limit),
+    }
+
+
+def cmd_status(args, env):
+    as_json = False
+    for arg in args:
+        if arg == "--json":
+            as_json = True
+        else:
+            say("ocs lock: status takes only --json\n" + USAGE)
+            return 2
+    settings = read_settings(env)
+    qdir = queue_dir(env)
+    writable = os.path.isdir(qdir) and os.access(qdir, os.W_OK)
+    tickets = []
+    table_before = None
+    if os.path.isdir(qdir):
+        if writable:
+            try:
+                with flocked(qdir):
+                    table_before = ps_table()
+                    tickets = sweep(qdir, table_before)
+            except (QueueUnavailable, OSError) as err:
+                say("ocs lock: queue unavailable (%s); showing what can be read" % err)
+                tickets = read_tickets(qdir)
+        else:
+            say("ocs lock: the queue directory is not writable; dead tickets are shown, not cleared")
+            table_before = ps_table()
+            tickets = read_tickets(qdir)
+    t_before = time.time()
+    time.sleep(settings["status_sample"])
+    table_after = ps_table()
+    now = time.time()
+    seconds = now - t_before if table_before is not None else 0
+    history = read_history(qdir)
+    holders = holders_of(tickets, now)
+    running = [running_entry(n, t, table_before, table_after, max(seconds, 0.001), now, history, settings) for n, t in tickets if t.get("state") in ("held", "express")]
+    waiting = []
+    rank = 0
+    for n, t in tickets:
+        if t.get("state") != "waiting":
+            continue
+        rank += 1
+        row = table_after.get(t.get("pid")) if table_after else None
+        waiting.append({"ticket": n, "label": t.get("label"), "pid": t.get("pid"), "position": rank, "waitedS": round(max(0.0, now - (t.get("queuedAt") or now)), 1), "stopped": bool(row and row["stat"].startswith("T"))})
+    sample = sample_system(env)
+    _, reason = admit(sample, holders, settings, now, read_last_admit(qdir))
+    report = {
+        "holders": len(holders), "max": effective_max(settings, holders), "load1": round(sample.load1, 2), "cores": sample.cores,
+        "loadPerCore": round(sample.load1 / max(sample.cores, 1), 2), "memory": sample.mem, "reason": reason, "running": running, "waiting": waiting,
+    }
+    if as_json:
+        print(json.dumps(report, indent=2))
+        return 0
+    print("ocs lock: %d holding (limit %d), %d waiting; load %.2f over %d cores (%.2f per core), memory %s; a new run would get: %s" % (
+        report["holders"], report["max"], len(waiting), sample.load1, sample.cores, report["loadPerCore"], {1: "normal", 2: "warn", 4: "critical"}.get(sample.mem, sample.mem), reason))
+    for r in running:
+        flags = (" overran" if r["overran"] else "") + (" stopped" if r["stopped"] else "") + (" possibly stuck" if r["possiblyStuck"] else "")
+        print("  running %s  %s  (%s, pid %s)  %s %ds  cpu %.2f cores now, %.1fs total, %d procs%s" % (
+            r["ticket"], r["label"], r["repo"], r["pid"], r["state"], r["elapsedS"], r["recentCpu"], r["cpuTimeS"], r["members"], flags))
+        if r["possiblyStuck"] or r["stopped"]:
+            print("      to free its slot: ocs lock release %s" % r["ticket"])
+    for w in waiting:
+        print("  waiting %d. %s  %s  (pid %s)  %ds%s" % (w["position"], w["ticket"], w["label"], w["pid"], w["waitedS"], "  STOPPED: ocs lock release %s" % w["ticket"] if w["stopped"] else ""))
+    return 0
+
+
+def cmd_release(args, env):
+    if len(args) != 1 or args[0].startswith("-"):
+        say("ocs lock: release takes one ticket name\n" + USAGE)
+        return 2
+    qdir = queue_dir(env)
+    if not os.path.isdir(qdir) or not os.access(qdir, os.W_OK):
+        say("ocs lock: release refused: the queue directory %s is not available" % qdir)
+        return 1
+    want = args[0]
+    own = env.get("OCS_LOCK_HELD")
+    try:
+        with flocked(qdir):
+            names = [n for n in sorted(os.listdir(qdir)) if TICKET_RE.match(n)]
+            matches = [n for n in names if n == want or n.startswith(want)]
+            if len(matches) != 1:
+                say("ocs lock: release refused: %s matches %d tickets" % (want, len(matches)))
+                return 1
+            name = matches[0]
+            if own and os.path.basename(own) == name:
+                say("ocs lock: release refused: %s is the ticket of the run this one is inside" % name)
+                return 1
+            try:
+                with open(os.path.join(qdir, name)) as fh:
+                    ticket = json.load(fh)
+            except (OSError, ValueError):
+                ticket = {}
+            os.unlink(os.path.join(qdir, name))
+            log_event(qdir, name, os.getpid(), "released by hand label=%s releaser=%d" % (json.dumps(ticket.get("label")), os.getpid()))
+    except (QueueUnavailable, OSError) as err:
+        say("ocs lock: release refused: queue unavailable (%s)" % err)
+        return 1
+    pgid = ticket.get("pgid")
+    print("released %s: %s (pid %s, pgid %s)" % (name, ticket.get("label"), ticket.get("pid"), pgid))
+    if pgid:
+        print("the process was not signalled; to stop it: kill -INT -%s" % pgid)
+    else:
+        print("the process was not signalled")
+    return 0
+
+
+# ---------------------------------------------------------------------------
 # Command line.
 
 USAGE = """usage: ocs lock [--label TEXT] -- <command> [args...]
@@ -834,9 +1088,10 @@ def main(args):
     if args[0] in ("-h", "--help"):
         print(USAGE)
         return 0
-    if args[0] in ("status", "release"):
-        say("ocs lock: %s is not available in this build" % args[0])
-        return 2
+    if args[0] == "status":
+        return cmd_status(args[1:], env)
+    if args[0] == "release":
+        return cmd_release(args[1:], env)
     label = None
     rest = list(args)
     command = None

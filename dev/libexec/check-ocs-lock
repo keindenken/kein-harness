@@ -704,6 +704,331 @@ def case_nesting_without_var(lock):
         box.close()
 
 
+# ---------------------------------------------------------------------------
+# B2: admission, settings across callers, status and release.
+
+SEAM_FREE = "1 10 1"
+
+
+def status_json(box, **env):
+    res = box.run(["status", "--json"], timeout=20, OCS_LOCK_STATUS_SAMPLE="1", **env)
+    try:
+        return json.loads(res.out)
+    except ValueError:
+        ok(False, "status --json printed JSON (rc=%r, out=%r, err=%r)" % (res.rc, res.out[:200], res.err[:200]))
+        return {"holders": -1, "running": [], "waiting": []}
+
+
+@case("b2.1", "admission")
+def case_admit_table(lock):
+    S = lock.Sample
+
+    def cfg(**kw):
+        c = dict(lock.DEFAULTS)
+        c.update(kw)
+        return c
+
+    now = 1000000.0
+    rows = [
+        (S(9, 10, 1), [{"max": 2}], cfg(max=2, settle=0), 0, (False, "load")),
+        (S(9, 10, 4), [], cfg(), 0, (True, "empty")),
+        (S(1, 10, 4), [{"max": 2}], cfg(max=2, settle=0), 0, (False, "memory critical")),
+        (S(1, 10, 1), [{"max": 2}], cfg(max=2, settle=60), now - 5, (False, "settling")),
+        (S(1, 10, 1), [{"max": 1}], cfg(max=2, settle=0), 0, (False, "at max")),
+        (S(1, 10, 2), [{"max": 2}], cfg(max=2, settle=0), 0, (False, "memory warn")),
+        (S(1, 10, 1), [{"max": 2}], cfg(max=2, settle=0), 0, (True, "room")),
+        (S(7.4, 10, 1), [{"max": 2}], cfg(max=2, settle=0), 0, (True, "room")),
+        (S(7.5, 10, 1), [{"max": 2}], cfg(max=2, settle=0), 0, (False, "load")),
+        (S(1, 10, 1), [{"max": 3}, {"max": 3}], cfg(max=2, settle=0), 0, (False, "at max")),
+        (S(1, 10, 1), [{"max": 2}], cfg(max=2, settle=60), now - 61, (True, "room")),
+    ]
+    for sample, holders, settings, last, want in rows:
+        got = lock.admit(sample, holders, settings, now, last)
+        ok(got == want, "b2.1 admit(%s, %s holders, max=%s, settle=%s, last=%s) = %r, want %r" % (tuple(sample), len(holders), settings["max"], settings["settle"], last, got, want))
+    # No path admits past the signals while anything holds.
+    for load in (0, 3, 7.5, 9, 20):
+        for mem in (1, 2, 4):
+            got, _ = lock.admit(S(load, 10, mem), [{"max": 5}], cfg(max=5, settle=0), now, 0)
+            ok(got == (mem == 1 and load / 10 < 0.75), "b2.1 holders present: load %s mem %s admitted=%s" % (load, mem, got))
+
+
+@case("b2.2", "admission")
+def case_admit_integration(lock):
+    box = Box("b2.2")
+    try:
+        free = {"OCS_LOCK_TEST_SAMPLE": SEAM_FREE, "OCS_LOCK_SETTLE": "0", "OCS_LOCK_MAX": "2"}
+        holder = box.spawn(["--", "sleep", "4"], **free)
+        ok(until(lambda: holding(box), 8), "b2.2: a holder holds")
+        marker = box.dir / "second"
+        res = box.run(["--", "sh", "-c", "echo x > $F"], F=marker, timeout=6, **free)
+        ok(res.rc == 0 and res.elapsed < 2.6 and holder.poll() is None, "b2.2: at low load a second run starts while the first holds (rc=%r, %.1fs)" % (res.rc, res.elapsed))
+        box.finish(holder, 8)
+
+        busy = dict(free, OCS_LOCK_TEST_SAMPLE="9 10 1")
+        marker2 = box.dir / "third"
+        holder = box.spawn(["--", "sleep", "4"], **busy)
+        ok(until(lambda: holding(box), 8), "b2.2: a holder holds again")
+        waiter = box.spawn(["--", "sh", "-c", "echo x > $F"], F=marker2, **busy)
+        time.sleep(2.5)
+        ok(waiter.poll() is None and not marker2.exists(), "b2.2: at high load the second run waits")
+        box.finish(holder, 8)
+        res = box.finish(waiter, 8)
+        ok(res.rc == 0 and marker2.exists(), "b2.2: and runs once the first ends")
+    finally:
+        box.close()
+    box = Box("b2.2b")
+    try:
+        settle = {"OCS_LOCK_TEST_SAMPLE": SEAM_FREE, "OCS_LOCK_SETTLE": "30", "OCS_LOCK_MAX": "2"}
+        holder = box.spawn(["--", "sleep", "4"], **settle)
+        ok(until(lambda: holding(box), 8), "b2.2: a holder holds under settle 30")
+        waiter = box.spawn(["--", "true"], **settle)
+        ok(wait_queued(box, 2), "b2.2: the second run queued")
+        time.sleep(1.5)
+        ok(waiter.poll() is None, "b2.2: a run started within the settle interval waits")
+        report = status_json(box, **settle)
+        ok(report.get("reason") == "settling", "b2.2: status reports settling, got %r" % report.get("reason"))
+        box.finish(holder, 8)
+        waiter.kill()
+        waiter.wait()
+    finally:
+        box.close()
+
+
+@case("b2.3", "admission")
+def case_strict_holder(lock):
+    box = Box("b2.3")
+    try:
+        seam = {"OCS_LOCK_TEST_SAMPLE": SEAM_FREE, "OCS_LOCK_SETTLE": "0"}
+        holder = box.spawn(["--", "sleep", "4"], OCS_LOCK_MAX="1", OCS_LOCK_EXPRESS="0", **seam)
+        ok(until(lambda: holding(box), 8), "b2.3: the strict holder holds")
+        marker = box.dir / "second"
+        waiter = box.spawn(["--", "sh", "-c", "echo x > $F"], F=marker, OCS_LOCK_MAX=None, OCS_LOCK_EXPRESS=None, **seam)
+        time.sleep(2)
+        ok(waiter.poll() is None and not marker.exists(), "b2.3: a caller with default settings waits behind a strict holder")
+        report = status_json(box, OCS_LOCK_MAX=None, OCS_LOCK_EXPRESS=None, **seam)
+        ok(report.get("reason") == "at max" and report.get("max") == 1, "b2.3: status reports at max with the holder's max binding, got %r/%r" % (report.get("reason"), report.get("max")))
+        box.finish(holder, 8)
+        res = box.finish(waiter, 8)
+        ok(res.rc == 0 and marker.exists(), "b2.3: the caller is admitted once the strict holder ends")
+    finally:
+        box.close()
+
+
+BUSY = "import time\nend = time.time() + %d\nwhile time.time() < end: pass"
+
+
+@case("b2.4", "status")
+def case_status_figures(lock):
+    box = Box("b2.4")
+    try:
+        busy = box.spawn(["--", "python3", "-c", BUSY % 7])
+        ok(until(lambda: holding(box), 8), "b2.4: the busy holder holds")
+        waiter = box.spawn(["--", "true"])
+        ok(wait_queued(box, 2), "b2.4: a waiter queued")
+        report = status_json(box)
+        run = (report["running"] or [{}])[0]
+        ok(run.get("elapsedS", 0) > 0 and run.get("recentCpu", 0) >= 0.5, "b2.4: a CPU-busy holder reports elapsedS > 0 and recentCpu >= 0.5, got %r" % run)
+        for key in ("holders", "max", "load1", "cores", "loadPerCore", "memory", "reason"):
+            ok(key in report, "b2.4: status --json has %s" % key)
+        ok(report.get("holders") == 1 and len(report.get("waiting", [])) == 1, "b2.4: holders 1 and one waiter, got %r/%r" % (report.get("holders"), len(report.get("waiting", []))))
+        human = box.run(["status"], timeout=20, OCS_LOCK_STATUS_SAMPLE="1")
+        ok(run.get("ticket", "?") in human.out and "waiting" in human.out, "b2.4: the human status names the holder and the waiter")
+        busy.kill()
+        waiter.kill()
+        box.finish(busy, 5)
+        box.finish(waiter, 5)
+    finally:
+        box.close()
+    box = Box("b2.4b")
+    try:
+        idle = box.spawn(["--", "sleep", "5"])
+        ok(until(lambda: holding(box), 8), "b2.4: the sleeping holder holds")
+        report = status_json(box)
+        run = (report["running"] or [{}])[0]
+        ok(run.get("recentCpu", 1) < 0.05, "b2.4: a sleeping holder reports recentCpu < 0.05, got %r" % run.get("recentCpu"))
+        box.finish(idle, 8)
+    finally:
+        box.close()
+
+
+@case("b2.5", "status")
+def case_detached_descendants(lock):
+    box = Box("b2.5")
+    try:
+        parent = (
+            "import subprocess, sys\n"
+            "p = subprocess.Popen([sys.executable, '-c', %r], start_new_session=True)\n"
+            "p.wait()\n" % (BUSY % 6)
+        )
+        holder = box.spawn(["--", "python3", "-c", parent])
+        ok(until(lambda: holding(box), 8), "b2.5: the holder holds")
+        time.sleep(1)
+        report = status_json(box)
+        run = (report["running"] or [{}])[0]
+        ok(run.get("recentCpu", 0) >= 0.5, "b2.5: a busy grandchild in a new session counts through the ppid tree, got %r" % run.get("recentCpu"))
+        ok(run.get("members", 0) >= 2, "b2.5: the tree has the parent and the grandchild (members %r)" % run.get("members"))
+        holder.kill()
+        box.finish(holder, 5)
+    finally:
+        box.close()
+
+
+@case("b2.6", "status")
+def case_stopped_and_stuck(lock):
+    box = Box("b2.6")
+    try:
+        holder = box.spawn(["--", "sleep", "30"])
+        ok(until(lambda: holding(box), 8), "b2.6: the holder holds")
+        pgid = box.ticket(box.tickets()[0])["pgid"]
+        os.kill(pgid, signal.SIGSTOP)
+        time.sleep(0.5)
+        run = (status_json(box)["running"] or [{}])[0]
+        ok(run.get("stopped") is True, "b2.6: a holder whose child is stopped shows stopped: true, got %r" % run.get("stopped"))
+        os.kill(pgid, signal.SIGCONT)
+        holder.kill()
+        box.finish(holder, 5)
+    finally:
+        box.close()
+    box = Box("b2.6b")
+    try:
+        argv = ["sleep", "8"]
+        key = lock.make_key(os.path.realpath(box.dir), argv)
+        box.q.mkdir()
+        (box.q / "history.jsonl").write_text(json.dumps({"key": key, "durationS": 1, "exit": 0, "signal": None, "forwarded": False, "express": False, "overran": False, "released": False}) + "\n")
+        holder = box.spawn(["--"] + argv)
+        ok(until(lambda: holding(box), 8), "b2.6: the sleeping holder holds")
+        time.sleep(2.2)
+        waiter = box.spawn(["--", "true"])
+        ok(wait_queued(box, 2), "b2.6: a waiter queued")
+        run = (status_json(box)["running"] or [{}])[0]
+        ok(run.get("possiblyStuck") is True, "b2.6: a sleeping holder past every duration in its history is possibly stuck, got %r" % run)
+        ok(waiter.poll() is None, "b2.6: the label is advisory: the waiter still waits")
+        holder.kill()
+        waiter.kill()
+        box.finish(holder, 5)
+        box.finish(waiter, 5)
+    finally:
+        box.close()
+
+
+@case("b2.7", "status")
+def case_status_clears(lock):
+    box = Box("b2.7")
+    try:
+        name = box.seed(1, pid=dead_pid(), started=1000000000, state="held")
+        res = box.run(["status"], timeout=20, OCS_LOCK_STATUS_SAMPLE="1")
+        ok(res.rc == 0 and not (box.q / name).exists(), "b2.7: one status call clears a dead ticket with no waiter present (rc=%r)" % res.rc)
+        ok(name not in res.out, "b2.7: and does not list it")
+    finally:
+        box.close()
+
+
+@case("b2.8", "status")
+def case_inverted_order(lock):
+    box = Box("b2.8")
+    try:
+        seam = {"OCS_LOCK_MAX": "1", "OCS_LOCK_EXPRESS": "0", "OCS_LOCK_TEST_SAMPLE": SEAM_FREE, "OCS_LOCK_SETTLE": "0"}
+        outer, fb, fa = box.dir / "outer.lock", box.dir / "b-done", box.dir / "a-ran"
+        outer.mkdir()
+        holder_b = box.spawn(["--", "sh", "-c", "until mkdir $L; do sleep 0.5; done; rmdir $L; echo B-done > $FB"], L=outer, FB=fb, **seam)
+        ok(until(lambda: holding(box), 8), "b2.8: B holds the slot and waits for the outer lock")
+        b_name = box.tickets()[0]
+        run_a = box.spawn(["--", "sh", "-c", "echo A-ran > $FA"], FA=fa, **seam)
+        time.sleep(5)
+        ok(run_a.poll() is None and not fa.exists(), "b2.8: A waits for 5 s without being admitted: the deadlock exists")
+        res = box.run(["release", b_name], timeout=8, **seam)
+        ok(res.rc == 0 and "kill -INT -" in res.out and "not signalled" in res.out, "b2.8: release exits 0 and prints the pgid and the kill hint (rc=%r, %r)" % (res.rc, res.out))
+        res_a = box.finish(run_a, 6)
+        ok(res_a.rc == 0 and fa.exists() and res_a.elapsed < 8, "b2.8: A is then admitted (rc=%r)" % res_a.rc)
+        ok(not fb.exists(), "b2.8: B was not signalled")
+        outer.rmdir()
+        box.finish(holder_b, 8)
+        ok(slurp(fb).strip() == "B-done", "b2.8: B finishes by itself once the outer lock is free")
+        ok(any(e.get("released") is True for e in box.history()), "b2.8: B's history entry has released: true")
+    finally:
+        box.close()
+
+
+@case("b2.9", "status")
+def case_release_refusals(lock):
+    box = Box("b2.9")
+    try:
+        box.seed(1, "aaaaaaaa", pid=1)
+        box.seed(2, "bbbbbbbb", pid=1)
+        ok(box.run(["release", "9999999999"], timeout=6).rc == 1, "b2.9: an unknown name exits 1")
+        ok(box.run(["release", "00000000"], timeout=6).rc == 1 and len(box.tickets()) == 2, "b2.9: an ambiguous prefix exits 1 and removes nothing")
+        ok(box.run(["release"], timeout=6).rc == 2, "b2.9: no name is a usage error")
+    finally:
+        box.close()
+    box = Box("b2.9b")
+    try:
+        ocs = KEIN_ROOT / "bin" / "ocs"
+        script = '"$OCS" lock release "$(basename "$OCS_LOCK_HELD")"; echo $? > $D/rc; ls $Q | grep -c "[.]json$" > $D/count'
+        res = box.run(["--", "sh", "-c", script], OCS=ocs, D=box.dir, Q=box.q, timeout=10)
+        ok(slurp(box.dir / "rc").strip() == "1" and slurp(box.dir / "count").strip() == "1", "b2.9: releasing the ticket of the enclosing run exits 1 and leaves it (rc=%s count=%s)" % (slurp(box.dir / "rc").strip(), slurp(box.dir / "count").strip()))
+    finally:
+        box.close()
+
+
+@case("b2.10", "status")
+def case_released_waiter(lock):
+    box = Box("b2.10")
+    try:
+        holder = box.spawn(["--", "sleep", "5"])
+        ok(until(lambda: holding(box), 8), "b2.10: a holder holds")
+        marker = box.dir / "ran"
+        waiter = box.spawn(["--", "sh", "-c", "echo x > $F"], F=marker)
+        ok(wait_queued(box, 2), "b2.10: the waiter queued")
+        waiting = [n for n in box.tickets() if box.ticket(n)["state"] == "waiting"][0]
+        ok(box.run(["release", waiting], timeout=8).rc == 0, "b2.10: release of a waiter exits 0")
+        res = box.finish(waiter, 6)
+        ok(res.rc == 0 and marker.exists() and holder.poll() is None, "b2.10: the released waiter runs unqueued while the holder still holds")
+        ok("ticket released by hand" in res.err, "b2.10: and says so (%r)" % res.err.strip()[-120:])
+        box.finish(holder, 8)
+    finally:
+        box.close()
+
+
+@case("b2.11", "status")
+def case_stopped_head(lock):
+    box = Box("b2.11")
+    try:
+        holder = box.spawn(["--", "sleep", "3"])
+        ok(until(lambda: holding(box), 8), "b2.11: a holder holds")
+        head = box.spawn(["--", "true"])
+        ok(wait_queued(box, 2), "b2.11: the head waiter queued")
+        head.send_signal(signal.SIGSTOP)
+        time.sleep(0.3)
+        head_name = [n for n in box.tickets() if box.ticket(n)["state"] == "waiting"][0]
+        marker = box.dir / "second"
+        second = box.spawn(["--", "sh", "-c", "echo x > $F"], F=marker)
+        ok(wait_queued(box, 3), "b2.11: the second waiter queued")
+        box.finish(holder, 8)
+        time.sleep(2.5)
+        ok(second.poll() is None and not marker.exists(), "b2.11: nothing behind a stopped head is admitted")
+        report = status_json(box)
+        flags = [w for w in report["waiting"] if w["ticket"] == head_name]
+        ok(flags and flags[0]["stopped"] is True, "b2.11: status marks the head stopped")
+        ok(until(lambda: head_name in slurp(second.err_path) and "ocs lock release" in slurp(second.err_path), 4), "b2.11: the second waiter's note names the head's ticket and ocs lock release (%r)" % slurp(second.err_path)[-200:])
+        ok(box.run(["release", head_name], timeout=8).rc == 0, "b2.11: releasing the head")
+        res = box.finish(second, 6)
+        ok(res.rc == 0 and marker.exists(), "b2.11: admits the second waiter")
+        head.send_signal(signal.SIGCONT)
+        box.finish(head, 8)
+    finally:
+        box.close()
+
+
+@case("b2.12", "admission")
+def case_no_machine_numbers(lock):
+    want = {"max": 2, "load_per_core": 0.75, "settle": 60.0, "grace": 30.0, "express": 1, "express_load_per_core": 1.0, "mem_psi": 10.0, "group_wait": 10.0, "status_sample": 2.0}
+    ok(dict(lock.DEFAULTS) == want, "b2.12: the defaults equal the plan's D4, D5, D6 and D7 tables, got %r" % (lock.DEFAULTS,))
+    source = slurp(LOCK)
+    for needle in ("descvi", "hw.logicalcpu"):
+        ok(needle not in source.lower(), "b2.12: the source never names %s" % needle)
+    ok("os.cpu_count()" in source and "os.getloadavg()" in source, "b2.12: cores and load come from the OS at run time")
+
+
 def main(argv):
     only = None
     if "--list" in argv:
