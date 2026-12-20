@@ -202,6 +202,15 @@ allow "the lead spawning an executor"           lead Agent subagent_type kein:ex
 allow "the lead invoking kein:execute"          lead Skill skill kein:execute
 allow "the lead running ocs team"               lead Bash command 'ocs team codex --agent executor'
 allow "the lead running a workflow"             lead Workflow "" ""
+
+# `ocs toss` launches a session in a new worktree, so it is a dispatch like `ocs team`; `toss.sh`, the script behind it and the toss skill, is refused by its basename.
+refuse "a worker running ocs toss"              sub Bash command 'ocs toss x.md -x'
+refuse "a worker running ocs toss through sh -c" sub Bash command "sh -c 'ocs toss x.md -x'"
+refuse "a worker running toss.sh through sh"    sub Bash command 'sh plugin/skills/toss/scripts/toss.sh x.md -x'
+refuse "a worker running libexec ocs-toss"      sub Bash command 'plugin/libexec/ocs-toss x.md -x'
+allow "the lead running ocs toss"               lead Bash command 'ocs toss x.md -x'
+allow "a worker reading ocs-toss"               sub Bash command 'cat plugin/libexec/ocs-toss'
+allow "a worker reading toss.sh"                sub Bash command 'sed -n 1,80p plugin/skills/toss/scripts/toss.sh'
 allow "a lead started with --agent spawning"    agent-flag Agent subagent_type kein:executor
 allow "a lead started with --agent on execute"  agent-flag Skill skill kein:execute
 

@@ -1,0 +1,8 @@
+#!/usr/bin/env sh
+#: Hand a document to a new Orca worktree and launch a session on it, the same script `/kein:toss` runs. Usage: ocs toss <document> [options of /kein:toss]; a subagent is refused.
+#
+# `/kein:toss` is a skill only the user starts, so the lead of a run that needs a child session (an execute run's worktree lane) had no way to reach `toss.sh`. This runs the very script the skill runs, so its arguments, output and exit status pass through unchanged and a run's lead and the user get one behaviour.
+# `hooks/spawn-guard.py` refuses it to a subagent, as it refuses `ocs team` and `ocs ask`: a worker that launched a session would put work outside the lead's map of who owns what.
+set -eu
+
+exec sh "$KEIN_ROOT/skills/toss/scripts/toss.sh" "$@"

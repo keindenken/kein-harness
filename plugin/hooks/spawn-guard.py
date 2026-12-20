@@ -8,7 +8,7 @@ Scope is `agent_id`, which a subagent's tool events carry and the lead's do not 
 - `Agent` or `Task` for any type but a lookup role. An omitted `subagent_type` is general-purpose, which writes.
 - `Skill` for any kein skill not listed as non-dispatching, so a skill added later is refused until someone classifies it; `kein-dev bump-version` refuses to release while one is unclassified. A kein skill is `kein:<name>`, or a bare `<name>` that this plugin's `skills/` holds, since the hook sees the literal the model wrote. Every other skill passes: a role such as `designer` loads skills as reference, which is why `disallowedTools: Skill` in role frontmatter was never an option, and a skill that dispatches still has to go through `Agent` or `ocs`.
 - `Workflow`, which fans out by definition.
-- `ocs team`, `ocs ask` and `ocs cleanroom` in a Bash command, including inside `sh -c` and `eval`, which start a worker.
+- `ocs team`, `ocs ask`, `ocs cleanroom` and `ocs toss` in a Bash command, including inside `sh -c` and `eval`, which start a worker. `ocs toss` launches a whole session in a new worktree, and `toss.sh`, the script behind it and the `/kein:toss` skill, is refused by its basename for the same reason.
 
 A Bash command the check above flags is still allowed when it is a plain read of those files, so a worker can `cat`, `grep` or `sed -n 1,80p` an `ocs` script to see what it does. The test is an allow-list and not a list of readers to trust, because three earlier attempts at the second shape each let real dispatch through: a list of what a reader must not do loses to the next form nobody listed, while a list of the only shapes that pass leaves an unforeseen form on the refusing side. A flagged command passes only when all of this holds, and any parse failure refuses:
 
@@ -94,9 +94,11 @@ def _dispatches_in(tokens: list[str], depth: int) -> list[str]:
     hits = []
     for i, token in enumerate(tokens):
         name = os.path.basename(token)
-        if name in ("ocs-team", "ocs-ask", "ocs-cleanroom"):
+        if name in ("ocs-team", "ocs-ask", "ocs-cleanroom", "ocs-toss"):
             hits.append(name.replace("-", " "))
-        elif name == "ocs" and i + 1 < len(tokens) and tokens[i + 1] in ("team", "ask", "cleanroom"):
+        elif name == "toss.sh":
+            hits.append("toss.sh")
+        elif name == "ocs" and i + 1 < len(tokens) and tokens[i + 1] in ("team", "ask", "cleanroom", "toss"):
             hits.append(f"ocs {tokens[i + 1]}")
         elif depth < 2 and name in SHELLS:
             # The command string of `eval`, or of `sh -c` found by a short-option cluster so `--norc` is not taken for it, is a command too.

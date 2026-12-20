@@ -17,6 +17,7 @@ TOSS = ROOT / "skills" / "toss" / "scripts" / "toss.sh"
 TOSS_SKILL = ROOT / "skills" / "toss" / "SKILL.md"
 RALPLAN = ROOT / "skills" / "ralplan" / "scripts" / "state.py"
 REPORT_BACK = ROOT / "libexec" / "ocs-report-back"
+OCS_TOSS = ROOT / "libexec" / "ocs-toss"
 OCS = ROOT / "bin" / "ocs"
 SCRIPT_NAME = "check-toss"
 failures = []
@@ -913,6 +914,40 @@ def section_report_back():
         fail(f"plugin/bin holds {sorted(entry.name for entry in (ROOT / 'bin').iterdir())}, not only ocs")
 
 
+def section_ocs_toss():
+    # `ocs toss` runs toss.sh itself, so a run's lead reaches the script the skill runs: same lines, same exit, whatever the arguments.
+    path = f"{{stub}}{os.pathsep}/usr/bin{os.pathsep}/bin"
+
+    def via_ocs(env, *args):
+        return subprocess.run(["sh", str(OCS), "toss", *args], cwd=str(env.repo), env={**env.environ(), "PATH": path.format(stub=env.stub), "CLAUDE_PLUGIN_ROOT": str(ROOT)}, capture_output=True, text=True)
+
+    def settled(env, result):
+        return (result.returncode, normalized(env, result.stdout), normalized(env, result.stderr))
+
+    direct_env, ocs_env = Env("ocs-toss-direct"), Env("ocs-toss-ocs")
+    direct = direct_env.toss("-x", PLAN)
+    through = via_ocs(ocs_env, "-x", PLAN)
+    expect("ocs toss -x", through, 0)
+    if "worktree:" not in through.stdout or "handle:" not in through.stdout:
+        fail(f"ocs toss -x printed {through.stdout!r}, with no worktree: and handle: lines")
+    if settled(direct_env, direct) != settled(ocs_env, through):
+        fail(f"ocs toss -x differs from toss.sh called directly: {settled(ocs_env, through)!r} against {settled(direct_env, direct)!r}")
+    if len(ocs_env.calls()) != len(direct_env.calls()):
+        fail(f"ocs toss -x made {len(ocs_env.calls())} orca calls, toss.sh {len(direct_env.calls())}")
+    bogus_direct, bogus_ocs = Env("ocs-toss-bogus-direct"), Env("ocs-toss-bogus-ocs")
+    expected = bogus_direct.toss("--bogus")
+    got = via_ocs(bogus_ocs, "--bogus")
+    expect("ocs toss --bogus", got, 2)
+    if settled(bogus_direct, expected) != settled(bogus_ocs, got):
+        fail(f"ocs toss --bogus differs from toss.sh called directly: {settled(bogus_ocs, got)!r} against {settled(bogus_direct, expected)!r}")
+    if bogus_ocs.calls():
+        fail(f"ocs toss --bogus asked orca for {bogus_ocs.calls()}")
+    if not re.search(r"^#: .*toss", OCS_TOSS.read_text(), re.MULTILINE):
+        fail("ocs-toss has no first `#:` summary line naming toss")
+    helped = subprocess.run(["sh", str(OCS), "help"], cwd=str(ocs_env.repo), env={**ocs_env.environ(), "PATH": path.format(stub=ocs_env.stub), "CLAUDE_PLUGIN_ROOT": str(ROOT)}, capture_output=True, text=True)
+    expect("ocs help", helped, 0, "toss", stream="stdout")
+
+
 SECTIONS = [
     ("modes", section_modes),
     ("bundling", section_bundling),
@@ -923,6 +958,7 @@ SECTIONS = [
     ("worktree-options", section_worktree_options),
     ("in", section_in),
     ("report-back", section_report_back),
+    ("ocs-toss", section_ocs_toss),
     ("toss-marker", section_toss_marker),
 ]
 

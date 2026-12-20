@@ -26,6 +26,7 @@ ocs <command> [args...]
 | [`state`](#ocs-state) | Run a workflow's state machine. |
 | [`state-dir`](#ocs-state-dir) | Print (and create) a kein state directory for the current project. |
 | [`team`](#ocs-team) | Add one supervised teammate from another vendor's CLI as a canonical role. |
+| [`toss`](#ocs-toss) | Hand a document to a new Orca worktree and launch a session on it, the same script `/kein:toss` runs. |
 | [`validate`](#ocs-validate) | Validate a workflow artifact. |
 
 알 수 없는 명령은 사용법 텍스트를 stderr에 출력하고 1로 종료합니다.
@@ -117,6 +118,16 @@ ocs team close <run-dir> [--discard]
 - `reports/<run name>.md`, 워커가 쓰고 명령이 경로를 출력하는 보고서. 이 파일이 산출물입니다. 레인의 보고서는 남겨 둘 가치가 있는 기록이므로 임시 디렉터리인 `runs/` 아래에 두지 않습니다.
 
 `ocs ask`와 달리 `ocs team`에는 trace 플래그가 없으며 항상 런 디렉터리를 기록합니다.
+
+### ocs toss
+
+```sh
+ocs toss <document> [-f | -r | -x | -rx] [-l] [--in <worktree>] [--model <model>[:<effort>]] [--name <name>] [--branch <name>] [--issue <number>] [--base <ref>] [--flags '<flags>'] [--here]
+```
+
+`/kein:toss` 뒤에 있는 스크립트 `scripts/toss.sh`를 인자 그대로 실행하며, 출력과 종료 상태도 그대로 돌아옵니다. 옵션과 스크립트가 하는 일은 [toss](skills.md#toss)에 있습니다. `/kein:toss`는 사용자만 시작하는 스킬이므로, 이 명령은 execute 런의 리드가 같은 스크립트에 닿는 길입니다. 작업 하나를 자기 워크트리의 자식 세션에 넘길 때 씁니다([워크플로](../guides/workflows.md#워크트리-레인)를 참고하십시오).
+
+서브에이전트는 이 명령을 쓸 수 없습니다. 스폰 가드가 `ocs toss`, `ocs-toss`, 그리고 모든 `toss.sh`를 워커에게 거부하며, `ocs team`과 `ocs ask`를 거부하는 것과 같습니다. 워커가 세션을 띄우면 리드가 파악하는 작업 소유 지도 밖에 작업이 생기기 때문입니다. 그 파일들을 읽기만 하는 것은 계속 허용됩니다.
 
 ### ocs doctor
 

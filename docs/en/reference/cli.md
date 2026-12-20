@@ -26,6 +26,7 @@ ocs <command> [args...]
 | [`state`](#ocs-state) | Run a workflow's state machine. |
 | [`state-dir`](#ocs-state-dir) | Print (and create) a kein state directory for the current project. |
 | [`team`](#ocs-team) | Add one supervised teammate from another vendor's CLI as a canonical role. |
+| [`toss`](#ocs-toss) | Hand a document to a new Orca worktree and launch a session on it, the same script `/kein:toss` runs. |
 | [`validate`](#ocs-validate) | Validate a workflow artifact. |
 
 An unknown command prints the usage text to stderr and exits 1.
@@ -117,6 +118,16 @@ It writes, under the state directory of the worker's worktree:
 - `reports/<run name>.md`, the report the worker writes and the command prints the path of. That file is the deliverable. A lane's report is a record worth keeping, which is why it is not under the transient `runs/`.
 
 Unlike `ocs ask`, `ocs team` has no trace flag: it always records the run directory.
+
+### ocs toss
+
+```sh
+ocs toss <document> [-f | -r | -x | -rx] [-l] [--in <worktree>] [--model <model>[:<effort>]] [--name <name>] [--branch <name>] [--issue <number>] [--base <ref>] [--flags '<flags>'] [--here]
+```
+
+Runs `scripts/toss.sh`, the script behind `/kein:toss`, with its arguments, and its output and exit status come back unchanged. The options and what the script does are in [toss](skills.md#toss). `/kein:toss` is a skill only you start, so this command is how the lead of an execute run reaches the same script, to hand a task to a child session in its own worktree (see [Workflows](../guides/workflows.md#worktree-lanes)).
+
+A subagent is refused it. The spawn guard refuses `ocs toss`, `ocs-toss` and any `toss.sh` to a worker, as it refuses `ocs team` and `ocs ask`, because a worker that launched a session would put work outside the lead's map of who owns what. A plain read of those files stays allowed.
 
 ### ocs doctor
 
