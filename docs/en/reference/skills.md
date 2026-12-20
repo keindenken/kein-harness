@@ -90,6 +90,8 @@ Each review lane files its own report with `ocs state execute file-report`, and 
 
 It writes run state under `runs/execute/`, where each run's filed reports are under `lane-reports/`, and the executor, or under `--executor lead` (or `--lead`) the lead for a task it took itself, changes the code under review. It does not invoke `ralplan`.
 
+A lead run can also hand one delegated task to a child session in a worktree of its own, a worktree lane: `dispatch --lane-plan` records the intent and names the `ocs toss` command, `lane --toss-output` records the launch, and `lane --stopped` records that the lane's work will not be merged. A lane is accepted only once its branch is merged into the run's branch, and on the lead's own `submit` only once the child run has completed; `reconcile` lists each lane's child run and next step, and an aborted run's receipt lists the lanes it left. The child's run, started on a plan that carries `final-audit: parent`, closes with no final-audit lanes, because its audit is its parent's. See [Worktree lanes](../guides/workflows.md#worktree-lanes).
+
 ## findings
 
 `/kein-findings:findings`

@@ -90,6 +90,8 @@ waiver는 `waiver-lock` 훅이 잠급니다. 이 훅은 `/kein:cancel --complete
 
 `runs/execute/` 아래에 런 상태를 쓰며 각 런이 제출받은 보고서는 그 아래 `lane-reports/`에 있고, executor가, 또는 `--executor lead`(또는 `--lead`)에서 리드가 직접 맡은 작업이면 리드가 리뷰 대상 코드를 변경합니다. `ralplan`은 호출하지 않습니다.
 
+리드 런은 위임한 작업 하나를 자기 워크트리를 가진 자식 세션, 곧 워크트리 레인에 넘길 수도 있습니다. `dispatch --lane-plan`이 의도를 기록하고 `ocs toss` 명령을 알려 주며, `lane --toss-output`이 실행을 기록하고, `lane --stopped`는 레인의 작업을 머지하지 않기로 했다는 기록입니다. 레인은 그 브랜치가 런의 브랜치에 머지된 뒤에만 수락되고, 리드 자신의 `submit`으로 수락하려면 자식 런이 완료되어 있어야 합니다. `reconcile`은 레인마다 자식 런과 다음 단계를 보여 주고, 중단된 런의 영수증은 남긴 레인을 나열합니다. `final-audit: parent`가 있는 계획으로 시작한 자식 런은 감사가 부모의 것이므로 최종 감사 레인 없이 닫힙니다. [워크트리 레인](../guides/workflows.md#워크트리-레인)을 보십시오.
+
 ## findings
 
 `/kein-findings:findings`

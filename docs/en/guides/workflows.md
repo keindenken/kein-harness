@@ -57,6 +57,16 @@ Each reviewer files its own report to disk and the lead reads one summary line p
 
 `--reviewer claude|codex` and `--executor claude|codex` move lanes to Codex; `--executor lead` (or `--lead`) lets the lead implement a task itself, citing the files it read, from the task's scope or any file git tracks in the worktree, or delegate it to `kein:executor` with `--delegated-because <reason>`, and does not combine with `--executor codex`; `--review final|task` picks where the review sits and is fixed when the run starts: `final`, the default, accepts each task on the lead's own re-run and reviews the whole change in the final audit, and `task` reviews every task as described above. `--max-rounds <n>` bounds the blocked passes of the final audit; under `--review task` it caps correction rounds instead, and a task that reaches the cap with a `BLOCK` still open is reported to you rather than accepted.
 
+### Worktree lanes
+
+A lead run (`--executor lead`) can hand one task to a child session in a worktree of its own, which pays when the slice runs concurrently with the lead's own work and is large enough to outweigh a whole child run. The flow has three steps.
+
+1. **Setup.** Write a lane plan under the run's `lanes/` directory with `final-audit: parent`, the task's scope, completion condition and verification path, and the instruction to commit only the scope paths and never push or merge the branch. Commit whatever the child must start from. `ocs state execute dispatch <task> --delegated-because <reason> --lane-plan <path>` records the intent and prints the `ocs toss` command, which passes the run's `--review` on to the child; after the toss, `ocs state execute lane <task> --toss-output <file>` records the launch. The lead then ends its turn, because Orca delivers the child's report to an idle session only.
+2. **Waiting.** `ocs state execute reconcile` lists each lane's child run, its lifecycle and the next step, read from disk and git. A hibernated lead gets the child's report only when it is woken: click its pane, or close it and run `orca terminal create --command "claude --resume <id>"`.
+3. **Merge.** Once the child has completed, the lead merges its branch one lane at a time, runs the task's whole verification path on the merged tree, submits it, and accepts. A lane is never accepted with its branch unmerged unless the lead records `lane <task> --stopped`; its worktree and branch are removed only when the branch is merged, holds nothing beyond where it started, or its stop recorded `--discard`.
+
+The child's own run closes without final-audit lanes, since its audit is the lead's; the lead's final audit reads the whole merged change. `ocs toss` runs the same script as `/kein:toss`, and a subagent is refused it. The step-by-step rules are in the execute skill's `lanes.md`.
+
 ## fsd: the whole flow, unattended
 
 ```

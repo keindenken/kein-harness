@@ -41,6 +41,39 @@ A lead-implemented task's correction is the lead's or a fresh native Executor's.
 When the lead fixes a `REVISE` finding on its own task, this collides with the `fixed` disposition, where the lead reads the fixing diff: the author reads its own fix.
 No rule follows, because the final audit re-reads the whole change.
 
+### A worktree lane
+
+A worktree lane hands one delegated task to a child session in a worktree of its own, which runs its own `execute` on a lane plan. It pays only for a slice whose concurrency outweighs a whole child run's cost; in-worktree `kein:executor` delegation stays the default. It needs `--executor lead`, an Orca terminal (`ORCA_TERMINAL_HANDLE`) for the child's report to reach, and a run that is not itself a lane: lanes do not nest.
+
+- **The lane plan** is `<run dir>/lanes/<task>.md`, which carries:
+  - `final-audit: parent` and the `report-to:` line `toss.sh` adds, above its first `## ` heading;
+  - the task's scope, completion condition and verification path, and the repository instructions;
+  - the child's closing steps: commit only the scope paths, never `.agents/kein/runs/`, before `ocs report-back`, and never push or merge this branch.
+
+  Commit what the child must start from, because it starts from the last commit.
+- **Launching.**
+  1. `dispatch <task> --delegated-because <reason> --lane-plan <path>` records `worktree_lane {plan, plan_sha256}` and prints the toss command, which passes this run's `--review` to the child and writes `<run dir>/lanes/<task>.toss` only when the toss succeeded.
+  2. When `.toss` already exists, run `lane <task> --toss-output <file>` on it instead of tossing again; otherwise run the printed command first. `lane` records `worktree`, `branch`, `base_commit`, `handle` and `tossed_at`, and refuses a toss that reports to `none`.
+  3. End the turn: Orca delivers `report-to` mail only to an idle session.
+  4. A toss that failed leaves an empty `.toss` or a `.toss.part`; take `reconcile`'s failed-toss action, which names the worktree of this dispatch and not an earlier one still present.
+- **Waiting.** Run `reconcile` at every start or resume of a run holding lanes and on every nudge: its `lanes` list gives each lane's child run, lifecycle and `required_action`, read from disk and git and never from a transcript. When the child is `active` or `unstarted`, look for its `handle` with `orca terminal list --json`. A hibernated parent gets the mail only when woken: click the pane, or close it and run `orca terminal create --command "claude --resume <id>"`. When the terminal is gone, resume the child the same way, or abort its run with `ocs state execute abort <child state.json> --reason <text>`, salvage what it committed, and `lane --stopped`. An `unstarted` child has no run to abort: when its branch holds no commit beyond `base_commit`, remove the worktree under the removal rule, after which the lane reads `missing` and takes `lane --stopped`. A child alive but stuck shows nothing here; the owner reads its pane.
+- **A completed child,** once its report arrived or its handle is gone:
+  1. When `git log <base_commit>..<branch>` is empty, stage the scope paths in the child's worktree and commit them on the lane branch.
+  2. Take `reconcile`'s action: a branch changing paths outside the scope is stopped and parked with those paths named.
+  3. Merge, never while another task sits between `submit` and acceptance. When a merge moved HEAD under a reviewing task, run `git reset --merge ORIG_HEAD` before any other write, accept that task, then merge again.
+  4. A conflict inside the scope is resolved by the lead, the one exception to the rule that a delegated task's correction stays with an Executor, and the task then accepts only with `--verification`. A conflict outside the scope gets `git merge --abort`, `lane --stopped`, then `park` with the question.
+  5. Run the task's whole verification path on the merged tree and `submit` it.
+  6. Accept. Under `--review final`, `review <task>` alone takes `submit`'s run, and `--verification` carries a skipped record for an entry that cannot be run; under `--review task`, one fresh reviewer reads the merged slice. When the round opens a correction instead, record `lane --stopped` and correct as for any delegated task.
+  7. Remove the lane under the removal rule below. `orca worktree rm` refuses a tree with uncommitted tracked changes, which were never merged: pass `--force` only once nothing in them is wanted.
+- **The lane exemption.** A launched lane that is not stopped is accepted at round 0 on the lead's own `submit`, as a lead-implemented task is, only with its branch merged (the tip is not in `base_commit` and is in HEAD) and the child run `completed`; with the child in any other state the acceptance takes `--verification`, the verification path run on the merged tree. In both review modes no lane is accepted with its branch unmerged unless the lead recorded `lane --stopped`, and a stopped lane's acceptance takes `--verification`.
+- **A blocked or aborted child.** Answer it; or merge what it committed, or record that the work is dropped with `lane --stopped --discard`. After `lane --stopped`, remove the lane under the removal rule and either `park` the task or hand the rest to a native `kein:executor`. `park` of a launched lane is refused until it is stopped.
+- **The removal rule.** A lane's worktree and branch are removed only when the branch is merged, holds no commit beyond `base_commit`, or the stop recorded `--discard`, and only after the child's state is copied to `<run dir>/lanes/<task>.receipt.json`. A reviewing lane keeps both. `unpark` and `withdraw` refuse while a launched lane's worktree or branch is present.
+- **The final-audit package** names each copied `<run dir>/lanes/<task>.receipt.json`, so the auditors see what each child carried.
+- **The child side.** A run holding `audit_by: parent` opens its audit with `audit --verification` and closes without lanes: its final audit is the parent's, so a merge into the parent's run branch is not landing. It commits only its scope paths, per its project's instructions, never pushes or merges its branch whatever those instructions allow, and reports back as `tossed-run.md` says. If it aborts, its receipt keeps the plan as `input_reference`, which is how the parent finds it.
+- **Abort.** Aborting a run cancels it and stops no child, so before aborting a run with live lanes, stop each child and remove it under the removal rule. The aborted receipt, and stderr, name every launched lane not discarded as `{task_id, worktree, branch, handle}` with its `stopped` record.
+
+The shapes: `worktree_lane` on a task is `{plan, plan_sha256}`, then the launch fields all or none, then `stopped {at, reason, child_lifecycle, branch_tip[, discard]}`, and `audit_by` on the run is `parent`.
+
 ## The write-capable lane
 
 ```sh

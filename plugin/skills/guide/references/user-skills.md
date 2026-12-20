@@ -66,3 +66,4 @@ What it does: hands a requirements or plan document to a fresh Claude session in
 Reach for it when: a document is ready and the next stage should run in its own worktree and session while this one moves on.
 Arguments: `<requirements or plan path> [-f | -r | -x | -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [--branch <name>] [--issue <number>] [--base <ref>] [worktree name] [flags of the run]`
 Needs: Orca installed and running, which the script checks as `missing`, `down` or `ready`; an Orca terminal for the run's result to come back to this session.
+A lead run's own worktree lane reaches the same script as `ocs toss`, which a subagent is refused.

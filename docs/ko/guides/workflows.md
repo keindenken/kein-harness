@@ -57,6 +57,16 @@ Execute는 계획 또는 범위가 정해진 작업 브리프를 받습니다. �
 
 `--reviewer claude|codex`와 `--executor claude|codex`는 레인을 Codex로 옮깁니다. `--executor lead`(또는 `--lead`)는 리드가 읽은 파일(작업의 범위 안의 파일이나 워크트리에서 git이 추적하는 아무 파일)을 인용하며 작업을 직접 구현하거나 `kein:executor`에 `--delegated-because <reason>`으로 위임할 수 있게 하며, `--executor codex`와는 함께 쓸 수 없습니다. `--review final|task`는 리뷰가 놓일 자리를 고르며 런을 시작할 때 고정됩니다. 기본값 `final`은 리드가 직접 다시 실행한 검증으로 작업을 수락하고 변경 전체를 최종 감사에서 리뷰하며, `task`는 위의 설명대로 작업마다 리뷰합니다. `--max-rounds <n>`은 최종 감사의 막힌 패스 수를 제한하고, `--review task`에서는 대신 수정 라운드를 제한하며 상한에 이르렀는데도 `BLOCK`이 열려 있는 작업은 승인되지 않고 사용자에게 보고됩니다.
 
+### 워크트리 레인
+
+리드 런(`--executor lead`)은 태스크 하나를 자기 워크트리를 가진 자식 세션에 넘길 수 있습니다. 슬라이스가 리드 자신의 작업과 동시에 돌 수 있고 자식 런 하나의 비용을 넘길 만큼 클 때 득이 됩니다. 흐름은 세 단계입니다.
+
+1. **준비.** 런의 `lanes/` 디렉터리 아래에 레인 플랜을 씁니다. `final-audit: parent`, 태스크의 범위·완료 조건·검증 경로, 범위 경로만 커밋하고 브랜치를 push하거나 머지하지 말라는 지시를 담습니다. 자식이 출발점으로 삼을 것은 먼저 커밋합니다. `ocs state execute dispatch <task> --delegated-because <reason> --lane-plan <path>`가 의도를 기록하고 `ocs toss` 명령을 출력하며, 이 명령은 런의 `--review`를 자식에게 넘깁니다. toss가 끝나면 `ocs state execute lane <task> --toss-output <file>`이 실행을 기록합니다. 그다음 리드는 턴을 끝냅니다. Orca는 자식의 보고를 놀고 있는 세션에만 전달하기 때문입니다.
+2. **대기.** `ocs state execute reconcile`이 레인마다 자식 런, 그 lifecycle, 다음 단계를 디스크와 git에서 읽어 보여 줍니다. 최대 절전 상태의 리드는 깨어날 때만 자식의 보고를 받습니다. 창을 클릭하거나, 닫고 `orca terminal create --command "claude --resume <id>"`를 실행합니다.
+3. **머지.** 자식이 끝나면 리드는 레인을 하나씩 머지하고, 머지된 트리에서 태스크의 검증 경로 전체를 돌려 `submit`한 뒤 수락합니다. 리드가 `lane <task> --stopped`를 기록하지 않았다면 브랜치가 머지되지 않은 레인은 수락되지 않습니다. 레인의 워크트리와 브랜치는 브랜치가 머지됐거나, 출발점 뒤로 커밋이 없거나, 중단 기록에 `--discard`가 있을 때만 지웁니다.
+
+자식 자신의 런은 최종 감사 레인 없이 닫힙니다. 자식의 감사는 리드의 것이기 때문이며, 리드의 최종 감사가 머지된 변경 전체를 읽습니다. `ocs toss`는 `/kein:toss`와 같은 스크립트를 실행하고, 서브에이전트에는 거부됩니다. 단계별 규칙은 execute 스킬의 `lanes.md`에 있습니다.
+
 ## fsd: 전체 흐름을 무인으로
 
 ```
