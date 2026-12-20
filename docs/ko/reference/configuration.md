@@ -42,7 +42,7 @@
 | 2 | `~/.agents/kein/prompts/<role>.md`, 이어서 `<role>.*.md` | 사용자 전체 레이어와 그 추가 파일. 선택입니다. |
 | 3 | `<repo>/.agents/kein/prompts/<role>.md`, 이어서 `<role>.*.md` | 프로젝트 레이어와 그 추가 파일. 선택입니다. |
 
-각 디렉터리에서 `<role>.md`가 있으면 그 뒤에 같은 디렉터리의 `<role>.*.md` 파일들이 파일 이름의 바이트 순서로 이어지며, 어느 쪽도 혼자 있어도 됩니다(워커는 `worker.*.md`, `worker.a.md`가 `worker.b.md`보다 먼저). 파일은 두 `---` 줄 사이에 `key: value` 줄을 담은 프론트매터 블록으로 시작할 수 있으며, 파일을 넘기기 전에 제거됩니다. 레지스트리의 키는 `disable-in-toss` 하나이며 대소문자 구분 없는 `true` 또는 `false`인 bool입니다. 지금은 검사만 하고 아무것도 바꾸지 않습니다. 모르는 키, `key: value`가 아닌 줄, 반복된 키, 잘못되었거나 빈 값, 닫히지 않는 블록이 있는 파일은 그 파일만 알림과 함께 건너뛰고 다른 레이어는 그대로 도착합니다. 알림은 훅에서는 `systemMessage`, `ocs ask`와 `ocs team`에서는 stderr의 `ocs:` 줄이며, 이 둘은 레이어 때문에 중단되지 않습니다. `*.local.md` 파일도 평범한 레이어이며, 파일 이름 끝의 `.local.md`는 git에 올리지 않을 파일을 위한 관례입니다. 훅과 `lib/agent-layers.sh`는 하나의 리더 `libexec/lib/layers.py`를 함께 씁니다.
+각 디렉터리에서 `<role>.md`가 있으면 그 뒤에 같은 디렉터리의 `<role>.*.md` 파일들이 파일 이름의 바이트 순서로 이어지며, 어느 쪽도 혼자 있어도 됩니다(워커는 `worker.*.md`, `worker.a.md`가 `worker.b.md`보다 먼저). 파일은 두 `---` 줄 사이에 `key: value` 줄을 담은 프론트매터 블록으로 시작할 수 있으며, 파일을 넘기기 전에 제거됩니다. 레지스트리의 키는 `disable-in-toss` 하나이며 대소문자 구분 없는 `true` 또는 `false`인 bool입니다. `/kein:toss`가 시작한 세션에서는 `true`인 `lead`나 `worker` 레이어를 `<!-- kein <role> layer skipped in tossed session: <path> -->` 주석으로 바꿉니다. 세션은 띄운 체크아웃의 `.agents/kein/runs/toss/` 아래 세 종류의 기록으로 알아봅니다. 기록은 모두 UTF-8 JSON 객체 한 줄이며 한 번에 통째로 쓰입니다. `pending-<nonce>`(`{at}`)는 `toss.sh`가 자기가 만든 워크트리에만 쓰며 훅이 쓰인 지 120초 안에 가져갑니다. 창의 `ORCA_TERMINAL_HANDLE`을 이름으로 쓰는 핸들 마커(`{at, session}`)는 훅이 묶기 전까지 `session`이 비어 있습니다. `session-<session_id>`(`{at}`)는 resume되거나 깨어난 세션을 다시 알아보게 하는 alias입니다. 리드 훅은 기록을 읽고 쓰며 서브에이전트 훅은 읽기만 합니다. 읽을 수 없는 기록은 없는 것으로 치고 알림을 한 번 냅니다. 쓰기가 실패해도 다른 것은 잃지 않습니다. 토스된 세션마다 alias가 하나씩 남으며, 끝난 세션의 alias만 지우십시오. 살아 있는 세션의 alias를 지우면 그 세션을 다른 창에서 resume할 때와, `/clear`나 compact 뒤 그 서브에이전트를 알아보지 못합니다. `ocs ask`와 `ocs team` 워커는 레이어를 건너뛰지 않습니다. 모르는 키, `key: value`가 아닌 줄, 반복된 키, 잘못되었거나 빈 값, 닫히지 않는 블록이 있는 파일은 그 파일만 알림과 함께 건너뛰고 다른 레이어는 그대로 도착합니다. 알림은 훅에서는 `systemMessage`, `ocs ask`와 `ocs team`에서는 stderr의 `ocs:` 줄이며, 이 둘은 레이어 때문에 중단되지 않습니다. `*.local.md` 파일도 평범한 레이어이며, 파일 이름 끝의 `.local.md`는 git에 올리지 않을 파일을 위한 관례입니다. 훅과 `lib/agent-layers.sh`는 하나의 리더 `libexec/lib/layers.py`를 함께 씁니다.
 
 없는 레이어는 조용히 건너뜁니다. 비어 있는 레이어, 곧 공백만 담았거나 프론트매터 블록만 있는 레이어도 건너뛰며 `/kein:onboard`가 만드는 파일이 그런 경우입니다. 이런 레이어는 Claude 세션을 위해 훅이 읽을 때도, 다른 벤더의 워커를 위해 `ocs ask`와 `ocs team`이 읽을 때도 경로 주석조차 넘기지 않습니다. 그 밖의 각 레이어는 자신의 경로를 적은 주석 아래에 도착합니다. 코어 파일이 없으면 사용자에게 보고하는데, 프롬프트가 없는 세션은 있는 세션과 똑같아 보이기 때문입니다. 레이어의 프로젝트 루트는 `KEIN_STATE_ROOT`, `CLAUDE_PROJECT_DIR`, git 순으로 해석되며, `ocs state-dir`의 config home 폴백은 쓰지 않습니다.
 
@@ -95,7 +95,7 @@ Claude Code는 플러그인의 MCP 서버를 사용자와 프로젝트의 것과
 
 | 경로 | 쓰는 주체 | 보존 여부 |
 | :--- | :--- | :--- |
-| `runs/` | 상태 머신과 레인: `runs/interview/`, `runs/ralplan/`, `runs/execute/`, `runs/fsd/`, `runs/paralplan/`, `runs/cancel/`(waiver 잠금의 일회용 토큰), `runs/ask/`(`--trace`일 때), `runs/team/`. ralplan과 execute의 각 런은 제출된 리뷰 보고서를 `lane-reports/` 아래에 둡니다 | 임시. 프로젝트의 `.gitignore`에 추가할 만합니다. |
+| `runs/` | 상태 머신과 레인: `runs/interview/`, `runs/ralplan/`, `runs/execute/`, `runs/fsd/`, `runs/paralplan/`, `runs/cancel/`(waiver 잠금의 일회용 토큰), `runs/ask/`(`--trace`일 때), `runs/team/`, `runs/toss/`(토스된 세션의 기록, 띄운 체크아웃에 쓰이며 [프롬프트 레이어](#프롬프트-레이어) 참고). ralplan과 execute의 각 런은 제출된 리뷰 보고서를 `lane-reports/` 아래에 둡니다 | 임시. 프로젝트의 `.gitignore`에 추가할 만합니다. |
 | `requirements/` | `/kein:interview` | 기록. 파일은 `YYMMDD-<slug>.md`입니다. |
 | `plans/` | `/kein:plan`, `/kein:ralplan` | 기록. |
 | `research/` | `/kein:research` | 기록. |
@@ -133,9 +133,9 @@ Claude Code는 플러그인의 MCP 서버를 사용자와 프로젝트의 것과
 
 | 이벤트 | 매처 | 스크립트 | 하는 일 |
 | :--- | :--- | :--- | :--- |
-| `SessionStart` | all | `hooks/prompt-layers.py lead` | 대화형 메인 세션에 리드 프롬프트(코어와 레이어)를 건넵니다. clear와 compact 뒤에는 프롬프트가 사라지므로 resume, clear, compact에서 다시 실행됩니다. 헤드리스 세션은 아무것도 받지 않습니다. |
+| `SessionStart` | all | `hooks/prompt-layers.py lead` | 대화형 메인 세션에 리드 프롬프트(코어와 레이어)를 건넵니다. clear와 compact 뒤에는 프롬프트가 사라지므로 resume, clear, compact에서 다시 실행됩니다. 헤드리스 세션은 아무것도 받지 않습니다. 토스된 세션에서 `disable-in-toss` 레이어를 건너뛰려고 `runs/toss/`의 토스 기록도 읽고 씁니다. |
 | `SessionStart` | `startup\|resume` | `libexec/ocs-home-run --hook` | Orca 창에서 창을 홈 런에 묶습니다. Orca 밖에서는 조용합니다. |
-| `SubagentStart` | all | `hooks/prompt-layers.py worker` | 대화형 세션의 서브에이전트에 워커 프롬프트(코어와 레이어)를 건넵니다. |
+| `SubagentStart` | all | `hooks/prompt-layers.py worker` | 대화형 세션의 서브에이전트에 워커 프롬프트(코어와 레이어)를 건넵니다. `runs/toss/`의 토스 기록을 읽기만 하고 쓰지는 않습니다. |
 | `UserPromptSubmit` | all | `hud/repair.sh` | 온보딩이 마커를 켜 두었으면 Orca의 상태 표시줄 스크립트에 HUD 래퍼를 되돌려 넣습니다. stdout이 모델의 컨텍스트로 들어가므로 모든 경로에서 조용합니다. |
 | `UserPromptSubmit` | all | `hooks/waiver-lock.py arm` | 입력한 줄이 `/kein:cancel`, 공백이나 탭 하나 이상, 그리고 하나의 단어로서의 `--complete`로 시작하면, 상태 디렉터리의 `runs/cancel/` 아래에 이 세션용 일회용 토큰을 씁니다. 맨 `/cancel` 형태는 아무것도 켜지 않습니다. 두 플러그인이 `cancel`을 정의하면 훅이 맨 줄이 누구의 스킬을 불렀는지 구분할 수 없기 때문입니다. 다른 프롬프트는 아무것도 건드리지 않습니다. stdout이 모델의 컨텍스트로 들어가므로 모든 경로에서 조용합니다. |
 | `PreToolUse` | `Bash` | `hooks/git-guard.py` | git 상태를 바꾸는 서브에이전트의 Bash 호출을 거부합니다. 워커의 git 호출은 그 안의 모든 `git` 호출이 읽기 전용일 때만 통과합니다. 리드는 영향을 받지 않습니다. |

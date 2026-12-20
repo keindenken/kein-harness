@@ -235,10 +235,208 @@ layer_cases() {
   grep -q 'ocs: .*worker.typo.md' "$tmp/ask.err" && grep -q 'ocs: .*worker.bad.md' "$tmp/ask.err" || fail "ocs ask did not report the skipped layers on stderr"
 
 }
+toss_cases() {
+  # Recognising a tossed session (D3): a lead hook decides from the records under <root>/.agents/kein/runs/toss/, its ORCA_TERMINAL_HANDLE, session_id and source, and `disable-in-toss` layers are skipped in a tossed session.
+  tdir=$tmp/p2/.agents/kein/runs/toss
+  now=$(date +%s)
+  tfixture() {
+    fixture; put h lead.md 'T_USER_OK\n'; put p lead.d.md '---\ndisable-in-toss: true\n---\nT_DIS_BODY\n'
+    put h worker.md 'W_USER_OK\n'; put p worker.d.md '---\ndisable-in-toss: true\n---\nW_DIS_BODY\n'
+    rm -rf "$tdir"; mkdir -p "$tdir"
+  }
+  rec() { printf '%s\n' "$2" > "$tdir/$1"; }
+  jf() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2]))' "$1" "$2"; }
+  listing() { ls -A "$tdir" | tr '\n' ' '; }
+  snap() { listing; for f in "$tdir"/*; do if [ -f "$f" ]; then printf '%s=%s;' "$f" "$(cat "$f")"; fi; done; }
+  tcall() { # role handle session source
+    hout=$(printf '{"session_id": "%s", "source": "%s", "cwd": "%s"}' "$3" "$4" "$tmp/p2" | env -u KEIN_STATE_ROOT -u KEIN_LEAD_PROMPT -u KEIN_WORKER_PROMPT -u ORCA_TERMINAL_HANDLE ${2:+ORCA_TERMINAL_HANDLE="$2"} HOME="$tmp/h2" CLAUDE_PROJECT_DIR="$tmp/p2" CLAUDE_CODE_ENTRYPOINT=cli PATH="$CASE_PATH" "${PY:-python3}" "$HOOK" "$1" || true)
+    tctx=$(printf '%s' "$hout" | field context); tnote=$(printf '%s' "$hout" | field notice)
+  }
+  lskipped() { # label: the disable-in-toss layer is replaced by its trace, and the core and the other layers arrive
+    has "$tctx" "kein lead layer skipped in tossed session: $tmp/p2/.agents/kein/prompts/lead.d.md" || fail "$1: the layer was not skipped with its trace"
+    if has "$tctx" T_DIS_BODY; then fail "$1: the skipped layer's body arrived"; fi
+    has "$tctx" T_USER_OK || fail "$1: another layer was lost"
+    has "$tctx" "$marker" || fail "$1: the core was lost"
+  }
+  larrives() { # label
+    has "$tctx" T_DIS_BODY || fail "$1: the layer did not arrive"
+    if has "$tctx" 'skipped in tossed session'; then fail "$1: a layer was skipped in a session that is not tossed"; fi
+    has "$tctx" T_USER_OK || fail "$1: another layer was lost"
+    has "$tctx" "$marker" || fail "$1: the core was lost"
+  }
+
+  tfixture; rec h1 "{\"at\": $now, \"session\": \"\"}"
+  tcall lead h1 s1 startup; lskipped 'unbound marker, startup'
+  [ "$(jf "$tdir/h1" session)" = s1 ] || fail "unbound marker, startup: the marker was not bound to the session"
+  [ -f "$tdir/session-s1" ] || fail "unbound marker, startup: no alias was written"
+
+  tfixture; rec h1 "{\"at\": $now, \"session\": \"s1\"}"
+  tcall lead h1 s2 clear; lskipped 'bound marker, clear'
+  [ -f "$tdir/session-s2" ] || fail "bound marker, clear: no alias was written for the new session"
+
+  tfixture; rec h1 "{\"at\": $now, \"session\": \"s1\"}"
+  tcall lead h1 s9 startup; larrives "owner's new session"
+  [ ! -e "$tdir/h1" ] || fail "owner's new session: the marker was not removed"
+  before=$(snap); tcall lead h1 s10 clear; larrives "clear after the owner's new session"
+  [ "$(snap)" = "$before" ] || fail "clear after the owner's new session: a record was written"
+
+  tfixture; rec h1 "{\"at\": $((now - 500)), \"session\": \"\"}"
+  tcall lead h1 s1 startup; larrives 'old unbound marker'
+  [ ! -e "$tdir/h1" ] || fail "old unbound marker: the marker was not removed"
+
+  tfixture; rec h1 "{\"at\": $now, \"session\": \"s1\"}"
+  tcall lead h1 s7 resume; larrives 'resume without an alias'
+  [ ! -e "$tdir/h1" ] || fail "resume without an alias: the marker was not removed"
+
+  tfixture; rec g "{\"at\": $now, \"session\": \"\"}"
+  tcall lead h1 s1 startup; larrives 'a marker for another handle'
+  tfixture; tcall lead h1 s1 startup; larrives 'neither marker nor alias'
+  tfixture; tcall lead "" s1 startup; larrives 'no handle'
+
+  tfixture; rec session-s1 "{\"at\": $now}"
+  tcall lead h2 s1 resume; lskipped 'alias, the wake path'
+  [ "$(jf "$tdir/h2" session)" = s1 ] || fail "alias, the wake path: marker h2 was not written bound to the session"
+
+  tfixture; rec session-s1 "{\"at\": $now}"
+  tcall lead h_owner s1 resume; lskipped 'alias under the owner handle'
+  [ "$(jf "$tdir/h_owner" session)" = s1 ] || fail "alias under the owner handle: the marker was not bound"
+  tcall lead h_owner s9 startup; larrives 'new session after an alias under the owner handle'
+  [ ! -e "$tdir/h_owner" ] || fail "new session after an alias under the owner handle: the marker was not removed"
+  tcall lead h_owner s11 clear; larrives 'clear after that'
+
+  tfixture; rec pending-n1 "{\"at\": $now}"
+  tcall lead h1 s3 startup; lskipped 'fresh claim'
+  [ "$(jf "$tdir/h1" session)" = s3 ] || fail "fresh claim: the marker was not written bound to the session"
+  [ ! -e "$tdir/pending-n1" ] || fail "fresh claim: the claim was not taken"
+
+  # The table's other rows with a marker: each writes what D3 says it writes.
+  for src in clear compact; do
+    tfixture; rec h1 "{\"at\": $((now - 500)), \"session\": \"\"}"
+    tcall lead h1 s4 "$src"; lskipped "unbound marker, $src"
+    [ "$(jf "$tdir/h1" session)" = s4 ] || fail "unbound marker, $src: the marker was not bound to the session"
+    [ -f "$tdir/session-s4" ] || fail "unbound marker, $src: no alias was written"
+  done
+  tfixture; rec h1 "{\"at\": $now, \"session\": \"s1\"}"
+  tcall lead h1 s2 compact; lskipped 'bound marker, compact'
+  [ -f "$tdir/session-s2" ] || fail "bound marker, compact: no alias was written for the new session"
+  [ "$(jf "$tdir/h1" session)" = s1 ] || fail "bound marker, compact: the marker's binding changed"
+  for src in startup resume; do
+    tfixture; rec h1 "{\"at\": $now, \"session\": \"s1\"}"
+    tcall lead h1 s1 "$src"; lskipped "marker bound to the session, $src"
+    [ -f "$tdir/session-s1" ] || fail "marker bound to the session, $src: no alias was written"
+  done
+  # A lead decides at once, with no layer asking: the binding and the alias are there for the next hook.
+  tfixture; rm -f "$tmp/p2/.agents/kein/prompts/lead.d.md"; rec h1 "{\"at\": $now, \"session\": \"\"}"
+  tcall lead h1 s6 startup
+  [ "$(jf "$tdir/h1" session)" = s6 ] && [ -f "$tdir/session-s6" ] || fail "a lead with no disable-in-toss layer: the marker was not bound and the alias not written"
+  # A record dated far ahead of the clock is not young.
+  tfixture; rec h1 "{\"at\": $((now + 100000)), \"session\": \"\"}"
+  tcall lead h1 s1 startup; larrives 'unbound marker dated in the future'
+  tfixture; rec pending-n1 "{\"at\": $((now + 100000))}"
+  tcall lead h1 s1 startup; larrives 'claim dated in the future'
+  [ -f "$tdir/pending-n1" ] || fail "claim dated in the future: the claim was taken"
+  # A hook input with no usable session id binds nothing and is not tossed.
+  tfixture; rec pending-n1 "{\"at\": $now}"; before=$(snap)
+  tcall lead h1 "" startup; larrives 'no session_id'
+  [ "$(snap)" = "$before" ] || fail "no session_id: a record changed"
+  # A claim that cannot be unlinked for another reason than being gone still counts as tossed, with one notice.
+  tfixture; rec pending-n1 "{\"at\": $now}"; chmod 555 "$tdir"
+  tcall lead h1 s1 startup; chmod 755 "$tdir"
+  lskipped 'a claim that cannot be unlinked'
+  [ "$(printf '%s' "$tnote" | grep -o 'could not be taken' | wc -l | tr -d ' ')" -eq 1 ] || fail "a claim that cannot be unlinked: not exactly one notice about it (got: $tnote)"
+
+  cat > "$tmp/race.py" <<'PY'
+import importlib.util, json, os, sys, time
+mode, root = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("kein_layers", os.environ["KEIN_ROOT"] + "/libexec/lib/layers.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+tdir = root + "/.agents/kein/runs/toss"
+def plant():
+    with open(tdir + "/h", "w") as f:
+        f.write(json.dumps({"at": int(time.time()), "session": ""}) + "\n")
+if mode == "raise":
+    def wrap(d):
+        raise RuntimeError("the records code failed")
+    m.list_claims = wrap
+elif mode == "take":
+    orig = m.take_claim
+    def wrap(path):
+        os.unlink(path); plant(); return orig(path)
+    m.take_claim = wrap
+else:
+    orig = m.list_claims
+    def wrap(d):
+        for c in orig(d): os.unlink(c)
+        plant(); return orig(d)
+    m.list_claims = wrap
+os.environ["ORCA_TERMINAL_HANDLE"] = "h"
+texts, notices = m.collect("lead", root, "s5", "startup")
+print(json.dumps({"skipped": any("skipped in tossed session" in t for t in texts), "user": any("T_USER_OK" in t for t in texts), "notices": notices}))
+PY
+  for mode in take list; do
+    tfixture; rec pending-n1 "{\"at\": $now}"
+    raced=$(env -u KEIN_STATE_ROOT HOME="$tmp/h2" CLAUDE_PROJECT_DIR="$tmp/p2" PATH="$CASE_PATH" "${PY:-python3}" "$tmp/race.py" "$mode" "$tmp/p2" 2>&1 || true)
+    case $raced in '{"skipped": true'*) ;; *) fail "claim gone ($mode): the session was not tossed (got: $raced)" ;; esac
+    [ "$(jf "$tdir/h" session 2>/dev/null)" = s5 ] || fail "claim gone ($mode): the marker was not bound to the session"
+  done
+
+  # Anything but an OSError from the records code costs the session its recognition and nothing else.
+  tfixture; rec pending-n1 "{\"at\": $now}"
+  raised=$(env -u KEIN_STATE_ROOT HOME="$tmp/h2" CLAUDE_PROJECT_DIR="$tmp/p2" PATH="$CASE_PATH" "${PY:-python3}" "$tmp/race.py" raise "$tmp/p2" 2>&1 || true)
+  case $raised in '{"skipped": false, "user": true, "notices": ["toss recognition failed (RuntimeError: the records code failed)'*) ;; *) fail "records code raising: the layers or the one notice are wrong (got: $raised)" ;; esac
+
+  tfixture; rec pending-n1 "{\"at\": $((now - 500))}"
+  tcall lead h1 s1 startup; larrives 'old claim'
+  [ -f "$tdir/pending-n1" ] || fail "old claim: the claim was taken"
+  tfixture; rec pending-n1 "{\"at\": $now}"
+  tcall lead h1 s1 resume; larrives 'claim with source resume'
+  [ -f "$tdir/pending-n1" ] || fail "claim with source resume: the claim was taken"
+
+  tfixture; : > "$tdir/h1"
+  tcall lead h1 s1 startup; larrives 'empty marker'
+  [ "$(printf '%s' "$tnote" | grep -o "$tdir/h1" | wc -l | tr -d ' ')" -eq 1 ] || fail "empty marker: not exactly one notice naming the file (got: $tnote)"
+  tfixture; printf 'not json' > "$tdir/h1"
+  tcall lead h1 s1 startup; larrives 'marker that is not JSON'
+  [ "$(printf '%s' "$tnote" | grep -o "$tdir/h1" | wc -l | tr -d ' ')" -eq 1 ] || fail "marker that is not JSON: not exactly one notice naming the file (got: $tnote)"
+  tfixture; mkdir "$tdir/session-s1"
+  tcall lead h2 s1 startup; larrives 'directory as an alias'
+  [ "$(printf '%s' "$tnote" | grep -o "$tdir/session-s1" | wc -l | tr -d ' ')" -eq 1 ] || fail "directory as an alias: not exactly one notice naming it (got: $tnote)"
+
+  tfixture; printf '{"at": %s, "session": ""}\n' "$now" > "$tmp/p2/.agents/kein/runs/x"
+  tcall lead '../x' s1 startup; larrives 'handle that is not a plain name'
+  [ "$(jf "$tmp/p2/.agents/kein/runs/x" session)" = "" ] && [ -z "$(listing)" ] || fail "handle that is not a plain name: a record was read or written by that name"
+
+  tfixture; rec h1 "{\"at\": $now, \"session\": \"\"}"; chmod 555 "$tdir"
+  tcall lead h1 s1 startup; chmod 755 "$tdir"
+  lskipped 'unwritable records directory'
+  [ "$(printf '%s' "$tnote" | grep -o 'could not be written' | wc -l | tr -d ' ')" -eq 1 ] || fail "unwritable records directory: not exactly one notice about the failed write (got: $tnote)"
+  has "$tnote" "$tdir" || fail "unwritable records directory: the notice does not name the directory (got: $tnote)"
+
+  # The worker hook only reads.
+  wskipped() { has "$tctx" "kein worker layer skipped in tossed session: $tmp/p2/.agents/kein/prompts/worker.d.md" && ! has "$tctx" W_DIS_BODY && has "$tctx" W_USER_OK || fail "$1: the worker layer was not skipped"; }
+  warrives() { has "$tctx" W_DIS_BODY && ! has "$tctx" 'skipped in tossed session' || fail "$1: the worker layer did not arrive"; }
+  tfixture; rec session-s1 "{\"at\": $now}"; before=$(snap); tcall worker h1 s1 startup; wskipped 'worker, alias'
+  [ "$(snap)" = "$before" ] || fail "worker, alias: a record changed"
+  tfixture; rec h1 "{\"at\": $now, \"session\": \"\"}"; before=$(snap); tcall worker h1 s1 startup; wskipped 'worker, unbound marker'
+  [ "$(snap)" = "$before" ] || fail "worker, unbound marker: a record changed"
+  tfixture; rec h1 "{\"at\": $now, \"session\": \"s1\"}"; before=$(snap); tcall worker h1 s1 startup; wskipped 'worker, marker bound to its session'
+  [ "$(snap)" = "$before" ] || fail "worker, marker bound to its session: a record changed"
+  tfixture; rec h1 "{\"at\": $now, \"session\": \"s0\"}"; tcall worker h1 s1 startup; warrives 'worker, marker bound to another session'
+  tfixture; rec pending-n1 "{\"at\": $now}"; before=$(snap); tcall worker h1 s1 startup; warrives 'worker, claim alone'
+  [ "$(snap)" = "$before" ] || fail "worker, claim alone: the claim was touched"
+
+  # A vendor worker is never tossed, whatever the records say, and writes nothing.
+  tfixture; rec h1 "{\"at\": $now, \"session\": \"\"}"; rec session-s1 "{\"at\": $now}"; before=$(snap)
+  sctx=$(ORCA_TERMINAL_HANDLE=h1 sh_run worker 2>/dev/null || true)
+  has "$sctx" W_DIS_BODY || fail "agent-layers.sh skipped a disable-in-toss layer for a vendor worker"
+  [ "$(snap)" = "$before" ] || fail "agent-layers.sh changed a toss record"
+}
 CASE_PATH=$PATH layer_cases
+CASE_PATH=$PATH toss_cases
 if [ -x /usr/bin/python3 ]; then
   mkdir -p "$tmp/py39" && ln -sf /usr/bin/python3 "$tmp/py39/python3"
   PY=/usr/bin/python3 CASE_PATH="$tmp/py39:$PATH" layer_cases
+  PY=/usr/bin/python3 CASE_PATH="$tmp/py39:$PATH" toss_cases
 fi
 
 # Each event must run its own role, or each hook names the wrong event and injects the wrong prompt.

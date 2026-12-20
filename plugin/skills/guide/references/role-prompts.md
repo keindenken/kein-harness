@@ -19,7 +19,7 @@ The `SessionStart` hook puts the lead prompt in place, and the `SubagentStart` h
 - A rule for every project goes in the user-wide prompt, and a rule for one project goes in that project's.
 - `plugin/prompts/` is the base prompt that ships with the plugin, so personal rules do not go there.
 - In each of those two directories `<role>.md`, when it exists, is followed by the `<role>.*.md` files beside it, in byte order of their names; either kind can exist alone. `*.local.md` is only a convention for a file kept out of git (`.agents/kein/prompts/*.local.md` in `.gitignore`).
-- A file may open with a `---` frontmatter block of `key: value` lines, stripped before it is handed in. The one known key is `disable-in-toss` (`true` or `false`; checked, no effect yet). A file with an unknown key or a malformed block is skipped with a notice, and the other layers still arrive.
+- A file may open with a `---` frontmatter block of `key: value` lines, stripped before it is handed in. The one known key is `disable-in-toss` (`true` or `false`; in a session `/kein:toss` started, the layer is skipped and a `skipped in tossed session` comment stands in its place). A file with an unknown key or a malformed block is skipped with a notice, and the other layers still arrive.
 
 ## Where it applies
 

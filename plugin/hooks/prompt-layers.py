@@ -11,6 +11,8 @@ SessionStart fires again on resume, clear and compact, and the lead prompt goes 
 
 The plugin's `prompts/<role>.md` is the core, and the user's and the project's layers follow it. The hook reads the core itself and leaves the layers to `libexec/lib/layers.py`, the one reader that `lib/agent-layers.sh` also runs for the workers `ocs ask` and `ocs team` start under another vendor, so the two cannot drift. That module's docstring is the specification of the layers: the files (`~/.agents/kein/prompts/<role>.md`, then each `<role>.*.md` beside it in byte order, then the project's `.agents/kein/prompts/` the same way), the frontmatter block (a first line of exactly `---`, `key: value` lines, a closing `---`; the registry holds one key, `disable-in-toss`, `true` or `false`), which is stripped, and a file with an unknown key or a malformed block is skipped and reported. They sit under `.agents/` rather than `.claude/` because the text is vendor-neutral and another vendor's harness can read the same files. A layer that does not exist, or holds nothing but whitespace, is skipped silently; that is the ordinary case. Each layer that is handed in arrives under a comment naming its path, so the reader can find the file it came from.
 
+A layer whose frontmatter says `disable-in-toss: true` is replaced, in a session `/kein:toss` started, by the one comment `<!-- kein <role> layer skipped in tossed session: <path> -->`. The lead hook decides that from three kinds of record under `<project>/.agents/kein/runs/toss/` (a pending claim `toss.sh` writes only into a worktree it created, a marker named for the pane's `ORCA_TERMINAL_HANDLE`, and an alias named for the `session_id`, each one JSON line published whole) and from its own handle, `session_id` and `source`; it also writes what the decision needs later: it binds the marker to the session it recognised, writes the alias, takes a claim, and removes a marker that a foreign `startup` or `resume` shows to belong to the owner's own session. The subagent hook only reads them. `layers.py` holds the table, the encoding, the read order and the residuals; every record write is best effort and costs neither the core nor another layer.
+
 The module is imported by a path relative to this file and called inside one `except Exception`, so a missing or broken `layers.py`, as in a partial install, costs one notice and never the core: "no fault in one may cost the core." The hook exits 0 whatever happens to the layers.
 
 `KEIN_LEAD_PROMPT` and `KEIN_WORKER_PROMPT` pin a different core file, or `none` turns that role's prompt off, layers included. A missing core file is reported to the user rather than skipped, because a session without the prompt looks exactly like one with it.
@@ -45,11 +47,11 @@ def main() -> int:
     if choice == "none":
         return 0
     try:
-        cwd = json.loads(sys.stdin.read() or "{}").get("cwd", "")
+        data = json.loads(sys.stdin.read() or "{}")
+        cwd, session_id, source = (data.get(key, "") for key in ("cwd", "session_id", "source"))
     except (ValueError, AttributeError):
-        cwd = ""
-    if not isinstance(cwd, str):
-        cwd = ""
+        cwd = session_id = source = ""
+    cwd, session_id, source = (v if isinstance(v, str) else "" for v in (cwd, session_id, source))
     path = Path(choice).expanduser() if choice else PROMPTS / f"{role}.md"
     parts, notices = [], []
     try:
@@ -57,7 +59,7 @@ def main() -> int:
     except (OSError, ValueError):
         notices.append(f"kein: no {role} prompt at {path}; this session runs without it.")
     try:
-        texts, errors = load_layers().collect(role, cwd)
+        texts, errors = load_layers().collect(role, cwd, session_id, source)
     except Exception as exc:
         texts, errors = [], [f"the {role} prompt layers could not be read ({type(exc).__name__}: {exc}); this session runs without them."]
     parts += texts

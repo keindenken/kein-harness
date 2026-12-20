@@ -290,12 +290,71 @@ launch_failed() {
 }
 
 check_model "$session_model"
+
+# What the launched session's own SessionStart hook reads to know it was tossed (`lib/layers.py` has the table), written in the checkout the session runs in and never in the caller's: a pending claim, only in a worktree this script created, since no owner session can be in one; and, once the launch hands back a handle, a marker named for it.
+# A record that fails to write is one notice and nothing else: the toss goes ahead, and the session is simply not recognised.
+toss_dir=$(KEIN_STATE_ROOT="$wt_path" sh "$here_dir/../../../libexec/ocs-state-dir" runs/toss 2>/dev/null) || toss_dir=''
+toss_claim='' toss_seq=0 toss_warned=0
+# The claim comes out on every way out. dash and zsh run an EXIT trap only for a plain `exit`, so a signal is turned into one.
+trap '[ -z "$toss_claim" ] || rm -f "$toss_claim" 2>/dev/null || :' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+toss_warn() {
+  [ "$toss_warned" -eq 0 ] || return 0
+  toss_warned=1
+  printf 'toss.sh: %s\n' "$1" >&2
+}
+# Publishes one whole record: a temp file in the same directory, then a hard link, which fails when the name exists. 0 written, 1 already there, 2 failed.
+toss_write() {
+  _tw_tmp=$toss_dir/.tmp-$$-$toss_seq
+  toss_seq=$((toss_seq + 1))
+  if ! { mkdir -p "$toss_dir" && printf '%s\n' "$2" > "$_tw_tmp"; } 2>/dev/null; then
+    rm -f "$_tw_tmp"
+    return 2
+  fi
+  # `ln` into an existing directory, or a link to one, links inside it and succeeds, so a name that is taken is looked for first; the `ln` failing is what settles a race for a regular file.
+  if [ -e "$toss_dir/$1" ] || [ -h "$toss_dir/$1" ]; then _tw_rc=1
+  elif ln "$_tw_tmp" "$toss_dir/$1" 2>/dev/null; then _tw_rc=0
+  elif [ -e "$toss_dir/$1" ]; then _tw_rc=1
+  else _tw_rc=2
+  fi
+  rm -f "$_tw_tmp"
+  return "$_tw_rc"
+}
+if [ -z "$toss_dir" ]; then
+  toss_warn "cannot find the records directory of $wt_path; the launched session will not be recognised as tossed"
+elif [ "$created" -eq 1 ]; then
+  toss_name=pending-$$-$(date +%s)
+  # Named before it is written, so a signal between the publishing and the next line still finds it for the trap; removing a name that was never written is harmless.
+  toss_claim=$toss_dir/$toss_name
+  if toss_write "$toss_name" "{\"at\": $(date +%s)}"; then
+    :
+  else
+    toss_claim=''
+    toss_warn "could not write the pending claim in $toss_dir; the launched session falls back to its handle marker"
+  fi
+fi
+
 set -- agent launch --agent claude --surface terminal --worktree "$target" --model "$model_name" --prompt "$prompt" --json
 [ -z "$effort" ] || set -- "$@" --effort "$effort"
 launched=$(cd "$wt_path" && orca "$@") || launch_failed 'orca agent launch failed'
 handle=$(printf '%s' "$launched" | json_field result.outcome.handle) || launch_failed 'orca agent launch did not succeed'
 # Older Orca nested the same record under `launch`.
 [ -n "$handle" ] || handle=$(printf '%s' "$launched" | json_field result.launch.outcome.handle)
+
+# The marker goes in before the claim comes out, in every mode and before any later step that can fail, so a hook that finds the claim gone finds the marker. One that a hook already wrote stays as it is.
+case $handle in
+  ''|*[!A-Za-z0-9_-]*|pending-*|session-*) ;;
+  *)
+    if [ -n "$toss_dir" ]; then
+      toss_write "$handle" "{\"at\": $(date +%s), \"session\": \"\"}" || [ $? -eq 1 ] || toss_warn "could not write the handle marker in $toss_dir; the launched session may not be recognised as tossed"
+    fi ;;
+esac
+[ -z "$toss_claim" ] || rm -f "$toss_claim" 2>/dev/null || :
+toss_claim=''
+
+# Read after the marker is in: the launched session's hook may already be looking for it.
 prompt_outcome=$(printf '%s' "$launched" | json_field result.prompt.outcome)
 
 # The launch took, so the chain's line is spent. It is read again first: when it is already gone, another --then on this document got there, and this launch is named rather than hidden.

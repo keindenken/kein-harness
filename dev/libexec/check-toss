@@ -38,16 +38,37 @@ case "$1" in
     done
     path="$ORCA_STUB_WORKTREES/$name"
     git -C "$parent" worktree add -q -b "$name" "$path" "$base" >&2 || exit 1
+    # Only the document's destination is made unwritable, so the copy dies while the records directory stays writable: a claim written too early would land.
+    [ -z "$ORCA_STUB_RO_WORKTREE" ] || { mkdir -p "$path/.agents/kein/plans" "$path/.agents/kein/runs/toss" && chmod 555 "$path/.agents/kein/plans"; }
+    if [ -n "$ORCA_STUB_RO_RECORDS" ]; then mkdir -p "$path/.agents/kein/runs/toss" && chmod 555 "$path/.agents/kein/runs/toss"; fi
     printf '{"ok":true,"result":{"worktree":{"id":"wt-%s","path":"%s"}}}\\n' "$name" "$path"
     ;;
   agent)
     [ -e "$ORCA_STUB_FAIL_LAUNCH" ] && exit 1
     [ -n "$ORCA_STUB_STEAL" ] && sed -i.bak '/^toss-then:/d' "$ORCA_STUB_STEAL"
-    printf '{"ok":true,"result":{"outcome":{"handle":"term_%s"},"prompt":{"outcome":"sent"}}}\\n' "$(basename "$PWD")"
+    # Whether a pending claim stands in the launched checkout's records when the launch is called, and, under ORCA_STUB_HOOK, what a hook that took the claim and bound its marker first would have left.
+    records="$PWD/.agents/kein/runs/toss"
+    if ls "$records"/pending-* >/dev/null 2>&1; then echo claim >> "$ORCA_STUB_LOG.claim"; else echo none >> "$ORCA_STUB_LOG.claim"; fi
+    if [ -n "$ORCA_STUB_HOOK" ]; then
+      rm -f "$records"/pending-*
+      printf '{"at": 1, "session": "hooksess"}\\n' > "$records/term_$(basename "$PWD")"
+    fi
+    [ -z "$ORCA_STUB_RO_AFTER_CLAIM" ] || chmod 555 "$records"
+    [ -z "$ORCA_STUB_DIR_MARKER" ] || mkdir -p "$records/term_$(basename "$PWD")"
+    [ -z "$ORCA_STUB_SLEEP_UP" ] || { : > "$ORCA_STUB_SLEEP_UP"; sleep 30; }
+    if [ -n "$ORCA_STUB_NOHANDLE" ]; then
+      printf '{"ok":true,"result":{"outcome":{},"prompt":{"outcome":"sent"}}}\\n'
+    else
+      printf '{"ok":true,"result":{"outcome":{"handle":"term_%s"},"prompt":{"outcome":"sent"}}}\\n' "$(basename "$PWD")"
+    fi
     ;;
   orchestration) printf '%s\\0' "$@" > "$ORCA_STUB_LOG.argv" ;;
   terminal)
-    [ "$2" = list ] && printf '{"ok":true,"result":{"terminals":[{"handle":"term_blank","title":"Terminal 1"}]}}\\n'
+    if [ "$2" = list ]; then
+      for a in "$@"; do case $a in path:*) listed=${a#path:} ;; esac; done
+      { echo "list:"; ls -A "$listed/.agents/kein/runs/toss" 2>/dev/null; } >> "$ORCA_STUB_LOG.records"
+      printf '{"ok":true,"result":{"terminals":[{"handle":"term_blank","title":"Terminal 1"}]}}\\n'
+    fi
     ;;
   *) exit 1 ;;
 esac
@@ -483,6 +504,224 @@ def section_then():
     if header_value(env.repo / REQUIREMENTS, "toss-then") is None:
         fail("the refusal for an open run removed the toss-then: line")
 
+TOSS_RM = """#!/bin/sh
+# Stands in for rm: for each pending claim it is asked to remove, notes whether a handle marker stands beside it, then removes as rm does.
+for a in "$@"; do
+  case $a in
+    */pending-*)
+      d=$(dirname "$a"); marker=no
+      for f in "$d"/*; do
+        case $(basename "$f") in pending-*) ;; *) [ -f "$f" ] && marker=yes ;; esac
+      done
+      echo "$marker" >> "$RM_LOG" ;;
+  esac
+done
+exec /bin/rm "$@"
+"""
+
+
+def records_dir(where):
+    return Path(where) / ".agents" / "kein" / "runs" / "toss"
+
+
+def record_names(where):
+    directory = records_dir(where)
+    return sorted(path.name for path in directory.iterdir()) if directory.is_dir() else []
+
+
+def read_record(where, name):
+    import json
+    return json.loads((records_dir(where) / name).read_text())
+
+
+def report_fields(result):
+    return dict(line.split(": ", 1) for line in result.stdout.splitlines() if ": " in line)
+
+
+def section_toss_marker():
+    caller_marker = "term_caller"
+
+    def clean(label, env, where, handle):
+        """No claim stands, no temp file is left, and the only record is the handle marker, unbound."""
+        names = record_names(where)
+        if names != [handle]:
+            fail(f"{label}: the records under {where} are {names}, expected only the marker {handle}")
+        elif read_record(where, handle).get("session") != "":
+            fail(f"{label}: the marker is {read_record(where, handle)}, expected it unbound")
+        if record_names(env.repo) and Path(where) != env.repo:
+            fail(f"{label}: something was written under the caller's KEIN_STATE_ROOT: {record_names(env.repo)}")
+        if caller_marker in record_names(where) or caller_marker in record_names(env.repo):
+            fail(f"{label}: a record is keyed by the caller's handle")
+
+    def claim_seen(env):
+        path = Path(f"{env.log}.claim")
+        return path.read_text().split() if path.exists() else []
+
+    # -x into a new worktree: the launch saw a claim, the marker stands for the stub's handle, the claim is gone, and the caller's root is untouched.
+    env = Env("marker-x")
+    rm_dir = env.base / "rmstub"
+    rm_dir.mkdir()
+    (rm_dir / "rm").write_text(TOSS_RM)
+    (rm_dir / "rm").chmod(0o755)
+    rm_log = env.base / "rm.log"
+    rm_path = f"{rm_dir}{os.pathsep}{env.stub}{os.pathsep}{os.environ['PATH']}"
+    result = env.toss("-x", PLAN, extra={"PATH": rm_path, "RM_LOG": str(rm_log)})
+    expect("-x into a new worktree", result, 0)
+    wt = env.worktree_path("p")
+    if claim_seen(env) != ["claim"]:
+        fail(f"-x into a new worktree: the stub launch saw {claim_seen(env)}, expected a pending claim")
+    clean("-x into a new worktree", env, wt, "term_p")
+    if result.stderr.strip():
+        fail(f"-x into a new worktree: stderr was {result.stderr.strip()!r}")
+    listed = Path(f"{env.log}.records").read_text().split() if Path(f"{env.log}.records").exists() else []
+    if listed != ["list:", "term_p"]:
+        fail(f"-x into a new worktree: the records at the post-launch terminal list were {listed}, expected the marker alone")
+    if not rm_log.exists() or rm_log.read_text().split() != ["yes"]:
+        fail(f"-x into a new worktree: the claim was removed with the marker standing beside it: {rm_log.read_text().split() if rm_log.exists() else 'never removed through rm'}")
+    wanted = {"mode": "execute", "model": "sonnet:high", "worktree": str(wt), "handle": "term_p", "prompt": "sent", "document": PLAN, "report-to": "term_caller"}
+    if report_fields(result) != wanted or result.stdout != "".join(f"{k}: {v}\n" for k, v in wanted.items()):
+        fail(f"-x into a new worktree: the stdout is {result.stdout!r}, expected the seven lines {wanted}")
+
+    # The marker toss.sh wrote is the one the real hook recognises, and it binds it.
+    home = env.base / "home"
+    layer = wt / ".agents" / "kein" / "prompts"
+    layer.mkdir(parents=True)
+    (layer / "lead.md").write_text("---\ndisable-in-toss: true\n---\nTOSSED_LAYER_BODY\n")
+    hook_env = {k: v for k, v in os.environ.items() if not k.startswith(("KEIN_", "ORCA_", "CLAUDE_"))}
+    hook_env.update(HOME=str(home), KEIN_STATE_ROOT=str(wt), ORCA_TERMINAL_HANDLE="term_p", CLAUDE_CODE_ENTRYPOINT="cli")
+    home.mkdir()
+    hook = subprocess.run([sys.executable, str(ROOT / "hooks" / "prompt-layers.py"), "lead"], input='{"session_id": "s1", "source": "startup"}', env=hook_env, capture_output=True, text=True)
+    context = hook.stdout
+    if "skipped in tossed session" not in context or "TOSSED_LAYER_BODY" in context:
+        fail(f"the real hook did not recognise the marker toss.sh wrote: {hook.stdout!r} {hook.stderr!r}")
+    elif read_record(wt, "term_p").get("session") != "s1":
+        fail(f"the real hook did not bind the marker toss.sh wrote: {read_record(wt, 'term_p')}")
+
+    # A launch that answers ok with no handle exits 0 with its usual lines, and leaves neither claim nor marker.
+    env = Env("marker-nohandle")
+    result = env.toss("-x", PLAN, extra={"ORCA_STUB_NOHANDLE": "1"})
+    expect("a launch with no handle", result, 0)
+    if report_fields(result).get("handle") != "" or "document" not in report_fields(result):
+        fail(f"a launch with no handle: the report is {report_fields(result)}")
+    if record_names(env.worktree_path("p")):
+        fail(f"a launch with no handle left records: {record_names(env.worktree_path('p'))}")
+
+    # A hook that took the claim and bound its marker first keeps it.
+    env = Env("marker-hook")
+    result = env.toss("-x", PLAN, extra={"ORCA_STUB_HOOK": "1"})
+    expect("a launch whose hook was first", result, 0)
+    if result.stderr.strip():
+        fail(f"a launch whose hook was first printed a notice for the marker it left alone: {result.stderr.strip()!r}")
+    names = record_names(env.worktree_path("p"))
+    if names != ["term_p"] or read_record(env.worktree_path("p"), "term_p").get("session") != "hooksess":
+        fail(f"a launch whose hook was first: the records are {names}, expected the hook's bound marker alone")
+
+    # --here, --in and --then write no claim, and the marker is keyed by the launch's handle in the checkout, never the caller's.
+    env = Env("marker-here")
+    expect("--here", env.toss("-x", "--here", PLAN), 0)
+    if claim_seen(env) != ["none"]:
+        fail(f"--here: the stub launch saw {claim_seen(env)}, expected no claim")
+    clean("--here", env, env.repo, f"term_{env.repo.name}")
+
+    elsewhere = Env("marker-in-caller")
+    env = Env("marker-in")
+    env.plan_run(PLAN, env.repo / ".agents" / "kein" / "runs" / "ralplan", "p", "completed")
+    extra = {"CLAUDE_PROJECT_DIR": str(elsewhere.repo), "KEIN_STATE_ROOT": None, "ORCA_TERMINAL_HANDLE": caller_marker}
+    expect("--in", env.toss("-x", "--in", str(env.repo), str(env.repo / PLAN), cwd=elsewhere.repo, extra=extra), 0)
+    if claim_seen(env) != ["none"]:
+        fail(f"--in: the stub launch saw {claim_seen(env)}, expected no claim")
+    clean("--in", env, env.repo, f"term_{env.repo.name}")
+    if record_names(elsewhere.repo):
+        fail(f"--in wrote records under the caller's project: {record_names(elsewhere.repo)}")
+
+    env = Env("marker-then")
+    then_setup(env)
+    extra = {"ORCA_TERMINAL_HANDLE": "term_ralplan", "CLAUDE_PROJECT_DIR": str(elsewhere.repo), "KEIN_STATE_ROOT": None}
+    expect("--then", env.toss(PLAN, "--then", REQUIREMENTS, extra=extra), 0)
+    if claim_seen(env) != ["none"]:
+        fail(f"--then: the stub launch saw {claim_seen(env)}, expected no claim")
+    clean("--then", env, env.repo, f"term_{env.repo.name}")
+    # A --then whose line another --then took dies after the launch, and the marker is already in.
+    env = Env("marker-then-stolen")
+    then_setup(env)
+    expect("--then whose line was taken", env.toss(PLAN, "--then", REQUIREMENTS, extra={**extra, "ORCA_STUB_STEAL": str(env.repo / REQUIREMENTS)}), 2, "was gone after the launch")
+    clean("--then whose line was taken", env, env.repo, f"term_{env.repo.name}")
+
+    # A launch that fails leaves neither claim nor marker.
+    env = Env("marker-failed")
+    env.fail_launch.write_text("")
+    expect("a failed launch", env.toss("-x", PLAN), 1, "orca agent launch failed")
+    if record_names(env.worktree_path("p")):
+        fail(f"a failed launch left records: {record_names(env.worktree_path('p'))}")
+
+    # A die between the copy and the launch leaves no claim: the worktree is read-only, so the document cannot be copied into it.
+    env = Env("marker-die")
+    result = env.toss("-x", PLAN, extra={"ORCA_STUB_RO_WORKTREE": "1"})
+    subprocess.run(["chmod", "-R", "u+w", str(env.worktree_path("p"))], check=False)
+    if not records_dir(env.worktree_path("p")).is_dir():
+        fail("a die before the launch: the records directory was not left writable, so the case cannot see an early claim")
+    expect("a die before the launch", result, 1, "could not copy the document")
+    if record_names(env.worktree_path("p")) or env.launch():
+        fail(f"a die before the launch left records {record_names(env.worktree_path('p'))} or launched: {env.launch()!r}")
+
+    # A marker write that fails after the claim was written is one notice naming the marker, with the exit status and the printed lines unchanged.
+    env = Env("marker-late-fail")
+    result = env.toss("-x", PLAN, extra={"ORCA_STUB_RO_AFTER_CLAIM": "1"})
+    subprocess.run(["chmod", "-R", "u+w", str(env.worktree_path("p"))], check=False)
+    expect("a marker write that fails after the claim", result, 0, "toss.sh: could not write the handle marker")
+    wanted = {"mode": "execute", "model": "sonnet:high", "worktree": str(env.worktree_path("p")), "handle": "term_p", "prompt": "sent", "document": PLAN, "report-to": "term_caller"}
+    if result.stderr.count("toss.sh:") != 1 or result.stdout != "".join(f"{k}: {v}\n" for k, v in wanted.items()):
+        fail(f"a marker write that fails after the claim: stderr {result.stderr.strip()!r}, stdout {result.stdout!r}")
+
+    # A name that is taken by a directory is taken: the marker is not linked into it.
+    env = Env("marker-dir")
+    taken = records_dir(env.worktree_path("p")) / "term_p"
+    # The worktree does not exist before the toss, so the directory is made by a stub hook that runs at the launch.
+    result = env.toss("-x", PLAN, extra={"ORCA_STUB_DIR_MARKER": "1"})
+    expect("a marker name taken by a directory", result, 0)
+    if not taken.is_dir() or any(taken.iterdir()):
+        fail(f"a marker name taken by a directory: the directory is {sorted(p.name for p in taken.iterdir()) if taken.is_dir() else 'gone'}, expected it left empty")
+
+    # A signal during the launch leaves no claim, under the shells that run an EXIT trap only for a plain exit. The child starts with default dispositions: a shell cannot trap a signal it inherited as ignored, as it does when this check runs as a `&` job or under nohup.
+    import signal as _signal
+    import time as _time
+    for shell, signum in (("sh", _signal.SIGTERM), ("dash", _signal.SIGTERM), ("dash", _signal.SIGINT), ("dash", _signal.SIGHUP)):
+        if shutil.which(shell) is None:
+            continue
+        shell_label = f"{shell}/{signum.name}"
+        env = Env(f"marker-signal-{shell}-{signum.name}")
+        up = env.base / "sleep.up"
+        command = [shell, str(TOSS), "-x", PLAN]
+        proc = subprocess.Popen(command, cwd=str(env.repo), env=env.environ({"ORCA_STUB_SLEEP_UP": str(up)}), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, preexec_fn=lambda: [_signal.signal(sig, _signal.SIG_DFL) for sig in (_signal.SIGINT, _signal.SIGHUP, _signal.SIGTERM)])
+        deadline = _time.time() + 20
+        while not up.exists() and _time.time() < deadline:
+            _time.sleep(0.1)
+        seen = record_names(env.worktree_path("p"))
+        os.killpg(proc.pid, signum)
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, _signal.SIGKILL)
+            fail(f"{shell_label}: toss.sh did not end after the signal")
+        if not any(name.startswith("pending-") for name in seen):
+            fail(f"{shell_label}: no claim stood while the stub launch slept (records {seen}); the signal case proves nothing")
+        left = record_names(env.worktree_path("p"))
+        if any(name.startswith("pending-") for name in left):
+            fail(f"{shell_label}: a claim stood after the signal during the launch: {left}")
+
+    # An unwritable records directory costs the records and nothing else: one notice, the usual lines, no claim left.
+    env = Env("marker-unwritable")
+    result = env.toss("-x", PLAN, extra={"ORCA_STUB_RO_RECORDS": "1"})
+    subprocess.run(["chmod", "-R", "u+w", str(env.worktree_path("p"))], check=False)
+    expect("an unwritable records directory", result, 0)
+    if result.stderr.count("toss.sh:") != 1:
+        fail(f"an unwritable records directory gave {result.stderr.count('toss.sh:')} notices, expected one: {result.stderr.strip()!r}")
+    wanted = {"mode": "execute", "model": "sonnet:high", "worktree": str(env.worktree_path("p")), "handle": "term_p", "prompt": "sent", "document": PLAN, "report-to": "term_caller"}
+    if report_fields(result) != wanted or result.stdout != "".join(f"{k}: {v}\n" for k, v in wanted.items()):
+        fail(f"an unwritable records directory: the stdout is {result.stdout!r}, expected the seven lines {wanted}")
+    if record_names(env.worktree_path("p")):
+        fail(f"an unwritable records directory left records: {record_names(env.worktree_path('p'))}")
+
 
 def usage_tokens(text):
     return set(re.findall(r"(?<![\w-])-{1,2}[A-Za-z][A-Za-z-]*", text))
@@ -601,6 +840,7 @@ SECTIONS = [
     ("hint", section_hint),
     ("in", section_in),
     ("report-back", section_report_back),
+    ("toss-marker", section_toss_marker),
 ]
 
 
