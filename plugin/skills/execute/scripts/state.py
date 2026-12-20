@@ -1444,9 +1444,10 @@ def _wl_unmerged_message(task_id: str, lane: Dict[str, Any], branch_state: str) 
         return (f"{task_id}'s lane branch {branch} holds no commit beyond its base {lane['base_commit'][:12]}: stage the task's scope paths in {lane['worktree']} (`git add -- <scope paths>`, never .agents/kein/runs/) and commit them on {branch}, "
                 f"merge it, then submit the verification path run on the merged tree; or record `lane {task_id} --stopped` when the lane's work will not be merged (on an implementing or correcting task)")
     if branch_state == "missing":
-        return f"{task_id}'s lane branch {branch} is gone, so nothing of the lane can be merged: record `lane {task_id} --stopped`"
+        return (f"{task_id}'s lane branch {branch} is gone, so the branch test cannot read it: when the lane's work is already in this branch, recreate the name at the commit the child's work ended on (`git branch {branch} <commit>`); "
+                f"otherwise record `lane {task_id} --stopped` (on an implementing or correcting task)")
     return (f"{task_id}'s lane branch {branch} is not merged into this branch: merge it, then submit the verification path run on the merged tree; or record `lane {task_id} --stopped` when the lane's work will not be merged "
-            f"(a stop is recorded on an implementing or correcting task, so a task already reviewing goes to correction first, with a red re-run)")
+            f"(a stop is recorded on an implementing or correcting task, so a task already reviewing goes to correction first)")
 
 
 def _wl_removal_safe(root: Path, lane: Dict[str, Any]) -> bool:
@@ -2739,7 +2740,7 @@ def _wl_required_action(run_dir: Path, root: Path, state: Dict[str, Any], task: 
                 printed = _parse_toss_output(toss_file.read_text())
             except (OSError, UnicodeError):
                 printed = {}
-            if printed.get("worktree") and printed.get("handle"):
+            if printed.get("worktree") and printed.get("handle") and Path(printed["worktree"]).is_dir():
                 return f"run `ocs state execute lane {task_id} --toss-output {toss_file}`; do not toss again"
         if toss_file.exists() or part_file.exists():
             partial = toss_file if toss_file.exists() else part_file
@@ -2752,7 +2753,8 @@ def _wl_required_action(run_dir: Path, root: Path, state: Dict[str, Any], task: 
     tip = _wl_tip(root, branch)
     safe = _wl_removal_safe(root, lane)
     removal = _wl_removal_step(run_dir, task, child_state)
-    unmerged = (f"its branch {branch} holds unmerged commits (tip {tip}): merge what it committed, for the final audit to read, or record `lane {task_id} --stopped --discard`; the lane is not removed until then" if tip else
+    unmerged = ((f"its branch {branch} holds unmerged commits (tip {tip}): merge what it committed, for the final audit to read, or record `lane {task_id} --stopped --discard`; the lane is not removed until then" if stopped is not None else
+                 f"its branch {branch} holds commits made after the task was accepted (tip {tip}): merge them, for the final audit to read; the lane is not removed until then") if tip else
                 f"its branch {branch} cannot be found while the worktree {worktree} is present, so the child may have renamed it and holds commits: look at `git -C {worktree} branch`, merge or record `lane {task_id} --stopped --discard`; the lane is not removed until then")
     if status == "reviewing":
         return f"none: {task_id} is under review, so its worktree {worktree} and branch {branch} stay"
@@ -2765,11 +2767,16 @@ def _wl_required_action(run_dir: Path, root: Path, state: Dict[str, Any], task: 
     if status == "accepted" or stopped is not None:
         if not present:
             return f"the lane's worktree and branch are gone; its record stays until {task_id} leaves the ledger"
-        return removal if safe else unmerged
+        if not safe:
+            return unmerged
+        if lifecycle in {"active", "blocked", "interrupted", "unstarted"}:
+            return f"the child run is {lifecycle} and its session may still be open in {worktree}: stop it first (abort its run with `ocs state execute abort {child_state or '<its state.json>'} --reason <text>` when it has one), then {removal}"
+        return removal
     if lifecycle in {"unstarted", "active"}:
         return (f"the child is {lifecycle}: check its handle {lane['handle']} with `orca terminal list --json` and wait for its report while the terminal is alive; "
                 f"if the terminal is gone and was not resumed, an active child's run is aborted with `ocs state execute abort {child_state or '<its state.json>'} --reason <text>` and then `lane {task_id} --stopped`, "
-                f"and an unstarted child holding no commit beyond {lane['base_commit'][:12]} has its worktree removed under the removal rule, after which the lane reads missing and takes `lane {task_id} --stopped`")
+                f"and an unstarted child holding no commit beyond {lane['base_commit'][:12]} has its worktree removed under the removal rule, after which the lane reads missing and takes `lane {task_id} --stopped`; "
+                f"an unstarted child whose terminal is gone but whose branch holds commits is merged and accepted, or has its worktree removed with --force once nothing in it is wanted")
     if lifecycle == "completed":
         branch_state = _wl_branch_state(root, lane)
         if branch_state == "merged":
@@ -3070,7 +3077,7 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
                         printed = _parse_toss_output(toss_path.read_text()) if toss_path.is_file() else {}
                     except (OSError, UnicodeError):
                         printed = {}
-                    if printed.get("worktree") and printed.get("handle"):
+                    if printed.get("worktree") and printed.get("handle") and Path(printed["worktree"]).is_dir():
                         raise ValueError(f"{task['id']} cannot leave implementing while {toss_path.name} records a launched child ({printed['handle']} in {printed['worktree']}) that the state does not: run `lane {task['id']} --toss-output {toss_path}` first")
                 # A stop records what the child's run was when the lead gave the lane up, and a hand checkpoint is held to the reading the command takes: never over a child still `active` or not yet started, and never naming another lifecycle than the one on disk.
                 if _wl_launched(task) and _wl_launched(old_task) and "stopped" in task["worktree_lane"] and "stopped" not in old_task["worktree_lane"]:
@@ -3078,6 +3085,9 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
                     recorded = task["worktree_lane"]["stopped"].get("child_lifecycle")
                     if live_lifecycle in {"active", "unstarted"} or live_lifecycle != recorded:
                         raise ValueError(f"{task['id']} records a stop with child_lifecycle {recorded!r} while the child run reads {live_lifecycle!r}: a lane is stopped once its child is no longer active or unstarted, with the lifecycle on disk")
+                    live_tip = _wl_tip(root, task["worktree_lane"]["branch"])
+                    if task["worktree_lane"]["stopped"].get("branch_tip") != live_tip:
+                        raise ValueError(f"{task['id']} records a stop with branch_tip {task['worktree_lane']['stopped'].get('branch_tip')!r} while the branch is at {live_tip!r}: the stop names the commit that was left unmerged")
                 # A `reconfirm --verification` entry is a run on the scope as it stands now, so the fingerprint it names is the live one; an accepted task's own scope fingerprint stays sealed at its acceptance, which a later commit moves past.
                 if old_status == "accepted" and new_status == "accepted" and isinstance(task.get("acceptance"), dict) and isinstance(old_task.get("acceptance"), dict):
                     held = old_task["acceptance"].get("reconfirmed") if isinstance(old_task["acceptance"].get("reconfirmed"), list) else []
@@ -3577,11 +3587,11 @@ def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str],
 
 
 def _parse_toss_output(text: str) -> Dict[str, str]:
-    """The `worktree:`, `handle:` and `report-to:` lines `toss.sh` prints, the first of each."""
+    """The `worktree:`, `handle:`, `report-to:` and `document:` lines `toss.sh` prints, the first of each."""
     found: Dict[str, str] = {}
     for line in text.splitlines():
         key, separator, value = line.partition(":")
-        if separator and key in {"worktree", "handle", "report-to"} and key not in found:
+        if separator and key in {"worktree", "handle", "report-to", "document"} and key not in found:
             found[key] = value.strip()
     return found
 
@@ -3617,6 +3627,8 @@ def lane_record(destination: Path, task_id: str, toss_output: Optional[Path], st
         for key in ("worktree", "handle", "report-to"):
             if not printed.get(key):
                 raise ValueError(f"{toss_output} has no `{key}:` line: it is not the output of a toss that exited 0")
+        if printed.get("document") and printed["document"] != lane["plan"]:
+            raise ValueError(f"the toss output is for {printed['document']}, not {task_id}'s lane plan {lane['plan']}: record the output of the toss this dispatch named")
         if printed["report-to"].startswith("none"):
             raise ValueError(f"the toss reports to {printed['report-to']!r}, so the child's report would reach no one: toss from an Orca terminal (ORCA_TERMINAL_HANDLE) and record the new output")
         worktree = Path(printed["worktree"])
