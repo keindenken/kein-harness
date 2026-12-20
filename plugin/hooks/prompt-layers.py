@@ -9,15 +9,17 @@ A headless `claude -p` runs both events, and a layer's language rule would land 
 
 SessionStart fires again on resume, clear and compact, and the lead prompt goes in each time: after clear and compact it is gone otherwise, and after resume it is in the transcript twice, which costs less than a lead that lost it.
 
-The plugin's `prompts/<role>.md` is the core, and two optional layers follow it: the user's `~/.agents/kein/prompts/<role>.md`, then the project's `.agents/kein/prompts/<role>.md`, the project resolved in `ocs state-dir`'s order, minus its config-home fallback and with git asked from the hook input's `cwd`. They sit under `.agents/` rather than `.claude/` because the text is vendor-neutral and another vendor's harness can read the same files. A layer that does not exist, or holds nothing but whitespace, is skipped silently; that is the ordinary case. Each layer that is handed in arrives under a comment naming its path, so the reader can find the file it came from.
+The plugin's `prompts/<role>.md` is the core, and the user's and the project's layers follow it. The hook reads the core itself and leaves the layers to `libexec/lib/layers.py`, the one reader that `lib/agent-layers.sh` also runs for the workers `ocs ask` and `ocs team` start under another vendor, so the two cannot drift. That module's docstring is the specification of the layers: the files (`~/.agents/kein/prompts/<role>.md`, then each `<role>.*.md` beside it in byte order, then the project's `.agents/kein/prompts/` the same way), the frontmatter block (a first line of exactly `---`, `key: value` lines, a closing `---`; the registry holds one key, `disable-in-toss`, `true` or `false`), which is stripped, and a file with an unknown key or a malformed block is skipped and reported. They sit under `.agents/` rather than `.claude/` because the text is vendor-neutral and another vendor's harness can read the same files. A layer that does not exist, or holds nothing but whitespace, is skipped silently; that is the ordinary case. Each layer that is handed in arrives under a comment naming its path, so the reader can find the file it came from.
+
+The module is imported by a path relative to this file and called inside one `except Exception`, so a missing or broken `layers.py`, as in a partial install, costs one notice and never the core: "no fault in one may cost the core." The hook exits 0 whatever happens to the layers.
 
 `KEIN_LEAD_PROMPT` and `KEIN_WORKER_PROMPT` pin a different core file, or `none` turns that role's prompt off, layers included. A missing core file is reported to the user rather than skipped, because a session without the prompt looks exactly like one with it.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -25,40 +27,13 @@ PROMPTS = Path(__file__).resolve().parent.parent / "prompts"
 ROLES = {"lead": ("SessionStart", "KEIN_LEAD_PROMPT"), "worker": ("SubagentStart", "KEIN_WORKER_PROMPT")}
 
 
-def project_root(cwd: str) -> Path | None:
-    for var in ("KEIN_STATE_ROOT", "CLAUDE_PROJECT_DIR"):
-        if os.environ.get(var):
-            return Path(os.environ[var])
-    try:
-        out = subprocess.run(["git", "-C", cwd or ".", "rev-parse", "--show-toplevel"], capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
-
-
-def layers(role: str, cwd: str) -> tuple[list[str], list[str]]:
-    layer = Path(".agents") / "kein" / "prompts" / f"{role}.md"
-    texts, errors, seen = [], [], set()
-    root = project_root(cwd)
-    for path in [Path.home() / layer] + ([root / layer] if root else []):
-        # Everything that touches the file sits inside the try: a layer is hand-written, and no fault in one may cost the core.
-        try:
-            path.stat()
-            # A project rooted at the home directory would otherwise hand the user layer in twice.
-            key = path.resolve()
-            if key in seen:
-                continue
-            seen.add(key)
-            text = path.read_text(encoding='utf-8')
-            # An empty layer, such as the one onboarding creates, hands nothing in, not even its path comment.
-            if not text.strip():
-                continue
-            texts.append(f"<!-- kein {role} layer: {path} -->\n{text}")
-        except (FileNotFoundError, NotADirectoryError):
-            continue
-        except (OSError, RuntimeError, ValueError) as exc:
-            errors.append(f"kein: {role} layer {path} is unreadable ({getattr(exc, 'strerror', None) or exc}); skipped.")
-    return texts, errors
+def load_layers():
+    """Import `libexec/lib/layers.py` by a path relative to this file; any failure is the caller's to report."""
+    path = Path(__file__).resolve().parent.parent / "libexec" / "lib" / "layers.py"
+    spec = importlib.util.spec_from_file_location("kein_layers", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def main() -> int:
@@ -81,9 +56,12 @@ def main() -> int:
         parts.append(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         notices.append(f"kein: no {role} prompt at {path}; this session runs without it.")
-    texts, errors = layers(role, cwd)
+    try:
+        texts, errors = load_layers().collect(role, cwd)
+    except Exception as exc:
+        texts, errors = [], [f"the {role} prompt layers could not be read ({type(exc).__name__}: {exc}); this session runs without them."]
     parts += texts
-    notices += errors
+    notices += [f"kein: {e}" for e in errors]
     # The lead prompt says a message lands at the worker's next tool round, which is false under agent teams, and a hook cannot unset the variable the way the launcher did.
     if role == "lead" and parts and os.environ.get("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS", "") not in ("", "0", "false"):
         notices.append("kein: CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS is on, so worker messages queue until the turn ends, not at the next tool round as the lead prompt assumes.")

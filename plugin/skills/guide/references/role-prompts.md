@@ -6,7 +6,7 @@ The `SessionStart` hook puts the lead prompt in place, and the `SubagentStart` h
 
 ## Paths and order
 
-`<role>` is `lead` or `worker`. The three files are joined in this order.
+`<role>` is `lead` or `worker`. The base and the two layers are joined in this order.
 
 | Order | Path |
 | :--- | :--- |
@@ -18,6 +18,8 @@ The `SessionStart` hook puts the lead prompt in place, and the `SubagentStart` h
 - They live under `.agents/` because they are vendor-neutral, so another vendor's harness can read the same files.
 - A rule for every project goes in the user-wide prompt, and a rule for one project goes in that project's.
 - `plugin/prompts/` is the base prompt that ships with the plugin, so personal rules do not go there.
+- In each of those two directories `<role>.md`, when it exists, is followed by the `<role>.*.md` files beside it, in byte order of their names; either kind can exist alone. `*.local.md` is only a convention for a file kept out of git (`.agents/kein/prompts/*.local.md` in `.gitignore`).
+- A file may open with a `---` frontmatter block of `key: value` lines, stripped before it is handed in. The one known key is `disable-in-toss` (`true` or `false`; checked, no effect yet). A file with an unknown key or a malformed block is skipped with a notice, and the other layers still arrive.
 
 ## Where it applies
 

@@ -17,6 +17,10 @@ The lead's and the worker's standing prompts are each built from a plugin core p
 
 Create the file and write the rule as plain text. A worker layer applies from the next subagent start. A lead layer applies from the next session start, `/clear`, compaction or resume. The files are joined after the plugin's core, user-wide first, then the project's. A file that is missing is skipped without a message. Each layer arrives under a comment that names its path, so you can tell where a rule came from.
 
+Besides `<role>.md` you can add files named `<role>.*.md`, such as `lead.rust.md`; either kind is optional and one can exist without the other. In each directory `<role>.md`, when it exists, comes first and the others follow in byte order of their names, so `lead.a.md` arrives before `lead.b.md`; the user-wide directory still comes before the project's. The reader treats a file ending in `.local.md` like any other. The ending is only a convention for a file that is yours alone, so add `.agents/kein/prompts/*.local.md` to the project's `.gitignore` to keep such files out of the repository.
+
+A layer file may start with a frontmatter block: a line that is exactly `---`, then `key: value` lines (blank lines are fine), then another `---`. The block is removed before the file is handed in. The only known key is `disable-in-toss`, which takes `true` or `false`; it is checked now and changes nothing yet. A file with a key the harness does not know, a line that is not `key: value`, a repeated key, a value the key refuses, or a block that never closes is skipped on its own, with a notice naming the file: in the session's system message for a Claude session, on stderr for `ocs ask` and `ocs team`. Every other layer still arrives, so a typo in one file never turns a rule on in every session or costs the core.
+
 Do not put personal rules into the plugin's own `prompts/` directory: that is the base prompt that ships with the plugin.
 
 Write these files without Claude-specific wording, particularly the worker file. A worker from another vendor, started with `ocs ask` or `ocs team`, receives your two worker layers but not the plugin's core.

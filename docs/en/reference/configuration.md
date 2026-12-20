@@ -34,15 +34,17 @@ Internal variables, which the harness sets for its own scripts and which you sho
 
 ### Prompt layers
 
-The lead and the workers get a standing prompt assembled from three files, in this order:
+The lead and the workers get a standing prompt assembled from the plugin's core and up to two layers (each a directory's `<role>.md` and `<role>.*.md` files), in this order:
 
 | Order | Path | Notes |
 | :--- | :--- | :--- |
 | 1 | `plugin/prompts/<role>.md` | The core that ships with the plugin. `<role>` is `lead` or `worker`. |
-| 2 | `~/.agents/kein/prompts/<role>.md` | User-wide layer. Optional. |
-| 3 | `<repo>/.agents/kein/prompts/<role>.md` | Project layer. Optional. |
+| 2 | `~/.agents/kein/prompts/<role>.md`, then `<role>.*.md` | User-wide layer and its extra files. Optional. |
+| 3 | `<repo>/.agents/kein/prompts/<role>.md`, then `<role>.*.md` | Project layer and its extra files. Optional. |
 
-A missing layer is skipped silently. So is an empty one, which holds only whitespace, such as the file `/kein:onboard` creates: it hands in nothing, not even its path comment, whether it is read by the hook for a Claude session or by `ocs ask` and `ocs team` for a worker of another vendor. Each other layer arrives under a comment naming its path. A missing core file is reported to the user, because a session without the prompt looks the same as one with it. A layer's project root is resolved in the order `KEIN_STATE_ROOT`, `CLAUDE_PROJECT_DIR`, then git, without `ocs state-dir`'s config-home fallback.
+In each directory `<role>.md`, when it exists, is followed by the `<role>.*.md` files beside it, in byte order of their names; either kind can exist alone (`worker.*.md` for a worker, `worker.a.md` before `worker.b.md`). A file may open with a frontmatter block between two `---` lines, holding `key: value` lines; it is stripped before the file is handed in. The registry has one key, `disable-in-toss`, a bool written `true` or `false` in any case; it is checked and changes nothing yet. A file with an unknown key, a line that is not `key: value`, a repeated key, a bad or empty value, or a block that is never closed is skipped alone with a notice, and the other layers still arrive. The notice is a `systemMessage` for the hook and an `ocs:` line on stderr for `ocs ask` and `ocs team`, which never abort over a layer. A `*.local.md` file is an ordinary layer; the ending is a convention for a file you keep out of git. One reader, `libexec/lib/layers.py`, serves both the hook and `lib/agent-layers.sh`.
+
+A missing layer is skipped silently. So is an empty one, which holds only whitespace (or nothing but a frontmatter block), such as the file `/kein:onboard` creates: it hands in nothing, not even its path comment, whether it is read by the hook for a Claude session or by `ocs ask` and `ocs team` for a worker of another vendor. Each other layer arrives under a comment naming its path. A missing core file is reported to the user, because a session without the prompt looks the same as one with it. A layer's project root is resolved in the order `KEIN_STATE_ROOT`, `CLAUDE_PROJECT_DIR`, then git, without `ocs state-dir`'s config-home fallback.
 
 The layers sit under `.agents/` because they are meant to be vendor-neutral. They apply to interactive sessions and their subagents only: a headless `claude -p` run gets none, because the hook acts only when `CLAUDE_CODE_ENTRYPOINT` is `cli`. A worker from another vendor started by `ocs ask` or `ocs team` receives layers 2 and 3 but not the plugin's core, which describes the Claude runtime and the plugin's hooks. Write those two layers without Claude-specific wording.
 

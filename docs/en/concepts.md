@@ -14,15 +14,15 @@ Messages between the two land at the receiving agent's next tool round. A worker
 
 ## Prompt layers
 
-The lead and the workers each get a standing prompt, assembled from up to three files joined in this order:
+The lead and the workers each get a standing prompt, assembled from the plugin's core and up to two layers, each a directory's `<role>.md` and `<role>.*.md` files, joined in this order:
 
 | Order | File | Purpose |
 | :--- | :--- | :--- |
 | 1 | `prompts/lead.md` or `prompts/worker.md` in the plugin | The core that ships with the harness |
-| 2 | `~/.agents/kein/prompts/<role>.md` | Your rules for every project |
-| 3 | `<project>/.agents/kein/prompts/<role>.md` | Rules for one project |
+| 2 | `~/.agents/kein/prompts/<role>.md`, then `<role>.*.md` | Your rules for every project |
+| 3 | `<project>/.agents/kein/prompts/<role>.md`, then `<role>.*.md` | Rules for one project |
 
-`<role>` is `lead` or `worker`. Layers 2 and 3 are optional and skipped when absent. They live under `.agents/` rather than `.claude/` because their text is vendor-neutral and another vendor's harness can read the same files.
+`<role>` is `lead` or `worker`. Layers 2 and 3 are optional and skipped when absent. They live under `.agents/` rather than `.claude/` because their text is vendor-neutral and another vendor's harness can read the same files. Each directory may also hold `<role>.*.md` files, which follow `<role>.md` in byte order of their names; a name ending in `.local.md` is the convention for a private one, which you keep out of git with `.agents/kein/prompts/*.local.md` in `.gitignore`. A file may open with a frontmatter block, whose one known key is `disable-in-toss` (checked now, no effect yet); a file with an unknown key or a malformed block is skipped with a notice and the rest still arrive.
 
 Why two prompts: `CLAUDE.md` and `AGENTS.md` are read by the lead and its workers alike, so content only the lead needs reaches the workers too. The layers let content for the lead be read by the lead alone and content for a worker by workers alone.
 

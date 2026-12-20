@@ -138,6 +138,109 @@ for provider in codex antigravity; do
   printf '%s' "$asked" | grep -qF "$wmarker" && fail "ocs ask $provider sent the Claude-side worker core"
 done
 
+layer_cases() {
+  # Extra layer files and frontmatter: `layers.py` is the one reader behind the hook and `lib/agent-layers.sh`, so each case is asserted through both unless it names one. Run twice, the second time under /usr/bin/python3 (stock macOS, 3.9), which hooks.json's plain `python3` can resolve to.
+  fixture() { rm -rf "$tmp/h2" "$tmp/p2"; mkdir -p "$tmp/h2/.agents/kein/prompts" "$tmp/p2/.agents/kein/prompts"; }
+  put() { case $1 in h) _d=$tmp/h2 ;; *) _d=$tmp/p2 ;; esac; printf -- "$3" > "$_d/.agents/kein/prompts/$2"; }
+  sh_run() { env -u KEIN_STATE_ROOT HOME="$tmp/h2" CLAUDE_PROJECT_DIR="$tmp/p2" KEIN_ROOT="$KEIN_ROOT" PATH="$CASE_PATH" sh -c 'set -eu; . "$1/libexec/lib/agent-layers.sh"; agent_layers "$2"' _ "$KEIN_ROOT" "$1"; }
+  read_both() {
+    hout=$(ROLE=$1 run CLAUDE_CODE_ENTRYPOINT=cli HOME="$tmp/h2" CLAUDE_PROJECT_DIR="$tmp/p2" PATH="$CASE_PATH" || true)
+    hctx=$(printf '%s' "$hout" | field context); hnote=$(printf '%s' "$hout" | field notice)
+    sctx=$(sh_run "$1" 2>"$tmp/sh.err" || true); snote=$(cat "$tmp/sh.err")
+  }
+  has() { printf '%s' "$1" | grep -qF -e "$2"; }
+  both_has() { has "$hctx" "$1" || fail "hook: $2"; has "$sctx" "$1" || fail "agent-layers.sh: $2"; }
+  both_lacks() { if has "$hctx" "$1"; then fail "hook: $2"; fi; if has "$sctx" "$1"; then fail "agent-layers.sh: $2"; fi; }
+  both_notes() { has "$hnote" "$1" || fail "hook: $2"; has "$snote" "$1" || fail "agent-layers.sh: $2"; }
+  both_quiet() { [ -z "$hnote" ] || fail "hook: $1 (notice: $hnote)"; [ -z "$snote" ] || fail "agent-layers.sh: $1 (notice: $snote)"; }
+  order_of() { printf '%s\n' "$1" | grep -o -e M_USER_ROOT -e M_USER_ALOCAL -e M_USER_B -e M_PROJ_ROOT | tr '\n' ' '; }
+  skipped() { # label, file content, the cause the notice gives: the file is skipped alone, with a notice naming it and its cause, and the core and the valid layers arrive
+    fixture; put h lead.md 'M_OK\n'; put p lead.md 'M_PROJ_OK\n'; put h lead.bad.md "$2"; read_both lead
+    both_has M_OK "$1: the valid user layer was lost"
+    both_has M_PROJ_OK "$1: the valid project layer was lost"
+    both_lacks BAD_BODY "$1: the skipped file was handed in"
+    both_lacks disable-in-toss "$1: a frontmatter line of the skipped file reached the output"
+    both_notes lead.bad.md "$1: no notice named the skipped file"
+    both_notes "$3" "$1: the notice did not give the cause ($3)"
+    env -u KEIN_STATE_ROOT HOME="$tmp/h2" CLAUDE_PROJECT_DIR="$tmp/p2" PATH="$CASE_PATH" python3 "$KEIN_ROOT/libexec/lib/layers.py" lead --vendor >/dev/null 2>&1 || fail "$1: layers.py exited non-zero over a skipped layer"
+    has "$hctx" "$marker" || fail "$1: the core was lost"
+  }
+
+  fixture
+  put h lead.md 'M_USER_ROOT\n'; put h lead.b.md 'M_USER_B\n'; put h lead.a.local.md 'M_USER_ALOCAL\n'; put p lead.md 'M_PROJ_ROOT\n'
+  read_both lead
+  want='M_USER_ROOT M_USER_ALOCAL M_USER_B M_PROJ_ROOT '
+  [ "$(order_of "$hctx")" = "$want" ] || fail "hook: extra layer files did not follow <role>.md in byte order, user before project (got: $(order_of "$hctx"))"
+  [ "$(order_of "$sctx")" = "$want" ] || fail "agent-layers.sh: extra layer files did not follow <role>.md in byte order, user before project (got: $(order_of "$sctx"))"
+
+  fixture; put h lead.md 'M_OK\n'
+  put h lead.s.md '---\ndisable-in-toss: true\n---\nSTRIP_BODY\n'
+  put h lead.crlf.md '---\r\ndisable-in-toss: true\r\n---\r\nCRLF_BODY\r\n'
+  put h lead.bom.md '\357\273\277---\ndisable-in-toss: true\n---\nBOM_BODY\n'
+  put h lead.lenient.md '---\n\n  disable-in-toss : TRUE  \n\n---\nLENIENT_BODY\n'
+  put h lead.empty.md '---\ndisable-in-toss: true\n---\n\n'
+  read_both lead
+  for body in STRIP_BODY CRLF_BODY BOM_BODY LENIENT_BODY; do both_has "$body" "a closed frontmatter block did not leave the body ($body)"; done
+  both_lacks disable-in-toss "a frontmatter line reached the output"
+  both_lacks lead.empty.md "a file whose body is empty was handed in"
+  both_quiet "a valid block, CRLF, BOM or lenient line gave a notice"
+  n=$(printf '%s' "$hctx" | grep -c -e '---' || true); [ "$n" -eq 0 ] || fail "a block delimiter reached the hook's output"
+
+  skipped 'unknown key' '---\ndisable-in-tos: true\n---\nBAD_BODY\n' 'is unknown'
+  fixture; put h lead.bad.md '---\ndisable-in-tos: true\n---\nBAD_BODY\n'; read_both lead
+  both_notes "'disable-in-tos'" "the notice did not name the unknown key"
+  skipped 'unknown key under CRLF' '---\r\ndisable-in-tos: true\r\n---\r\nBAD_BODY\r\n' 'is unknown'
+  skipped 'unknown key after a BOM' '\357\273\277---\ndisable-in-tos: true\n---\nBAD_BODY\n' 'is unknown'
+  skipped 'unclosed block' '---\ndisable-in-toss: true\n' 'is not closed'
+  skipped 'line that is not key: value' '---\njust some words\n---\nBAD_BODY\n' "is not 'key: value'"
+  skipped 'disable-in-toss: yes' '---\ndisable-in-toss: yes\n---\nBAD_BODY\n' 'takes true or false'
+  skipped 'empty value' '---\ndisable-in-toss:\n---\nBAD_BODY\n' 'takes true or false'
+  skipped 'key given twice' '---\ndisable-in-toss: true\ndisable-in-toss: true\n---\nBAD_BODY\n' 'appears twice'
+
+  # A non-ASCII layer reaches a worker under a non-UTF-8 locale, with the layers beside it.
+  fixture; put h worker.md 'W_ASCII\n'; put h worker.k.md 'W_\355\225\234\352\270\200\n'
+  loc=$(LC_ALL=en_US.ISO8859-1 sh_run worker 2>"$tmp/sh.err" || true)
+  has "$loc" W_ASCII || fail "agent-layers.sh lost an ASCII layer under a non-UTF-8 locale"
+  has "$loc" "W_한글" || fail "agent-layers.sh lost a non-ASCII layer under a non-UTF-8 locale"
+  [ ! -s "$tmp/sh.err" ] || fail "agent-layers.sh printed a notice under a non-UTF-8 locale: $(cat "$tmp/sh.err")"
+
+  # The hook beside a layers.py that fails to load still hands in the core, with one notice, and exits 0.
+  brk=$tmp/brk; rm -rf "$brk"; mkdir -p "$brk/hooks" "$brk/prompts" "$brk/libexec/lib"
+  cp "$HOOK" "$brk/hooks/prompt-layers.py"; cp "$KEIN_ROOT/prompts/lead.md" "$brk/prompts/lead.md"
+  printf 'raise RuntimeError("boom")\n' > "$brk/libexec/lib/layers.py"
+  fixture; put h lead.md 'M_OK\n'
+  for variant in raises missing; do
+    [ "$variant" = missing ] && rm -f "$brk/libexec/lib/layers.py"
+    out=$(env -u KEIN_STATE_ROOT -u KEIN_LEAD_PROMPT HOME="$tmp/h2" CLAUDE_PROJECT_DIR="$tmp/p2" CLAUDE_CODE_ENTRYPOINT=cli PATH="$CASE_PATH" python3 "$brk/hooks/prompt-layers.py" lead </dev/null) || fail "a hook beside a layers.py that $variant exited non-zero"
+    printf '%s' "$out" | field context | grep -qF "$marker" || fail "a hook beside a layers.py that $variant dropped the core"
+    [ "$(printf '%s' "$out" | field notice | grep -o 'kein:' | wc -l | tr -d ' ')" -eq 1 ] || fail "a hook beside a layers.py that $variant did not give exactly one notice"
+    printf '%s' "$out" | field context | grep -q M_OK && fail "a hook beside a layers.py that $variant still handed in a layer"
+  done
+
+  # `agent_layers` is sourced into scripts that run under `set -eu` and launch a worker next, so it returns 0 whatever it found.
+  fixture; put h worker.md 'W_OK\n'; put h worker.bad.md '---\nnope\n---\nBAD_BODY\n'
+  done_line=$(env -u KEIN_STATE_ROOT HOME="$tmp/h2" CLAUDE_PROJECT_DIR="$tmp/p2" KEIN_ROOT="$KEIN_ROOT" PATH="$CASE_PATH" sh -c 'set -eu; . "$1/libexec/lib/agent-layers.sh"; agent_layers worker >/dev/null 2>&1; echo returned' _ "$KEIN_ROOT")
+  [ "$done_line" = returned ] || fail "agent_layers aborted a set -eu caller over a malformed layer"
+  mkdir -p "$tmp/stub"; printf '#!/bin/sh\nexit 1\n' > "$tmp/stub/python3"; chmod +x "$tmp/stub/python3"
+  out=$(env -u KEIN_STATE_ROOT HOME="$tmp/h2" CLAUDE_PROJECT_DIR="$tmp/p2" KEIN_ROOT="$KEIN_ROOT" PATH="$tmp/stub:$CASE_PATH" sh -c 'set -eu; . "$1/libexec/lib/agent-layers.sh"; agent_layers worker 2>"$2"; echo returned' _ "$KEIN_ROOT" "$tmp/stub.err")
+  [ "$out" = returned ] || fail "agent_layers aborted a set -eu caller when python3 failed, or printed layers (got: $out)"
+  [ "$(wc -l < "$tmp/stub.err" | tr -d ' ')" -eq 1 ] && grep -q '^ocs:' "$tmp/stub.err" || fail "a failing python3 did not give exactly one ocs: notice"
+
+  # `ocs ask` sends the task and the valid layer when other layers are broken, and says so on stderr.
+  fixture; put h worker.md 'ASK_USER_OK\n'; put h worker.typo.md '---\ndisable-in-tos: true\n---\nBAD_UNKNOWN\n'; put p worker.bad.md '---\nnope\n---\nBAD_MALFORMED\n'
+  asked=$(env -u KEIN_STATE_ROOT HOME="$tmp/h2" CLAUDE_PROJECT_DIR="$tmp/p2" PATH="$tmp/bin:$CASE_PATH" "$KEIN_ROOT/libexec/ocs-ask" codex --agent critic ASK_TASK_MARKER 2>"$tmp/ask.err" || true)
+  has "$asked" ASK_USER_OK || fail "ocs ask lost the valid layer beside broken ones"
+  has "$asked" ASK_TASK_MARKER || fail "ocs ask lost the task beside broken layers"
+  if has "$asked" BAD_UNKNOWN || has "$asked" BAD_MALFORMED; then fail "ocs ask sent a skipped layer"; fi
+  grep -q 'ocs: .*worker.typo.md' "$tmp/ask.err" && grep -q 'ocs: .*worker.bad.md' "$tmp/ask.err" || fail "ocs ask did not report the skipped layers on stderr"
+
+}
+CASE_PATH=$PATH layer_cases
+if [ -x /usr/bin/python3 ]; then
+  mkdir -p "$tmp/py39" && ln -sf /usr/bin/python3 "$tmp/py39/python3"
+  PY=/usr/bin/python3 CASE_PATH="$tmp/py39:$PATH" layer_cases
+fi
+
 # Each event must run its own role, or each hook names the wrong event and injects the wrong prompt.
 python3 - "$KEIN_ROOT/hooks/hooks.json" <<'PY' || fail "hooks.json does not run prompt-layers.py lead on SessionStart and worker on SubagentStart"
 import json, sys
