@@ -2,7 +2,7 @@
 
 [English](../../en/guides/customizing.md) | **한국어**
 
-이 가이드는 사용자가 동작하는 설치본에 가하는 변경을 다룹니다. 리드와 워커를 위한 자기만의 규칙 추가, 하네스를 실행할 프로젝트 선택, oh-my-claudecode와 분리하기, HUD 변경, fsd 훅 끄기, 환경 변수 설정입니다. 변수와 파일의 전체 목록은 [설정 레퍼런스](../reference/configuration.md)에 있습니다.
+이 가이드는 사용자가 동작하는 설치본에 가하는 변경을 다룹니다. 리드와 워커를 위한 자기만의 규칙 추가, 하네스를 실행할 프로젝트 선택, oh-my-claudecode와 분리하기, HUD 변경, fsd 훅 끄기, 여러 워크트리에서 무거운 실행 줄 세우기, 환경 변수 설정입니다. 변수와 파일의 전체 목록은 [설정 레퍼런스](../reference/configuration.md)에 있습니다.
 
 ## 리드나 워커를 위한 규칙 추가하기
 
@@ -75,6 +75,18 @@ mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd" && touch "${CLAUDE_CONFI
 
 이 파일은 fsd의 훅만 다룹니다. 백그라운드 셸 감시는 `KEIN_BG_WATCH_MIN`으로 조정할 수 있습니다.
 
+## 여러 워크트리에서 무거운 실행 줄 세우기
+
+여러 워크트리나 세션이 한 머신에서 같은 순간에 전체 테스트 스위트나 end-to-end 테스트를 돌리면, 서로 느리게 만들어 시간에 민감한 테스트가 실패하게 됩니다. `ocs lock`([CLI 레퍼런스](../reference/cli.md#ocs-lock))은 그런 실행을 고정된 개수가 아니라 머신의 부하에 따라 줄 세우고, 그동안 몇 초 만에 끝나 온 명령은 바로 시작하게 합니다.
+
+어떤 명령이 무거운지는 사용자가 정하며, 그것은 프로젝트의 코드가 아니라 사용자 자신의 레이어에 두는 규칙입니다. 어떤 프로젝트도 `ocs lock`에 의존하지 않으므로 규칙은 언제든 빼도 다른 것은 바뀌지 않습니다. 모든 프로젝트에 적용하려면 `~/.agents/kein/prompts/lead.md`에, 한 프로젝트에만 적용하려면 git에 올리지 않는 그 프로젝트의 `.agents/kein/prompts/lead.local.md`에 두십시오. 워커가 직접 테스트를 돌린다면 같은 규칙이 `worker` 레이어에도 필요합니다. 예시입니다.
+
+```text
+Run the full test suite and the end-to-end tests through `ocs lock -- <command>`, as the outermost wrapper, outside any lock wrapper the project has. Run it in the foreground, with a timeout that covers the wait plus the run, only when both fit under 10 minutes. Otherwise run it in the background and wait for it in the same turn. Lint and type checks run directly.
+```
+
+규칙이 레이어에 있어야 하는 이유는 대기열이 어느 한 리포지토리가 아니라 이 머신에 대한 것이기 때문입니다. 리포지토리 자신의 코드는 다른 워크트리나 다른 프로젝트가 무엇을 돌리고 있는지 알 수 없습니다. 규칙에서 명령의 선택 말고 중요한 부분이 둘 있습니다. 가장 바깥에 두라는 부분은 `ocs lock`이 프로젝트에 이미 있는 잠금과 교착하지 않게 합니다. 포그라운드와 백그라운드를 가르는 부분은 도구의 타임아웃이 대기열에서 기다린 시간도 센다는 데서 나오며, 이유는 [CLI 레퍼런스](../reference/cli.md#ocs-lock)에 있습니다. 한 명령에 `OCS_LOCK=off`를 주면 대기열을 건너뜁니다.
+
 ## 설정할 수 있는 환경 변수
 
 설정 파일의 `env` 블록(어디서나 사용자에게 적용되는 `~/.claude/settings.json`, 프로젝트용 `.claude/settings.json`, 프로젝트 안에서 사용자에게만 적용되는 `.claude/settings.local.json`)이나 `claude`를 시작하기 전의 `export`로 설정합니다.
@@ -87,6 +99,7 @@ mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd" && touch "${CLAUDE_CONFI
 | `KEIN_CODEX_HOME` | `ocs ask`와 `ocs team`이 고정하는 Codex 홈. 기본값 `~/.codex` |
 | `KEIN_CODEX_VANILLA` | `off`는 플러그인, 앱, MCP 서버, 메모리, 알리미를 끄지 않고 Codex를 홈 그대로 실행 |
 | `KEIN_FINDINGS_DIR` | `kein-findings` 플러그인이 저장소를 읽는 위치. 기본값 `~/.agents/findings` |
+| `OCS_LOCK`, `OCS_LOCK_*` | `ocs lock`을 한 명령에 대해 끄거나 한도를 조정함. 목록은 [설정 레퍼런스](../reference/configuration.md#환경-변수)에 있음 |
 | `CLAUDE_CONFIG_DIR` | Claude Code 자신의 변수. 하네스는 설정 홈 파일에 대해 이것을 따름 |
 
 ## 호스팅되는 MCP 서버

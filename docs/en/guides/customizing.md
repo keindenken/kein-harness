@@ -2,7 +2,7 @@
 
 **English** | [한국어](../../ko/guides/customizing.md)
 
-This guide covers the changes a user makes to a working install: adding your own rules for the lead and the workers, choosing which projects run the harness, keeping it apart from oh-my-claudecode, changing the HUD, switching off the fsd hooks, and setting environment variables. The complete list of variables and files is in the [configuration reference](../reference/configuration.md).
+This guide covers the changes a user makes to a working install: adding your own rules for the lead and the workers, choosing which projects run the harness, keeping it apart from oh-my-claudecode, changing the HUD, switching off the fsd hooks, queueing heavy runs across worktrees, and setting environment variables. The complete list of variables and files is in the [configuration reference](../reference/configuration.md).
 
 ## Adding rules for the lead or the worker
 
@@ -75,6 +75,18 @@ While `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd/hooks-off` exists, the fsd h
 
 The file covers fsd's hooks only. The background shell watch can be tuned with `KEIN_BG_WATCH_MIN`.
 
+## Queueing heavy runs across worktrees
+
+When several worktrees or sessions run a full test suite or end-to-end tests on one machine at the same moment, the runs slow each other until timing-sensitive tests fail. `ocs lock` ([CLI reference](../reference/cli.md#ocs-lock)) puts such runs in line, by the machine's load and not by a fixed count, and lets a command that has been finishing in seconds start at once.
+
+Which commands are heavy is your decision, and it is a rule in your own layer, not code in a project: no project depends on `ocs lock`, so the rule can be taken out at any time and nothing else changes. Put it in `~/.agents/kein/prompts/lead.md` to apply it in every project, or in a project's `.agents/kein/prompts/lead.local.md`, which you keep out of git. A worker that runs tests itself needs the same rule in its `worker` layer. An example:
+
+```text
+Run the full test suite and the end-to-end tests through `ocs lock -- <command>`, as the outermost wrapper, outside any lock wrapper the project has. Run it in the foreground, with a timeout that covers the wait plus the run, only when both fit under 10 minutes. Otherwise run it in the background and wait for it in the same turn. Lint and type checks run directly.
+```
+
+The rule belongs in a layer because the queue is about this machine and not about any one repository: the repository's own code cannot know what its other worktrees, or other projects, are running. Two parts of the rule matter beyond the choice of commands. The outermost part keeps `ocs lock` from deadlocking against a lock the project already has. The foreground and background part follows from a tool's timeout counting the time spent waiting in the queue; the [CLI reference](../reference/cli.md#ocs-lock) has the reasoning. Setting `OCS_LOCK=off` for one command skips the queue.
+
 ## Environment variables you may set
 
 Set them in the `env` block of a settings file (`~/.claude/settings.json` for you everywhere, `.claude/settings.json` for a project, `.claude/settings.local.json` for you in a project) or with `export` before launching `claude`.
@@ -87,6 +99,7 @@ Set them in the `env` block of a settings file (`~/.claude/settings.json` for yo
 | `KEIN_CODEX_HOME` | The Codex home that `ocs ask` and `ocs team` pin. Default `~/.codex` |
 | `KEIN_CODEX_VANILLA` | `off` launches Codex with its home as it is, without turning off plugins, apps, MCP servers, memories and the notifier |
 | `KEIN_FINDINGS_DIR` | Where the `kein-findings` plugin reads its store. Default `~/.agents/findings` |
+| `OCS_LOCK`, `OCS_LOCK_*` | Turn `ocs lock` off for a command, or tune its limits. The list is in the [configuration reference](../reference/configuration.md#environment-variables) |
 | `CLAUDE_CONFIG_DIR` | Claude Code's own variable. The harness follows it for its config-home files |
 
 ## The hosted MCP servers

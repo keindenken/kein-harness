@@ -4,6 +4,24 @@ Work that is parked rather than finished, with enough context to pick it up cold
 
 The phase-46 comparison — the two kickoff traces, the two finished plans, the seven-round run ledger, and the five threads they produced about the plan artifact — has moved to `.agents/docs/skills/ralplan/260826-phase-46-comparison.md`, in Korean, because it is one investigation rather than five parked items and the working discussion around it is Korean. Entry cost, the artifact carrying its own review history, the lead authoring its own requirements, and the Evidence Gate validator are all there.
 
+## descvi can retire machine-lock.mjs — raised 2026-12-20
+
+`ocs lock` (plan `.agents/kein/plans/261220-ocs-lock.md`, D8) is built so that descvi's own machine lock can go. Nothing in descvi changed; this entry holds what the later work needs.
+
+What descvi-lead would do:
+
+1. Have the user's layer wrap descvi's heavy commands with `ocs lock`, outermost.
+2. Remove `machine-lock.mjs`, `with-lock.mjs`, `lock-clear.mjs` and the `runUnderMachineLock` calls. Once descvi's lock is gone the inverted lock order no longer exists for descvi.
+3. Choose `OCS_LOCK_EXPRESS=0` if strict exclusion is needed, together with `OCS_LOCK_MAX=1`, on every caller.
+4. Accept row 3's residual below, or adopt `--probe` once it exists (a plan follow-up: an optional `ocs lock --probe '<cmd>'` that admits at once when the probe says there is no work).
+
+What `ocs lock` does not give, until descvi retires its lock:
+
+- **D8 row 3.** descvi takes its lock after selection and only when a selected step is heavy. `ocs lock` wraps the whole command, so a heavy run's light prefix (selection, a few seconds) counts against the queue, and a no-work run of a command with no clean short run in its history waits its turn. The exact boundary needs descvi's own selector, which `ocs lock` must not know.
+- **The inverted order is unsupported.** `pnpm with-lock -- ocs lock -- <cmd>` can deadlock: the run holding descvi's lock waits in the `ocs lock` queue while every `ocs lock` holder waits for descvi's lock. descvi's `AGENTS.md` tells its agents to run Playwright started outside the entry points as `pnpm with-lock -- <command>`, so an agent that also follows a user-layer rule to wrap heavy runs can compose either order. The docs steer toward `ocs lock` outermost; recovery is `ocs lock status`, then `ocs lock release <ticket>`.
+
+**Reopen when** the user decides to retire descvi's lock, or an agent reports a stuck queue in the inverted order.
+
 ## Flow cleanup across execute, toss and fsd — raised 2026-12-20
 
 execute now runs three ways: alone, as a parent that delegates lanes (`references/lanes.md`, read only under `--executor lead`), and as a child a toss launched. The worktree-lanes plan adds execute → toss on top of toss → execute, and a request from another project asked toss to carry a PR-and-merge procedure. The owner judged that execute is turning into a hybrid and that putting the PR procedure into toss would mix a third concern into the transport layer.

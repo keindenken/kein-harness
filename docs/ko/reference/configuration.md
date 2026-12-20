@@ -19,6 +19,17 @@
 | `KEIN_STANDING_PROMPT_GUARD` | `standing-prompt-guard.py` | `0`, `false`, `off` 중 하나로 설정하면 지침 파일에 대한 편집 시점 가드를 끕니다. 다른 값이거나 설정하지 않으면 켜져 있습니다. |
 | `KEIN_BG_WATCH_MIN` | `bg-shell-watch.py` | 백그라운드 셸이 사용자에게 알려지기 전까지 실행될 수 있는 분 단위 시간. 기본값은 15입니다. |
 | `KEIN_ORCA_STATUSLINE` | `hud/repair.sh`, `onboard.sh` | 감쌀 Orca 상태 표시줄 스크립트. 기본값은 `~/.orca/agent-hooks/claude-statusline.sh`입니다. 실행 중인 세션의 상태 표시줄에 쓰지 않고도 HUD 설정을 시험해 볼 수 있도록 있는 변수입니다. |
+| `OCS_LOCK` | `ocs lock` | `off`는 감싼 명령을 티켓도 출력도 없이 실행합니다. |
+| `OCS_LOCK_DIR` | `ocs lock` | 대기열 디렉터리. 기본값은 시스템 사용자 데이터베이스가 알려 주는 홈 아래의 `~/.cache/kein/ocs-lock/`이므로 `HOME`이 바뀌어도 옮겨지지 않습니다. |
+| `OCS_LOCK_MAX` | `ocs lock` | 동시에 쥘 수 있는 실행의 수. 기본값은 2입니다. 쥐고 있는 동안에는 호출자와 쥔 실행들 중 가장 낮은 값이 적용되며, `OCS_LOCK_MAX=1`과 `OCS_LOCK_EXPRESS=0`을 함께 주면 엄격한 배타입니다. |
+| `OCS_LOCK_LOAD_PER_CORE` | `ocs lock` | 코어당 부하 평균이 이 값보다 낮을 때만 입장시킵니다. 기본값은 0.75입니다. |
+| `OCS_LOCK_SETTLE` | `ocs lock` | 부하 평균에 직전 입장이 드러나도록 입장 사이에 두는 초. 기본값은 60입니다. |
+| `OCS_LOCK_EXPRESS` | `ocs lock` | 한도를 넘어 동시에 돌 수 있는 익스프레스 실행의 수. 기본값은 1이며 0이면 레인을 끕니다. 0을 기록한 쥔 실행은 쥐고 있는 동안 모두에게 레인을 닫습니다. |
+| `OCS_LOCK_GRACE` | `ocs lock` | 짧은 실행으로 치는 초, 그리고 익스프레스 실행이 쥔 실행으로 세어지기 전의 유예 시간. 기본값은 30입니다. |
+| `OCS_LOCK_EXPRESS_LOAD_PER_CORE` | `ocs lock` | 코어당 부하 평균이 이 값 이상이면 익스프레스 레인이 닫힙니다. 기본값은 1.0입니다. |
+| `OCS_LOCK_MEM_PSI` | `ocs lock` | Linux 전용. 메모리를 warn(`some`) 또는 critical(`full`)로 보는 pressure-stall `avg10`의 하한. 기본값은 10입니다. |
+| `OCS_LOCK_GROUP_WAIT` | `ocs lock` | 명령이 끝난 뒤 남은 프로세스를 래퍼가 기다리는 초. 기본값은 10입니다. |
+| `OCS_LOCK_STATUS_SAMPLE` | `ocs lock` | `ocs lock status`가 CPU를 재는 초. 기본값은 2입니다. |
 | `CLAUDE_CONFIG_DIR` | 여러 곳 | Claude Code 자신의 변수. 하네스는 `<config home>`에 이것을 따르며, 분리된 환경이 상태도 분리해 유지하게 합니다. |
 | `CLAUDE_PROJECT_DIR` | `ocs state-dir`, 프롬프트 레이어 | Claude Code 자신의 변수. 프로젝트 루트에 대한 세션의 답입니다. |
 
@@ -28,7 +39,7 @@
 { "env": { "KEIN_WORKER_PROMPT": "none" } }
 ```
 
-내부 변수는 하네스가 자신의 스크립트를 위해 설정하는 것이므로 직접 설정하지 마십시오. `KEIN_ROOT`(플러그인 루트, `ocs`가 설정), `KEIN_VERSION`(`ocs`가 `plugin.json`에서 설정), `KEIN_HUD_WRAPPED`(상태 표시줄 래퍼의 재진입 가드)입니다. 개발 도구는 `KEIN_REPO_ROOT`, `KEIN_DEV_ROOT`, `KEIN_ROLE_LIBRARY`, `KEIN_ROLE_MANIFEST`, `KEIN_TIER_MODEL`, `KEIN_TIER_EFFORT`, `KEIN_AUTOCOMPACT_WINDOW`, `KEIN_EVAL_ROOT`를 씁니다. [기여하기](../contributing.md#개발용-환경-변수)를 참고하십시오. 홈 런 기록은 `XDG_STATE_HOME`도 따릅니다.
+내부 변수는 하네스가 자신의 스크립트를 위해 설정하는 것이므로 직접 설정하지 마십시오. `KEIN_ROOT`(플러그인 루트, `ocs`가 설정), `KEIN_VERSION`(`ocs`가 `plugin.json`에서 설정), `KEIN_HUD_WRAPPED`(상태 표시줄 래퍼의 재진입 가드), `OCS_LOCK_HELD`(감싼 명령 자신의 대기열 티켓 경로이며 중첩된 `ocs lock`과 `ocs lock release`가 읽음)입니다. `OCS_LOCK_TEST_SAMPLE`, `OCS_LOCK_TEST_DIE_BEFORE_HANDSHAKE`, `OCS_LOCK_TEST_RELEASE_BEFORE_PGID`는 `check-ocs-lock`을 위한 것이며 `OCS_LOCK_DIR`을 명시했을 때만 효과가 있습니다. 개발 도구는 `KEIN_REPO_ROOT`, `KEIN_DEV_ROOT`, `KEIN_ROLE_LIBRARY`, `KEIN_ROLE_MANIFEST`, `KEIN_TIER_MODEL`, `KEIN_TIER_EFFORT`, `KEIN_AUTOCOMPACT_WINDOW`, `KEIN_EVAL_ROOT`를 씁니다. [기여하기](../contributing.md#개발용-환경-변수)를 참고하십시오. 홈 런 기록은 `XDG_STATE_HOME`도 따릅니다.
 
 ## 하네스가 읽는 파일
 
@@ -126,6 +137,7 @@ Claude Code는 플러그인의 MCP 서버를 사용자와 프로젝트의 것과
 
 - `${XDG_STATE_HOME:-~/.local/state}/kein/orca-home/<terminal handle>`은 창의 홈 런을 기록하고, `kein/orca-bind/<terminal handle>`은 한 창에서 백그라운드로 보낸 레인을 직렬화하는 잠금 파일입니다. 앞의 것은 `ocs home-run`이 쓰며 `ocs team`도 이것을 호출하고, 잠금 파일은 `ocs team`만 씁니다.
 - `<temp dir>/kein-bg-shell-watch/<session id>.json`은 백그라운드 셸 감시기의 세션별 상태를 담습니다.
+- `ocs lock`은 대기열을 `~/.cache/kein/ocs-lock/`(또는 `OCS_LOCK_DIR`)에 둡니다. 모든 결정을 직렬화하는 파일 잠금 `queue.lock`, 쥔 실행이나 대기자마다 하나인 `NNNNNNNNNN-xxxxxxxx.json` 티켓, 마지막 입장 시각 `last-admit`, 끝난 실행마다 한 줄인 `history.jsonl`(2000줄을 넘으면 명령당 20개로 줄임), 생애 주기 이벤트마다 한 줄인 `events.log`(10000줄을 넘으면 마지막 5000줄로 줄임), 파싱되지 않아 따로 치워 둔 티켓 파일 `*.bad`입니다. 여기에는 보존할 기록이 없으니, 대기열을 새로 시작하려면, 줄 서 있거나 돌고 있는 실행이 없을 때 디렉터리를 지우십시오.
 
 ## 훅
 

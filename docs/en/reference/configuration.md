@@ -19,6 +19,17 @@ Variables you or an operator may set:
 | `KEIN_STANDING_PROMPT_GUARD` | `standing-prompt-guard.py` | Set to `0`, `false` or `off` to turn the edit-time guard for instruction files off. Any other value, or none, leaves it on. |
 | `KEIN_BG_WATCH_MIN` | `bg-shell-watch.py` | Minutes a background shell may run before the user is told. Default 15. |
 | `KEIN_ORCA_STATUSLINE` | `hud/repair.sh`, `onboard.sh` | The Orca statusline script to wrap. Default `~/.orca/agent-hooks/claude-statusline.sh`. It exists so the HUD setup can be exercised without writing to the statusline of a running session. |
+| `OCS_LOCK` | `ocs lock` | `off` runs the wrapped command with no ticket and no output. |
+| `OCS_LOCK_DIR` | `ocs lock` | The queue directory. Default `~/.cache/kein/ocs-lock/`, under the home the system's user database names, so a changed `HOME` does not move it. |
+| `OCS_LOCK_MAX` | `ocs lock` | How many runs may hold at once. Default 2. The lowest value among the caller and the holders applies while they hold, and `OCS_LOCK_MAX=1` with `OCS_LOCK_EXPRESS=0` is strict exclusion. |
+| `OCS_LOCK_LOAD_PER_CORE` | `ocs lock` | Admit only below this load average per core. Default 0.75. |
+| `OCS_LOCK_SETTLE` | `ocs lock` | Seconds between admissions, so the load average shows the last one. Default 60. |
+| `OCS_LOCK_EXPRESS` | `ocs lock` | How many express runs may be over the limit at once. Default 1; 0 turns the lane off, and a holder that recorded 0 closes it for everyone while it holds. |
+| `OCS_LOCK_GRACE` | `ocs lock` | Seconds that count as a short run, and the window before an express run counts as a holder. Default 30. |
+| `OCS_LOCK_EXPRESS_LOAD_PER_CORE` | `ocs lock` | The express lane is closed at or above this load average per core. Default 1.0. |
+| `OCS_LOCK_MEM_PSI` | `ocs lock` | Linux only. The pressure-stall `avg10` at or above which memory counts as warn (`some`) or critical (`full`). Default 10. |
+| `OCS_LOCK_GROUP_WAIT` | `ocs lock` | Seconds the wrapper waits for the command's leftover processes after it ends. Default 10. |
+| `OCS_LOCK_STATUS_SAMPLE` | `ocs lock` | Seconds `ocs lock status` measures CPU over. Default 2. |
 | `CLAUDE_CONFIG_DIR` | several | Claude Code's own variable. The harness follows it for `<config home>`, so that separated environments keep separated state. |
 | `CLAUDE_PROJECT_DIR` | `ocs state-dir`, prompt layers | Claude Code's own variable. It is the session's answer for the project root. |
 
@@ -28,7 +39,7 @@ Set `KEIN_LEAD_PROMPT` and `KEIN_WORKER_PROMPT` in the `env` block of a `setting
 { "env": { "KEIN_WORKER_PROMPT": "none" } }
 ```
 
-Internal variables, which the harness sets for its own scripts and which you should not set: `KEIN_ROOT` (the plugin root, set by `ocs`), `KEIN_VERSION` (set by `ocs` from `plugin.json`), and `KEIN_HUD_WRAPPED` (a re-entry guard in the statusline wrapper). The development tools use `KEIN_REPO_ROOT`, `KEIN_DEV_ROOT`, `KEIN_ROLE_LIBRARY`, `KEIN_ROLE_MANIFEST`, `KEIN_TIER_MODEL`, `KEIN_TIER_EFFORT`, `KEIN_AUTOCOMPACT_WINDOW` and `KEIN_EVAL_ROOT`; see [Contributing](../contributing.md#development-environment-variables). The home-run record also honors `XDG_STATE_HOME`.
+Internal variables, which the harness sets for its own scripts and which you should not set: `KEIN_ROOT` (the plugin root, set by `ocs`), `KEIN_VERSION` (set by `ocs` from `plugin.json`), `KEIN_HUD_WRAPPED` (a re-entry guard in the statusline wrapper), and `OCS_LOCK_HELD` (the path of a wrapped command's own queue ticket, which a nested `ocs lock` and `ocs lock release` read). `OCS_LOCK_TEST_SAMPLE`, `OCS_LOCK_TEST_DIE_BEFORE_HANDSHAKE` and `OCS_LOCK_TEST_RELEASE_BEFORE_PGID` exist for `check-ocs-lock` and take effect only beside an explicit `OCS_LOCK_DIR`. The development tools use `KEIN_REPO_ROOT`, `KEIN_DEV_ROOT`, `KEIN_ROLE_LIBRARY`, `KEIN_ROLE_MANIFEST`, `KEIN_TIER_MODEL`, `KEIN_TIER_EFFORT`, `KEIN_AUTOCOMPACT_WINDOW` and `KEIN_EVAL_ROOT`; see [Contributing](../contributing.md#development-environment-variables). The home-run record also honors `XDG_STATE_HOME`.
 
 ## Files the harness reads
 
@@ -126,6 +137,7 @@ Project documentation that agents keep reading is a separate tree, `.agents/docs
 
 - `${XDG_STATE_HOME:-~/.local/state}/kein/orca-home/<terminal handle>` records a pane's home Run, and `kein/orca-bind/<terminal handle>` is a lock file that serializes lanes backgrounded from one pane. `ocs home-run` writes the first, which `ocs team` also calls; only `ocs team` writes the lock file.
 - `<temp dir>/kein-bg-shell-watch/<session id>.json` holds the background-shell watcher's per-session state.
+- `ocs lock` keeps its queue in `~/.cache/kein/ocs-lock/`, or `OCS_LOCK_DIR`: `queue.lock` (the file lock that serializes every decision), one `NNNNNNNNNN-xxxxxxxx.json` ticket per holder or waiter, `last-admit` (when the last run was admitted), `history.jsonl` (one line per ended run, trimmed to 20 per command once it passes 2000 lines), `events.log` (one line per lifecycle event, trimmed to its last 5000 once it passes 10000) and `*.bad` (a ticket file that would not parse, set aside). Nothing here is a record worth keeping; delete the directory, while nothing is queued or running, to start the queue afresh.
 
 ## Hooks
 

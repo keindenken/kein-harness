@@ -22,6 +22,7 @@ ocs <command> [args...]
 | [`cleanroom`](#ocs-cleanroom) | Run Claude Code or Codex in a clean room: a folder whose session sees only that folder. |
 | [`doctor`](#ocs-doctor) | Report how the harness resolved itself in the current session. |
 | [`home-run`](#ocs-home-run) | Bind this Orca pane to its own home Run, creating it once, so mail reaches the lead before its first lane and after every one. |
+| [`lock`](#ocs-lock) | Run a command when this machine's queue of heavy runs gives it a turn; status shows who runs and who waits. |
 | [`report-back`](#ocs-report-back) | Send a run's result to the session that tossed it, when the input document names one in a `report-to:` line. |
 | [`state`](#ocs-state) | Run a workflow's state machine. |
 | [`state-dir`](#ocs-state-dir) | Print (and create) a kein state directory for the current project. |
@@ -146,6 +147,77 @@ ocs home-run [--hook]
 Binds this Orca terminal to its own home Run, creating it once, so that mail addressed to the terminal reaches the lead before its first lane and after every one. The record of the terminal's home Run is kept outside any repository, in `${XDG_STATE_HOME:-~/.local/state}/kein/orca-home/<terminal handle>`, because a pane outlives the worktree a lead happens to be in. Outside Orca (no `ORCA_TERMINAL_HANDLE`) there is nothing to bind and it exits 0.
 
 `--hook` is how the `SessionStart` hook calls it. With `--hook` it prints nothing, acts only for an interactive session (`CLAUDE_CODE_ENTRYPOINT` is `cli`), and rebinds only a pane that is unbound or left on a kein Run, so it does not take the binding from a Run that Orca's own orchestration loop is coordinating. `ocs team` calls it without `--hook` to rebind the pane after the dispatch attaches, after it acknowledges the lane's completion, and on exit after the lane's Run was created. `-h` prints the usage.
+
+### ocs lock
+
+```sh
+ocs lock [--label TEXT] -- <command> [args...]
+ocs lock status [--json]
+ocs lock release <ticket>
+ocs lock --help
+```
+
+Runs `<command>` when this machine's queue of heavy runs gives it a turn, so that test suites started from several worktrees or sessions do not all run at once. The command is executed directly, with no shell; pass `sh -c '...'` for a pipeline. `--label` names the run in `status` and in wait notes, and defaults to the command line. No project calls it: you choose which commands to wrap, usually with a rule in your own prompt layer ([Customizing](../guides/customizing.md#queueing-heavy-runs-across-worktrees)).
+
+There is no daemon. The queue is a directory of ticket files, `~/.cache/kein/ocs-lock/` (the home is the one the system's user database names, so a changed `HOME` or `TMPDIR` does not move it; `OCS_LOCK_DIR` does), and whoever is waiting makes every decision, under a file lock. Tickets are served in the order they were made. A waiter prints a note to stderr when it first has to wait and every 60 seconds after: its position, who holds, for how long and with how much CPU, why it is not admitted yet, and the two ways out, `OCS_LOCK=off` and `ocs lock release`.
+
+**Who is admitted.** Only the oldest waiting ticket can be admitted. It goes at once when nothing holds, which is the one case that ignores load and memory, so some run always makes progress. Otherwise all of these must hold:
+
+- memory pressure is not critical;
+- fewer runs hold than the limit;
+- at least `OCS_LOCK_SETTLE` seconds have passed since the last admission, because the load average needs about a minute to show a run just admitted;
+- the load average per core is below `OCS_LOCK_LOAD_PER_CORE`;
+- memory pressure is not at warn.
+
+A holder counts whatever its processes are doing. Memory pressure is the kernel's own level on macOS (`kern.memorystatus_vm_pressure_level`) and `/proc/pressure/memory` on Linux (`some avg10` at or above `OCS_LOCK_MEM_PSI` is warn, `full avg10` is critical). A reading that cannot be taken counts as normal.
+
+Every default is configurable, and none is a measurement of one machine:
+
+| Setting | Default | Where the number comes from |
+| :--- | :--- | :--- |
+| `OCS_LOCK_MAX` | 2 | Assumed: a heavy test run at its runner's defaults uses about half the logical cores, so two fill the machine. |
+| `OCS_LOCK_LOAD_PER_CORE` | 0.75 | A load average equal to the core count means every core has a runnable thread. 0.75 keeps a quarter of that for the ramp of the run just admitted. |
+| `OCS_LOCK_SETTLE` | 60 seconds | `load1` is damped with a one-minute time constant. |
+| `OCS_LOCK_MEM_PSI` | 10 | Linux only. The kernel documentation gives no threshold, so this is a starting value. |
+| `OCS_LOCK_GRACE` | 30 seconds | The express lane's window, below. |
+| `OCS_LOCK_EXPRESS` | 1 | How many express runs may be over the limit at once. 0 turns the lane off. |
+| `OCS_LOCK_EXPRESS_LOAD_PER_CORE` | 1.0 | Every core has a runnable thread. |
+| `OCS_LOCK_GROUP_WAIT` | 10 seconds | How long the wrapper waits for the command's leftover processes after it ends. |
+| `OCS_LOCK_STATUS_SAMPLE` | 2 seconds | The interval `status` measures CPU over. |
+
+**The strictest holder wins.** Each caller reads its settings from its own environment, so a holder's recorded `OCS_LOCK_MAX` and `OCS_LOCK_EXPRESS` bind everyone while it holds: the effective limit is the lowest of the caller's and every holder's, and the express lane is open only when every holder allows it. A caller that sets `OCS_LOCK_MAX=1 OCS_LOCK_EXPRESS=0` therefore gets strict exclusion while its run holds, whatever other callers set. Strict exclusion is machine-wide only if every caller sets both.
+
+**The express lane.** A run that cannot be admitted starts at once, as an express run, when all of these hold:
+
+- `OCS_LOCK_EXPRESS` is above 0, and so is the value every holder recorded;
+- among the last 20 runs of the same command in the same repository (every worktree of one repository shares a history) one was a clean short run: it ended within `OCS_LOCK_GRACE` seconds with exit 0, was not interrupted by a signal and had no signal forwarded to it. A fast failure or an interrupted run says nothing about how long the command takes when it does its work, so neither counts;
+- fewer than `OCS_LOCK_EXPRESS` express runs are live;
+- memory pressure is normal;
+- the load average per core is below `OCS_LOCK_EXPRESS_LOAD_PER_CORE`.
+
+Every waiting run asks again at each poll. A run that ends within its grace window cost the queue nothing. One that outlives it is never stopped: from then on it counts as a holder, keeps its express slot, and `status` shows it as `express (overran)`. The lane is for commands that sometimes find nothing to do and finish in seconds, and the first run of a command always takes its turn.
+
+Its cost, when it is wrong: at most `OCS_LOCK_EXPRESS` runs go over the limit, each for at most its own duration. The load ceiling bounds the load an express run starts at, and a wrong one then runs at the holders' load plus its own, which can fail timing-sensitive tests and make you run a long job again. `OCS_LOCK_EXPRESS=0` removes the lane.
+
+**Nesting and the off switch.** A command run through `ocs lock` carries `OCS_LOCK_HELD`, the path of its ticket. A nested `ocs lock` runs its command directly, with no ticket, when that ticket is alive or its command's processes are still running, whatever its state, so a wrapped script that wraps its own steps cannot wait behind itself. A call whose own process descends from a holder's processes is nested too, for tools that strip the environment. A stale `OCS_LOCK_HELD` is ignored. `OCS_LOCK=off` runs the command with no ticket and no output.
+
+**Signals and exit status.** The command runs in its own process group. While a run waits, a SIGINT, SIGTERM or SIGHUP removes its ticket. While it holds, the first one is forwarded to the group as SIGINT, because test runners clean up from that handler, and a second is SIGKILL. The wrapper exits with 128 plus the number of the signal it received; otherwise with the command's own status, or 128 plus n when it died of signal n. Exit 126 and 127 mean the command could not be executed or found, and 2 is a usage error. The slot is released after the command's process group has emptied; if processes it left behind outlive `OCS_LOCK_GROUP_WAIT`, the wrapper says so, names `kill -INT -<pgid>`, and the slot stays held until they end.
+
+**Standard input.** When the wrapper's stdin is a terminal, the command's stdin is `/dev/null`, because a command in a background process group that reads the terminal would be stopped and keep its slot. There is no option to inherit the terminal. A command that must read it, such as an interactive test session, runs unwrapped. A pipe or a file is inherited as it is.
+
+**When the queue cannot be used.** The queue is a courtesy, never a gate. If its directory cannot be written, or the lock cannot be taken, `ocs lock` prints `queue unavailable (<reason>); running without queuing` and runs the command. A sandboxed lane that cannot write under `~/.cache` runs unqueued this way. Because it runs through `ocs`, a session whose PATH holds two kein harnesses gets the dispatcher's refusal described above.
+
+**Put `ocs lock` outside any other lock.** `ocs lock` guarantees no deadlock only while it is the outermost lock. If a project has a wrapper of its own for the same resource, run `ocs lock -- <that wrapper> -- <command>`, not the reverse. The inverted order can deadlock and is not supported: a run holding the project's lock waits in this queue while every holder here waits for that project lock. You recognise it in `status`, where holders show a long elapsed time, near-zero recent CPU and `possibly stuck`, and you recover with `ocs lock release <ticket>` on one of them. `OCS_LOCK=off` on the waiting run also avoids the queue.
+
+**`status`.** Prints, after clearing tickets whose process is gone and whose command's group is empty: each holder and express run with its ticket name, label, repository, pid, elapsed time, recent CPU in cores (the CPU time gained over `OCS_LOCK_STATUS_SAMPLE` seconds by the holder's process group and everything descended from it, so browsers and servers that a test runner starts in groups of their own count while their parents live), total CPU time and process count; each waiter in order; the admission reason with holders, limit, load, cores and memory pressure; and for each command seen in the last 7 days its last five durations and how many runs overran or were interrupted. A holder is marked `stopped` when all its processes are stopped, and `possibly stuck` when its recent CPU is below 0.05 cores and it has run longer than every duration recorded for its command (10 minutes when there is none). The mark is advice; admission never reads it. A waiter whose wrapper is stopped is marked too, with its release command, because a stopped head blocks everyone behind it. `--json` prints the same as one object.
+
+**`release <ticket>`.** Removes one named ticket, by the name `status` prints or a unique prefix of it, and signals nothing. It prints the process's pid and group and the `kill -INT -<pgid>` that would stop it. A released holder's command runs on, unqueued, and its slot is free at once; a released waiter prints `ticket released by hand; running without queuing` and runs its command unqueued. It exits 1, changing nothing, when the name matches no ticket or more than one, when it names the ticket of the run it is itself inside, or when the queue directory is not available.
+
+**Timeouts and background runs.** An agent tool's call timeout covers the time spent waiting in the queue as well as the run. The Bash tool's foreground timeout is capped at 10 minutes (600000 ms), so run `ocs lock` in the foreground, with a timeout that covers the expected wait plus the run, only when both fit under that cap. Otherwise run it with `run_in_background` and wait for its completion in the same turn, using the completion notification or a Monitor until-loop. A subagent must not end its turn while the run is pending: a backgrounded call returns at once, and a subagent that then ends its turn hands back nothing.
+
+What a tool timeout does to a wrapped run, as observed in a main session, with an explicit timeout of 5000 ms, on Claude Code 2.1.353: the Bash tool reported the call as moved to the background, and the wrapper kept going whether it was holding or still waiting. Neither the wrapper nor its command received a signal, and a run queued behind a holder stayed out until the holder's processes had ended. The path where a subagent's call passes the 120 second default and is moved to the background was not run; only the recorded finding that such a subagent ends its turn without the result covers it.
+
+The plugin's background-shell watch tells you about a shell older than 15 minutes, so a long queued run produces that notice.
 
 ### ocs report-back
 
