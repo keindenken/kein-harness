@@ -257,8 +257,12 @@ def holder_tree(ticket, table):
 # Tickets, the flock, the event log and the history.
 
 
+FLOCK_TIMEOUT = 30.0  # seconds a caller waits for the queue lock before the queue counts as unavailable
+
+
 @contextlib.contextmanager
-def flocked(qdir, timeout=30.0):
+def flocked(qdir, timeout=None):
+    timeout = FLOCK_TIMEOUT if timeout is None else timeout
     try:
         fd = os.open(os.path.join(qdir, "queue.lock"), os.O_RDWR | os.O_CREAT, 0o600)
     except OSError as err:
@@ -619,6 +623,7 @@ class Run(object):
         self.received = None
         self.signals = 0
         self.forwarded = False
+        self.old_mask = set()
         self.child = None
         self.pgid = None
         self.express = False
@@ -841,11 +846,14 @@ def forward(run):
 
 
 def child_main(run, r, w, env):
-    """The forked child. Nothing here may return: an exception would run the wrapper's code a second time."""
+    """The forked child. Nothing here may return: an exception would run the wrapper's code a second time.
+
+    It starts with SIGINT, SIGTERM and SIGHUP blocked (the wrapper blocks them across the fork), so a signal forwarded during the handshake waits until the dispositions are reset and then ends the child by that signal before exec."""
     try:
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGPIPE, signal.SIGXFSZ):
             signal.signal(sig, signal.SIG_IGN if sig == signal.SIGHUP and HUP_IGNORED else signal.SIG_DFL)
         os.setpgrp()
+        signal.pthread_sigmask(signal.SIG_SETMASK, run.old_mask)
         os.close(w)
         byte = os.read(r, 1)
         os.close(r)
@@ -871,13 +879,27 @@ def spawn(run):
     """Fork with a handshake: the child waits on a pipe until the parent has written its group into the ticket (D6)."""
     env = dict(os.environ)
     env["OCS_LOCK_HELD"] = run.path
-    r, w = os.pipe()
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.flush()
         except (OSError, ValueError):
             pass
-    pid = os.fork()
+    r = w = None
+    try:
+        if run.test and run.env.get("OCS_LOCK_TEST_PAUSE_BEFORE_FORK"):
+            time.sleep(float(run.env["OCS_LOCK_TEST_PAUSE_BEFORE_FORK"]))
+        if run.test and run.env.get("OCS_LOCK_TEST_FAIL_FORK"):
+            raise OSError(errno.EAGAIN, "Resource temporarily unavailable")
+        r, w = os.pipe()
+        pid = os.fork()
+    except OSError as err:
+        for fd in (r, w):
+            if fd is not None:
+                os.close(fd)
+        signal.pthread_sigmask(signal.SIG_SETMASK, run.old_mask)
+        say("ocs lock: queue unavailable (cannot start the command's process: %s); running without queuing" % (err.strerror or err))
+        drop_ticket_unlocked(run)
+        exec_direct(run.argv)
     if pid == 0:
         child_main(run, r, w, env)
     os.close(r)
@@ -887,8 +909,8 @@ def spawn(run):
     except OSError:
         pass
     run.pgid = pid
-    if run.signals and not run.forwarded:
-        forward(run)
+    # Signals that came in since the fork were held; they are delivered now, with the child's group known, and the child is still behind the handshake.
+    signal.pthread_sigmask(signal.SIG_SETMASK, run.old_mask)
     if run.test and run.env.get("OCS_LOCK_TEST_PAUSE_BEFORE_HANDSHAKE"):
         time.sleep(float(run.env["OCS_LOCK_TEST_PAUSE_BEFORE_HANDSHAKE"]))
     if run.test and run.env.get("OCS_LOCK_TEST_DIE_BEFORE_HANDSHAKE"):
@@ -1033,8 +1055,10 @@ def run_command(argv, label, env):
         say("ocs lock: queue unavailable (%s); running without queuing" % err)
         exec_direct(argv)
     handler = on_signal(run)
-    global HUP_IGNORED
+    global HUP_IGNORED, FLOCK_TIMEOUT
     HUP_IGNORED = signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+    if run.test and env.get("OCS_LOCK_TEST_FLOCK_TIMEOUT"):
+        FLOCK_TIMEOUT = float(env["OCS_LOCK_TEST_FLOCK_TIMEOUT"])
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         if sig == signal.SIGHUP and HUP_IGNORED:
             continue
@@ -1043,17 +1067,21 @@ def run_command(argv, label, env):
         if enqueue(run):
             exec_direct(argv)
         outcome = wait_for_turn(run)
+        if outcome == "released":
+            say("ocs lock: ticket released by hand; running without queuing")
+            exec_direct(argv)
+        # From here a signal is held until the child exists (spawn), so it is forwarded to the command and never lost between admission and the fork.
+        run.old_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, signal.SIGTERM, signal.SIGHUP})
         run.mode = "running"
     except Interrupted as err:
+        run.mode = "leaving"  # a second signal while the ticket is removed is counted and ignored
         run.event("signal %s" % signame(err.signum))
         remove_own_ticket(run)
         return 128 + err.signum
     except Exception as err:  # the queue is a courtesy: whatever goes wrong in it, the command still runs
+        run.mode = "leaving"
         say("ocs lock: queue unavailable (%s); running without queuing" % (err.strerror if isinstance(err, OSError) and err.strerror else err))
-        remove_own_ticket(run)
-        exec_direct(argv)
-    if outcome == "released":
-        say("ocs lock: ticket released by hand; running without queuing")
+        drop_ticket_unlocked(run)
         exec_direct(argv)
     run.express = outcome == "express"
     started_at = run.ticket["expressAt"] if run.express else run.ticket["heldAt"]
@@ -1069,6 +1097,16 @@ def run_command(argv, label, env):
     if run.received is not None:
         return 128 + run.received
     return code
+
+
+def drop_ticket_unlocked(run):
+    """Remove this run's own ticket without the flock, for when the flock is what failed: only this wrapper rewrites the file, and a ticket left behind would count as a live waiter for as long as the unqueued command runs."""
+    if not run.name:
+        return
+    try:
+        os.unlink(run.path)
+    except OSError:
+        pass
 
 
 def remove_own_ticket(run):
@@ -1202,8 +1240,8 @@ def cmd_release(args, env):
         say("ocs lock: release refused: the queue directory %s is not available" % qdir)
         return 1
     want = args[0]
-    if not want[:1].isdigit():
-        say("ocs lock: release takes a ticket name as status prints it, or its leading digits\n" + USAGE)
+    if not want:
+        say("ocs lock: release takes a ticket name\n" + USAGE)
         return 2
     own = env.get("OCS_LOCK_HELD")
     try:

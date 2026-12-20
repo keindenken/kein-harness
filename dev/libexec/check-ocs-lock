@@ -691,16 +691,21 @@ def case_group_wait(lock):
     box = Box("b1.21")
     try:
         log = box.dir / "order"
-        wrapper = box.spawn(["--", "sh", "-c", "sleep 5 & exit 0"], OCS_LOCK_GROUP_WAIT="2")
+        ended = box.dir / "member-ended"
+        wrapper = box.spawn(["--", "sh", "-c", "(sleep 5; : > $E) & exit 0"], E=ended, OCS_LOCK_GROUP_WAIT="2")
         res = box.finish(wrapper, 8)
+        # The plan says within 3 s; 0.2 s is process-start jitter under load.
         ok(res.rc == 0 and res.elapsed < 3.2, "21: the wrapper exits 0 after the group wait (rc=%r, %.1fs)" % (res.rc, res.elapsed))
-        ok("kill -INT -" in res.err and "still running" in res.err, "21: it names the remaining member and kill -INT -<pgid> (%r)" % res.err.strip())
-        t_end = time.monotonic()
+        left = box.tickets()
+        pgid = box.ticket(left[0])["pgid"] if left else None
+        ok(pgid and ("kill -INT -%d" % pgid) in res.err and "still running" in res.err, "21: it names the remaining member and kill -INT -<pgid> with the ticket's pgid %r (%r)" % (pgid, res.err.strip()))
         waiter = box.spawn(["--", "sh", "-c", "echo w > $F"], F=log)
         time.sleep(1.5)
         ok(waiter.poll() is None and not log.exists(), "21: a waiter stays out while the member runs")
         res = box.finish(waiter, 10)
-        ok(res.rc == 0 and log.exists(), "21: then runs")
+        ok(res.rc == 0 and log.exists() and ended.exists(), "21: then runs")
+        gap = log.stat().st_mtime - ended.stat().st_mtime
+        ok(-0.1 <= gap < 2.6, "21: it runs only after the member ended, and within 2 s of it (2.6 s allowed for jitter), gap %.2fs" % gap)
     finally:
         box.close()
 
@@ -739,7 +744,9 @@ def case_foreign_history_lines(lock):
         lines = [json.dumps({"key": "k%d" % (i % 3), "durationS": i}) for i in range(2001)] + ["null"]
         (box.q / "history.jsonl").write_text("\n".join(lines) + "\n")
         res = box.run(["--", "true"], timeout=8)
-        ok(res.rc == 0 and "Traceback" not in res.err, "23: trimming beside a non-object line does not crash (rc=%r)" % res.rc)
+        lines_after = [l for l in slurp(box.q / "history.jsonl").splitlines() if l.strip()]
+        ok(res.rc == 0 and "Traceback" not in res.err and "unavailable" not in res.err and len(lines_after) <= 80 and not box.tickets(),
+           "23: trimming beside a non-object line trims, leaves no ticket and does not fail open (rc=%r, %d lines, %r)" % (res.rc, len(lines_after), res.err.strip()[-160:]))
     finally:
         box.close()
 
@@ -767,13 +774,101 @@ def case_hup_ignored_at_entry(lock):
     box = Box("b1.25")
     try:
         marker = box.dir / "survived"
-        wrapper = box.spawn(["--", "sh", "-c", "sleep 2; echo survived > $F"], F=marker, ignore_hup=True)
+        probe = box.dir / "hup.pl"
+        probe.write_text('print "HUP=", (defined $SIG{HUP} ? $SIG{HUP} : "DEFAULT"), "\\n";\n')
+        wrapper = box.spawn(["--", "sh", "-c", "perl $PL; sleep 2; echo survived > $F"], F=marker, PL=probe, ignore_hup=True)
         ok(until(lambda: holding(box), 8), "25: the run holds")
         wrapper.send_signal(signal.SIGHUP)
         res = box.finish(wrapper, 10)
         ok(res.rc == 0 and slurp(marker).strip() == "survived", "25: a wrapper started with SIGHUP ignored (nohup) leaves the command running through a hangup (rc=%r)" % res.rc)
+        ok("HUP=IGNORE" in res.out, "25: and the command itself starts with SIGHUP ignored, as it would unwrapped (%r)" % res.out.strip())
     finally:
         box.close()
+
+
+@case("b1.26", "queue", "signals")
+def case_signal_before_fork(lock):
+    box = Box("b1.26")
+    try:
+        marker = box.dir / "ran"
+        wrapper = box.spawn(["--", "sh", "-c", "echo ran > $F; sleep 5"], F=marker, OCS_LOCK_TEST_PAUSE_BEFORE_FORK="2")
+        ok(until(lambda: any(box.ticket(n).get("state") == "held" for n in box.tickets()), 8), "26: the run was admitted and is about to fork")
+        time.sleep(0.5)
+        wrapper.send_signal(signal.SIGTERM)
+        res = box.finish(wrapper, 10)
+        ok(res.rc == 143 and "Traceback" not in res.err, "26: SIGTERM between admission and the fork exits 143 (rc=%r, %r)" % (res.rc, res.err.strip()[-160:]))
+        ok(not marker.exists(), "26: the command never ran: the held signal ended the child before exec")
+        ok(until(lambda: not box.tickets(), 4), "26: the ticket is gone")
+    finally:
+        box.close()
+
+
+@case("b1.27", "queue", "signals")
+def case_second_signal_while_leaving(lock):
+    box = Box("b1.27")
+    try:
+        holder = box.spawn(["--", "sleep", "4"])
+        ok(until(lambda: holding(box), 8), "27: a holder holds")
+        waiter = box.spawn(["--", "true"])
+        ok(wait_queued(box, 2), "27: a waiter queued")
+        box.q.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(box.q / "queue.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            waiter.send_signal(signal.SIGTERM)
+            time.sleep(0.5)
+            waiter.send_signal(signal.SIGTERM)
+            time.sleep(0.3)
+        finally:
+            os.close(fd)
+        res = box.finish(waiter, 10)
+        ok(res.rc == 143 and "Traceback" not in res.err, "27: a second signal while the ticket is being removed still exits 143 without a traceback (rc=%r, %r)" % (res.rc, res.err.strip()[-160:]))
+        ok([n for n in box.tickets() if box.ticket(n).get("state") == "waiting"] == [], "27: and the waiter's ticket is gone")
+        box.finish(holder, 8)
+    finally:
+        box.close()
+
+
+@case("b1.28", "queue", "spawn")
+def case_fork_failure(lock):
+    box = Box("b1.28")
+    try:
+        marker = box.dir / "ran"
+        res = box.run(["--", "sh", "-c", "echo ran > $F"], F=marker, OCS_LOCK_TEST_FAIL_FORK="1", timeout=8)
+        ok(res.rc == 0 and slurp(marker).strip() == "ran" and "unavailable" in res.err and "Traceback" not in res.err,
+           "28: a failing fork runs the command unqueued and says so (rc=%r, %r)" % (res.rc, res.err.strip()[-200:]))
+        ok(not box.tickets(), "28: and leaves no ticket")
+    finally:
+        box.close()
+
+
+@case("b1.30", "queue", "spawn")
+def case_failopen_leaves_no_ticket(lock):
+    box = Box("b1.30")
+    try:
+        holder = box.spawn(["--", "sleep", "6"])
+        ok(until(lambda: holding(box), 8), "30: a holder holds")
+        waiter = box.spawn(["--", "sh", "-c", "sleep 5; echo done"], OCS_LOCK_TEST_FLOCK_TIMEOUT="1")
+        ok(wait_queued(box, 2), "30: a waiter queued")
+        fd = os.open(str(box.q / "queue.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            ok(until(lambda: "running without queuing" in slurp(waiter.err_path), 6), "30: with the lock held too long the waiter fails open and says so")
+            time.sleep(1.5)
+        finally:
+            os.close(fd)
+        waiting = [n for n in box.tickets() if box.ticket(n).get("state") == "waiting"]
+        ok(waiter.poll() is None and not waiting, "30: its own ticket is gone while its unqueued command still runs, so it does not hold the queue (waiting tickets %r)" % waiting)
+        box.finish(waiter, 10)
+        box.finish(holder, 10)
+    finally:
+        box.close()
+
+
+@case("b1.29", "queue", "units")
+def case_small_units(lock):
+    ok(lock.signame(200) == "SIG200" and lock.signame(15) == "SIGTERM", "29: a signal number with no name gets SIG<n>, not an exception")
+    ok(os.path.isabs(lock.queue_dir({"OCS_LOCK_DIR": "relative/q"})), "29: OCS_LOCK_DIR is made absolute, so OCS_LOCK_HELD is too")
 
 
 # ---------------------------------------------------------------------------
@@ -977,6 +1072,8 @@ def case_stopped_and_stuck(lock):
         holder = box.spawn(["--", "sleep", "30"])
         ok(until(lambda: holding(box), 8), "b2.6: the holder holds")
         pgid = box.ticket(box.tickets()[0])["pgid"]
+        healthy = (status_json(box)["running"] or [{}])[0]
+        ok(healthy.get("stopped") is False and healthy.get("possiblyStuck") is False, "b2.6: a healthy young holder is neither stopped nor possibly stuck (%r, %r)" % (healthy.get("stopped"), healthy.get("possiblyStuck")))
         stop_outside_lock(box, lambda: os.kill(pgid, signal.SIGSTOP))
         time.sleep(0.5)
         run = (status_json(box)["running"] or [{}])[0]
@@ -1110,9 +1207,13 @@ def case_stopped_head(lock):
         flags = [w for w in report["waiting"] if w["ticket"] == head_name]
         ok(flags and flags[0]["stopped"] is True, "b2.11: status marks the head stopped")
         ok(until(lambda: head_name in slurp(second.err_path) and "ocs lock release" in slurp(second.err_path), 4), "b2.11: the second waiter's note names the head's ticket and ocs lock release (%r)" % slurp(second.err_path)[-200:])
+        ok(all(w["stopped"] is False for w in report["waiting"] if w["ticket"] != head_name), "b2.11: a waiter that is not stopped is not marked stopped")
         ok(box.run(["release", head_name], timeout=8).rc == 0, "b2.11: releasing the head")
+        t_release = time.time()
         res = box.finish(second, 6)
         ok(res.rc == 0 and marker.exists(), "b2.11: admits the second waiter")
+        gap = marker.stat().st_mtime - t_release
+        ok(gap < 2.6, "b2.11: within 2 s of the release (2.6 s allowed for jitter), gap %.2fs" % gap)
         head.send_signal(signal.SIGCONT)
         box.finish(head, 8)
     finally:
@@ -1312,7 +1413,7 @@ def case_off_and_strict(lock):
 def case_overrun(lock):
     box = Box("b3.6")
     try:
-        argv = ["sh", "-c", "sleep 3; echo done > $F"]
+        argv = ["sh", "-c", "sleep 6; echo done > $F"]
         seed_history(box, lock, argv, durationS=0.5)
         holder = box.spawn(["--", "sleep", "9"], **EXP)
         ok(until(lambda: holding(box), 8), "b3.6: a holder holds")
@@ -1324,6 +1425,8 @@ def case_overrun(lock):
         ours = [r for r in report["running"] if r["state"] == "express"]
         ok(len(ours) == 1 and ours[0]["overran"] is True, "b3.6: past its own grace window it shows as express, overran (seen by a caller whose grace is 30): %r" % ours)
         ok(report.get("holders") == 2, "b3.6: and counts as a holder, holders = 2, got %r" % report.get("holders"))
+        human = box.run(["status"], timeout=20, OCS_LOCK_STATUS_SAMPLE="1", **dict(EXP, OCS_LOCK_GRACE="30"))
+        ok("express (overran)" in human.out, "b3.6: the human status line says express (overran) (%r)" % human.out[-300:])
         res = box.finish(runner, 8)
         ok(res.rc == 0 and marker.exists(), "b3.6: it is not stopped: its marker is written after the loop")
         entry = [e for e in box.history() if e.get("express")]

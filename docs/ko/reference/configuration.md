@@ -39,7 +39,7 @@
 { "env": { "KEIN_WORKER_PROMPT": "none" } }
 ```
 
-내부 변수는 하네스가 자신의 스크립트를 위해 설정하는 것이므로 직접 설정하지 마십시오. `KEIN_ROOT`(플러그인 루트, `ocs`가 설정), `KEIN_VERSION`(`ocs`가 `plugin.json`에서 설정), `KEIN_HUD_WRAPPED`(상태 표시줄 래퍼의 재진입 가드), `OCS_LOCK_HELD`(감싼 명령 자신의 대기열 티켓 경로이며 중첩된 `ocs lock`과 `ocs lock release`가 읽음)입니다. `OCS_LOCK_TEST_SAMPLE`, `OCS_LOCK_TEST_DIE_BEFORE_HANDSHAKE`, `OCS_LOCK_TEST_RELEASE_BEFORE_PGID`는 `check-ocs-lock`을 위한 것이며 `OCS_LOCK_DIR`을 명시했을 때만 효과가 있습니다. 개발 도구는 `KEIN_REPO_ROOT`, `KEIN_DEV_ROOT`, `KEIN_ROLE_LIBRARY`, `KEIN_ROLE_MANIFEST`, `KEIN_TIER_MODEL`, `KEIN_TIER_EFFORT`, `KEIN_AUTOCOMPACT_WINDOW`, `KEIN_EVAL_ROOT`를 씁니다. [기여하기](../contributing.md#개발용-환경-변수)를 참고하십시오. 홈 런 기록은 `XDG_STATE_HOME`도 따릅니다.
+내부 변수는 하네스가 자신의 스크립트를 위해 설정하는 것이므로 직접 설정하지 마십시오. `KEIN_ROOT`(플러그인 루트, `ocs`가 설정), `KEIN_VERSION`(`ocs`가 `plugin.json`에서 설정), `KEIN_HUD_WRAPPED`(상태 표시줄 래퍼의 재진입 가드), `OCS_LOCK_HELD`(감싼 명령 자신의 대기열 티켓 경로이며 중첩된 `ocs lock`과 `ocs lock release`가 읽음)입니다. `OCS_LOCK_TEST_SAMPLE`, `OCS_LOCK_TEST_DIE_BEFORE_HANDSHAKE`, `OCS_LOCK_TEST_RELEASE_BEFORE_PGID`, `OCS_LOCK_TEST_PAUSE_BEFORE_FORK`, `OCS_LOCK_TEST_PAUSE_BEFORE_HANDSHAKE`, `OCS_LOCK_TEST_FAIL_FORK`, `OCS_LOCK_TEST_FLOCK_TIMEOUT`은 `check-ocs-lock`을 위한 것이며 `OCS_LOCK_DIR`을 명시했을 때만 효과가 있습니다. 개발 도구는 `KEIN_REPO_ROOT`, `KEIN_DEV_ROOT`, `KEIN_ROLE_LIBRARY`, `KEIN_ROLE_MANIFEST`, `KEIN_TIER_MODEL`, `KEIN_TIER_EFFORT`, `KEIN_AUTOCOMPACT_WINDOW`, `KEIN_EVAL_ROOT`를 씁니다. [기여하기](../contributing.md#개발용-환경-변수)를 참고하십시오. 홈 런 기록은 `XDG_STATE_HOME`도 따릅니다.
 
 ## 하네스가 읽는 파일
 
