@@ -572,8 +572,22 @@ def section_one_home():
     if module.validate_state(good):
         fail(f"a board the commands wrote does not validate: {module.validate_state(good)}")
 
-    def broken(label, mutate, reason):
-        candidate = json.loads(json.dumps(good))
+    # A tossed and merged slot, so the toss and merge records can be broken one key at a time.
+    stamp = "2026-01-01T00:00:00+00:00"
+    shaped = json.loads(json.dumps(good))
+    shaped["slots"][0]["toss"] = {"worktree": str(env.base / "wt"), "branch": "alpha", "base_commit": "b" * 40, "handle": "term_alpha", "review_sha256": "c" * 64, "scopes": ["a/"], "owner_ruling": None,
+                                  "overlaps": [{"line": "alpha T1 a/ meets beta b/", "with": "beta"}, "alpha T1 a/ meets old a/x.py"], "tossed_at": stamp}
+    shaped["slots"][0]["merged"] = {"commit": "a" * 40, "at": stamp, "verified": "re-ran the suite, passed"}
+    if module.validate_state(shaped):
+        fail(f"a tossed and merged slot with overlaps, one of them a bare string, does not validate: {module.validate_state(shaped)}")
+    legacy = json.loads(json.dumps(shaped))
+    del legacy["slots"][0]["toss"]["overlaps"]
+    del legacy["slots"][0]["merged"]["verified"]
+    if module.validate_state(legacy):
+        fail(f"a toss with no overlaps and a merge with no verified do not validate: {module.validate_state(legacy)}")
+
+    def broken(label, mutate, reason, base=None):
+        candidate = json.loads(json.dumps(base or good))
         mutate(candidate)
         errors = module.validate_state(candidate)
         if not errors or not any(reason in error for error in errors):
@@ -606,6 +620,14 @@ def section_one_home():
     broken("a closed board with an open slot", lambda b: b.update(lifecycle="closed", closed_at="2026-01-01T00:00:00+00:00"), "neither merged nor dropped")
     broken("a planner of an unknown kind", lambda b: b["slots"][0].update(planner={"kind": "robot", "handle": "x"}), "planner")
     broken("a malformed toss", lambda b: b["slots"][0].update(toss={"worktree": "/x"}), "toss")
+    broken("overlaps that are a string", lambda b: b["slots"][0]["toss"].update(overlaps="x"), "overlaps must be a list", shaped)
+    broken("an empty overlap", lambda b: b["slots"][0]["toss"].update(overlaps=[""]), "overlaps entry", shaped)
+    broken("an overlap with no partner", lambda b: b["slots"][0]["toss"].update(overlaps=[{"line": "x"}]), "overlaps entry", shaped)
+    broken("an overlap with an extra key", lambda b: b["slots"][0]["toss"].update(overlaps=[{"line": "x", "with": "y", "also": "z"}]), "overlaps entry", shaped)
+    broken("an overlap with an empty partner", lambda b: b["slots"][0]["toss"].update(overlaps=[{"line": "x", "with": " "}]), "overlaps entry", shaped)
+    broken("an overlap that is a number", lambda b: b["slots"][0]["toss"].update(overlaps=[3]), "overlaps entry", shaped)
+    broken("an empty verified", lambda b: b["slots"][0]["merged"].update(verified=""), "verified", shaped)
+    broken("a verified that is not text", lambda b: b["slots"][0]["merged"].update(verified=7), "verified", shaped)
 
     # A write to a closed board is refused by the transition rule itself, not only by the commands.
     closed = json.loads(json.dumps(good))
@@ -697,10 +719,21 @@ def refused(env, label, slug, code, *needles, extra=None, args=()):
     return result
 
 
-def warned(env, label, slug, *needles, args=(), exact=None):
-    """A toss that goes through over an overlap: exit 0, every needle printed as a `warning:` line and recorded in `toss.overlaps`, and, when `exact` is given, nothing else recorded."""
-    result = must(label, env.pl("toss", slug, *args))
+def overlap_lines(env, slug):
+    """The lines of the slot's `toss.overlaps`, each an object of `line` and `with`."""
     recorded = slot_of(env, slug)["toss"]["overlaps"]
+    for item in recorded:
+        if not isinstance(item, dict) or set(item) != {"line", "with"}:
+            fail(f"toss.overlaps of {slug} holds {item!r}, expected {{line, with}}")
+    return [item["line"] for item in recorded]
+
+
+def warned(env, label, slug, *needles, args=(), exact=None, partners=None):
+    """A toss that goes through over an overlap: exit 0, every needle printed as a `warning:` line and recorded in `toss.overlaps`, and, when `exact` is given, nothing else recorded; `partners` is what the entries say they met, in order."""
+    result = must(label, env.pl("toss", slug, *args))
+    recorded = overlap_lines(env, slug)
+    if partners is not None and [item["with"] for item in slot_of(env, slug)["toss"]["overlaps"]] != partners:
+        fail(f"{label}: toss.overlaps names {[item['with'] for item in slot_of(env, slug)['toss']['overlaps']]!r}, expected {partners!r}")
     for needle in needles:
         if not any(line.startswith("warning: ") and needle in line for line in result.stderr.splitlines()):
             fail(f"{label}: stderr {result.stderr.strip()!r} holds no `warning: ` line with {needle!r}")
@@ -818,7 +851,7 @@ def section_toss_basic():
     # An overlap warns and the toss goes through, with the collision on the board; a ruling is optional, stored on that one toss, and does not carry to the next.
     planned(env, "second", "- **scope:** `plugin/x/`")
     planned(env, "third", "- **scope:** `plugin/x/y.py`")
-    result = warned(env, "an overlapping toss with no ruling", "second", "second T1 plugin/x/ meets first plugin/x/y.py", exact=["second T1 plugin/x/ meets first plugin/x/y.py"])
+    result = warned(env, "an overlapping toss with no ruling", "second", "second T1 plugin/x/ meets first plugin/x/y.py", exact=["second T1 plugin/x/ meets first plugin/x/y.py"], partners=["first"])
     if result.stdout.strip() != f"second tossed worktree={env.wts / 'second'} handle=term_second":
         fail(f"an overlapping toss printed {result.stdout.strip()!r}")
     if slot_of(env, "second")["toss"]["owner_ruling"] is not None:
@@ -997,7 +1030,7 @@ def section_toss_merge():
         fail(f"a toss of a merged or dropped slot reached orca: {env.calls()[len(calls):]}")
     planned(env, "fourth", "- **scope:** `m/r.py`")
     clear(env, "a toss beside only a dropped slot", "fourth")
-    # A slot tossed over an overlap is merged only with what was re-run on the merged tree; a squash merge is named by the commit that carries it.
+    # A dropped partner never merges, so third owes no re-run for its overlap with second; a squash merge is named by the commit that carries it.
     third_tree = worktree_of(env, "third")
     (third_tree / "m").mkdir(exist_ok=True)
     (third_tree / "m" / "q.py").write_text("q\n")
@@ -1006,16 +1039,74 @@ def section_toss_merge():
     env.git("commit", "-qm", "squash third")
     squash = env.git("rev-parse", "HEAD")
     expect("merged on a squashed branch with no --commit", env.pl("merged", "third"), 1, stderr="not an ancestor")
-    refusal = expect("merged --commit over an overlap with no --verified", env.pl("merged", "third", "--commit", squash), 2, stderr="--verified")
-    if "third T1 m/q.py meets second m/" not in refusal.stderr:
-        fail(f"the refusal did not name the overlap: {refusal.stderr.strip()!r}")
-    expect("merged --commit over an overlap with an empty --verified", env.pl("merged", "third", "--commit", squash, "--verified", "  "), 2, stderr="--verified is empty")
+    expect("merged --commit with an empty --verified", env.pl("merged", "third", "--commit", squash, "--verified", "  "), 2, stderr="--verified is empty")
     if slot_of(env, "third")["merged"] is not None:
         fail("a refused merged recorded a merge")
-    must("merged --commit with --verified", env.pl("merged", "third", "--commit", squash, "--verified", "ran m/ tests on the merged tree, all passed"))
-    if slot_of(env, "third")["merged"]["commit"] != squash or slot_of(env, "third")["merged"]["verified"] != "ran m/ tests on the merged tree, all passed":
-        fail(f"merged --commit --verified recorded {slot_of(env, 'third')['merged']}")
+    must("merged --commit", env.pl("merged", "third", "--commit", squash))
+    if slot_of(env, "third")["merged"]["commit"] != squash or "verified" in slot_of(env, "third")["merged"]:
+        fail(f"merged --commit recorded {slot_of(env, 'third')['merged']}")
     must("drop the plain slot", env.pl("drop", "fourth", "--reason", "check"))
+    must("close", env.pl("close"))
+
+
+def section_toss_merge_order():
+    env = Env("toss-merge-order")
+    must("start", env.pl("start", "--slug", "sprint"))
+    for name, line in (("a", "o/a.py"), ("b", "o/"), ("c", "o2/c.py"), ("d", "o2/"), ("e", "lib/z.py"), ("f", "f/f.py")):
+        planned(env, name, f"- **scope:** `{line}`")
+
+    def commit_in(slug, path):
+        tree = worktree_of(env, slug)
+        (tree / path).parent.mkdir(parents=True, exist_ok=True)
+        (tree / path).write_text(f"{slug}\n")
+        env.commit(tree / path, cwd=tree)
+        env.git("merge", "--no-edit", slug)
+
+    def owes(label, slug, *lines):
+        """`merged` refuses the slot without --verified, naming each line, records nothing, and takes the text when given."""
+        result = expect(f"{label} without --verified", env.pl("merged", slug), 2, stderr="--verified")
+        for line in lines:
+            if line not in result.stderr:
+                fail(f"{label}: the refusal {result.stderr.strip()!r} does not name {line!r}")
+        if slot_of(env, slug)["merged"] is not None:
+            fail(f"{label}: a refused merged recorded a merge")
+        must(f"{label} with --verified", env.pl("merged", slug, "--verified", f"re-ran the suite on the merged tree for {slug}, all passed"))
+        if slot_of(env, slug)["merged"].get("verified") != f"re-ran the suite on the merged tree for {slug}, all passed":
+            fail(f"{label}: merged recorded {slot_of(env, slug)['merged']}")
+
+    def owes_nothing(label, slug):
+        must(label, env.pl("merged", slug))
+        if "verified" in slot_of(env, slug)["merged"]:
+            fail(f"{label}: stored a --verified nobody gave")
+
+    # The later-tossed slot records the overlap, and it is whichever slot merges second that owes the re-run, not the one that recorded it.
+    tossed(env, "a")
+    warned(env, "b over a", "b", "b T1 o/ meets a o/a.py", partners=["a"])
+    commit_in("b", "o/b.py")
+    commit_in("a", "o/a.py")
+    owes_nothing("the later-tossed slot merging first", "b")
+    owes("the earlier-tossed slot merging second", "a", "b T1 o/ meets a o/a.py")
+    # The other order: the slot that recorded the overlap merges second.
+    tossed(env, "c")
+    warned(env, "d over c", "d", "d T1 o2/ meets c o2/c.py", partners=["c"])
+    commit_in("c", "o2/c.py")
+    commit_in("d", "o2/d.py")
+    owes_nothing("the earlier-tossed slot merging first", "c")
+    owes("the later-tossed slot merging second", "d", "d T1 o2/ meets c o2/c.py")
+    # A worktree that is no slot of this board never merges here, so its overlap always owes the re-run.
+    outside = env.base / "outside"
+    env.git("worktree", "add", "-q", "-b", "outside", str(outside))
+    write_ledger(outside, "260101-000000-out", "active", ["lib/"])
+    warned(env, "e beside a worktree on no slot", "e", f"e T1 lib/z.py meets {os.path.realpath(outside)} lib/", partners=[os.path.realpath(outside)])
+    commit_in("e", "lib/z.py")
+    owes("a slot overlapping a worktree on no slot", "e", f"e T1 lib/z.py meets {os.path.realpath(outside)} lib/")
+    # A board written before overlaps carried who they were with holds bare strings, which name no one and so always owe it.
+    clear(env, "f over nothing", "f")
+    board = read(env.board())
+    next(slot for slot in board["slots"] if slot["slug"] == "f")["toss"]["overlaps"] = ["f T1 f/f.py meets old f/f.py"]
+    env.board().write_text(json.dumps(board))
+    commit_in("f", "f/f.py")
+    owes("a slot whose overlap is a bare string", "f", "f T1 f/f.py meets old f/f.py")
     must("close", env.pl("close"))
 
 
@@ -1559,6 +1650,7 @@ SECTIONS = [
     ("toss-footprints", section_toss_footprints),
     ("toss-failure", section_toss_failure),
     ("toss-merge", section_toss_merge),
+    ("toss-merge-order", section_toss_merge_order),
     ("toss-outside", section_toss_outside),
     ("toss-behind", section_toss_behind),
     ("toss-sibling", section_toss_sibling),

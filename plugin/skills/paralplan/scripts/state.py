@@ -39,7 +39,8 @@ INPUT_FIELDS = frozenset({"reference", "summary"})
 PLANNER_FIELDS = frozenset({"kind", "handle"})
 PLANNER_KINDS = frozenset({"agent", "codex", "lead"})
 TOSS_FIELDS = frozenset({"worktree", "branch", "base_commit", "handle", "review_sha256", "scopes", "owner_ruling", "tossed_at"})
-# `overlaps` and `verified` are optional on read so a board written before they existed still loads: absent means no overlaps and nothing recorded.
+# `overlaps` and `verified` are optional on read so a board written before they existed still loads: absent means no overlaps and nothing recorded. An overlap is `{"line", "with"}`; a bare string, as an earlier board holds it, names no one it met.
+OVERLAP_FIELDS = frozenset({"line", "with"})
 TOSS_OPTIONAL = frozenset({"overlaps"})
 MERGED_FIELDS = frozenset({"commit", "at"})
 MERGED_OPTIONAL = frozenset({"verified"})
@@ -156,8 +157,15 @@ def _validate_toss(label: str, value: Any) -> List[str]:
     if value["owner_ruling"] is not None and not _text(value["owner_ruling"]):
         errors.append(f"{label} owner_ruling must be null or the owner's words")
     overlaps = value.get("overlaps", [])
-    if not isinstance(overlaps, list) or not all(_text(item) for item in overlaps):
-        errors.append(f"{label} overlaps must be a list of non-empty strings")
+    if not isinstance(overlaps, list):
+        errors.append(f"{label} overlaps must be a list")
+    else:
+        for item in overlaps:
+            if isinstance(item, dict):
+                if set(item) != OVERLAP_FIELDS or not all(_text(item[key]) for key in OVERLAP_FIELDS):
+                    errors.append(f"{label} overlaps entry must be a non-empty string or hold exactly line and with, both non-empty strings")
+            elif not _text(item):
+                errors.append(f"{label} overlaps entry must be a non-empty string or hold exactly line and with, both non-empty strings")
     if not _valid_timestamp(value["tossed_at"]):
         errors.append(f"{label} tossed_at must be a timezone-aware timestamp")
     return errors
@@ -1140,19 +1148,19 @@ def _toss(board: Path, slug: str, owner_ruling: Optional[str], model: Optional[s
         raise Refusal(f"{plan} cannot be read ({error})", EXIT_INPUT)
     if not seen:
         problems.append("the plan has no scope line")
-    # 5. A scope that meets the footprint of anything executing is a warning, not a refusal: two plans that touch the same files can still merge, and `merged` asks for a re-run on the merged tree. What cannot be read is different, since there the overlap is unknown, not known to merge. It is computed even when step 4 stopped, so that one refusal shows everything a single ruling would override.
+    # 5. A scope that meets the footprint of anything executing is a warning, not a refusal: two plans that touch the same files can still merge, and `merged` asks for a re-run on the merged tree. What cannot be read is different, since there the overlap is unknown, not known to merge. This runs even when step 4 refuses, so that refusal also prints the overlaps as warnings; a ruling overrides only what could not be read, never an overlap.
     sources, unreadable = _executing_footprints(state, checkout)
     refusals = [f"{slug} {problem}" for problem in problems]
     refusals += [f"{slug} cannot rule out an overlap: {item}" for item in unreadable]
-    overlaps: List[str] = []
+    overlaps: List[Tuple[str, str]] = []
     for task, entry in entries:
         for label, paths in sources:
             for other in paths:
                 if _execute._scopes_collide(entry, other):
-                    overlaps.append(f"{slug} {task} {entry} meets {label} {other}")
+                    overlaps.append((f"{slug} {task} {entry} meets {label} {other}", label))
     overlaps = list(dict.fromkeys(overlaps))
     refusals = list(dict.fromkeys(refusals))
-    for line in overlaps:
+    for line, _ in overlaps:
         _notice(f"warning: {line}")
     if refusals and owner_ruling is None:
         raise Refusal("\n".join(refusals), EXIT_OVERLAP)
@@ -1190,7 +1198,7 @@ def _toss(board: Path, slug: str, owner_ruling: Optional[str], model: Optional[s
         "review_sha256": _ralplan.review_sha256(plan),
         "scopes": scopes,
         "owner_ruling": owner_ruling,
-        "overlaps": overlaps,
+        "overlaps": [{"line": line, "with": label} for line, label in overlaps],
         "tossed_at": _now(),
     }
 
@@ -1199,6 +1207,26 @@ def _toss(board: Path, slug: str, owner_ruling: Optional[str], model: Optional[s
         return f"{slug} tossed worktree={worktree} handle={handle}"
 
     return _mutate(board, mutate)
+
+
+def _unchecked_overlaps(state: Dict[str, Any], slug: str) -> List[str]:
+    """The overlap lines that make a merge of `slug` the second of its pair, so only a re-run on the merged tree shows the two still hold together.
+
+    Merge order is not toss order, and only the later toss records the overlap. So the slot that merges second owes the re-run, whichever was tossed second: `slug` merges second when its own overlap names a slot already merged, or when an already merged slot's overlap names `slug`. An overlap with a worktree that is no slot of this board has no merge here to wait for, and a bare string from an earlier board names no one, so both always owe it."""
+    slots = {slot["slug"]: slot for slot in state["slots"]}
+    found: List[str] = []
+    for item in slots[slug]["toss"].get("overlaps", []):
+        if isinstance(item, str):
+            found.append(item)
+            continue
+        other = slots.get(item["with"])
+        if other is None or other["merged"] is not None:
+            found.append(item["line"])
+    for other in slots.values():
+        if other["slug"] == slug or other["merged"] is None or other["toss"] is None:
+            continue
+        found += [item["line"] for item in other["toss"].get("overlaps", []) if isinstance(item, dict) and item["with"] == slug]
+    return list(dict.fromkeys(found))
 
 
 def merged(board: Path, slug: str, commit: Optional[str], verified: Optional[str] = None) -> str:
@@ -1250,10 +1278,10 @@ def merged(board: Path, slug: str, commit: Optional[str], verified: Optional[str
         if branch_paths and not branch_paths & {item for item in commit_out.split("\0") if item}:
             raise ValueError(f"{commit} changes none of the files branch {toss_record['branch']} changed since base_commit, so it does not carry that branch")
 
-    # Last, so a merge that is wrong in itself is refused for that first. A slot tossed over an overlap was written beside plans whose footprint it shares, and nothing but a re-run on the merged tree shows the two still hold together.
-    overlaps = toss_record.get("overlaps", [])
-    if overlaps and verified is None:
-        raise Refusal(f"slot {slug} was tossed over an overlap, so merging it needs --verified <what was re-run on the merged tree, and that it passed>:\n" + "\n".join(overlaps), EXIT_INPUT)
+    # Last, so a merge that is wrong in itself is refused for that first.
+    unchecked = _unchecked_overlaps(state, slug)
+    if unchecked and verified is None:
+        raise Refusal(f"slot {slug} overlaps a plan whose files it shares and that is already merged or is not on this board, so merging it needs --verified <what was re-run on the merged tree, and that it passed>:\n" + "\n".join(unchecked), EXIT_INPUT)
 
     def mutate(candidate: Dict[str, Any]) -> str:
         record: Dict[str, Any] = {"commit": recorded, "at": _now()}
