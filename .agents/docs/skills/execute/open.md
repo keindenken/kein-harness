@@ -261,3 +261,17 @@ Closing the gap means `validate_transition` refusing a candidate that leaves `fi
 `audit --lanes` records the lanes the lead lists, and a lane left out of the file leaves no trace: a `BLOCK` that was never listed, by accident or on purpose, closes the pass and `--max-rounds` never counts it. Per-task lanes file their own report and `review` reads it, so the same omission there is a refusal. Before `--review final` the per-task review stood beside the audit; on a final run the audit stands alone, and at the `--max-rounds` bound a blocked pass is abort-only, which raises the incentive to leave a `BLOCK` lane out. `review-contract.md` Final Audit now tells the lead to name every dispatched lane.
 
 Closing the gap means final-audit lanes filing the way task lanes do (`file-report` into the run, `audit` reading what filed, and refusing a pass that omits a filed lane). That changes what a final audit is beyond this plan's R1.6, so it is the owner's call. **Reopen when** a run's receipt shows an audit pass whose lane list is shorter than the lanes its transcript dispatched, or the owner asks.
+
+## Worktree lanes: what the first run left carried — raised 2026-12-20
+
+The worktree-lanes run (plan `.agents/kein/plans/261217-worktree-lanes.md`) closed with seven carried findings. None blocks use; each is a follow-up:
+
+- No check covers a lane run started with `--review task`, nor that `close` of a run holding lanes carries `worktree_lane` into the receipt. The audit lanes ran both by hand against `state.py`; a later change could break either silently.
+- The removal hint for a discarded lane says `git branch -d`, which refuses an unmerged branch; it needs `-D`. The removal hints for a discarded lane and for a lane parked in the parent leave out "abort the live child's run first", which `lanes.md`'s removal rule has.
+- Dispatching the same task again does not move the copied `<task>.receipt.json` aside, so the second lane can read the first lane's receipt.
+- Lanes refuse (loudly, at the child's `start`) when the parent's state directory is not the repository root.
+- A toss that dies right after launch leaves only `.toss.part`, and `reconcile` can then name a live child's worktree for removal (the plan chose this).
+- The removal rule does not look at the child worktree's uncommitted work; `orca worktree rm` refuses it instead.
+- Carried from earlier passes: `amend` checks the `final-audit:` marker's presence, not its value; the spawn guard refuses any token named `toss.sh`; abort lists lanes already merged.
+
+The plan's D2 sentence "allowed when the removal rule holds" is looser than the code, which refuses while the lane's worktree or branch exists; the code is the intended behaviour.

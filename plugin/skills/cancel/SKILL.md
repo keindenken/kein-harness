@@ -35,7 +35,16 @@ If no run is live, say `nothing to cancel` and stop.
 
 ## 2. Stop this session's workers
 
-Do this before any abort. Neither execute nor ralplan state records who was dispatched, so your own record of this session is the only source.
+Do this before any abort. Neither execute nor ralplan state records which subagent or `ocs team` lane was dispatched, so your own record of this session is the only source for those.
+
+- **Execute worktree lanes** are the exception: the run's state records them, and aborting the run stops no child (execute's [lanes.md](../execute/references/lanes.md), Abort). For each entry in the run's `reconcile` output `lanes`:
+  - `child_lifecycle` `active`, `blocked` or `interrupted`: abort the child with `ocs state execute abort <child_state> --reason '<r>'`. A message to its `handle` stops nothing.
+  - `unlaunched` while `<run dir>/lanes/<task>.toss` names a `worktree:` that exists and a `handle:`: a child may be running that no state names. Run `ocs state execute check-worktree <worktree>/.agents/kein/runs <worktree>` (it exits 1 when it names a run) and abort the `occupying_state` it prints. When it prints none, abort nothing, and list the lane with its `handle` and worktree, since its session may still be open.
+  - `unlaunched` with only a `<task>.toss.part`, an empty `.toss`, or a `.toss` whose worktree is gone: the toss failed or has not finished, so no child was launched (toss.sh prints its report only after the launch). Name the worktree from the entry's `required_action` if `git worktree list` shows it, as left in place. If this session started that toss in the background and it is still running, say so instead.
+  - `unstarted`: there is nothing to abort. List it as running, not stopped, with its `handle` and worktree.
+  - Any other entry needs nothing here.
+
+  Remove no lane worktree or branch: without a merge or a discard the removal rule does not allow it, and the aborted receipt names the lanes.
 
 - **Background subagents.** Stop each one with `TaskStop <task id>` when all three hold: it was started with `run_in_background` or reported as backgrounded, it has not sent its completion notification, and its dispatch prompt names a run being cancelled. A prompt names a run by its state path, by an execute task id that run holds, or by a ralplan run's plan path. A foreground subagent has already returned and needs nothing.
 - **`ocs team` lanes.** A lane is identified by the run directory that this session's own `ocs team` call printed, wherever that is, and by the call's task text naming a run being cancelled. Only name such a lane, with its run directory, and say that its worktree and report are kept. Never close it.
@@ -64,7 +73,7 @@ If one abort refuses, report its message verbatim and go on to the next run. One
 
 ## 4. Report
 
-List each run ended with its path, workflow, previous lifecycle and the reason recorded. execute and ralplan record it in `reason`, and fsd in `next_action`. Then list each subagent stopped, each `ocs team` lane named, and each worker left running with its link unknown. Include any refusal verbatim.
+List each run ended with its path, workflow, previous lifecycle and the reason recorded. execute and ralplan record it in `reason`, and fsd in `next_action`. Then list each subagent stopped, each `ocs team` lane named, each worktree-lane child aborted (task id, child state path, previous lifecycle) or left running (task id, `handle`, worktree), and each worker left running with its link unknown. Include any refusal verbatim.
 
 ## `--complete <reason>`
 
