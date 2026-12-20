@@ -4720,7 +4720,7 @@ def _section_reconfirm(tmp):
     # `reconfirm` records the re-confirmation lanes of an amended plan through a command: the lead types the verdict, the hash the lane judged and the findings, and the command stamps `reviewed_at`, the round and the fingerprint itself.
     repo = _seeded_repo(tmp, "reconfirm")
     tasks = [{"id": f"task-00{n}", "title": "t", "scope": [f"{name}.txt"], "completion_condition": "it works",
-              "verification_path": ["true"], "rationale": "r"} for n, name in ((1, "a"), (2, "b"), (3, "c"), (4, "d"))]
+              "verification_path": ["true"], "rationale": "r"} for n, name in ((1, "a"), (2, "b"), (3, "c"), (4, "d"), (5, "e"))]
     state_path, candidate_path = _start_lane(repo, "260101-000000-reconfirm", tasks, "reconfirm fixture", max_rounds=4)
     current, attempt, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
     lanes_path = state_path.parent / "reconfirm-lanes.json"
@@ -5411,10 +5411,10 @@ def _section_review_mode(tmp):
     for name, want in (
         ("NONTERMINAL_OPTIONAL", {"primed", "max_rounds", "executor", "flow", "final_audit_history", "review", "audit_by"}),
         ("COMPLETED_OPTIONAL", {"primed", "max_rounds", "executor", "withdrawn_tasks", "flow", "audit_waiver", "final_audit_history", "review", "audit_by"}),
-        ("ABORTED_OPTIONAL", {"flow", "review", "input_reference"}),
+        ("ABORTED_OPTIONAL", {"flow", "review", "input_reference", "lanes"}),
     ):
         if set(getattr(module, name)) != want:
-            failures.append(f"review-mode: {name} is {sorted(getattr(module, name))}, not its prior set plus review, audit_by and input_reference where they belong: {sorted(want)}")
+            failures.append(f"review-mode: {name} is {sorted(getattr(module, name))}, not its prior set plus review, audit_by, input_reference and lanes where they belong: {sorted(want)}")
     if module._review_mode({}) != "task" or module._review_mode({"review": "final"}) != "final" or module._review_mode({"review": "task"}) != "task":
         failures.append("review-mode: _review_mode does not read an absent key as task and a present one as itself")
 
@@ -6732,7 +6732,14 @@ EXECUTE_HELP = {
               ["what changed and who ruled it",
                "the new text, for a brief input; a plan input is re-read from its path"]),
     "dispatch": ("pending -> implementing, sealing the scope",
-                 "[-h] [--lead] [--cite PATH[:LINE]] [--delegated-because REASON] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", []),
+                 "[-h] [--lead] [--cite PATH[:LINE]] [--delegated-because REASON] [--lane-plan PATH] [--next NEXT_ACTION] [state.json] task-id [task-id ...]",
+                 ["hand this one delegated task to a child session in a worktree of its own: the lane plan is a file under <run dir>/lanes/ carrying `final-audit: parent`; records the intent, and the next action is the toss command (see lanes.md)"]),
+    "lane": ("record a worktree lane's launch, or that its work will not be merged",
+             "[-h] (--toss-output FILE | --stopped --reason REASON [--discard]) [--next NEXT_ACTION] [state.json] task-id",
+             ["the output of the `ocs toss` that launched the child, once, on an implementing task that holds the intent record",
+              "the lane's work will not be merged as it stands; refused while the child run is active or unstarted",
+              "why the lane is stopped, with --stopped",
+              "with --stopped, or again on a stopped lane: what the child committed is dropped, so the lane may be removed"]),
     "park": ("pending|implementing|correcting -> parked",
              "[-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] [state.json] task-id [task-id ...]",
              ["the decision, as asked", "the caller's id for the decision, e.g. Q1"]),
@@ -6818,10 +6825,10 @@ def _section_legacy_commands(tmp):
     status, top, errors = _help()
     if status != 0 or errors:
         failures.append(f"--help exited {status} with stderr {errors!r}")
-    # The list is an index and not a manual: every command has a row of at most 72 characters, and the whole top-level help stays within 1,700 characters at the width argparse uses for the lead, under whichever interpreter runs this check. The bound was 1,600 until `lanes` joined the commands and took the index to 1,632; a row is what an added command costs, so the bound moved by a command and not by whatever it took.
+    # The list is an index and not a manual: every command has a row of at most 72 characters, and the whole top-level help stays within 1,800 characters at the width argparse uses for the lead, under whichever interpreter runs this check. The bound was 1,600 until `lanes` joined the commands and took the index to 1,632, and 1,700 until `lane` joined them; a row is what an added command costs, so the bound moved by a command and not by whatever it took.
     narrow = subprocess.run([sys.executable, str(STATE), "--help"], capture_output=True, text=True, env=dict(os.environ, COLUMNS="80", NO_COLOR="1"))
-    if len(narrow.stdout) > 1700:
-        failures.append(f"--help prints {len(narrow.stdout)} characters under COLUMNS=80, more than the 1700 an index may take:\n{narrow.stdout}")
+    if len(narrow.stdout) > 1800:
+        failures.append(f"--help prints {len(narrow.stdout)} characters under COLUMNS=80, more than the 1800 an index may take:\n{narrow.stdout}")
     for command, (row, _, _) in EXECUTE_HELP.items():
         if row is None or len(row) > 72:
             failures.append(f"the row for {command} is {row!r}, expected one of at most 72 characters")
@@ -9359,6 +9366,309 @@ def _section_lane_reports(tmp):
         _lr_ok("a Codex response with its own run's fingerprint", _lr_file(rv, "lr-codex", "code-reviewer@codex", None, text=own), "code-reviewer@codex PASS critical=0/0 important=0/0 minor=0/0\n")
 
 
+def _section_worktree_lane(tmp):
+    # A worktree lane hands one delegated task of a lead run to a child session in a worktree of its own: `dispatch --lane-plan` records the intent and prints the toss command, `lane --toss-output` records the launch, and the task is accepted only once the lane's branch is merged into the run's own branch and, on `submit`'s own run, the child run is completed. Nothing here runs Orca: the child's worktree is a `git worktree` of the fixture repository, its toss output a file written by hand, and its run a state file holding what the checks read.
+    module = state_module()
+    spec = [{"id": f"ln-{n}", "title": f"lane {n}", "scope": [f"{name}.txt"], "completion_condition": f"{name} exists", "verification_path": ["true"], "rationale": "worktree-lane fixture"}
+            for n, name in ((1, "a"), (2, "b"), (3, "c"), (4, "d"), (5, "e"))]
+    green = Path(tmp) / "lane-green.json"
+    write(green, [{"command": "true", "exit_code": 0}])
+    saved_handle = os.environ.get("ORCA_TERMINAL_HANDLE")
+    os.environ["ORCA_TERMINAL_HANDLE"] = "term_parent"
+    try:
+        _worktree_lane_cases(tmp, module, spec, green)
+    finally:
+        if saved_handle is None:
+            os.environ.pop("ORCA_TERMINAL_HANDLE", None)
+        else:
+            os.environ["ORCA_TERMINAL_HANDLE"] = saved_handle
+
+
+def _worktree_lane_cases(tmp, module, spec, green):
+    label = "worktree-lane"
+
+    def fail(text):
+        failures.append(f"{label}: {text}")
+
+    def expect_refused(what, result, *needles, state_before=None, state_path=None):
+        if result.returncode == 0:
+            fail(f"{what} was accepted: {result.stdout.strip()[:200]}")
+            return
+        for needle in needles:
+            if needle not in result.stderr:
+                fail(f"{what} was refused without saying {needle!r}: {result.stderr.strip()}")
+        if state_path is not None and state_before is not None and state_path.read_bytes() != state_before:
+            fail(f"{what} was refused but wrote the state")
+
+    def expect_ok(what, result):
+        if result.returncode != 0:
+            fail(f"{what} was refused: {result.stderr.strip()}")
+            return False
+        return True
+
+    def plan_text(marker="final-audit: parent"):
+        lines = ["# Lane plan", "", "Status: Approved", "report-to: term_parent"] + ([marker] if marker else [])
+        return "\n".join(lines) + "\n\n## Scope\n\nthe lane\n"
+
+    def write_plan(run_dir, name, text=None, directory="lanes"):
+        path = run_dir / directory / f"{name}.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(plan_text() if text is None else text)
+        return path
+
+    def new_worktree(repo, name):
+        path = (Path(tmp) / f"{repo.name}-{name}").resolve()
+        git(repo, "worktree", "add", "-q", "-b", f"lane-{name}", str(path))
+        return path
+
+    def toss_file(repo_dir, name, worktree, report="term_parent"):
+        path = repo_dir / "lanes" / f"{name}.toss"
+        path.write_text(f"worktree: {worktree}\nhandle: term_{name}\nreport-to: {report}\n")
+        return path
+
+    def child_state(worktree, plan_relative, lifecycle, review="final", run_id="260101-000999-child"):
+        path = worktree / ".agents" / "kein" / "runs" / "execute" / run_id / "state.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        body = {"lifecycle": lifecycle, "run_id": run_id, "review": review}
+        # An aborted receipt keeps the plan as `input_reference`, a live state as `input.reference`.
+        body.update({"input_reference": plan_relative} if lifecycle == "aborted" else {"input": {"reference": plan_relative}})
+        path.write_text(json.dumps(body))
+        return path
+
+    def lane_of(repo_state_path, task_id):
+        saved = json.loads(repo_state_path.read_text())
+        return next(task for task in saved["tasks"] if task["id"] == task_id)
+
+    def reconcile_lane(repo, state_path, task_id):
+        result = run(repo, "reconcile", str(state_path))
+        try:
+            lanes = json.loads(result.stdout).get("lanes") or []
+        except ValueError:
+            fail(f"reconcile printed no JSON: {result.stdout!r} {result.stderr!r}")
+            return {}
+        return next((entry for entry in lanes if entry["task_id"] == task_id), {})
+
+    repo = _seeded_repo(tmp, "worktree-lane")
+    state_path, candidate_path = _start_lane(repo, "260101-000300-worktree-lane", spec, "worktree lane fixture", executor="lead", review="final")
+    if not state_path.exists():
+        return
+    run_dir = state_path.parent
+    run_id = run_dir.name
+    current, _, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
+
+    # A run holding no lane reconciles as it always did: no `lanes` key.
+    plain = json.loads(run(repo, "reconcile", str(state_path)).stdout)
+    if "lanes" in plain:
+        fail(f"reconcile of a run with no lane carries lanes: {plain['lanes']}")
+
+    # dispatch --lane-plan: each refusal names its cause and writes nothing.
+    plan1 = write_plan(run_dir, "ln-1")
+    before = state_path.read_bytes()
+    for what, args, needles in (
+        ("--lane-plan with --lead", ["--lead", "--delegated-because", "r", "--lane-plan", str(plan1), "ln-1"], ("drop --lead",)),
+        ("--lane-plan without --delegated-because", ["--lane-plan", str(plan1), "ln-1"], ("--delegated-because",)),
+        ("--lane-plan over two tasks", ["--delegated-because", "r", "--lane-plan", str(plan1), "ln-1", "ln-2"], ("exactly one task",)),
+        ("a lane plan outside lanes/", ["--delegated-because", "r", "--lane-plan", str(write_plan(run_dir, "elsewhere", directory="notes")), "ln-1"], ("directly under",)),
+        ("a lane plan without the marker", ["--delegated-because", "r", "--lane-plan", str(write_plan(run_dir, "unmarked", plan_text(marker=None))), "ln-1"], ("final-audit: parent",)),
+    ):
+        expect_refused(what, run(repo, "dispatch", str(state_path), *args), *needles, state_before=before, state_path=state_path)
+    os.environ["ORCA_TERMINAL_HANDLE"] = ""
+    expect_refused("--lane-plan outside an Orca terminal", run(repo, "dispatch", str(state_path), "--delegated-because", "r", "--lane-plan", str(plan1), "ln-1"), "ORCA_TERMINAL_HANDLE", state_before=before, state_path=state_path)
+    os.environ["ORCA_TERMINAL_HANDLE"] = "term_parent"
+    if (run_dir / "lanes" / "ln-1.toss").exists():
+        fail("a refused dispatch left a toss file")
+
+    # The accepted dispatch records the intent and prints the toss command with the worktree name.
+    result = run(repo, "dispatch", str(state_path), "--delegated-because", "the lane runs on its own", "--lane-plan", str(plan1), "ln-1")
+    if expect_ok("dispatch --lane-plan", result):
+        task = lane_of(state_path, "ln-1")
+        relative = plan1.relative_to(repo).as_posix()
+        if task.get("worktree_lane") != {"plan": relative, "plan_sha256": hashlib.sha256(plan1.read_bytes()).hexdigest()}:
+            fail(f"dispatch --lane-plan wrote {task.get('worktree_lane')!r}")
+        action = current().get("next_action", "")
+        for needle in (f"ocs toss {plan1}", f"--name {run_id}-ln-1-1", "--flags '--review final'", "ln-1.toss.part", f"lane ln-1 --toss-output"):
+            if needle not in action:
+                fail(f"the dispatch's next action lacks {needle!r}: {action}")
+        if "git does not ignore" not in result.stderr:
+            fail(f"dispatch --lane-plan did not note that the run directory is not git-ignored: {result.stderr.strip()}")
+    entry = reconcile_lane(repo, state_path, "ln-1")
+    if entry.get("child_lifecycle") != "unlaunched" or f"ocs toss {plan1}" not in entry.get("required_action", ""):
+        fail(f"reconcile of an unlaunched lane: {entry}")
+    expect_refused("a stop on an unlaunched lane", run(repo, "lane", str(state_path), "--stopped", "--reason", "x", "ln-1"), "not launched")
+
+    # lane --toss-output: a failed toss, a toss reporting to no one, then the launch.
+    child1 = new_worktree(repo, "ln1")
+    (run_dir / "lanes" / "ln-1.toss").write_text("worktree: " + str(child1) + "\n")
+    entry = reconcile_lane(repo, state_path, "ln-1")
+    if "failed or never finished" not in entry.get("required_action", ""):
+        fail(f"reconcile of a toss with no handle: {entry}")
+    before = state_path.read_bytes()
+    expect_refused("a toss output with no handle", run(repo, "lane", str(state_path), "--toss-output", str(run_dir / "lanes" / "ln-1.toss"), "ln-1"), "handle:", state_before=before, state_path=state_path)
+    expect_refused("a toss reporting to none", run(repo, "lane", str(state_path), "--toss-output", str(toss_file(run_dir, "ln-1", child1, report="none (not an Orca terminal)")), "ln-1"), "reach no one", state_before=before, state_path=state_path)
+    toss = toss_file(run_dir, "ln-1", child1)
+    entry = reconcile_lane(repo, state_path, "ln-1")
+    if f"lane ln-1 --toss-output {toss}" not in entry.get("required_action", ""):
+        fail(f"reconcile of a finished toss not yet recorded: {entry}")
+    base1 = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if expect_ok("lane --toss-output", run(repo, "lane", str(state_path), "--toss-output", str(toss), "ln-1")):
+        launched = lane_of(state_path, "ln-1")["worktree_lane"]
+        if (launched.get("worktree"), launched.get("branch"), launched.get("base_commit"), launched.get("handle")) != (str(child1), "lane-ln1", base1, "term_ln-1"):
+            fail(f"the launch recorded {launched!r}")
+    expect_refused("a second launch", run(repo, "lane", str(state_path), "--toss-output", str(toss), "ln-1"), "already launched")
+    refuse("a hand checkpoint rewriting the lane's branch", lambda state: by_id(state, "ln-1")["worktree_lane"].update({"branch": "elsewhere"}), "worktree_lane cannot change")
+    refuse("a hand checkpoint dropping the lane's launch", lambda state: by_id(state, "ln-1").pop("worktree_lane"), "worktree_lane")
+
+    # While the child has not started, the lane is neither stopped nor accepted; an unmerged branch is never accepted.
+    entry = reconcile_lane(repo, state_path, "ln-1")
+    if entry.get("child_lifecycle") != "unstarted" or "unstarted" not in entry.get("required_action", ""):
+        fail(f"reconcile of an unstarted child: {entry}")
+    expect_refused("a stop while the child is unstarted", run(repo, "lane", str(state_path), "--stopped", "--reason", "x", "ln-1"), "unstarted")
+    expect_ok("submit of the lane's task", run(repo, "submit", str(state_path), "--verification", str(green), "ln-1"))
+    if "child run is completed" not in current().get("next_action", ""):
+        fail(f"the lane task's submit next action: {current().get('next_action')!r}")
+    expect_refused("acceptance with no commit beyond the base", run(repo, "review", str(state_path), "ln-1"), "holds no commit beyond", "never .agents/kein/runs/")
+    (child1 / "a.txt").write_text("a\n")
+    git(child1, "add", "--", "a.txt")
+    git(child1, "commit", "-qm", "lane work")
+    expect_refused("acceptance of an unmerged branch", run(repo, "review", str(state_path), "ln-1"), "not merged", "lane ln-1 --stopped")
+    expect_refused("acceptance of an unmerged branch with its own re-run", run(repo, "review", str(state_path), "ln-1", "--verification", str(green)), "not merged")
+    refuse("a hand checkpoint accepting an unmerged lane", lambda state: by_id(state, "ln-1").update({"status": "accepted", "acceptance": {"round": 0, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": []}}), "not merged")
+    entry = reconcile_lane(repo, state_path, "ln-1")
+    if "not merged" in entry.get("required_action", "") or "under review" not in entry.get("required_action", ""):
+        fail(f"reconcile of a reviewing lane: {entry}")
+
+    # ln-2: the exempt route. The child is completed and its branch merged before the submit, and `review` alone accepts on submit's own run; a blocked child does not.
+    plan2 = write_plan(run_dir, "ln-2")
+    child2 = new_worktree(repo, "ln2")
+    expect_ok("dispatch of ln-2", run(repo, "dispatch", str(state_path), "--delegated-because", "r", "--lane-plan", str(plan2), "ln-2"))
+    expect_ok("launch of ln-2", run(repo, "lane", str(state_path), "--toss-output", str(toss_file(run_dir, "ln-2", child2)), "ln-2"))
+    (child2 / "b.txt").write_text("b\n")
+    git(child2, "add", "--", "b.txt")
+    git(child2, "commit", "-qm", "lane two")
+    child_state(child2, plan2.relative_to(repo).as_posix(), "completed")
+    entry = reconcile_lane(repo, state_path, "ln-2")
+    if entry.get("child_lifecycle") != "completed" or "merge lane-ln2" not in entry.get("required_action", ""):
+        fail(f"reconcile of a completed child with an unmerged branch: {entry}")
+    # The merge moves HEAD under ln-1, which is still reviewing; that is what the lead's `git reset --merge ORIG_HEAD` guards against, and ln-1 stays unaccepted here.
+    expect_ok("merge of ln-2's branch", subprocess.run(["git", "-C", str(repo), "merge", "-q", "--no-edit", "lane-ln2"], capture_output=True, text=True))
+    expect_refused("acceptance of ln-1 after a merge moved HEAD under it", run(repo, "review", str(state_path), "ln-1", "--verification", str(green)), "not merged")
+    child_state(child2, plan2.relative_to(repo).as_posix(), "blocked")
+    expect_ok("submit of ln-2 on the merged tree", run(repo, "submit", str(state_path), "--verification", str(green), "ln-2"))
+    expect_refused("submit's own run taking a lane whose child is blocked", run(repo, "review", str(state_path), "ln-2"), "blocked", "--verification")
+    refuse("a hand checkpoint accepting a lane whose child is blocked", lambda state: by_id(state, "ln-2").update({"status": "accepted", "acceptance": {"round": 0, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": []}}), "blocked")
+    child_state(child2, plan2.relative_to(repo).as_posix(), "completed")
+    if expect_ok("review of a merged lane whose child completed", run(repo, "review", str(state_path), "ln-2")):
+        accepted = lane_of(state_path, "ln-2")
+        if accepted.get("status") != "accepted" or accepted.get("round") != 0 or (accepted.get("acceptance") or {}).get("reviewers") != []:
+            fail(f"the merged lane was not accepted at round 0 with no reviewers: {accepted.get('status')!r} {accepted.get('round')!r} {accepted.get('acceptance')!r}")
+    entry = reconcile_lane(repo, state_path, "ln-2")
+    if "orca worktree rm" not in entry.get("required_action", "") or "git branch -d lane-ln2" not in entry.get("required_action", ""):
+        fail(f"reconcile of an accepted, merged lane: {entry}")
+
+    # ln-3: a child that never started takes an acceptance only with --verification, once its branch is merged.
+    plan3 = write_plan(run_dir, "ln-3")
+    child3 = new_worktree(repo, "ln3")
+    expect_ok("dispatch of ln-3", run(repo, "dispatch", str(state_path), "--delegated-because", "r", "--lane-plan", str(plan3), "ln-3"))
+    expect_ok("launch of ln-3", run(repo, "lane", str(state_path), "--toss-output", str(toss_file(run_dir, "ln-3", child3)), "ln-3"))
+    (child3 / "c.txt").write_text("c\n")
+    git(child3, "add", "--", "c.txt")
+    git(child3, "commit", "-qm", "lane three")
+    expect_ok("merge of ln-3", subprocess.run(["git", "-C", str(repo), "merge", "-q", "--no-edit", "lane-ln3"], capture_output=True, text=True))
+    expect_ok("submit of ln-3", run(repo, "submit", str(state_path), "--verification", str(green), "ln-3"))
+    expect_refused("submit's own run taking a lane whose child never started", run(repo, "review", str(state_path), "ln-3"), "unstarted", "--verification")
+    if expect_ok("review of ln-3 with its own re-run", run(repo, "review", str(state_path), "ln-3", "--verification", str(green))):
+        if lane_of(state_path, "ln-3").get("status") != "accepted":
+            fail("ln-3 was not accepted with --verification")
+
+    # A lane whose worktree was removed reads `missing` and creates nothing; a receipt copied into the run's lanes/ directory then stands for the child's run.
+    git(repo, "worktree", "remove", "--force", str(child3))
+    git(repo, "branch", "-q", "-d", "lane-ln3")
+    entry = reconcile_lane(repo, state_path, "ln-3")
+    if entry.get("child_lifecycle") != "missing" or child3.exists():
+        fail(f"a lane with no worktree reads {entry.get('child_lifecycle')!r}, directory present {child3.exists()}")
+    receipt3 = run_dir / "lanes" / "ln-3.receipt.json"
+    receipt3.write_text(json.dumps({"lifecycle": "completed", "run_id": "260101-000999-child", "input": {"reference": plan3.relative_to(repo).as_posix()}}))
+    entry = reconcile_lane(repo, state_path, "ln-3")
+    if entry.get("child_lifecycle") != "completed" or entry.get("child_state") != str(receipt3):
+        fail(f"a copied receipt reads {entry.get('child_lifecycle')!r} from {entry.get('child_state')!r}")
+
+    # ln-4: a failed toss is moved aside by the next dispatch, a launched lane cannot park until it is stopped, and a stopped lane's removal is gated.
+    plan4 = write_plan(run_dir, "ln-4")
+    expect_ok("dispatch of ln-4", run(repo, "dispatch", str(state_path), "--delegated-because", "r", "--lane-plan", str(plan4), "ln-4"))
+    (run_dir / "lanes" / "ln-4.toss").write_text("")
+    expect_ok("park of ln-4 before its launch", run(repo, "park", str(state_path), "--question", "q", "ln-4"))
+    expect_ok("unpark of ln-4", run(repo, "unpark", str(state_path), "ln-4"))
+    if "worktree_lane" in lane_of(state_path, "ln-4"):
+        fail("unpark left the lane record")
+    expect_ok("second dispatch of ln-4", run(repo, "dispatch", str(state_path), "--delegated-because", "r", "--lane-plan", str(plan4), "ln-4"))
+    if not (run_dir / "lanes" / "ln-4.toss.superseded-1").exists() or (run_dir / "lanes" / "ln-4.toss").exists():
+        fail(f"the second dispatch did not move the failed toss aside: {sorted(os.listdir(run_dir / 'lanes'))}")
+    if f"--name {run_id}-ln-4-2" not in current().get("next_action", ""):
+        fail(f"the second dispatch's worktree name: {current().get('next_action')!r}")
+    child4 = new_worktree(repo, "ln4")
+    expect_ok("launch of ln-4", run(repo, "lane", str(state_path), "--toss-output", str(toss_file(run_dir, "ln-4", child4)), "ln-4"))
+    expect_refused("park of a launched lane that is not stopped", run(repo, "park", str(state_path), "--question", "q", "ln-4"), "lane ln-4 --stopped")
+    child_state(child4, plan4.relative_to(repo).as_posix(), "active")
+    expect_refused("a stop while the child is active", run(repo, "lane", str(state_path), "--stopped", "--reason", "x", "ln-4"), "active")
+    child_state(child4, plan4.relative_to(repo).as_posix(), "blocked")
+    expect_refused("a stop with no reason", run(repo, "lane", str(state_path), "--stopped", "ln-4"), "--reason")
+    if expect_ok("lane --stopped", run(repo, "lane", str(state_path), "--stopped", "--reason", "out of scope", "ln-4")):
+        stopped = lane_of(state_path, "ln-4")["worktree_lane"].get("stopped") or {}
+        if stopped.get("child_lifecycle") != "blocked" or stopped.get("reason") != "out of scope" or "discard" in stopped:
+            fail(f"the stop recorded {stopped!r}")
+    expect_ok("park of a stopped lane", run(repo, "park", str(state_path), "--question", "q", "ln-4"))
+    expect_refused("unpark while the lane's worktree is present", run(repo, "unpark", str(state_path), "ln-4"), "worktree lane is present", "orca worktree rm")
+    expect_refused("withdraw while the lane's worktree is present", run(repo, "withdraw", str(state_path), "--reason", "r", "ln-4"), "worktree lane is present")
+    git(repo, "worktree", "remove", "--force", str(child4))
+    git(repo, "branch", "-q", "-D", "lane-ln4")
+    expect_ok("unpark once the lane is removed", run(repo, "unpark", str(state_path), "ln-4"))
+    if "worktree_lane" in lane_of(state_path, "ln-4"):
+        fail("unpark of a removed lane left the record")
+
+    # ln-5: a stop with --discard. Its unmerged commit is not listed by abort, and an unmerged lane is not removable without it.
+    plan5 = write_plan(run_dir, "ln-5")
+    child5 = new_worktree(repo, "ln5")
+    expect_ok("dispatch of ln-5", run(repo, "dispatch", str(state_path), "--delegated-because", "r", "--lane-plan", str(plan5), "ln-5"))
+    expect_ok("launch of ln-5", run(repo, "lane", str(state_path), "--toss-output", str(toss_file(run_dir, "ln-5", child5)), "ln-5"))
+    (child5 / "e.txt").write_text("e\n")
+    git(child5, "add", "--", "e.txt")
+    git(child5, "commit", "-qm", "lane five")
+    # A completed state in the child worktree whose input is not the lane plan reads as unstarted, and a child whose review mode differs from the parent's has the mismatch named.
+    child_state(child5, "elsewhere/plan.md", "completed")
+    entry = reconcile_lane(repo, state_path, "ln-5")
+    if entry.get("child_lifecycle") != "unstarted":
+        fail(f"a child state on another plan read as {entry.get('child_lifecycle')!r}, not unstarted")
+    child_state(child5, plan5.relative_to(repo).as_posix(), "completed", review="task")
+    entry = reconcile_lane(repo, state_path, "ln-5")
+    if "--review task while this run is --review final" not in entry.get("required_action", ""):
+        fail(f"the child's review-mode mismatch was not named: {entry}")
+    child_state(child5, plan5.relative_to(repo).as_posix(), "aborted")
+    expect_ok("lane --stopped on a lane with an unmerged commit", run(repo, "lane", str(state_path), "--stopped", "--reason", "dropped", "ln-5"))
+    entry = reconcile_lane(repo, state_path, "ln-5")
+    if "unmerged commits" not in entry.get("required_action", "") or "--stopped --discard" not in entry.get("required_action", ""):
+        fail(f"reconcile of a stopped lane with an unmerged commit: {entry}")
+    expect_ok("lane --stopped --discard on a stopped lane", run(repo, "lane", str(state_path), "--stopped", "--discard", "ln-5"))
+    expect_refused("a second discard", run(repo, "lane", str(state_path), "--stopped", "--discard", "ln-5"), "already stopped")
+    entry = reconcile_lane(repo, state_path, "ln-5")
+    if "orca worktree rm" not in entry.get("required_action", ""):
+        fail(f"reconcile of a discarded lane: {entry}")
+
+    # abort: the receipt lists every launched lane that was not discarded, so ln-1's unmerged commit stays findable.
+    result = run(repo, "abort", str(state_path), "--reason", "cancelled")
+    if expect_ok("abort with live lanes", result):
+        receipt = current()
+        lanes = {item["task_id"]: item for item in receipt.get("lanes") or []}
+        if "ln-5" in lanes or lanes.get("ln-1", {}).get("branch") != "lane-ln1" or lanes.get("ln-1", {}).get("handle") != "term_ln-1" or lanes.get("ln-1", {}).get("worktree") != str(child1):
+            fail(f"the aborted receipt lists {receipt.get('lanes')!r}")
+        if "lane: " not in result.stderr or "term_ln-1" not in result.stderr or "term_ln-5" in result.stderr:
+            fail(f"abort printed {result.stderr.strip()!r}")
+        if run(repo, "validate", str(state_path)).returncode != 0:
+            fail("the aborted receipt with lanes does not validate")
+        ledger = current()
+        if ledger.get("lifecycle") != "aborted":
+            fail(f"the run is {ledger.get('lifecycle')!r}, not aborted")
+
+
 SECTIONS = [
     ("derive-and-reconcile", (), _section_derive_and_reconcile),
     ("revision-guard", ("derive-and-reconcile",), _section_revision_guard),
@@ -9381,6 +9691,7 @@ SECTIONS = [
     ("close-waiver", (), _section_close_waiver),
     ("review-mode", (), _section_review_mode),
     ("audit-by-parent", (), _section_audit_by_parent),
+    ("worktree-lane", (), _section_worktree_lane),
     ("final-acceptance", (), _section_final_acceptance),
     ("final-receipt", (), _section_final_receipt),
     ("final-reconfirm", (), _section_final_reconfirm),

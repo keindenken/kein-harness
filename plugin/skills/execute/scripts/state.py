@@ -117,7 +117,7 @@ COMPLETED_FIELDS = frozenset({
 ABORTED_FIELDS = frozenset({
     "schema_version", "revision", "workflow", "run_id", "lifecycle", "aborted_at", "worktree_root", "reason",
 })
-ABORTED_OPTIONAL = frozenset({"review", "flow", "input_reference"})
+ABORTED_OPTIONAL = frozenset({"review", "flow", "input_reference", "lanes"})
 INPUT_FIELDS = frozenset({"kind", "reference", "summary", "sha256", "declared_status"})
 INPUT_OPTIONAL = frozenset({"amendments"})
 AMENDMENT_FIELDS = frozenset({"at", "reason", "from", "to"})
@@ -138,7 +138,16 @@ TASK_FIELDS = frozenset({
 # `--primed` reads it to bind a non-fresh verdict to the role that actually raised the round's `BLOCK`, rather than admitting any role at all; a task with none recorded -- one never blocked, or a state predating this field -- closes primed for no role and takes a fresh lane.
 # `lead_citations` records that the lead implemented the task itself: the files it cited at `dispatch`, each a key of the task's `dispatch_scope_fingerprint` or a file git tracks in the worktree outside the scope, with an optional `:line` suffix. It follows the seal's lifecycle (set on `pending -> implementing`, dropped where the seal is dropped), so its absence means the task was delegated, unless `delegated_because` says so.
 # `delegated_because` is the reason a task of a run started with `--executor lead` was delegated and not implemented by the lead, written by `dispatch --delegated-because` and following the seal the same way; it is never on a task that also holds `lead_citations`.
-TASK_OPTIONAL = frozenset({"scope_fingerprint", "dispatch_scope_fingerprint", "parked", "blocking_roles", "withdrawn", "diverged_paths", "lead_citations", "delegated_because"})
+# `worktree_lane` is the record of a task the lead handed to a child session in a worktree of its own (`lanes.md`): `{plan, plan_sha256}` from `dispatch --lane-plan`, then `{worktree, branch, base_commit, handle, tossed_at}` from `lane --toss-output`, all or none, then `stopped` from `lane --stopped`. It follows the seal like `delegated_because`, which a task holding it always also holds, and every other checkpoint leaves it as it was.
+TASK_OPTIONAL = frozenset({"scope_fingerprint", "dispatch_scope_fingerprint", "parked", "blocking_roles", "withdrawn", "diverged_paths", "lead_citations", "delegated_because", "worktree_lane"})
+LANE_PLAN_FIELDS = frozenset({"plan", "plan_sha256"})
+LANE_LAUNCH_FIELDS = frozenset({"worktree", "branch", "base_commit", "handle", "tossed_at"})
+LANE_STOPPED_FIELDS = frozenset({"at", "reason", "child_lifecycle", "branch_tip"})
+LANE_STOPPED_OPTIONAL = frozenset({"discard"})
+# The child's lifecycle when its lane is stopped: a child still `active` or not yet `unstarted` has to be waited on, or aborted, first.
+LANE_STOPPED_LIFECYCLES = frozenset({"blocked", "interrupted", "completed", "aborted", "missing"})
+LANE_ABORTED_FIELDS = frozenset({"task_id", "worktree", "branch", "handle"})
+LANE_ABORTED_OPTIONAL = frozenset({"stopped"})
 PARKED_FIELDS = frozenset({"question", "from", "decision_ref", "at"})
 # `withdrawn` carries `reason`, `from`, `at`: required exactly when `status` is `withdrawn`, refused otherwise. A task is withdrawn only from `pending` or `parked` -- states in which it holds no writes of its own, except a park that carries `route` -- so withdrawing one cannot strand partial work. That holds for a park whose scope still matches the seal taken at dispatch, and for a pending task; a park that left a path diverged from the seal (`parked.route`, which reads clean against HEAD because the task's own write was committed) holds the task's work in the tree, and such a task is not withdrawn. It occupies no scope and counts as done for completion, and the completed receipt names it with its reason, so a task that left the plan is a recorded decision.
 # `diverged_paths` on a task is what `unpark` keeps of a park that took the second route: the paths whose own write was committed, so that they read clean against HEAD while still holding the task's unaccepted work. A park record is dropped when the task is unparked, and nothing else remembered that work was in the tree, which let `unpark` then `withdraw` get around the refusal. The field only grows -- `unpark` is the one writer, adding to what it already holds -- and a task that carries it is not withdrawn; it is finished, or the run is aborted.
@@ -180,7 +189,7 @@ ACCEPTANCE_OPTIONAL = frozenset({"fixed", "input_sha256", "skipped", "reconfirme
 COMPLETED_INPUT_FIELDS = frozenset({"reference", "sha256"})
 COMPLETED_WORKTREE_FIELDS = frozenset({"root", "final_fingerprint"})
 ACCEPTED_TASK_FIELDS = frozenset({"id", "title", "completion_condition", "carried_findings"})
-ACCEPTED_TASK_OPTIONAL = frozenset({"fixed_findings", "lead_citations", "delegated_because", "skipped"})
+ACCEPTED_TASK_OPTIONAL = frozenset({"fixed_findings", "lead_citations", "delegated_because", "skipped", "worktree_lane"})
 # The refusal a completed receipt gets when the tree no longer matches the fingerprint the final audit saw; `close` matches on this text to add its hint.
 FINGERPRINT_MISMATCH = "Completed fingerprint does not match the worktree"
 # The two completion refusals that mean the final audit is not checkpointed; `close` matches on their text to say whether only a checkpoint is missing.
@@ -995,6 +1004,10 @@ def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = f
             errors.append(f"{delegated_label} delegated_because cannot be held by a {task.get('status')} task: dispatch writes it and the transitions that drop the seal drop it")
         if "lead_citations" in task:
             errors.append(f"{delegated_label} holds both lead_citations and delegated_because: a task is implemented by the lead or delegated, not both")
+    if "worktree_lane" in task:
+        errors.extend(_wl_shape_errors(task["worktree_lane"], f"Task {task.get('id', '?')}"))
+        if "delegated_because" not in task:
+            errors.append(f"Task {task.get('id', '?')} holds worktree_lane without delegated_because: a lane is a delegated task, and dispatch --lane-plan writes both")
     if "lead_citations" in task:
         citations = task["lead_citations"]
         task_label = f"Task {task.get('id', '?')}"
@@ -1298,9 +1311,230 @@ def _validate_final_audit_history(value: Any, now: Optional[datetime] = None, ex
 
 
 def _lead_produced_round(state: Any, task: Any) -> bool:
-    """Whether the verification the lead's own `submit` recorded is the re-run an acceptance needs: round 0 of a task the lead implemented, where the lead ran the commands itself. Every other round, and every delegated task, needs a re-run of its own."""
-    return isinstance(task, dict) and task.get("round") == 0 and "lead_citations" in task
+    """Whether the verification the lead's own `submit` recorded is the re-run an acceptance needs: round 0 of a task the lead implemented, where the lead ran the commands itself, or of a worktree lane whose launch is on record and which is not stopped, where the lead's `submit` after merging the lane's branch is that run. Every other round, and every other delegated task, needs a re-run of its own. The lane half is as pure as the rest: whether the branch is merged and the child finished is read live by `review` and the checkpoint's external-state check."""
+    return isinstance(task, dict) and task.get("round") == 0 and ("lead_citations" in task or _wl_unstopped(task))
 
+
+def _wl_launched(task: Any) -> bool:
+    """Whether the task's `worktree_lane` records a launch: the child was tossed and `lane --toss-output` wrote its worktree, branch, base commit and handle."""
+    lane = task.get("worktree_lane") if isinstance(task, dict) else None
+    return isinstance(lane, dict) and LANE_LAUNCH_FIELDS <= set(lane)
+
+
+def _wl_unstopped(task: Any) -> bool:
+    """A launched lane whose lead has not recorded that its work will not be merged."""
+    return _wl_launched(task) and "stopped" not in task["worktree_lane"]
+
+
+def _wl_shape_errors(lane: Any, label: str) -> List[str]:
+    """The shape of a `worktree_lane`: the plan and its hash, the launch fields all or none, and a `stopped` record only once launched."""
+    if not isinstance(lane, dict):
+        return [f"{label} worktree_lane must be an object"]
+    keys = set(lane)
+    allowed = LANE_PLAN_FIELDS | LANE_LAUNCH_FIELDS | {"stopped"}
+    errors: List[str] = []
+    if not LANE_PLAN_FIELDS <= keys or keys - allowed:
+        return [f"{label} worktree_lane must carry plan and plan_sha256, optionally the launch fields {', '.join(sorted(LANE_LAUNCH_FIELDS))} and stopped; it holds {', '.join(sorted(keys))}"]
+    if not isinstance(lane.get("plan"), str) or not lane["plan"].strip():
+        errors.append(f"{label} worktree_lane plan must be a non-empty path")
+    if not _valid_hash(lane.get("plan_sha256")):
+        errors.append(f"{label} worktree_lane plan_sha256 must be a sha256")
+    launch = keys & LANE_LAUNCH_FIELDS
+    if launch and launch != LANE_LAUNCH_FIELDS:
+        errors.append(f"{label} worktree_lane holds {', '.join(sorted(launch))} of the launch fields; they are all present or all absent, missing {', '.join(sorted(LANE_LAUNCH_FIELDS - launch))}")
+    elif launch:
+        for key in ("worktree", "branch", "handle"):
+            if not isinstance(lane.get(key), str) or not lane[key].strip():
+                errors.append(f"{label} worktree_lane {key} must be a non-empty string")
+        if not _valid_oid(lane.get("base_commit")):
+            errors.append(f"{label} worktree_lane base_commit must be a commit id")
+        if not _valid_time(lane.get("tossed_at")):
+            errors.append(f"{label} worktree_lane tossed_at must be a timezone-aware time")
+    if "stopped" in lane:
+        stopped = lane["stopped"]
+        if launch != LANE_LAUNCH_FIELDS:
+            errors.append(f"{label} worktree_lane stopped needs a launched lane")
+        elif not isinstance(stopped, dict) or not LANE_STOPPED_FIELDS <= set(stopped) <= LANE_STOPPED_FIELDS | LANE_STOPPED_OPTIONAL:
+            errors.append(f"{label} worktree_lane stopped must carry {', '.join(sorted(LANE_STOPPED_FIELDS))} and optionally discard")
+        else:
+            if not _valid_time(stopped.get("at")):
+                errors.append(f"{label} worktree_lane stopped.at must be a timezone-aware time")
+            if not isinstance(stopped.get("reason"), str) or not stopped["reason"].strip():
+                errors.append(f"{label} worktree_lane stopped.reason must be non-blank")
+            if stopped.get("child_lifecycle") not in LANE_STOPPED_LIFECYCLES:
+                errors.append(f"{label} worktree_lane stopped.child_lifecycle must be one of {', '.join(sorted(LANE_STOPPED_LIFECYCLES))}")
+            if stopped.get("branch_tip") is not None and not _valid_oid(stopped.get("branch_tip")):
+                errors.append(f"{label} worktree_lane stopped.branch_tip must be a commit id or null")
+            if "discard" in stopped and stopped["discard"] is not True:
+                errors.append(f"{label} worktree_lane stopped.discard is present only as true")
+    return errors
+
+
+def _wl_transition_errors(task: Dict[str, Any], old: Dict[str, Any], old_status: Any, new_status: Any) -> List[str]:
+    """What may move a task's `worktree_lane` between two checkpoints, besides the seal's own moves. `dispatch --lane-plan` writes `{plan, plan_sha256}` as the task leaves `pending`, and `unpark` and `withdraw` drop the record; nothing else rewrites it except the two additions `lane` makes, the launch fields once, on an implementing task, and the `stopped` record, then `discard` into it. A launched lane cannot park until it is stopped, because a parked task holds nothing the lead would then look for in the child's worktree."""
+    task_id = task["id"]
+    before, after = old.get("worktree_lane"), task.get("worktree_lane")
+    errors: List[str] = []
+    if before != after:
+        seal_move = (old_status == "pending" and new_status == "implementing") or (old_status == "parked" and new_status in {"pending", "withdrawn"})
+        if seal_move:
+            if old_status == "pending" and after is not None and set(after) != LANE_PLAN_FIELDS:
+                errors.append(f"{task_id} worktree_lane is written by dispatch with its plan only; the launch and stop records come from lane")
+            if old_status == "parked" and after is not None:
+                errors.append(f"{task_id} worktree_lane is dropped when the task is unparked or withdrawn")
+        elif isinstance(before, dict) and isinstance(after, dict):
+            launch_added = "stopped" not in before and not (LANE_LAUNCH_FIELDS & set(before)) and {k: v for k, v in after.items() if k not in LANE_LAUNCH_FIELDS} == before and LANE_LAUNCH_FIELDS <= set(after)
+            stop_added = LANE_LAUNCH_FIELDS <= set(before) and "stopped" not in before and {k: v for k, v in after.items() if k != "stopped"} == before and "stopped" in after
+            discard_added = isinstance(before.get("stopped"), dict) and isinstance(after.get("stopped"), dict) and "discard" not in before["stopped"] \
+                and after["stopped"].get("discard") is True and {k: v for k, v in after["stopped"].items() if k != "discard"} == before["stopped"] \
+                and {k: v for k, v in after.items() if k != "stopped"} == {k: v for k, v in before.items() if k != "stopped"}
+            if launch_added:
+                if not (old_status == new_status == "implementing"):
+                    errors.append(f"{task_id} worktree_lane launch is recorded on an implementing task")
+            elif stop_added:
+                if not (old_status == new_status and new_status in {"implementing", "correcting"}):
+                    errors.append(f"{task_id} worktree_lane stopped is recorded on an implementing or correcting task")
+            elif discard_added:
+                if old_status != new_status:
+                    errors.append(f"{task_id} worktree_lane stopped.discard is added without the task changing status")
+            else:
+                errors.append(f"{task_id} worktree_lane cannot change except when dispatched, unparked or withdrawn, or by lane --toss-output and lane --stopped")
+        else:
+            errors.append(f"{task_id} worktree_lane cannot change except when dispatched, unparked or withdrawn, or by lane --toss-output and lane --stopped")
+    if new_status == "parked" and old_status in {"implementing", "correcting"} and _wl_launched(task) and "stopped" not in task["worktree_lane"]:
+        errors.append(f"{task_id} cannot park from {old_status} while its worktree lane is launched and not stopped: record `lane {task_id} --stopped` first")
+    return errors
+
+
+
+def _wl_git(root: Path, args: List[str]) -> Optional[subprocess.CompletedProcess]:
+    """One read-only git call over `root`; a git that cannot run reads as no answer, which every caller takes as the cautious one."""
+    try:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    except OSError:
+        return None
+
+
+def _wl_tip(root: Path, branch: str) -> Optional[str]:
+    """The commit the lane branch points at, or None when the branch is gone or git cannot say."""
+    result = _wl_git(root, ["rev-parse", "--verify", "--quiet", f"refs/heads/{branch}^{{commit}}"])
+    tip = result.stdout.strip() if result is not None and result.returncode == 0 else ""
+    return tip or None
+
+
+def _wl_ancestor(root: Path, ancestor: str, descendant: str) -> bool:
+    result = _wl_git(root, ["merge-base", "--is-ancestor", ancestor, descendant])
+    return result is not None and result.returncode == 0
+
+
+def _wl_branch_state(root: Path, lane: Dict[str, Any]) -> str:
+    """The branch test of a lane, read live: `merged` when the branch exists, its tip is not an ancestor of `base_commit`, and its tip is an ancestor of HEAD in the run's worktree; `none-beyond-base` when it holds no commit beyond `base_commit`; `missing` when it is gone or git cannot say; `unmerged` otherwise. Anything unreadable reads as not merged."""
+    tip = _wl_tip(root, lane["branch"])
+    if tip is None:
+        return "missing"
+    if _wl_ancestor(root, tip, lane["base_commit"]):
+        return "none-beyond-base"
+    return "merged" if _wl_ancestor(root, tip, "HEAD") else "unmerged"
+
+
+def _wl_unmerged_message(task_id: str, lane: Dict[str, Any], branch_state: str) -> str:
+    branch = lane["branch"]
+    if branch_state == "none-beyond-base":
+        return (f"{task_id}'s lane branch {branch} holds no commit beyond its base {lane['base_commit'][:12]}: stage the task's scope paths in {lane['worktree']} (`git add -- <scope paths>`, never .agents/kein/runs/) and commit them on {branch}, "
+                f"merge it, then submit the verification path run on the merged tree; or record `lane {task_id} --stopped` when the lane's work will not be merged (on an implementing or correcting task)")
+    if branch_state == "missing":
+        return f"{task_id}'s lane branch {branch} is gone, so nothing of the lane can be merged: record `lane {task_id} --stopped`"
+    return (f"{task_id}'s lane branch {branch} is not merged into this branch: merge it, then submit the verification path run on the merged tree; or record `lane {task_id} --stopped` when the lane's work will not be merged "
+            f"(a stop is recorded on an implementing or correcting task, so a task already reviewing goes to correction first, with a red re-run)")
+
+
+def _wl_removal_safe(root: Path, lane: Dict[str, Any]) -> bool:
+    """The removal rule: a lane's worktree and branch may be removed only when the branch is merged, holds no commit beyond `base_commit` (or is gone), or the stop recorded `--discard`; the child's receipt is copied first."""
+    stopped = lane.get("stopped")
+    if isinstance(stopped, dict) and stopped.get("discard") is True:
+        return True
+    return _wl_branch_state(root, lane) in {"merged", "none-beyond-base", "missing"}
+
+
+def _wl_present(root: Path, lane: Dict[str, Any]) -> bool:
+    """Whether the lane's worktree directory or its branch still exists."""
+    return Path(lane["worktree"]).exists() or _wl_tip(root, lane["branch"]) is not None
+
+
+def _wl_reads_plan(payload: Any, worktree: Path, plan: str) -> bool:
+    """Whether a child's state or receipt ran on the lane plan: its `input.reference`, or `input_reference` on an aborted receipt, resolves to the plan's repository-relative path inside the child's worktree."""
+    if not isinstance(payload, dict):
+        return False
+    reference = payload.get("input_reference") if payload.get("lifecycle") == "aborted" else (payload.get("input") or {}).get("reference") if isinstance(payload.get("input"), dict) else None
+    if not isinstance(reference, str) or not reference:
+        return False
+    try:
+        base = worktree.resolve()
+        candidate = Path(reference) if os.path.isabs(reference) else base / reference
+        return os.path.normpath(candidate.resolve().relative_to(base)) == os.path.normpath(plan)
+    except (OSError, ValueError):
+        return False
+
+
+def _wl_child(run_dir: Path, task: Dict[str, Any]) -> Tuple[Optional[Path], str]:
+    """The child run of a lane and its lifecycle, read from disk only: the latest run id among the states under `<worktree>/.agents/kein/runs/execute/` that ran on the lane plan, with `unstarted` when the worktree exists and holds none; the copy at `<run dir>/lanes/<task>.receipt.json` once the worktree is gone, which reads `missing` unless it is terminal; `unlaunched` before a launch is on record."""
+    lane = task.get("worktree_lane") or {}
+    if not _wl_launched(task):
+        return None, "unlaunched"
+    worktree = Path(lane["worktree"])
+    receipt = run_dir / "lanes" / f"{task['id']}.receipt.json"
+    if worktree.is_dir():
+        found: List[Tuple[str, Path, Dict[str, Any]]] = []
+        for candidate in sorted((worktree / ".agents" / "kein" / "runs" / "execute").glob("*/state.json")):
+            try:
+                payload = json.loads(candidate.read_text())
+            except (OSError, UnicodeError, ValueError):
+                continue
+            if _wl_reads_plan(payload, worktree, lane["plan"]):
+                found.append((str(payload.get("run_id") or candidate.parent.name), candidate, payload))
+        if not found:
+            return None, "unstarted"
+        _, path, payload = max(found, key=lambda item: item[0])
+        lifecycle = payload.get("lifecycle")
+        return path, lifecycle if isinstance(lifecycle, str) else "missing"
+    if receipt.is_file():
+        try:
+            lifecycle = json.loads(receipt.read_text()).get("lifecycle")
+        except (OSError, UnicodeError, ValueError, AttributeError):
+            lifecycle = None
+        return receipt, lifecycle if lifecycle in TERMINAL_LIFECYCLES else "missing"
+    return None, "missing"
+
+
+def _wl_child_review(path: Optional[Path]) -> Optional[str]:
+    """The review mode of the child run at `path`, `task` for one that never recorded it."""
+    if path is None:
+        return None
+    try:
+        return _review_mode(json.loads(path.read_text()))
+    except (OSError, UnicodeError, ValueError):
+        return None
+
+
+def _wl_plan_attempts(lanes_dir: Path, task_id: str) -> int:
+    """How many dispatches of this task moved a `.toss` or `.toss.part` aside: the highest `<k>` of its `.superseded-<k>` files."""
+    highest = 0
+    if lanes_dir.is_dir():
+        for name in os.listdir(lanes_dir):
+            match = re.fullmatch(re.escape(task_id) + r"\.toss(?:\.part)?\.superseded-(\d+)", name)
+            if match:
+                highest = max(highest, int(match.group(1)))
+    return highest
+
+
+def _wl_name(run_id: str, task_id: str, attempt: int) -> str:
+    """The worktree name `toss.sh --name` takes: `<parent run id>-<task id>-<n>`, anything outside `[A-Za-z0-9._-]` replaced with `-`."""
+    return re.sub(r"[^A-Za-z0-9._-]", "-", f"{run_id}-{task_id}-{attempt}")
+
+
+def _wl_toss_command(run_dir: Path, task_id: str, plan_path: Path, name: str, mode: str) -> str:
+    part = run_dir / "lanes" / f"{task_id}.toss.part"
+    return f"ocs toss {plan_path} -xl --name {name} --flags '--review {mode}' > {part} && mv {part} {run_dir / 'lanes' / (task_id + '.toss')}"
 
 def _skipped_errors(skipped: Any, label: str) -> List[str]:
     """The shape of a list of skipped records, `{entry, reason}` each: a `verification_path` entry the lead did not run, and why."""
@@ -1534,6 +1768,10 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
                     errors.append(f"Task {task.get('id', '?')} carries lead_citations but the run was not started with --executor lead")
                 if "delegated_because" in task and payload.get("executor") != "lead":
                     errors.append(f"Task {task.get('id', '?')} carries delegated_because but the run was not started with --executor lead")
+                if "worktree_lane" in task and payload.get("executor") != "lead":
+                    errors.append(f"Task {task.get('id', '?')} carries worktree_lane but the run was not started with --executor lead")
+                if "worktree_lane" in task and "audit_by" in payload:
+                    errors.append(f"Task {task.get('id', '?')} carries worktree_lane on a run holding audit_by: a lane's own run opens no lanes")
         if len(identifiers) != len(set(identifiers)):
             errors.append("Task ids must be unique")
         # At the round bound, a task still reviewing a `BLOCK` cannot open another correction round --
@@ -1632,6 +1870,10 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
                         errors.append(f"Accepted task summary {task.get('id', '?')} delegated_because must be a non-empty string")
                     if payload.get("executor") != "lead":
                         errors.append(f"Accepted task summary {task.get('id', '?')} carries delegated_because but the run was not started with --executor lead")
+                if "worktree_lane" in task:
+                    errors.extend(_wl_shape_errors(task["worktree_lane"], f"Accepted task summary {task.get('id', '?')}"))
+                    if payload.get("executor") != "lead":
+                        errors.append(f"Accepted task summary {task.get('id', '?')} carries worktree_lane but the run was not started with --executor lead")
                 if _blocking(task.get("carried_findings")):
                     errors.append("Accepted task summary cannot carry a blocking finding")
             if len(accepted_ids) != len(set(accepted_ids)):
@@ -1702,9 +1944,47 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
                 errors.append(f"Aborted receipt requires non-empty {key}")
         if "input_reference" in payload and (not isinstance(payload["input_reference"], str) or not payload["input_reference"]):
             errors.append("Aborted receipt input_reference must be a non-empty string")
+        if "lanes" in payload:
+            errors.extend(_aborted_lanes_errors(payload["lanes"]))
     else:
         errors.append("State lifecycle is invalid")
     return errors
+
+
+def _aborted_lanes_errors(value: Any) -> List[str]:
+    """The shape of an aborted receipt's `lanes`: one `{task_id, worktree, branch, handle}` per launched lane the run left, with its `stopped` record when it had one."""
+    if not isinstance(value, list) or not value:
+        return ["Aborted receipt lanes is present only as a non-empty list"]
+    errors: List[str] = []
+    for index, item in enumerate(value):
+        if not isinstance(item, dict) or not LANE_ABORTED_FIELDS <= set(item) <= LANE_ABORTED_FIELDS | LANE_ABORTED_OPTIONAL:
+            errors.append(f"Aborted receipt lanes[{index}] must carry {', '.join(sorted(LANE_ABORTED_FIELDS))} and optionally stopped")
+            continue
+        for key in LANE_ABORTED_FIELDS:
+            if not isinstance(item.get(key), str) or not item[key].strip():
+                errors.append(f"Aborted receipt lanes[{index}] requires non-empty {key}")
+        if "stopped" in item:
+            stopped = item["stopped"]
+            if not isinstance(stopped, dict) or not LANE_STOPPED_FIELDS <= set(stopped) <= LANE_STOPPED_FIELDS | LANE_STOPPED_OPTIONAL:
+                errors.append(f"Aborted receipt lanes[{index}] stopped must be the stop record of the lane")
+    return errors
+
+
+def _abort_lanes(state: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Every launched lane of the run that was not discarded, as the aborted receipt lists it, so a cancelled parent leaves its children and their unmerged work findable. A lane whose stop recorded `--discard` is left out: nothing of it was to be kept."""
+    found: List[Dict[str, Any]] = []
+    for task in state.get("tasks") or []:
+        if not _wl_launched(task):
+            continue
+        lane = task["worktree_lane"]
+        stopped = lane.get("stopped")
+        if isinstance(stopped, dict) and stopped.get("discard") is True:
+            continue
+        entry: Dict[str, Any] = {"task_id": task["id"], "worktree": lane["worktree"], "branch": lane["branch"], "handle": lane["handle"]}
+        if isinstance(stopped, dict):
+            entry["stopped"] = copy.deepcopy(stopped)
+        found.append(entry)
+    return found
 
 
 def _audit_waiver_errors(waiver: Any) -> List[str]:
@@ -1854,6 +2134,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         expected_reference = (previous.get("input") or {}).get("reference") if "audit_by" in previous else None
         if candidate.get("input_reference") != expected_reference:
             errors.append("Aborted receipt must carry input_reference as the input's reference when the run held audit_by, and only then")
+        if (candidate.get("lanes") or []) != _abort_lanes(previous) or ("lanes" in candidate) != bool(_abort_lanes(previous)):
+            errors.append("Aborted receipt must list every launched lane the run left that was not discarded, with its stop record, and only when there are some")
     if candidate.get("lifecycle") in NONTERMINAL_LIFECYCLES:
         input_changed = previous.get("input") != candidate.get("input")
         if input_changed:
@@ -2061,6 +2343,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                 errors.append(f"{task['id']} lead_citations cannot change except when dispatched or unparked")
             if not seal_may_change and old.get("delegated_because") != task.get("delegated_because"):
                 errors.append(f"{task['id']} delegated_because cannot change except when dispatched or unparked")
+            errors.extend(_wl_transition_errors(task, old, old_status, new_status))
             # `blocking_roles` is sealed the same way: `_autofill` derives it fresh from the candidate's
             # own `unresolved_findings` on exactly one transition, `entering_correction`, and it is
             # frozen everywhere else. Without this, dropping it, rewriting it to name an uninvolved role,
@@ -2187,6 +2470,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
              **({"fixed_findings": task["acceptance"]["fixed"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("fixed") else {}),
              **({"lead_citations": task["lead_citations"]} if "lead_citations" in task else {}),
              **({"delegated_because": task["delegated_because"]} if "delegated_because" in task else {}),
+             **({"worktree_lane": task["worktree_lane"]} if "worktree_lane" in task else {}),
              **({"skipped": task["acceptance"]["skipped"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("skipped") else {})}
             for task in previous.get("tasks", []) if task.get("status") == "accepted"
         ]
@@ -2434,6 +2718,93 @@ def _refusal_hints(destination: Path, candidate: Dict[str, Any], written_observe
     return hints
 
 
+def _wl_removal_step(run_dir: Path, task: Dict[str, Any], child_state: Optional[Path]) -> str:
+    lane = task["worktree_lane"]
+    receipt = run_dir / "lanes" / f"{task['id']}.receipt.json"
+    copy_step = f"copy the child's state to {receipt} (`cp {child_state} {receipt}`)" if child_state is not None and child_state != receipt else f"the child's receipt is at {receipt}" if receipt.exists() else "there is no child state to copy"
+    return f"remove the lane under the removal rule: {copy_step}, `orca worktree rm {lane['worktree']}`, then `git branch -d {lane['branch']}` for a branch that remains"
+
+
+def _wl_required_action(run_dir: Path, root: Path, state: Dict[str, Any], task: Dict[str, Any], child_state: Optional[Path], lifecycle: str) -> str:
+    """The next step for one lane, from what is on disk: the task's status, the lane record, the child run, the `.toss` files, and the branch. Nothing here removes or creates anything, and every removal it names is under the removal rule."""
+    lane, task_id, status = task["worktree_lane"], task["id"], task.get("status")
+    lanes_dir = run_dir / "lanes"
+    if not _wl_launched(task):
+        toss_file, part_file = lanes_dir / f"{task_id}.toss", lanes_dir / f"{task_id}.toss.part"
+        name = _wl_name(run_dir.name, task_id, _wl_plan_attempts(lanes_dir, task_id) + 1)
+        command = _wl_toss_command(run_dir, task_id, root / lane["plan"], name, _review_mode(state))
+        if toss_file.exists():
+            try:
+                printed = _parse_toss_output(toss_file.read_text())
+            except (OSError, UnicodeError):
+                printed = {}
+            if printed.get("worktree") and printed.get("handle"):
+                return f"run `ocs state execute lane {task_id} --toss-output {toss_file}`; do not toss again"
+        if toss_file.exists() or part_file.exists():
+            partial = toss_file if toss_file.exists() else part_file
+            return f"the toss for {task_id} failed or never finished ({partial.name}): remove the worktree named {name} when `git worktree list` shows it (nothing of it was merged), delete {partial}, and toss again: {command}"
+        return f"toss the lane: {command}"
+    worktree, branch = lane["worktree"], lane["branch"]
+    stopped = lane.get("stopped")
+    discard = isinstance(stopped, dict) and stopped.get("discard") is True
+    present = _wl_present(root, lane)
+    tip = _wl_tip(root, branch)
+    safe = _wl_removal_safe(root, lane)
+    removal = _wl_removal_step(run_dir, task, child_state)
+    unmerged = f"its branch {branch} holds unmerged commits (tip {tip}): merge what it committed, for the final audit to read, or record `lane {task_id} --stopped --discard`; the lane is not removed until then"
+    if status == "reviewing":
+        return f"none: {task_id} is under review, so its worktree {worktree} and branch {branch} stay"
+    if status == "parked":
+        if discard and present:
+            return f"{task_id} is parked and its lane discarded: {removal}"
+        if not present:
+            return f"{task_id} is parked and its lane is gone: unpark or withdraw may drop the record"
+        return f"{task_id} is parked: keep the worktree {worktree} and branch {branch}; before unpark or withdraw, merge what it committed or record `lane {task_id} --stopped --discard`, and then remove the lane"
+    if status == "accepted" or stopped is not None:
+        if not present:
+            return f"the lane's worktree and branch are gone; its record stays until {task_id} leaves the ledger"
+        return removal if safe else unmerged
+    if lifecycle in {"unstarted", "active"}:
+        return (f"the child is {lifecycle}: check its handle {lane['handle']} with `orca terminal list --json` and wait for its report while the terminal is alive; "
+                f"if the terminal is gone and was not resumed, an active child's run is aborted with `ocs state execute abort {child_state or '<its state.json>'} --reason <text>` and then `lane {task_id} --stopped`, "
+                f"and an unstarted child holding no commit beyond {lane['base_commit'][:12]} has its worktree removed under the removal rule, after which the lane reads missing and takes `lane {task_id} --stopped`")
+    if lifecycle == "completed":
+        branch_state = _wl_branch_state(root, lane)
+        if branch_state == "merged":
+            return f"the child completed and {branch} is merged: run {task_id}'s whole verification path on the merged tree and `submit` it, then `review {task_id}`"
+        if branch_state in {"none-beyond-base", "missing"}:
+            return _wl_unmerged_message(task_id, lane, branch_state)
+        diff = _wl_git(root, ["diff", "--name-only", f"{lane['base_commit']}...refs/heads/{branch}"])
+        changed = [line for line in diff.stdout.splitlines() if line] if diff is not None and diff.returncode == 0 else []
+        outside = [path for path in changed if not any(_scopes_collide(path, entry) for entry in task.get("scope") or [])]
+        if outside:
+            return f"the child completed, but {branch} changes paths outside {task_id}'s scope: {', '.join(outside)}; record `lane {task_id} --stopped` and `park` the task naming those paths"
+        return f"the child completed once its report arrived or its handle is gone: merge {branch} into this branch (never while another task sits between submit and acceptance), run {task_id}'s whole verification path on the merged tree and `submit` it, then `review {task_id}`"
+    if lifecycle in {"blocked", "interrupted", "aborted"}:
+        return f"the child run is {lifecycle}: answer it if it is blocked or interrupted; or merge what it committed ({branch}), or decide to discard it, then record `lane {task_id} --stopped` (with --discard for the latter)"
+    return f"the child's worktree and run are gone: record `lane {task_id} --stopped`"
+
+
+def _wl_entries(state_path: Path, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """One entry per task holding a `worktree_lane`, each read from disk and from git as they are now, and each with its own `required_action`; the run's own `required_action` is chosen as before. A child whose review mode differs from this run's has the mismatch named first."""
+    run_dir = state_path.parent
+    root = Path(payload["worktree"]["root"])
+    mode = _review_mode(payload)
+    entries: List[Dict[str, Any]] = []
+    for task in payload.get("tasks") or []:
+        if not isinstance(task, dict) or "worktree_lane" not in task:
+            continue
+        lane = task["worktree_lane"]
+        child_state, lifecycle = _wl_child(run_dir, task)
+        action = _wl_required_action(run_dir, root, payload, task, child_state, lifecycle)
+        child_mode = _wl_child_review(child_state)
+        if child_mode is not None and child_mode != mode:
+            action = f"the child run is --review {child_mode} while this run is --review {mode}, so one change is judged under both modes; " + action
+        entries.append({"task_id": task["id"], "worktree": lane.get("worktree"), "handle": lane.get("handle"), "child_state": str(child_state) if child_state is not None else None,
+                        "child_lifecycle": lifecycle, "required_action": action})
+    return entries
+
+
 def reconcile(state_path: Path) -> Dict[str, Any]:
     payload = _load(state_path)
     errors = validate_state(payload, state_path, _legacy_findings(payload), existing_stamps=_existing_stamps(payload), existing_roles=_existing_roles(payload))
@@ -2470,7 +2841,12 @@ def reconcile(state_path: Path) -> Dict[str, Any]:
         action = "inspect and verify partial worktree changes before choosing a safe continuation"
     else:
         action = payload["next_action"]
-    return {"valid": True, "errors": [], "input_matches": input_matches, "worktree_matches": worktree_matches, "required_action": action}
+    result: Dict[str, Any] = {"valid": True, "errors": [], "input_matches": input_matches, "worktree_matches": worktree_matches, "required_action": action}
+    # Present only when a task holds a lane, so a run without one reads exactly as it did; read from disk and git, never from a transcript or mail, and creating nothing.
+    lane_entries = _wl_entries(state_path, payload)
+    if lane_entries:
+        result["lanes"] = lane_entries
+    return result
 
 
 AUTO = "auto"
@@ -2674,6 +3050,17 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
                 old_status, new_status, scope = old_task.get("status"), task.get("status"), task.get("scope")
                 if not isinstance(scope, list):
                     continue
+                # A worktree lane is accepted only with its branch merged, or stopped, and the exemption that takes `submit`'s own run needs the child finished as well; a lane is dropped from the record only once its worktree and branch are gone.
+                if new_status == "accepted" and old_status != "accepted" and _wl_unstopped(task):
+                    lane_branch = _wl_branch_state(root, task["worktree_lane"])
+                    if lane_branch != "merged":
+                        raise ValueError(_wl_unmerged_message(task["id"], task["worktree_lane"], lane_branch))
+                    if _review_mode(candidate) == "final" and task.get("round") == 0 and task.get("latest_verification") == old_task.get("latest_verification"):
+                        _, child_lifecycle = _wl_child(destination.parent, task)
+                        if child_lifecycle != "completed":
+                            raise ValueError(f"{task['id']} takes the lane's submitted verification as its re-run, which needs the child run completed, and it is {child_lifecycle}: re-run the verification path on the merged tree and accept with --verification, or record `lane {task['id']} --stopped`")
+                if _wl_launched(old_task) and "worktree_lane" not in task and _wl_present(root, old_task["worktree_lane"]):
+                    raise ValueError(f"{task['id']} drops its worktree lane while the lane's worktree {old_task['worktree_lane']['worktree']} or branch {old_task['worktree_lane']['branch']} is present: remove it first, under the removal rule")
                 # A `reconfirm --verification` entry is a run on the scope as it stands now, so the fingerprint it names is the live one; an accepted task's own scope fingerprint stays sealed at its acceptance, which a later commit moves past.
                 if old_status == "accepted" and new_status == "accepted" and isinstance(task.get("acceptance"), dict) and isinstance(old_task.get("acceptance"), dict):
                     held = old_task["acceptance"].get("reconfirmed") if isinstance(old_task["acceptance"].get("reconfirmed"), list) else []
@@ -3032,7 +3419,59 @@ DELEGATION_REFUSAL = ("this run was started with --executor lead, so the lead im
                       "and say which with `--delegated-because <reason>`")
 
 
-def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str], lead: bool = False, cites: Optional[List[str]] = None, delegated_because: Optional[str] = None) -> None:
+def _lane_plan_checks(destination: Path, state: Dict[str, Any], task_ids: List[str], lead: bool, delegated_because: Optional[str]) -> None:
+    """What `dispatch --lane-plan` refuses before it reads anything else: a lane is a delegated task of a lead run, one at a time, whose child reports back to this terminal, and a child's own run opens no lanes."""
+    if lead:
+        raise ValueError("--lane-plan hands the task to a child session, so the task is delegated: drop --lead")
+    if state.get("executor") != "lead":
+        raise ValueError("this run was not started with --executor lead, so there is no lane to hand a task to: --lane-plan is for a lead run")
+    if "audit_by" in state:
+        raise ValueError("this run is itself a worktree lane (audit_by), and lanes do not nest: --lane-plan is refused")
+    if len(task_ids) != 1:
+        raise ValueError("--lane-plan takes exactly one task, since one lane plan is one child")
+    if not (delegated_because or "").strip():
+        raise ValueError("--lane-plan needs --delegated-because <reason>: a lane is a delegated task, and the reason is what the receipt keeps")
+    if not os.environ.get("ORCA_TERMINAL_HANDLE", "").strip():
+        raise ValueError("ORCA_TERMINAL_HANDLE is not set, so this session is not an Orca terminal and the child's report would reach no one: run the lead inside an Orca terminal")
+
+
+def _lane_plan_prepare(destination: Path, state: Dict[str, Any], task_id: str, lane_plan: Path) -> Dict[str, Any]:
+    """Read the lane plan `dispatch --lane-plan` names and everything the checkpoint and its next action depend on, writing nothing: the record `{plan, plan_sha256}`, the files a re-dispatch moves aside, the notices, and the toss command with the next worktree name.
+    The plan is a file directly under `<run dir>/lanes/`, inside the run's worktree at a path `toss.sh` accepts (it goes into a one-line prompt), carrying `final-audit: parent` above its first `## ` heading."""
+    run_dir = destination.parent.resolve()
+    lanes_dir = run_dir / "lanes"
+    resolved = lane_plan.resolve()
+    if resolved.parent != lanes_dir:
+        raise ValueError(f"the lane plan must be a file directly under {lanes_dir}/, and {lane_plan} is not; the child reads it from there and the run's fingerprint never sees it")
+    if not resolved.is_file():
+        raise ValueError(f"the lane plan {lane_plan} is not a file")
+    root = Path(state["worktree"]["root"])
+    try:
+        relative = resolved.relative_to(root.resolve()).as_posix()
+    except ValueError:
+        raise ValueError(f"the lane plan {resolved} is not inside the run's worktree {root}, and toss.sh copies a document by its repository-relative path") from None
+    if not re.fullmatch(r"[A-Za-z0-9._/-]+", relative):
+        raise ValueError(f"toss.sh refuses the lane plan's repository-relative path {relative!r}: it must be plain ASCII without spaces, since it goes into a one-line prompt")
+    plan_bytes = resolved.read_bytes()
+    if _plan_header_values(plan_bytes.decode("utf-8", errors="replace"), AUDIT_MARKER_KEY) != ["parent"]:
+        raise ValueError(f"the lane plan {lane_plan} carries no `{AUDIT_MARKER_KEY}: parent` line above its first `## ` heading, so its run would not know its final audit is this run's")
+    existing = [name for name in (f"{task_id}.toss", f"{task_id}.toss.part") if (lanes_dir / name).exists()]
+    attempts = _wl_plan_attempts(lanes_dir, task_id)
+    k = attempts + 1 if existing else attempts
+    name = _wl_name(destination.parent.name, task_id, k + 1)
+    notices: List[str] = []
+    status = _wl_git(root, ["status", "--porcelain", "--untracked-files=no"])
+    changed = [line[3:] for line in status.stdout.splitlines()] if status is not None and status.returncode == 0 else []
+    if changed:
+        notices.append(f"notice: the child starts from the last commit, so these tracked paths with uncommitted changes are not in it: {', '.join(changed)}")
+    ignored = _wl_git(root, ["check-ignore", "-q", str(run_dir / "state.json")])
+    if ignored is not None and ignored.returncode == 1:
+        notices.append(f"notice: git does not ignore {run_dir}, so a commit in the child must stage only the task's scope paths and never .agents/kein/runs/")
+    return {"record": {"plan": relative, "plan_sha256": _sha256_bytes(plan_bytes)}, "moves": [(lanes_dir / n, lanes_dir / f"{n}.superseded-{k}") for n in existing], "notices": notices, "name": name,
+            "command": _wl_toss_command(run_dir, task_id, resolved, name, _review_mode(state)), "lanes_dir": lanes_dir}
+
+
+def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str], lead: bool = False, cites: Optional[List[str]] = None, delegated_because: Optional[str] = None, lane_plan: Optional[Path] = None) -> None:
     """`pending -> implementing`, sealing `dispatch_scope_fingerprint` before any executor is dispatched.
 
     This command is the seal: it reads the worktree and writes the checkpoint synchronously, and only once it has returned does the lead tell an executor to start writing that task's scope. Nothing else orders those two events, so a lead that dispatches the executor first and runs this afterward has already broken the guarantee -- the ledger contract states the order because the state machine cannot enforce it from here.
@@ -3044,6 +3483,8 @@ def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str],
     state = _load(destination)
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
         raise ValueError("Terminal state cannot transition")
+    if lane_plan is not None:
+        _lane_plan_checks(destination, state, task_ids, lead, delegated_because)
     citations: List[str] = []
     if cites and not lead:
         raise ValueError("--cite is only for a task dispatched with --lead")
@@ -3078,6 +3519,7 @@ def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str],
             raise ValueError(f"{task_id} is {status}; only a pending task can be dispatched")
     _refuse_unreadable_scope([by_id[task_id] for task_id in task_ids])
     root = Path(state["worktree"]["root"])
+    prepared = _lane_plan_prepare(destination, state, task_ids[0], lane_plan) if lane_plan is not None else None
     for task_id in task_ids:
         for entry in by_id[task_id]["scope"]:
             if not _scope_parts(entry):
@@ -3095,11 +3537,110 @@ def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str],
             task["dispatch_scope_fingerprint"] = AUTO
             task.pop("lead_citations", None)
             task.pop("delegated_because", None)
+            task.pop("worktree_lane", None)
             if citations:
                 task["lead_citations"] = citations
             if reason:
                 task["delegated_because"] = reason
-    candidate["next_action"] = next_action or f"await verification for {', '.join(task_ids)}"
+            if prepared is not None:
+                task["worktree_lane"] = prepared["record"]
+    if prepared is not None:
+        default_next = (f"toss the lane, then record it and end the turn: {prepared['command']}; then `ocs state execute lane {task_ids[0]} --toss-output {prepared['lanes_dir'] / (task_ids[0] + '.toss')}`; "
+                        f"when the child reports, take reconcile's action for the lane")
+    else:
+        default_next = f"await verification for {', '.join(task_ids)}"
+    candidate["next_action"] = next_action or default_next
+    _promote(destination, candidate)
+    if prepared is not None:
+        # Moved aside only once the checkpoint is written, so a refused dispatch leaves an earlier toss where it was.
+        for source, target in prepared["moves"]:
+            os.replace(source, target)
+        for notice in prepared["notices"]:
+            print(notice, file=sys.stderr)
+
+
+def _parse_toss_output(text: str) -> Dict[str, str]:
+    """The `worktree:`, `handle:` and `report-to:` lines `toss.sh` prints, the first of each."""
+    found: Dict[str, str] = {}
+    for line in text.splitlines():
+        key, separator, value = line.partition(":")
+        if separator and key in {"worktree", "handle", "report-to"} and key not in found:
+            found[key] = value.strip()
+    return found
+
+
+def lane_record(destination: Path, task_id: str, toss_output: Optional[Path], stopped: bool, reason: Optional[str], discard: bool, next_action: Optional[str]) -> None:
+    """The two records a worktree lane gets after `dispatch --lane-plan`, each its own checkpoint that changes nothing else on the task.
+    `--toss-output <file>` is the launch: the file `ocs toss` printed, from which `worktree:`, `handle:` and `report-to:` are read, and the branch of the new worktree and the commit the child started from are read from git. It is taken once, on an implementing task that holds the intent record and no launch yet, and refuses a `report-to:` that starts with `none`, since a child that reports to no one leaves the parent waiting for good.
+    `--stopped --reason <text> [--discard]` records that the lane's work will not be merged as it stands: `{at, reason, child_lifecycle, branch_tip}` on an implementing or correcting task, with `discard: true` when the lead means to drop what it committed. It is refused while the child run is `active` or `unstarted`, read as reconcile reads it, since a child still working has to be waited on or aborted first. A stopped lane, parked or accepted, takes the command again only to add `--discard`."""
+    state = _load(destination)
+    if state.get("lifecycle") in TERMINAL_LIFECYCLES:
+        raise ValueError("Terminal state cannot transition")
+    if state.get("lifecycle") != "active":
+        raise ValueError(f"The run's lifecycle is {state.get('lifecycle')}, and lane needs an active one: clear it with a hand-written checkpoint first")
+    if (toss_output is None) == (not stopped):
+        raise ValueError("lane takes exactly one of --toss-output <file> (record the launch) and --stopped --reason <text> (record that the lane's work will not be merged)")
+    if not stopped and (reason is not None or discard):
+        raise ValueError("--reason and --discard go with --stopped")
+    task = _named_tasks(state, [task_id])[task_id]
+    lane = task.get("worktree_lane")
+    if not isinstance(lane, dict):
+        raise ValueError(f"{task_id} holds no worktree lane: record the intent with `dispatch {task_id} --delegated-because <reason> --lane-plan <path>` first")
+    root = Path(state["worktree"]["root"])
+    candidate = copy.deepcopy(state)
+    candidate["revision"] = AUTO
+    candidate["worktree"]["observed"] = AUTO
+    target = next(item for item in candidate["tasks"] if item.get("id") == task_id)
+    if toss_output is not None:
+        if _wl_launched(task):
+            raise ValueError(f"{task_id}'s lane is already launched into {lane['worktree']}; the launch is recorded once")
+        if task.get("status") != "implementing":
+            raise ValueError(f"{task_id} is {task.get('status')}; a launch is recorded on an implementing task")
+        printed = _parse_toss_output(toss_output.read_text())
+        for key in ("worktree", "handle", "report-to"):
+            if not printed.get(key):
+                raise ValueError(f"{toss_output} has no `{key}:` line: it is not the output of a toss that exited 0")
+        if printed["report-to"].startswith("none"):
+            raise ValueError(f"the toss reports to {printed['report-to']!r}, so the child's report would reach no one: toss from an Orca terminal (ORCA_TERMINAL_HANDLE) and record the new output")
+        worktree = Path(printed["worktree"])
+        if not worktree.is_dir():
+            raise ValueError(f"the toss output names the worktree {worktree}, which is not a directory")
+        branch_result = _wl_git(worktree, ["branch", "--show-current"])
+        branch = branch_result.stdout.strip() if branch_result is not None and branch_result.returncode == 0 else ""
+        if not branch:
+            raise ValueError(f"{worktree} has no branch checked out, so there is no lane branch to merge")
+        base_result = _wl_git(root, ["merge-base", "HEAD", f"refs/heads/{branch}"])
+        base_commit = base_result.stdout.strip() if base_result is not None and base_result.returncode == 0 else ""
+        if not _valid_oid(base_commit):
+            raise ValueError(f"cannot find the commit the lane branch {branch} started from in {root}")
+        target["worktree_lane"] = {**lane, "worktree": str(worktree.resolve()), "branch": branch, "base_commit": base_commit, "handle": printed["handle"],
+                                   "tossed_at": datetime.now().astimezone().isoformat(timespec="seconds")}
+        candidate["next_action"] = next_action or f"{task_id}'s child was launched as {printed['handle']} in {worktree}: end the turn and wait for its report, taking reconcile's action for the lane when it arrives or the handle is gone"
+        _promote(destination, candidate)
+        return
+    if not _wl_launched(task):
+        raise ValueError(f"{task_id}'s lane is not launched, so there is nothing to stop: record the launch with `lane {task_id} --toss-output <file>`, or withdraw the task")
+    existing = lane.get("stopped")
+    if existing is not None:
+        if not discard or existing.get("discard") is True:
+            raise ValueError(f"{task_id}'s lane is already stopped" + ("" if discard else ": it takes the command again only to add --discard"))
+        target["worktree_lane"] = {**lane, "stopped": {**existing, "discard": True}}
+        candidate["next_action"] = next_action or f"{task_id}'s lane is discarded: remove it (copy the child's receipt, `orca worktree rm`, `git branch -d`) and continue"
+        _promote(destination, candidate)
+        return
+    if not (reason or "").strip():
+        raise ValueError("--stopped needs --reason <text>")
+    if task.get("status") not in {"implementing", "correcting"}:
+        raise ValueError(f"{task_id} is {task.get('status')}; a lane is stopped on an implementing or correcting task")
+    _, lifecycle = _wl_child(destination.parent, task)
+    if lifecycle in {"active", "unstarted"}:
+        wait = "wait for its report, or abort its run with `ocs state execute abort <child state.json> --reason <text>` once its terminal is gone" if lifecycle == "active" else "wait for it to start, or when its terminal is gone and its branch holds no commit beyond the base, remove the worktree, after which the lane reads missing"
+        raise ValueError(f"{task_id}'s child is {lifecycle}, so its lane is not stopped yet: {wait}")
+    record: Dict[str, Any] = {"at": datetime.now().astimezone().isoformat(timespec="seconds"), "reason": reason.strip(), "child_lifecycle": lifecycle, "branch_tip": _wl_tip(root, lane["branch"])}
+    if discard:
+        record["discard"] = True
+    target["worktree_lane"] = {**lane, "stopped": record}
+    candidate["next_action"] = next_action or f"{task_id}'s lane is stopped ({lifecycle}): park the task, or correct it with a native executor; an acceptance then needs --verification"
     _promote(destination, candidate)
 
 
@@ -3135,6 +3676,23 @@ def park(destination: Path, task_ids: List[str], question: str, ref: Optional[st
     _promote(destination, candidate)
 
 
+def _refuse_lane_present(state: Dict[str, Any], by_id: Dict[str, Dict[str, Any]], task_ids: List[str], verb: str) -> None:
+    """`unpark` and `withdraw` of a task whose lane is launched are refused while the lane's worktree or branch is present, so a lane stays on record until its worktree is gone. The refusal names the removal step: remove it when the removal rule holds, otherwise merge what it committed or record the discard first."""
+    root = Path(state["worktree"]["root"])
+    for task_id in task_ids:
+        task = by_id[task_id]
+        if not _wl_launched(task):
+            continue
+        lane = task["worktree_lane"]
+        if not _wl_present(root, lane):
+            continue
+        if _wl_removal_safe(root, lane):
+            step = f"remove the lane first: copy the child's receipt to <run dir>/lanes/{task_id}.receipt.json, `orca worktree rm` {lane['worktree']}, then `git branch -d {lane['branch']}` for a branch that remains"
+        else:
+            step = f"its branch {lane['branch']} holds commits that are not merged: merge what it committed, or record `lane {task_id} --stopped --discard`, then remove the lane (receipt copied, `orca worktree rm`, `git branch -d`)"
+        raise ValueError(f"{task_id} cannot be {verb} while its worktree lane is present at {lane['worktree']}: {step}")
+
+
 def unpark(destination: Path, task_ids: List[str], next_action: Optional[str]) -> None:
     """`parked -> pending`. Drops `parked` and the stale `dispatch_scope_fingerprint`; the task is dispatched again in the ordinary way, so no verification or review is skipped, and its next `dispatch` seals a fresh value rather than carrying one held over from before it parked."""
     state = _load(destination)
@@ -3145,6 +3703,7 @@ def unpark(destination: Path, task_ids: List[str], next_action: Optional[str]) -
         status = by_id[task_id].get("status")
         if status != "parked":
             raise ValueError(f"{task_id} is {status}; only a parked task can be unparked")
+    _refuse_lane_present(state, by_id, task_ids, "unparked")
     candidate = copy.deepcopy(state)
     candidate["revision"] = AUTO
     candidate["worktree"]["observed"] = AUTO
@@ -3159,6 +3718,7 @@ def unpark(destination: Path, task_ids: List[str], next_action: Optional[str]) -
             task.pop("dispatch_scope_fingerprint", None)
             task.pop("lead_citations", None)
             task.pop("delegated_because", None)
+            task.pop("worktree_lane", None)
     candidate["next_action"] = next_action or f"dispatch {', '.join(task_ids)}"
     _promote(destination, candidate)
 
@@ -3176,6 +3736,7 @@ def withdraw(destination: Path, task_ids: List[str], reason: str, next_action: O
         status = by_id[task_id].get("status")
         if status not in WITHDRAWN_FROM_VALUES:
             raise ValueError(f"{task_id} is {status}; only a pending or parked task can be withdrawn (park a task under way first)")
+    _refuse_lane_present(state, by_id, task_ids, "withdrawn")
     at = datetime.now().astimezone().isoformat(timespec="seconds")
     candidate = copy.deepcopy(state)
     candidate["revision"] = AUTO
@@ -3189,6 +3750,7 @@ def withdraw(destination: Path, task_ids: List[str], reason: str, next_action: O
             task.pop("dispatch_scope_fingerprint", None)
             task.pop("lead_citations", None)
             task.pop("delegated_because", None)
+            task.pop("worktree_lane", None)
             task["latest_verification"] = []
             task["acceptance"] = None
     candidate["next_action"] = next_action or f"{', '.join(task_ids)} withdrawn: {reason.strip()}"
@@ -3275,7 +3837,9 @@ def submit(destination: Path, task_id: str, verification_path: Path, next_action
                 cleared = [finding for finding in findings if isinstance(finding, dict) and finding.get("blocks") is not None]
                 task["unresolved_findings"] = [finding for finding in findings if not (isinstance(finding, dict) and finding.get("blocks") is not None)]
     if _review_mode(saved) == "final":
-        if _lead_produced_round(saved, saved_task):
+        if _wl_unstopped(saved_task):
+            default_next = f"review {task_id} to accept on your verification of the merged tree once its child run is completed, or with --verification"
+        elif _lead_produced_round(saved, saved_task):
             default_next = f"review {task_id} to accept on your own verification"
         else:
             default_next = f"re-run the verification path and accept with review {task_id} --verification <file>"
@@ -3531,7 +4095,7 @@ def review(destination: Path, task_id: str, lanes_path: Optional[Path], verifica
     The route is decided by the words alone: any lane returning `BLOCK` sends the task to correction, because the validator refuses an acceptance that retains one. Verdicts and findings are built by `_lane_records` from the fingerprint in the task's saved `latest_verification[0]`, which `submit` recorded at the tree the lanes were handed, and `reviewed_at` is read once, here, at the start.
     The findings standing from earlier rounds are the saved list's non-blocking ones whose normalized role is not among the roles of this round's lanes stating `fresh` and `independent`: a later fresh independent judgement of a role supersedes that role's earlier findings, and a role that did not run again keeps them. The saved list's blocking findings are dropped on every accepting route, since the validator requires none retained, and what was superseded or dropped is printed on stderr.
     An accepting round writes the standing findings and this round's unmarked findings as `unresolved_findings`, moves each finding marked `fixed: true` into `acceptance.fixed` with the marker removed, and with `--verification` replaces the task's `latest_verification` with entries stamped here, the task's round and `"auto"`. A correcting round writes `correcting` at round r+1 with verification cleared, acceptance null and the standing findings plus all of this round's as the correction brief; the verdict words are taken as returned and neither `_validate_verdict` nor `_verdict_coherence` runs on this route. At the `--max-rounds` bound (r+1 not below `max_rounds`) the validator refuses a correcting candidate and refuses a reviewing task left with an open BLOCK unless the run is blocked, so the blocked checkpoint is written instead: `lifecycle` and `phase` `blocked`, the task still `reviewing` at round r with the same list.
-    On a final run (`--review final`) the round is one of three classes, decided in this order: a BLOCK lane (a red `--verification` file beside it is admitted and named, a green one is refused), a red re-run (a correction at round r+1 that keeps the blocking findings of the roles still in `blocking_roles`, returning False), and the accepting call. Only the accepting call is bound by the re-run, stamp, coverage, reviewerless-route and blocking-role rules, and its re-run is stored with any `{skipped, reason}` entries under `acceptance.skipped`; the exemption is a round-0 task the lead produced (`lead_citations`). With neither `--lanes` nor `--roles`, the lanes are whatever was filed, which may be none, and the per-task `--max-rounds` bound is not applied.
+    On a final run (`--review final`) the round is one of three classes, decided in this order: a BLOCK lane (a red `--verification` file beside it is admitted and named, a green one is refused), a red re-run (a correction at round r+1 that keeps the blocking findings of the roles still in `blocking_roles`, returning False), and the accepting call. Only the accepting call is bound by the re-run, stamp, coverage, reviewerless-route and blocking-role rules, and its re-run is stored with any `{skipped, reason}` entries under `acceptance.skipped`; the exemption is a round-0 task the lead produced (`lead_citations`), or a worktree lane at round 0 that is launched and not stopped, which also needs its branch merged and, to take `submit`'s run without `--verification`, its child run completed. With neither `--lanes` nor `--roles`, the lanes are whatever was filed, which may be none, and the per-task `--max-rounds` bound is not applied.
     Refused before writing, and only for what cannot be built without or contradicts the round itself: a terminal run, a lifecycle other than `active`, an unknown task or one not `reviewing`, a lanes file, lane or finding of the wrong shape, two lanes of one normalized role, an empty `latest_verification[0]`, a malformed `--verification` (and, on a task run, a red one), and `fixed` or `--verification` on a BLOCK round of a task run. Every verdict-coherence refusal on the accepting route is the validator's own message, with a sentence appended to two of them."""
     state = _load(destination)
     at = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -3640,6 +4204,11 @@ def review(destination: Path, task_id: str, lanes_path: Optional[Path], verifica
         else:
             print(f"{task_id} re-run failed at round {round_number}; correcting at round {round_number + 1}", file=sys.stderr)
         return not red_items
+    # No task is accepted with its child's work neither merged nor stopped, on any route and in either mode; a round that opens a correction above did not need the merge.
+    if _wl_unstopped(task):
+        lane_branch = _wl_branch_state(root, task["worktree_lane"])
+        if lane_branch != "merged":
+            raise ValueError(_wl_unmerged_message(task_id, task["worktree_lane"], lane_branch))
     if final:
         if reviewerless and lanes:
             raise Refusal([f"{task_id} has reports filed for round {round_number}, and an accepting call with none named would leave them out"], ["pass --roles with every role that filed, so the filed reports are this round's lanes"])
@@ -3659,6 +4228,10 @@ def review(destination: Path, task_id: str, lanes_path: Optional[Path], verifica
             gaps = _verification_gaps(task, saved_commands, None)
             if gaps:
                 raise ValueError(f"The verification submit recorded does not cover {task_id}'s verification_path: {'; '.join(gaps)}; pass --verification with a command that ran it or a skipped record with a reason")
+            if _wl_unstopped(task):
+                _, child_lifecycle = _wl_child(destination.parent, task)
+                if child_lifecycle != "completed":
+                    raise ValueError(f"{task_id}'s child run is {child_lifecycle}, not completed, so the lead's submit alone does not accept the lane: wait for the child to finish or answer it, pass --verification with the verification path run on the merged tree, or record `lane {task_id} --stopped`")
         else:
             ran_commands = {item["command"] for item in ran_items}
             absent = [command for command in saved_commands if command not in ran_commands]
@@ -3996,7 +4569,8 @@ def reconfirm(destination: Path, lanes_path: Optional[Path], next_action: Option
 
 def abort(destination: Path, reason: str) -> None:
     """`nonterminal -> aborted`, the terminal end of a run that stops without completing. The receipt is built from the saved state alone, so the lead hand-builds no candidate: identity (`schema_version`, `workflow`, `run_id`) and `worktree_root` come from the state, `revision` is filled by the checkpoint, and `aborted_at` is read here, when the checkpoint is made.
-    An empty or blank `reason` is refused by the receipt's own non-empty `reason` rule. A run that is already terminal is refused here, before any candidate is built, with the validator's wording, `Terminal state cannot transition`. An aborted receipt has no `worktree` key, so a candidate built from one fails candidate validation first with `Aborted receipt requires non-empty worktree_root`, which is why abort refuses a terminal run itself with the validator's wording. The checkpoint records no occupant for the worktree afterwards, so a new run may claim it."""
+    An empty or blank `reason` is refused by the receipt's own non-empty `reason` rule. A run that is already terminal is refused here, before any candidate is built, with the validator's wording, `Terminal state cannot transition`. An aborted receipt has no `worktree` key, so a candidate built from one fails candidate validation first with `Aborted receipt requires non-empty worktree_root`, which is why abort refuses a terminal run itself with the validator's wording. The checkpoint records no occupant for the worktree afterwards, so a new run may claim it.
+    A run that launched worktree lanes lists each one that was not discarded, as `{task_id, worktree, branch, handle}` with its `stopped` record when it has one, on stderr and as the receipt's `lanes`: aborting cancels the parent and stops no child, so the children and their unmerged work have to stay findable."""
     state = _load(destination)
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
         raise ValueError("Terminal state cannot transition")
@@ -4016,7 +4590,13 @@ def abort(destination: Path, reason: str) -> None:
         candidate["flow"] = copy.deepcopy(state["flow"])
     if "audit_by" in state:
         candidate["input_reference"] = (state.get("input") or {}).get("reference")
+    lanes_left = _abort_lanes(state)
+    if lanes_left:
+        candidate["lanes"] = lanes_left
     _promote(destination, candidate)
+    # Printed once the receipt is written, so a refused abort names no lane it did not record.
+    for entry in lanes_left:
+        print(f"lane: {json.dumps(entry, sort_keys=True)}", file=sys.stderr)
 
 
 def _close_refusal_sentences(state: Dict[str, Any], errors: List[str], current: Optional[Dict[str, str]]) -> List[str]:
@@ -4081,6 +4661,7 @@ def close(destination: Path, waive_audit: Optional[str] = None) -> None:
              **({"fixed_findings": task["acceptance"]["fixed"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("fixed") else {}),
              **({"lead_citations": task["lead_citations"]} if "lead_citations" in task else {}),
              **({"delegated_because": task["delegated_because"]} if "delegated_because" in task else {}),
+             **({"worktree_lane": task["worktree_lane"]} if "worktree_lane" in task else {}),
              **({"skipped": task["acceptance"]["skipped"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("skipped") else {})}
             for task in tasks if task.get("status") == "accepted"
         ],
@@ -4143,8 +4724,8 @@ def _close_summary(receipt: Dict[str, Any]) -> str:
 STATE_OPERAND_HELP = "the run's state.json; left out, the one live run of the default worktree (the `ocs state-dir` project, not cwd)"
 TASK_ID_HELP = "the task id(s) to act on; a first operand ending in .json is taken as the state path, so a task id that ends so needs the state named before it"
 # What each command takes after its state: the least and the most task ids, `None` for no most.
-TASK_ARITY = {"dispatch": (1, None), "park": (1, None), "unpark": (1, None), "withdraw": (1, None), "submit": (1, 1), "review": (1, 1), "file-report": (1, 1), "reopen-lane": (1, 1), "lanes": (1, 1), "reconfirm": (0, 1)}
-PER_RUN_COMMANDS = frozenset({"validate", "reconcile", "amend", "dispatch", "park", "unpark", "withdraw", "submit", "review", "file-report", "reopen-lane", "lanes", "reconfirm", "audit", "abort", "close", "checkpoint"})
+TASK_ARITY = {"dispatch": (1, None), "lane": (1, 1), "park": (1, None), "unpark": (1, None), "withdraw": (1, None), "submit": (1, 1), "review": (1, 1), "file-report": (1, 1), "reopen-lane": (1, 1), "lanes": (1, 1), "reconfirm": (0, 1)}
+PER_RUN_COMMANDS = frozenset({"validate", "reconcile", "amend", "dispatch", "lane", "park", "unpark", "withdraw", "submit", "review", "file-report", "reopen-lane", "lanes", "reconfirm", "audit", "abort", "close", "checkpoint"})
 # The state path is the first operand of every per-run command and may be left out; argparse then fails on a missing operand, and the command is parsed again with this placeholder in front, which is the old grammar with its first operand given.
 # Everything the old grammar refused, in whatever order the operands and options came, is refused here in the same words, because the first parse is the old parse.
 STATE_LEFT_OUT = "<state-left-out>"
@@ -4227,13 +4808,23 @@ def main() -> int:
     amend_parser.add_argument("--summary", default=None, help="the new text, for a brief input; a plan input is re-read from its path")
     amend_parser.add_argument("--next", dest="next_action", default=None)
 
-    dispatch_parser = commands.add_parser("dispatch", usage="%(prog)s [-h] [--lead] [--cite PATH[:LINE]] [--delegated-because REASON] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending -> implementing, sealing the scope")
+    dispatch_parser = commands.add_parser("dispatch", usage="%(prog)s [-h] [--lead] [--cite PATH[:LINE]] [--delegated-because REASON] [--lane-plan PATH] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending -> implementing, sealing the scope")
     dispatch_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     dispatch_parser.add_argument("task_ids", nargs="+", metavar="task-id", help=TASK_ID_HELP)
     dispatch_parser.add_argument("--lead", action="store_true", help="the lead implements this one task itself; needs a run started with --executor lead and at least one --cite")
     dispatch_parser.add_argument("--cite", action="append", default=None, metavar="PATH[:LINE]", help="a repository-relative path of a file the lead read, repeatable; only with --lead: one inside the task's scope, or any file git tracks in the worktree")
     dispatch_parser.add_argument("--delegated-because", dest="delegated_because", default=None, metavar="REASON", help="why the lead delegates this task instead of implementing it; required on a run started with --executor lead for a task dispatched without --lead, refused on any other run")
+    dispatch_parser.add_argument("--lane-plan", dest="lane_plan", type=Path, default=None, metavar="PATH", help="hand this one delegated task to a child session in a worktree of its own: the lane plan is a file under <run dir>/lanes/ carrying `final-audit: parent`; records the intent, and the next action is the toss command (see lanes.md)")
     dispatch_parser.add_argument("--next", dest="next_action", default=None)
+
+    lane_parser = commands.add_parser("lane", usage="%(prog)s [-h] (--toss-output FILE | --stopped --reason REASON [--discard]) [--next NEXT_ACTION] [state.json] task-id", help="record a worktree lane's launch, or that its work will not be merged")
+    lane_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
+    lane_parser.add_argument("task_id", metavar="task-id", help=TASK_ID_HELP)
+    lane_parser.add_argument("--toss-output", dest="toss_output", type=Path, default=None, metavar="FILE", help="the output of the `ocs toss` that launched the child, once, on an implementing task that holds the intent record")
+    lane_parser.add_argument("--stopped", action="store_true", help="the lane's work will not be merged as it stands; refused while the child run is active or unstarted")
+    lane_parser.add_argument("--reason", default=None, help="why the lane is stopped, with --stopped")
+    lane_parser.add_argument("--discard", action="store_true", help="with --stopped, or again on a stopped lane: what the child committed is dropped, so the lane may be removed")
+    lane_parser.add_argument("--next", dest="next_action", default=None)
 
     park_parser = commands.add_parser("park", usage="%(prog)s [-h] --question QUESTION [--ref REF] [--next NEXT_ACTION] [state.json] task-id [task-id ...]", help="pending|implementing|correcting -> parked")
     park_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
@@ -4396,7 +4987,11 @@ def main() -> int:
             echo_state()
             return 0
         if args.command == "dispatch":
-            dispatch(args.destination, args.task_ids, args.next_action, args.lead, args.cite, args.delegated_because)
+            dispatch(args.destination, args.task_ids, args.next_action, args.lead, args.cite, args.delegated_because, args.lane_plan)
+            echo_state()
+            return 0
+        if args.command == "lane":
+            lane_record(args.destination, args.task_id, args.toss_output, args.stopped, args.reason, args.discard, args.next_action)
             echo_state()
             return 0
         if args.command == "park":
