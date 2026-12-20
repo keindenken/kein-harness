@@ -5630,6 +5630,35 @@ def _fa_lane_entry(role, verdict, *findings):
     return {"role": role, "verdict": verdict, "fresh": True, "independent": True, "findings": list(findings)}
 
 
+def _section_final_receipt(tmp):
+    # A skipped record is the lead's word that a verification_path entry was not run, so the completed receipt keeps it beside the accepted task.
+    lane = _FaLane(tmp, "final-receipt", [_fa_task("fr-a", ("true", "prose entry")), _fa_task("fr-b")], lead=True)
+    if not lane.ok:
+        return
+    lane.to_reviewing("fr-a", ("true",), citing=True)
+    skip = [{"skipped": "prose entry", "reason": "prose, read by the lead"}]
+    result = lane.review("fr-a", items=_fa_ran("true") + skip)
+    if result.returncode != 0:
+        failures.append(f"final-receipt: accepting fr-a with a skipped record exited {result.returncode}: {result.stderr.strip()}")
+    lane.to_reviewing("fr-b", ("true",), citing=True)
+    result = lane.review("fr-b")
+    if result.returncode != 0:
+        failures.append(f"final-receipt: accepting fr-b exited {result.returncode}: {result.stderr.strip()}")
+    verification = lane.write(_fa_ran("true"))
+    audit_lanes = lane.write([_fa_lane_entry("code-reviewer", "PASS")])
+    for label, result in (("opening the audit", lane.command("audit", "--verification", verification)),
+                          ("the passing pass", lane.command("audit", "--lanes", audit_lanes)),
+                          ("close", lane.command("close"))):
+        if result.returncode != 0:
+            failures.append(f"final-receipt: {label} exited {result.returncode}: {result.stderr.strip()}")
+            return
+    tasks = {task["id"]: task for task in lane.current().get("accepted_tasks", [])}
+    if tasks.get("fr-a", {}).get("skipped") != [{"entry": "prose entry", "reason": "prose, read by the lead"}]:
+        failures.append(f"final-receipt: the receipt holds {tasks.get('fr-a', {}).get('skipped')!r} for fr-a, not its skipped record")
+    if "skipped" in tasks.get("fr-b", {}):
+        failures.append("final-receipt: the receipt carries skipped for a task that skipped nothing")
+
+
 def _section_final_reconfirm(tmp):
     # On a final run an amendment is answered by the lead's re-run of each accepted task's verification path: `reconfirm <task> --verification` appends one entry to `acceptance.reconfirmed` stamped with the live scope fingerprint and moves the revision, or opens a correction when the re-run is red. Each case drives a repository of its own with the real commands; the hand checkpoints use the same `checkpoint` route as the sections around it.
     def check(label, result, code, *says, absent=()):
@@ -6023,16 +6052,38 @@ def _section_final_acceptance(tmp):
     if lane.ok:
         lane.to_reviewing("fl-a")
         before = lane.state_path.read_bytes()
-        lane.refuse("a hand rewrite of a reviewing task's verification_path", lambda state: by_id(state, "fl-a").update({"verification_path": ["true"]}), "verification_path cannot change once the task has left pending")
+        lane.refuse("a hand rewrite of a reviewing task's verification_path", lambda state: by_id(state, "fl-a").update({"verification_path": ["true"]}), "verification_path can only gain entries once the task has been dispatched")
         lane.wait("fl-a")
         shrunk = hand_accept("fl-a", 0, restamped(("true",), 0))
-        lane.refuse("a hand acceptance that shrinks the verification_path beside its re-run", lambda state: (by_id(state, "fl-a").update({"verification_path": ["true"]}), shrunk(state)), "verification_path cannot change once the task has left pending")
+        lane.refuse("a hand acceptance that shrinks the verification_path beside its re-run", lambda state: (by_id(state, "fl-a").update({"verification_path": ["true"]}), shrunk(state)), "verification_path can only gain entries once the task has been dispatched")
         if lane.state_path.read_bytes() != before:
             failures.append("final-acceptance: a refused rewrite of the verification_path changed the state file")
         check("the re-run still has to cover the unchanged path", lane.review("fl-a", items=_fa_ran("true")), 1, "make e2e")
         lane.to_reviewing("fl-b")
         lane.wait("fl-b")
         lane.refuse("a hand acceptance skipping an entry the path does not hold", hand_accept("fl-b", 0, restamped(("true", "make e2e"), 0), skipped=[{"entry": "no such entry", "reason": "prose"}]), "skips what the verification_path does not hold")
+        lane.must("a hand checkpoint adding an entry to a dispatched task's verification_path", lambda state: by_id(state, "fl-b").update({"verification_path": ["true", "make e2e", "make lint"]}))
+    # Parking and unparking returns a task to `pending` but not to before its dispatch: the path still only grows.
+    lane = _FaLane(tmp, "final-acceptance-path-unpark", [_fa_task("fl-c", ("true", "make e2e"))])
+    if lane.ok:
+        lane.to_reviewing("fl-c")
+        lane.report("fl-c", "code-reviewer", "BLOCK", _FA_BLOCKS)
+        lane.review("fl-c", "--roles", "code-reviewer")
+        for verb, extra in (("park", ["--question", "q"]), ("unpark", [])):
+            result = lane.command(verb, "fl-c", *extra)
+            if result.returncode != 0:
+                failures.append(f"final-acceptance: {verb} of fl-c was refused: {result.stderr.strip()}")
+        state_is("the unparked task", lane, "fl-c", "pending", 1)
+        lane.refuse("a hand rewrite of an unparked task's verification_path", lambda state: by_id(state, "fl-c").update({"verification_path": ["true"]}), "verification_path can only gain entries once the task has been dispatched")
+    # Round 0 of the lead's own task takes submit's run as the re-run, which waives the later-stamp test and nothing else: a hand acceptance still names every submitted command and keeps every entry green.
+    lane = _FaLane(tmp, "final-acceptance-lead-hand", [_fa_task("fm-a"), _fa_task("fm-b")], lead=True)
+    if lane.ok:
+        lane.to_reviewing("fm-a", ("true", "echo m"), citing=True)
+        lane.refuse("a hand acceptance of the lead's round 0 that drops a submitted command", hand_accept("fm-a", 0, restamped(("true",), 0)), "must name every submitted command")
+        lane.to_reviewing("fm-b", ("true", "echo m"), citing=True)
+        red = restamped(("true", "echo m"), 0)
+        red[1]["exit_code"] = 1
+        lane.refuse("a hand acceptance of the lead's round 0 carrying a red entry", hand_accept("fm-b", 0, red), "every entry of it must be green")
 
     # A role that blocked is closed only by an acceptance carrying a reviewer of that role: one role, then two, then across rounds.
     lane = _FaLane(tmp, "final-acceptance-roles", [_fa_task("fg-a"), _fa_task("fg-b"), _fa_task("fg-c")])
@@ -9147,6 +9198,7 @@ SECTIONS = [
     ("close-waiver", (), _section_close_waiver),
     ("review-mode", (), _section_review_mode),
     ("final-acceptance", (), _section_final_acceptance),
+    ("final-receipt", (), _section_final_receipt),
     ("final-reconfirm", (), _section_final_reconfirm),
     ("final-audit-bound", (), _section_final_audit_bound),
     ("lead-dispatch", (), _section_lead_dispatch),

@@ -177,7 +177,7 @@ ACCEPTANCE_OPTIONAL = frozenset({"fixed", "input_sha256", "skipped", "reconfirme
 COMPLETED_INPUT_FIELDS = frozenset({"reference", "sha256"})
 COMPLETED_WORKTREE_FIELDS = frozenset({"root", "final_fingerprint"})
 ACCEPTED_TASK_FIELDS = frozenset({"id", "title", "completion_condition", "carried_findings"})
-ACCEPTED_TASK_OPTIONAL = frozenset({"fixed_findings", "lead_citations", "delegated_because"})
+ACCEPTED_TASK_OPTIONAL = frozenset({"fixed_findings", "lead_citations", "delegated_because", "skipped"})
 # The refusal a completed receipt gets when the tree no longer matches the fingerprint the final audit saw; `close` matches on this text to add its hint.
 FINGERPRINT_MISMATCH = "Completed fingerprint does not match the worktree"
 # The two completion refusals that mean the final audit is not checkpointed; `close` matches on their text to say whether only a checkpoint is missing.
@@ -1410,6 +1410,9 @@ def _initial_acceptance_errors(task: Dict[str, Any], candidate: Dict[str, Any]) 
     gaps = _verification_gaps(task, {item.get("command") for item in items}, skipped)
     if gaps:
         errors.append(f"{task.get('id', '?')}: on a final run an acceptance's commands and skipped records must cover every verification_path entry; not covered: {'; '.join(gaps)}")
+    unknown = [record.get("entry") for record in skipped if isinstance(record, dict) and record.get("entry") not in (task.get("verification_path") or [])] if isinstance(skipped, list) else []
+    if unknown:
+        errors.append(f"{task.get('id', '?')}: an acceptance skips what the verification_path does not hold: {'; '.join(map(str, unknown))}")
     return errors
 
 
@@ -1613,6 +1616,8 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
                 errors.extend(_validate_findings(task.get("carried_findings"), task.get("completion_condition"), existing_roles=existing_roles))
                 if task.get("fixed_findings") is not None:
                     errors.extend(_validate_findings(task.get("fixed_findings"), task.get("completion_condition"), existing_roles=existing_roles))
+                if "skipped" in task:
+                    errors.extend(_skipped_errors(task["skipped"], f"Accepted task summary {task.get('id', '?')}"))
                 if "lead_citations" in task:
                     errors.extend(_lead_citations_shape_errors(task["lead_citations"], f"Accepted task summary {task.get('id', '?')}"))
                     if payload.get("executor") != "lead":
@@ -1904,8 +1909,9 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                 errors.append("Existing task scope and completion condition cannot change during execution")
             if _review_mode(candidate) == "final":
                 # The coverage rule measures a re-run against the task's verification_path, so a path rewritten after the task left `pending` would let the lead shrink what the re-run has to cover; the reconfirm route holds it fixed the same way.
-                if old_status != "pending" and old.get("verification_path") != task.get("verification_path"):
-                    errors.append(f"{task['id']}: On a final run a task's verification_path cannot change once the task has left pending")
+                dispatched = old_status != "pending" or old.get("round", 0) > 0 or bool(old.get("latest_verification")) or bool(old.get("blocking_roles"))
+                if dispatched and not set(old.get("verification_path") or []) <= set(task.get("verification_path") or []):
+                    errors.append(f"{task['id']}: On a final run a task's verification_path can only gain entries once the task has been dispatched; dropped: {', '.join(map(str, sorted(set(old.get('verification_path') or []) - set(task.get('verification_path') or []))))}")
                 # The saved set is what the accepting re-run is measured against, so it cannot move while the task is reviewed: `submit` writes it on the way into `reviewing` and the accepting re-run on the way out.
                 if old_status == "reviewing" and new_status == "reviewing" and old.get("latest_verification") != task.get("latest_verification"):
                     errors.append(f"{task['id']}: On a final run a reviewing task's latest_verification cannot change; submit and the accepting re-run write it")
@@ -1914,15 +1920,15 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                     skipped_records = new_acceptance.get("skipped") if isinstance(new_acceptance, dict) else None
                     new_items = [item for item in task.get("latest_verification") or [] if isinstance(item, dict)]
                     new_commands = {item.get("command") for item in new_items}
-                    if not _lead_produced_round(previous, old):
-                        old_items = [item for item in old.get("latest_verification") or [] if isinstance(item, dict)]
-                        if any(item.get("exit_code") != 0 for item in new_items):
-                            errors.append(f"{task['id']}: on a final run an acceptance needs the lead's re-run, and every entry of it must be green")
-                        if not _later_than_all(new_items, old_items):
-                            errors.append(f"{task['id']}: on a final run an acceptance needs the lead's re-run, re-stamped after the verification submit recorded; its entries are not later than that")
-                        dropped_commands = sorted(item.get("command") for item in old_items if item.get("command") not in new_commands)
-                        if dropped_commands:
-                            errors.append(f"{task['id']}: on a final run the accepting re-run must name every submitted command; missing: {', '.join(map(str, dropped_commands))}")
+                    # Round 0 of the lead's own task takes `submit`'s run as the re-run, so only the later-stamp test is waived there: the entries still have to be green and name every submitted command.
+                    old_items = [item for item in old.get("latest_verification") or [] if isinstance(item, dict)]
+                    if any(item.get("exit_code") != 0 for item in new_items):
+                        errors.append(f"{task['id']}: on a final run an acceptance needs the lead's re-run, and every entry of it must be green")
+                    if not _lead_produced_round(previous, old) and not _later_than_all(new_items, old_items):
+                        errors.append(f"{task['id']}: on a final run an acceptance needs the lead's re-run, re-stamped after the verification submit recorded; its entries are not later than that")
+                    dropped_commands = sorted(item.get("command") for item in old_items if item.get("command") not in new_commands)
+                    if dropped_commands:
+                        errors.append(f"{task['id']}: on a final run the accepting re-run must name every submitted command; missing: {', '.join(map(str, dropped_commands))}")
                     uncovered = _verification_gaps(task, new_commands, skipped_records)
                     if uncovered:
                         errors.append(f"{task['id']}: on a final run an acceptance's commands and skipped records must cover every verification_path entry; not covered: {'; '.join(uncovered)}")
@@ -2167,7 +2173,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
              "carried_findings": task.get("unresolved_findings", []),
              **({"fixed_findings": task["acceptance"]["fixed"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("fixed") else {}),
              **({"lead_citations": task["lead_citations"]} if "lead_citations" in task else {}),
-             **({"delegated_because": task["delegated_because"]} if "delegated_because" in task else {})}
+             **({"delegated_because": task["delegated_because"]} if "delegated_because" in task else {}),
+             **({"skipped": task["acceptance"]["skipped"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("skipped") else {})}
             for task in previous.get("tasks", []) if task.get("status") == "accepted"
         ]
         if candidate.get("accepted_tasks") != expected_tasks:
@@ -4005,7 +4012,8 @@ def close(destination: Path, waive_audit: Optional[str] = None) -> None:
              "carried_findings": task.get("unresolved_findings", []),
              **({"fixed_findings": task["acceptance"]["fixed"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("fixed") else {}),
              **({"lead_citations": task["lead_citations"]} if "lead_citations" in task else {}),
-             **({"delegated_because": task["delegated_because"]} if "delegated_because" in task else {})}
+             **({"delegated_because": task["delegated_because"]} if "delegated_because" in task else {}),
+             **({"skipped": task["acceptance"]["skipped"]} if isinstance(task.get("acceptance"), dict) and task["acceptance"].get("skipped") else {})}
             for task in tasks if task.get("status") == "accepted"
         ],
         "final_verification": state.get("latest_verification", []),
