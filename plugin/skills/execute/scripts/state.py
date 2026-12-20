@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -1449,11 +1450,11 @@ def _wl_unmerged_message(task_id: str, lane: Dict[str, Any], branch_state: str) 
 
 
 def _wl_removal_safe(root: Path, lane: Dict[str, Any]) -> bool:
-    """The removal rule: a lane's worktree and branch may be removed only when the branch is merged, holds no commit beyond `base_commit` (or is gone), or the stop recorded `--discard`; the child's receipt is copied first."""
+    """The removal rule: a lane's worktree and branch may be removed only when the branch is merged, holds no commit beyond `base_commit`, or the stop recorded `--discard`; the child's receipt is copied first. A branch that cannot be found reads as not merged, since a child that renamed its branch holds commits no removal should delete."""
     stopped = lane.get("stopped")
     if isinstance(stopped, dict) and stopped.get("discard") is True:
         return True
-    return _wl_branch_state(root, lane) in {"merged", "none-beyond-base", "missing"}
+    return _wl_branch_state(root, lane) in {"merged", "none-beyond-base"}
 
 
 def _wl_present(root: Path, lane: Dict[str, Any]) -> bool:
@@ -1534,7 +1535,7 @@ def _wl_name(run_id: str, task_id: str, attempt: int) -> str:
 
 def _wl_toss_command(run_dir: Path, task_id: str, plan_path: Path, name: str, mode: str) -> str:
     part = run_dir / "lanes" / f"{task_id}.toss.part"
-    return f"ocs toss {plan_path} -xl --name {name} --flags '--review {mode}' > {part} && mv {part} {run_dir / 'lanes' / (task_id + '.toss')}"
+    return f"ocs toss {shlex.quote(str(plan_path))} -xl --name {name} --flags '--review {mode}' > {shlex.quote(str(part))} && mv {shlex.quote(str(part))} {shlex.quote(str(run_dir / 'lanes' / (task_id + '.toss')))}"
 
 def _skipped_errors(skipped: Any, label: str) -> List[str]:
     """The shape of a list of skipped records, `{entry, reason}` each: a `verification_path` entry the lead did not run, and why."""
@@ -2751,7 +2752,8 @@ def _wl_required_action(run_dir: Path, root: Path, state: Dict[str, Any], task: 
     tip = _wl_tip(root, branch)
     safe = _wl_removal_safe(root, lane)
     removal = _wl_removal_step(run_dir, task, child_state)
-    unmerged = f"its branch {branch} holds unmerged commits (tip {tip}): merge what it committed, for the final audit to read, or record `lane {task_id} --stopped --discard`; the lane is not removed until then"
+    unmerged = (f"its branch {branch} holds unmerged commits (tip {tip}): merge what it committed, for the final audit to read, or record `lane {task_id} --stopped --discard`; the lane is not removed until then" if tip else
+                f"its branch {branch} cannot be found while the worktree {worktree} is present, so the child may have renamed it and holds commits: look at `git -C {worktree} branch`, merge or record `lane {task_id} --stopped --discard`; the lane is not removed until then")
     if status == "reviewing":
         return f"none: {task_id} is under review, so its worktree {worktree} and branch {branch} stay"
     if status == "parked":
@@ -3061,6 +3063,21 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
                             raise ValueError(f"{task['id']} takes the lane's submitted verification as its re-run, which needs the child run completed, and it is {child_lifecycle}: re-run the verification path on the merged tree and accept with --verification, or record `lane {task['id']} --stopped`")
                 if _wl_launched(old_task) and "worktree_lane" not in task and _wl_present(root, old_task["worktree_lane"]):
                     raise ValueError(f"{task['id']} drops its worktree lane while the lane's worktree {old_task['worktree_lane']['worktree']} or branch {old_task['worktree_lane']['branch']} is present: remove it first, under the removal rule")
+                # A toss that succeeded and was never recorded is a child running in a worktree no state names, so a task holding only the intent record does not leave `implementing` (park, submit) while its `.toss` carries the worktree and the handle: the launch is recorded first.
+                if old_status == "implementing" and new_status != "implementing" and isinstance(task.get("worktree_lane"), dict) and not _wl_launched(task):
+                    toss_path = destination.parent / "lanes" / f"{task['id']}.toss"
+                    try:
+                        printed = _parse_toss_output(toss_path.read_text()) if toss_path.is_file() else {}
+                    except (OSError, UnicodeError):
+                        printed = {}
+                    if printed.get("worktree") and printed.get("handle"):
+                        raise ValueError(f"{task['id']} cannot leave implementing while {toss_path.name} records a launched child ({printed['handle']} in {printed['worktree']}) that the state does not: run `lane {task['id']} --toss-output {toss_path}` first")
+                # A stop records what the child's run was when the lead gave the lane up, and a hand checkpoint is held to the reading the command takes: never over a child still `active` or not yet started, and never naming another lifecycle than the one on disk.
+                if _wl_launched(task) and _wl_launched(old_task) and "stopped" in task["worktree_lane"] and "stopped" not in old_task["worktree_lane"]:
+                    _, live_lifecycle = _wl_child(destination.parent, task)
+                    recorded = task["worktree_lane"]["stopped"].get("child_lifecycle")
+                    if live_lifecycle in {"active", "unstarted"} or live_lifecycle != recorded:
+                        raise ValueError(f"{task['id']} records a stop with child_lifecycle {recorded!r} while the child run reads {live_lifecycle!r}: a lane is stopped once its child is no longer active or unstarted, with the lifecycle on disk")
                 # A `reconfirm --verification` entry is a run on the scope as it stands now, so the fingerprint it names is the live one; an accepted task's own scope fingerprint stays sealed at its acceptance, which a later commit moves past.
                 if old_status == "accepted" and new_status == "accepted" and isinstance(task.get("acceptance"), dict) and isinstance(old_task.get("acceptance"), dict):
                     held = old_task["acceptance"].get("reconfirmed") if isinstance(old_task["acceptance"].get("reconfirmed"), list) else []
@@ -3837,7 +3854,7 @@ def submit(destination: Path, task_id: str, verification_path: Path, next_action
                 cleared = [finding for finding in findings if isinstance(finding, dict) and finding.get("blocks") is not None]
                 task["unresolved_findings"] = [finding for finding in findings if not (isinstance(finding, dict) and finding.get("blocks") is not None)]
     if _review_mode(saved) == "final":
-        if _wl_unstopped(saved_task):
+        if _wl_unstopped(saved_task) and _lead_produced_round(saved, saved_task):
             default_next = f"review {task_id} to accept on your verification of the merged tree once its child run is completed, or with --verification"
         elif _lead_produced_round(saved, saved_task):
             default_next = f"review {task_id} to accept on your own verification"
