@@ -98,13 +98,15 @@ NONTERMINAL_FIELDS = frozenset({
 # Present only when the run uses them, so a run that does not is shaped exactly as before.
 # `primed` and `max_rounds` are the invocation's flags, fixed at `start` and unchanged for the rest of the run -- there is no dedicated round-opening command here to raise `max_rounds` against, the way `ralplan open --max-rounds` can, and `amend` moves only the input, so a run that needs a higher bound is aborted and a new run started.
 # `executor` is the run-level permission `start --executor lead` records, fixed for the run like `primed` and carried into the receipt; its one value is `lead`, and `dispatch --lead` refuses on a run without it.
+# `review` is the run's review mode, `final` or `task`, written by `start` on every new run, held across every transition and carried into the completed and aborted receipts; a state without it reads as `task` (`_review_mode`), which is what every run before the key existed did.
 # `flow` is the pointer to the fsd run this run joined, written once at `start` and carried unchanged into every receipt.
 # `final_audit_history` is the record of final-audit passes the run did not end on: a list of `{at, round, worktree_fingerprint, outcome, verdicts, findings}`, appended by `audit` and only ever grown, and carried into the receipt. `blocked` is a pass whose lanes returned `BLOCK` or a blocking finding, which `final_audit` cannot hold; `voided` is the standing audit a later `audit --verification` reopened on a new tree. A run whose audit was never blocked or reopened has no such key.
-NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "flow", "final_audit_history"})
+NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "review", "flow", "final_audit_history"})
+REVIEW_MODES = ("final", "task")
 FINAL_AUDIT_HISTORY_FIELDS = frozenset({"at", "round", "worktree_fingerprint", "outcome", "verdicts", "findings"})
 FINAL_AUDIT_HISTORY_OUTCOMES = frozenset({"blocked", "voided"})
 # `audit_waiver` is written only by `close --waive-audit <reason>`: `{"reason": <non-empty text>, "waived": [<the final-audit rules that would have refused>]}`, and it is what lets a receipt carry an empty `final_audit`.
-COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "withdrawn_tasks", "flow", "audit_waiver", "final_audit_history"})
+COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "review", "withdrawn_tasks", "flow", "audit_waiver", "final_audit_history"})
 COMPLETED_FIELDS = frozenset({
     "schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input",
     "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings",
@@ -112,7 +114,7 @@ COMPLETED_FIELDS = frozenset({
 ABORTED_FIELDS = frozenset({
     "schema_version", "revision", "workflow", "run_id", "lifecycle", "aborted_at", "worktree_root", "reason",
 })
-ABORTED_OPTIONAL = frozenset({"flow"})
+ABORTED_OPTIONAL = frozenset({"review", "flow"})
 INPUT_FIELDS = frozenset({"kind", "reference", "summary", "sha256", "declared_status"})
 INPUT_OPTIONAL = frozenset({"amendments"})
 AMENDMENT_FIELDS = frozenset({"at", "reason", "from", "to"})
@@ -1277,8 +1279,16 @@ def _validate_final_audit_history(value: Any, now: Optional[datetime] = None, ex
     return errors
 
 
+def _review_mode(state: Any) -> str:
+    """The run's review mode: `final` or `task`. A state without the key reads as `task`, so every run and fixture from before the key keeps its meaning."""
+    mode = state.get("review") if isinstance(state, dict) else None
+    return mode if mode in REVIEW_MODES else "task"
+
+
 def _validate_run_options(payload: Dict[str, Any]) -> List[str]:
     errors: List[str] = []
+    if "review" in payload and payload["review"] not in REVIEW_MODES:
+        errors.append("`review` is present only as final or task")
     if "primed" in payload and payload["primed"] is not True:
         errors.append("`primed` is present only as true")
     if "max_rounds" in payload and (type(payload["max_rounds"]) is not int or payload["max_rounds"] < 1):
@@ -1519,6 +1529,7 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
         if not ABORTED_FIELDS <= set(payload) <= ABORTED_FIELDS | ABORTED_OPTIONAL:
             errors.append(_field_set_error("Aborted receipt must use the exact compact field set", payload, ABORTED_FIELDS, ABORTED_OPTIONAL))
             return errors
+        errors.extend(_validate_run_options(payload))
         if "flow" in payload:
             errors.extend(_flow.validate_flow(payload["flow"]))
         if not _valid_time(payload.get("aborted_at")):
@@ -1669,6 +1680,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         return errors
     if previous.get("flow") != candidate.get("flow"):
         errors.append("Transition cannot change flow")
+    if previous.get("review") != candidate.get("review"):
+        errors.append("Transition cannot change review")
     if candidate.get("lifecycle") in NONTERMINAL_LIFECYCLES:
         input_changed = previous.get("input") != candidate.get("input")
         if input_changed:
@@ -2257,6 +2270,11 @@ def _autofill(candidate: Dict[str, Any], destination: Path, root: Optional[Path]
     if candidate.get("revision") == AUTO or "revision" not in candidate:
         previous = _load(destination) if destination.exists() else None
         candidate["revision"] = 0 if previous is None else previous.get("revision", -1) + 1
+    # `review` is fixed for the run's life, so an omitted one is the predecessor's, as an omitted `revision` is the next number: no author can supply a right value but the one the run already holds. A key written explicitly is left alone and refused by `validate_transition` when it differs.
+    if "review" not in candidate and destination.exists():
+        held = _load(destination).get("review")
+        if held is not None:
+            candidate["review"] = held
     if root is None:
         return
     prints = worktree_fingerprint(root)
@@ -2614,7 +2632,10 @@ def _load_tasks(path: Path) -> List[Dict[str, Any]]:
 def start(destination: Path, kind: str, reference: Optional[Path], summary: Optional[str],
           declared_status: Optional[str], worktree: Path, tasks_path: Path,
           next_action: Optional[str], primed: bool = False, max_rounds: Optional[int] = None,
-          flow: Optional[Dict[str, Any]] = None, executor: Optional[str] = None) -> None:
+          flow: Optional[Dict[str, Any]] = None, executor: Optional[str] = None,
+          review: str = "final") -> None:
+    if review not in REVIEW_MODES:
+        raise ValueError(f"--review takes one of {', '.join(REVIEW_MODES)}, not {review!r}")
     if destination.exists():
         raise ValueError(f"{destination} already exists; a run is started once")
     root, common = canonical_worktree(worktree)
@@ -2659,6 +2680,7 @@ def start(destination: Path, kind: str, reference: Optional[Path], summary: Opti
         candidate["max_rounds"] = max_rounds
     if executor is not None:
         candidate["executor"] = executor
+    candidate["review"] = review
     if flow is not None:
         candidate["flow"] = flow
     _promote(destination, candidate)
@@ -3518,6 +3540,8 @@ def abort(destination: Path, reason: str) -> None:
         "worktree_root": (state.get("worktree") or {}).get("root"),
         "reason": reason.strip(),
     }
+    if "review" in state:
+        candidate["review"] = state["review"]
     if "flow" in state:
         candidate["flow"] = copy.deepcopy(state["flow"])
     _promote(destination, candidate)
@@ -3591,7 +3615,7 @@ def close(destination: Path, waive_audit: Optional[str] = None) -> None:
         "final_audit": state.get("final_audit", []),
         "carried_findings": state.get("unresolved_findings", []),
     }
-    for key in ("primed", "max_rounds", "executor", "flow", "final_audit_history"):
+    for key in ("primed", "max_rounds", "executor", "review", "flow", "final_audit_history"):
         if key in state:
             candidate[key] = state[key]
     withdrawn = [
@@ -3709,13 +3733,15 @@ def main() -> int:
     start_parser.add_argument("--tasks", type=Path, required=True, dest="tasks_path",
                               help="JSON array of tasks, each with id, title, scope, completion_condition, verification_path, rationale")
     start_parser.add_argument("--primed", action="store_true",
-                              help="after a BLOCK correction, the reviewer that raised it may review the whole result again, with the earlier findings and the lead's change summary as history, never as what to check, and its verdict counts")
+                              help="under --review task, after a BLOCK correction, the reviewer that raised it may review the whole result again, with the earlier findings and the lead's change summary as history, never as what to check, and its verdict counts; recorded and inert under --review final")
     start_parser.add_argument("--executor", choices=("lead",), default=None,
                               help="the lead may implement a task itself, citing at dispatch the files it read, in its scope or tracked in the worktree; fixed for the run's whole life")
     start_parser.add_argument("--lead", action="store_true",
                               help="shorthand for --executor lead; an --executor naming another value is refused")
     start_parser.add_argument("--max-rounds", type=int, default=None, dest="max_rounds",
-                              help="at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them")
+                              help="under --review task, at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them; under --review final, at most n blocked final-audit passes")
+    start_parser.add_argument("--review", choices=REVIEW_MODES, default="final",
+                              help="per-task acceptance on the lead's re-run with optional reviewers (final, the default), or a fresh independent reviewer per task and correction (task); fixed for the run's whole life")
     flow_group = start_parser.add_mutually_exclusive_group()
     flow_group.add_argument("--flow", type=str, default=None, metavar="FSD_STATE",
                             help="join this fsd run (its state.json) instead of detecting one")
@@ -3962,7 +3988,7 @@ def main() -> int:
             input_path = os.path.abspath(args.reference) if args.reference is not None else None
             pointer, notice = _flow.resolve_flow(destination, "execute", _flow.canonical_root(args.worktree), args.flow, args.no_flow, args.kind == "plan", input_path)
             start(destination, args.kind, args.reference, args.summary, args.declared_status,
-                  args.worktree, args.tasks_path, args.next_action, args.primed, args.max_rounds, pointer, args.executor)
+                  args.worktree, args.tasks_path, args.next_action, args.primed, args.max_rounds, pointer, args.executor, args.review)
             if notice is not None:
                 print(notice, file=sys.stderr)
             print(destination)

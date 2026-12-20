@@ -231,11 +231,11 @@ def _seeded_repo(tmp, name):
     return repo
 
 
-def _start_lane(repo, run_name, tasks, summary, plan=None, max_rounds=None, primed=False, executor=None, lead_flag=False):
+def _start_lane(repo, run_name, tasks, summary, plan=None, max_rounds=None, primed=False, executor=None, lead_flag=False, review=None):
     """Start a fresh execute run in `repo` with exactly `tasks` pending, the same `start` call every
     standalone-repo section already makes over its own `tasks.json` -- hoisted for the same reason
     `_seeded_repo` is: many small lanes now make this call where one section used to make it once.
-    `plan` is the path of a plan file to start a plan input from instead of the brief `summary`, `max_rounds` the `--max-rounds` bound to start the run with, `primed` whether it starts `--primed`, `executor` the `--executor` value to start it with, and `lead_flag` whether it starts with the shorthand `--lead`."""
+    `plan` is the path of a plan file to start a plan input from instead of the brief `summary`, `max_rounds` the `--max-rounds` bound to start the run with, `primed` whether it starts `--primed`, `executor` the `--executor` value to start it with, and `lead_flag` whether it starts with the shorthand `--lead`, and `review` the `--review` value to start it with, none when the flag is left out."""
     run_dir = repo / ".agents" / "kein" / "runs" / "execute" / run_name
     run_dir.parent.mkdir(parents=True, exist_ok=True)
     tasks_path = run_dir.parent / f"{run_name}-tasks.json"
@@ -243,7 +243,7 @@ def _start_lane(repo, run_name, tasks, summary, plan=None, max_rounds=None, prim
     state_path = run_dir / "state.json"
     input_args = ["--kind", "brief", "--summary", summary] if plan is None else ["--kind", "plan", "--input", str(plan)]
     result = run(repo, "start", str(state_path), *input_args,
-                 "--worktree", str(repo), "--tasks", str(tasks_path), *([] if max_rounds is None else ["--max-rounds", str(max_rounds)]), *(["--primed"] if primed else []), *([] if executor is None else ["--executor", executor]), *(["--lead"] if lead_flag else []))
+                 "--worktree", str(repo), "--tasks", str(tasks_path), *([] if max_rounds is None else ["--max-rounds", str(max_rounds)]), *(["--primed"] if primed else []), *([] if executor is None else ["--executor", executor]), *(["--lead"] if lead_flag else []), *([] if review is None else ["--review", review]))
     if result.returncode != 0:
         failures.append(f"the {run_name} fixture did not start: {result.stderr.strip()}")
     candidate_path = run_dir / "candidate.json"
@@ -2704,7 +2704,7 @@ def w_checkpoint_raw(root, state_path, cand_path, current, mutate):
 
 def _section_abort(tmp):
     # Before `abort`, ending a run that stops without completing meant a lead hand-building the aborted receipt and calling `checkpoint`, with `aborted_at` typed in by whoever wrote it. `abort` builds the receipt from the saved state alone, reads the time at the checkpoint, and takes no candidate file; this section proves that for a run in each nonterminal lifecycle, that its two refusals are the validator's own and write nothing, and that the worktree is free afterwards.
-    aborted_fields = {"schema_version", "revision", "workflow", "run_id", "lifecycle", "aborted_at", "worktree_root", "reason"}
+    aborted_fields = {"schema_version", "revision", "workflow", "run_id", "lifecycle", "aborted_at", "worktree_root", "reason", "review"}
     task = {"id": "ab-task", "title": "the task", "scope": ["ab.txt"], "completion_condition": "ab", "verification_path": ["check ab"], "rationale": "abort fixture"}
 
     def refused(label, result, reason):
@@ -3200,7 +3200,7 @@ def _close_variants(tmp, refused):
         _check_close_output(label, result, state_path, receipt)
         if len(receipt["accepted_tasks"]) != 1:
             failures.append(f"the {label} fixture's receipt has {len(receipt['accepted_tasks'])} accepted tasks, not the one this fixture exists to close")
-        if set(receipt) != receipt_fields:
+        if set(receipt) != receipt_fields | {"review"}:
             failures.append(f"the {label} fixture's receipt carries an optional part it has no reason to: {sorted(set(receipt) ^ receipt_fields)}")
         if receipt["input"]["reference"] != ready["input"]["reference"]:
             failures.append(f"the {label} fixture's receipt names input.reference {receipt['input']['reference']!r}, the saved state has {ready['input']['reference']!r}")
@@ -3464,7 +3464,7 @@ def _section_close_waiver(tmp):
             failures.append(f"{label} wrote lifecycle {receipt.get('lifecycle')!r} and audit_waiver {receipt.get('audit_waiver')!r}, not completed and {waived}")
         if receipt.get("final_audit") != []:
             failures.append(f"{label} wrote final_audit {receipt.get('final_audit')!r}, not the state's own empty list")
-        if set(receipt) - {"audit_waiver"} != set(module.COMPLETED_FIELDS):
+        if set(receipt) - {"audit_waiver", "review"} != set(module.COMPLETED_FIELDS):
             failures.append(f"{label} wrote the fields {sorted(receipt)}")
         checked = run(repo, "validate", str(state_path))
         if checked.returncode != 0:
@@ -3611,7 +3611,7 @@ def _section_close_waiver(tmp):
 def _section_close(tmp):
     # Before `close`, ending a run that finished meant a lead hand-building the completed receipt and calling `checkpoint`, with `completed_at` typed in by whoever wrote it and every other field copied by hand from the state. `close` builds the receipt from the saved state alone, reads the time at the checkpoint, and takes no candidate file. The oracle is the receipt the completion sections build by hand (`_hand_receipt`), put through `checkpoint` over the same saved state: `close`'s receipt must equal it in everything but `completed_at`. The fixture is chosen so that every optional part of the receipt is present: `primed`, `max_rounds`, an amendment, a withdrawn task, a task carrying a finding, a task that fixed one, and a run-level finding.
     receipt_fields = {"schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input", "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings"}
-    receipt_optional = {"primed", "max_rounds", "executor", "withdrawn_tasks", "flow", "audit_waiver", "final_audit_history"}
+    receipt_optional = {"primed", "max_rounds", "executor", "review", "withdrawn_tasks", "flow", "audit_waiver", "final_audit_history"}
     module = state_module()
     if set(module.COMPLETED_FIELDS) != receipt_fields or set(module.COMPLETED_OPTIONAL) != receipt_optional:
         failures.append(f"the completed receipt's field set changed: {sorted(module.COMPLETED_FIELDS)} + {sorted(module.COMPLETED_OPTIONAL)}")
@@ -5381,6 +5381,143 @@ def _flow_aborted(state, with_flow):
     return value
 
 
+def _section_review_mode(tmp):
+    # `start --review final|task` writes the run's review mode, `review`, on every new run; it is held across every transition, filled into a candidate that omits it, and carried into the completed and aborted receipts. A state without the key reads as `task`, which is what every run before the key existed did. Each case builds a repository of its own with the real commands.
+    module = state_module()
+    for name, want in (
+        ("NONTERMINAL_OPTIONAL", {"primed", "max_rounds", "executor", "flow", "final_audit_history", "review"}),
+        ("COMPLETED_OPTIONAL", {"primed", "max_rounds", "executor", "withdrawn_tasks", "flow", "audit_waiver", "final_audit_history", "review"}),
+        ("ABORTED_OPTIONAL", {"flow", "review"}),
+    ):
+        if set(getattr(module, name)) != want:
+            failures.append(f"review-mode: {name} is {sorted(getattr(module, name))}, not its prior set plus review: {sorted(want)}")
+    if module._review_mode({}) != "task" or module._review_mode({"review": "final"}) != "final" or module._review_mode({"review": "task"}) != "task":
+        failures.append("review-mode: _review_mode does not read an absent key as task and a present one as itself")
+
+    verification = {"command": "true", "exit_code": 0, "observed_at": STAMP, "round": 1, "worktree_fingerprint": "auto"}
+    later = "2026-01-01T00:00:05+09:00"
+    spec = [{"id": "rm-task", "title": "task", "scope": ["task.txt"], "completion_condition": "task works", "verification_path": ["true"], "rationale": "review-mode fixture"}]
+
+    def lane(name, review=None, *, accepted=False, audited=False):
+        repo = _seeded_repo(tmp, name)
+        state_path, candidate_path = _start_lane(repo, f"260101-000095-{name}", spec, f"{name} fixture", review=review)
+        if not state_path.exists():
+            return None
+        current, attempt, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
+        if accepted:
+            must("dispatching rm-task", set_status("rm-task", "implementing"))
+            must("verifying rm-task", set_status("rm-task", "verifying", latest_verification=[verification]))
+            must("reviewing rm-task", set_status("rm-task", "reviewing"))
+            must("accepting rm-task", set_status("rm-task", "accepted", latest_verification=[dict(verification, observed_at=later)],
+                 acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [split_verdict("rm-task", "PASS", 1)]}))
+
+            def enter(state):
+                state["phase"] = "final_audit" if audited else "task"
+                state["latest_verification"] = [dict(verification, round=state["current_round"], observed_at=later)]
+                if audited:
+                    state["final_audit"] = [split_verdict("whole-change", "PASS", state["current_round"])]
+            must("entering the phase the close needs", enter)
+            candidate_path.unlink(missing_ok=True)
+        return repo, state_path, candidate_path, current, must, refuse
+
+    # The default is final, an explicit value is recorded as given, and each validates.
+    for label, flag, want in (("default", None, "final"), ("explicit-final", "final", "final"), ("explicit-task", "task", "task")):
+        context = lane(f"review-mode-{label}", flag)
+        if context is None:
+            continue
+        repo, state_path, _, current, _, _ = context
+        if current().get("review") != want:
+            failures.append(f"review-mode: start with {'no --review' if flag is None else '--review ' + flag} wrote review {current().get('review')!r}, not {want!r}")
+        if run(repo, "validate", str(state_path)).returncode != 0:
+            failures.append(f"review-mode: the {label} state does not validate")
+
+    # Any other value is refused and creates no run directory.
+    repo = _seeded_repo(tmp, "review-mode-other")
+    run_dir = repo / ".agents" / "kein" / "runs" / "execute" / "260101-000095-other"
+    tasks_path = repo / "other-tasks.json"
+    write(tasks_path, spec)
+    for value in ("other", ""):
+        result = run(repo, "start", str(run_dir / "state.json"), "--kind", "brief", "--summary", "other", "--worktree", str(repo), "--tasks", str(tasks_path), "--review", value)
+        if result.returncode == 0 or run_dir.exists():
+            failures.append(f"review-mode: --review {value!r} exited {result.returncode} and left the run directory present={run_dir.exists()}")
+
+    # A checkpoint cannot change the mode, and one that omits it keeps the predecessor's.
+    context = lane("review-mode-held")
+    if context is not None:
+        repo, state_path, candidate_path, current, must, refuse = context
+        refuse("a checkpoint writing review task over a final run", lambda state: state.update({"review": "task"}), "Transition cannot change review")
+        refuse("a checkpoint writing an unknown review mode", lambda state: state.update({"review": "bogus"}), "review")
+        must("a checkpoint that omits review", lambda state: (state.pop("review", None), state.update({"phase": "task"})))
+        if current().get("review") != "final":
+            failures.append(f"review-mode: a checkpoint that omitted review left {current().get('review')!r}, not the predecessor's final")
+        candidate_path.unlink(missing_ok=True)
+
+    # abort carries the run's value into its receipt.
+    for flag, want in ((None, "final"), ("task", "task")):
+        context = lane(f"review-mode-abort-{flag or 'default'}", flag)
+        if context is None:
+            continue
+        repo, state_path, _, current, _, _ = context
+        result = run(repo, "abort", str(state_path), "--reason", "review-mode fixture stops")
+        if result.returncode != 0:
+            failures.append(f"review-mode: abort was refused: {result.stderr.strip()}")
+            continue
+        receipt = current()
+        if receipt.get("review") != want or receipt.get("lifecycle") != "aborted":
+            failures.append(f"review-mode: the aborted receipt of a {want} run has review {receipt.get('review')!r}")
+
+    # close carries it, and a hand-built receipt that omits it is checkpointed carrying it.
+    context = lane("review-mode-close", accepted=True, audited=True)
+    if context is not None:
+        repo, state_path, candidate_path, current, must, _ = context
+        ready = current()
+        saved = state_path.read_bytes()
+        write(candidate_path, _hand_receipt(ready, [{"id": "rm-task", "title": "task", "completion_condition": "task works", "carried_findings": []}]))
+        result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+        candidate_path.unlink(missing_ok=True)
+        if result.returncode != 0 or current().get("review") != "final":
+            failures.append(f"review-mode: a hand-built receipt without review was refused or lost the mode: {result.stderr.strip()} {current().get('review')!r}")
+        state_path.write_bytes(saved)
+        result = run(repo, "close", str(state_path))
+        if result.returncode != 0 or current().get("review") != "final" or current().get("lifecycle") != "completed":
+            failures.append(f"review-mode: close of a final run was refused or did not carry the mode: {result.stderr.strip()} {current().get('review')!r}")
+
+    # A final run closed with the waiver carries audit_waiver and review together.
+    context = lane("review-mode-waiver", accepted=True)
+    if context is not None:
+        repo, state_path, _, current, _, _ = context
+        result = run(repo, "close", str(state_path), "--waive" + "-audit", "the owner opened this turn with the complete command")
+        receipt = current()
+        if result.returncode != 0 or receipt.get("review") != "final" or "audit_waiver" not in receipt:
+            failures.append(f"review-mode: a waived close of a final run did not carry both audit_waiver and review final: {result.stderr.strip()} {sorted(receipt)}")
+
+    # A state without the key validates, refuses the reviewerless route, and closes to a receipt without the key.
+    context = lane("review-mode-absent", "task", accepted=True, audited=True)
+    if context is not None:
+        repo, state_path, candidate_path, current, must, _ = context
+        bare = current()
+        bare.pop("review")
+        write(state_path, bare)
+        if run(repo, "validate", str(state_path)).returncode != 0:
+            failures.append("review-mode: a state without the review key does not validate")
+        result = run(repo, "close", str(state_path))
+        receipt = current()
+        if result.returncode != 0 or "review" in receipt:
+            failures.append(f"review-mode: a state without the key closed to a receipt with it, or was refused: {result.stderr.strip()} {sorted(receipt)}")
+    context = lane("review-mode-absent-route", "task")
+    if context is not None:
+        repo, state_path, candidate_path, current, must, _ = context
+        must("dispatching rm-task", set_status("rm-task", "implementing"))
+        must("verifying rm-task", set_status("rm-task", "verifying", latest_verification=[verification]))
+        must("reviewing rm-task", set_status("rm-task", "reviewing"))
+        bare = current()
+        bare.pop("review")
+        write(state_path, bare)
+        result = run(repo, "review", str(state_path), "rm-task")
+        if result.returncode == 0 or "review needs the round's lanes" not in result.stderr:
+            failures.append(f"review-mode: the reviewerless route over a state without the key exited {result.returncode}: {result.stderr.strip()}")
+
+
 def _section_flow_pointer(tmp):
     # A run that starts beside a live fsd run records which run it joined under `flow`, and every shape the state takes afterwards keeps it, so fsd can read the child without a hook.
     # The fsd run is made with the real fsd `start`; each case has a repository of its own, because a worktree holds one live execute run at a time.
@@ -5429,7 +5566,7 @@ def _section_flow_pointer(tmp):
                     else:
                         receipt = current()
                         _flow_expect("flow-pointer: join: the completed receipt's flow", receipt.get("flow"), pointer)
-                        _flow_expect("flow-pointer: join: the completed receipt's fields", set(receipt), receipt_fields | {"flow"})
+                        _flow_expect("flow-pointer: join: the completed receipt's fields", set(receipt), receipt_fields | {"flow", "review"})
                         if {k: v for k, v in receipt.items() if k != "completed_at"} != {k: v for k, v in oracle.items() if k != "completed_at"}:
                             differing = sorted(k for k in set(receipt) | set(oracle) if k != "completed_at" and receipt.get(k) != oracle.get(k))
                             failures.append(f"flow-pointer: join: close's receipt differs from the hand-built one in {differing}")
@@ -5453,7 +5590,7 @@ def _section_flow_pointer(tmp):
             else:
                 receipt = _load_json(state_path)
                 _flow_expect("flow-pointer: abort: the aborted receipt's flow", receipt.get("flow"), before.get("flow"))
-                _flow_expect("flow-pointer: abort: the aborted receipt's fields", set(receipt), aborted_fields | {"flow"})
+                _flow_expect("flow-pointer: abort: the aborted receipt's fields", set(receipt), aborted_fields | {"flow", "review"})
                 if run(repo, "validate", str(state_path)).returncode != 0:
                     failures.append("flow-pointer: abort: the aborted receipt does not validate")
 
@@ -5693,7 +5830,7 @@ EXECUTE_HELP = {
     "reconcile": ("check a state against its input and tree", "[-h] [state.json]", []),
     "check-worktree": ("name the run that holds a worktree", "[-h] [run_root [worktree]]", []),
     "start": ("first checkpoint of a run",
-              "[-h] [--run-root RUN_ROOT] [--slug SLUG] --kind {plan,brief} [--input REFERENCE] [--summary SUMMARY] [--declared-status DECLARED_STATUS] [--worktree WORKTREE] --tasks TASKS_PATH [--primed] [--executor {lead}] [--lead] [--max-rounds MAX_ROUNDS] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]",
+              "[-h] [--run-root RUN_ROOT] [--slug SLUG] --kind {plan,brief} [--input REFERENCE] [--summary SUMMARY] [--declared-status DECLARED_STATUS] [--worktree WORKTREE] --tasks TASKS_PATH [--primed] [--executor {lead}] [--lead] [--max-rounds MAX_ROUNDS] [--review {final,task}] [--flow FSD_STATE | --no-flow] [--next NEXT_ACTION] [destination]",
               ["state.json path; omit and pass --slug (with --run-root, or alone) to have one named for you",
                "mint <run-root>/<YYMMDD-HHMMSS>-<slug>/state.json instead of naming it; used with --slug",
                "run slug, which mints the state path under --run-root, or under `ocs state-dir runs/execute` without it",
@@ -5702,10 +5839,11 @@ EXECUTE_HELP = {
                "the plan's own status, when it has one",
                "any path inside the canonical worktree, the project `ocs state-dir` resolves when left out",
                "JSON array of tasks, each with id, title, scope, completion_condition, verification_path, rationale",
-               "after a BLOCK correction, the reviewer that raised it may review the whole result again, with the earlier findings and the lead's change summary as history, never as what to check, and its verdict counts",
+               "under --review task, after a BLOCK correction, the reviewer that raised it may review the whole result again, with the earlier findings and the lead's change summary as history, never as what to check, and its verdict counts; recorded and inert under --review final",
                "the lead may implement a task itself, citing at dispatch the files it read, in its scope or tracked in the worktree; fixed for the run's whole life",
                "shorthand for --executor lead; an --executor naming another value is refused",
-               "at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them",
+               "under --review task, at most n rounds per task, round 0 through n-1; stops a task blocked, unapproved, when a BLOCK is still open past the last of them; under --review final, at most n blocked final-audit passes",
+               "per-task acceptance on the lead's re-run with optional reviewers (final, the default), or a fresh independent reviewer per task and correction (task); fixed for the run's whole life",
                "join this fsd run (its state.json) instead of detecting one",
                "do not join an fsd run"]),
     "audit": ("final audit: open on this tree, or record a pass",
@@ -8361,6 +8499,7 @@ SECTIONS = [
     ("close", (), _section_close),
     ("close-refusal-cause", (), _section_close_refusal_cause),
     ("close-waiver", (), _section_close_waiver),
+    ("review-mode", (), _section_review_mode),
     ("lead-dispatch", (), _section_lead_dispatch),
     ("submit", (), _section_submit),
     ("revision-confirmation", (), _section_revision_confirmation),
