@@ -4,6 +4,16 @@ Work that is parked rather than finished, with enough context to pick it up cold
 
 The phase-46 comparison — the two kickoff traces, the two finished plans, the seven-round run ledger, and the five threads they produced about the plan artifact — has moved to `.agents/docs/skills/ralplan/260826-phase-46-comparison.md`, in Korean, because it is one investigation rather than five parked items and the working discussion around it is Korean. Entry cost, the artifact carrying its own review history, the lead authoring its own requirements, and the Evidence Gate validator are all there.
 
+## Flow cleanup across execute, toss and fsd — raised 2026-12-20
+
+execute now runs three ways: alone, as a parent that delegates lanes (`references/lanes.md`, read only under `--executor lead`), and as a child a toss launched. The worktree-lanes plan adds execute → toss on top of toss → execute, and a request from another project asked toss to carry a PR-and-merge procedure. The owner judged that execute is turning into a hybrid and that putting the PR procedure into toss would mix a third concern into the transport layer.
+
+- Decide, after the review-final and worktree-lanes plans land, whether to separate what each of the three reads (reference files per role) or split a skill out. A skill toss launches does not need model invocation, since `/kein:execute` heads the launched prompt and runs under `disable-model-invocation` too. Read fsd's stages in the same pass, since fsd drives the same skills.
+- Repository shipping procedures (push, PR, rebase, CI, merge) stay in the repository's own skill, outside the harness. What the harness owes is that a tossed run is told which skill is its last step. The owner prefers that this be attached automatically rather than through a long flag such as `--finish <skill>`.
+- Everything after `/kein:execute` on the launched prompt line reaches execute as its arguments. Before attaching a goal there, check what execute does with free text in its arguments and whether its argument handling should change; the alternative is a header line the toss writes and `toss/references/tossed-run.md` reads, as `report-to:` and `toss-then:` already work.
+
+Reopen when: the review-final and worktree-lanes runs are merged, or a tossed run is wanted to ship its own PR.
+
 ## The ported skills have never been read against the `standing-prompt` skill
 
 Every skill except `plan` arrived from `~/.codex-orca` rather than being written here, and the rules for editing a standing prompt were written afterwards. `plugin/hooks/standing-prompt-paths.txt` lists `**/SKILL.md` and `**/prompts/**/*.md`, so the edit-time guard already holds these files to the rule, `plugin/skills/standing-prompt/SKILL.md`; nothing has been read against it.
