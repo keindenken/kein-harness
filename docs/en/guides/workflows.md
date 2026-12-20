@@ -63,7 +63,7 @@ Each reviewer files its own report to disk and the lead reads one summary line p
 /kein:fsd "add a --json flag to the export command"
 /kein:fsd .agents/kein/requirements/260101-export-json.md
 /kein:fsd .agents/kein/plans/export-json.md
-/kein:fsd .agents/kein/plans/export-json.md --executor lead --max-rounds 3 --execute '--primed'
+/kein:fsd .agents/kein/plans/export-json.md --executor lead --max-rounds 3 --execute '--review task --primed'
 ```
 
 `/kein:fsd` ("full self driving") runs interview, then ralplan, then execute, then a closeout. You take part at two points: the interview and its approval at the front, and the final summary at the end. Between them it asks nothing. A decision it would have asked about is taken as a recorded assumption, or parked as a question, and both appear in the final message and in a retrospective. The retrospective moves to `.agents/kein/retros/` when the run completes; a paused run keeps it in its run directory.
@@ -98,7 +98,7 @@ It needs Orca installed and running; it launches the session with `orca agent la
 
 ```
 /kein:paralplan .agents/kein/requirements/260101-export-json.md .agents/kein/requirements/260101-import-csv.md
-/kein:paralplan "retry policy for the uploader" --reviewer claude,codex --execute '--primed'
+/kein:paralplan "retry policy for the uploader" --reviewer claude,codex --execute '--review task --primed'
 ```
 
 `/kein:paralplan` runs several `/kein:ralplan` runs from one lead, so independent documents are planned at the same time instead of one after another. A positional argument that names a file is a requirements document, and any other positional argument is a topic that the lead writes to `.agents/kein/requirements/` first. Each run starts through the ralplan skill unchanged, so a run is judged exactly as a single `/kein:ralplan` run is, and the lead is still the one judge of every one of them. The ralplan flags apply to every run, and `--execute '<flags>'` is kept on the board and given to every toss as execute's flags.

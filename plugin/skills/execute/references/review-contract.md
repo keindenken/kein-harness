@@ -79,7 +79,7 @@ On a `--review final` run the lead re-runs the task's verification path instead 
 
 ## Final Audit
 
-Final reviewers receive the complete post-simplification tree, all task completion conditions, repository instructions, final verification, and the exact final fingerprint. Any later mutation invalidates their verdicts. The audited change is the diff from `worktree.baseline.head` to the audited tree, so the commits a run made along the way are inside it. Nothing lands before the audit passes, where landing is a push, or a merge into a branch other than the run's own.
+Final reviewers receive the complete post-simplification tree, all task completion conditions, repository instructions, final verification, and the exact final fingerprint. Any later mutation invalidates their verdicts. The audited change is the diff from `worktree.baseline.head` to the audited tree, so the commits a run made along the way are inside it. The audit's lanes return text and file no report, so `audit --lanes` records the lanes the lead lists and the state cannot see a lane left out: name every lane dispatched, a `BLOCK` included, since on a `--review final` run this is the run's only review. Nothing lands before the audit passes, where landing is a push, or a merge into a branch other than the run's own.
 
 A pass may split its lanes by task slice, so recall over a large diff does not rest on one reader. Label each lane `<role>@<vendor>:<slice>`, for example `code-reviewer@claude:slice-a`, and keep the same labels on every pass: the state reads each label as its own role, so each slice's verdict stands beside the others'.
 

@@ -255,3 +255,9 @@ Closing the gap means `validate_transition` refusing a candidate that leaves `fi
 ## The execute body after the body cleanup is not measured
 
 2026-12-16, `.agents/kein/plans/261215-skill-body-cleanup.md` C6: the plan believed there was no execute eval case, but `code-fix-tally-execute` enters `/kein:execute` (see `.agents/docs/skills/ralplan/261216-body-cleanup-measurement.md`). Open: run it with `--variant before=7f2626c --variant after=<the landing commit>`, read through its own void rule, and read one real ralplan and one real execute run made after the change against the plan's "Rules that stay in the body" list.
+
+## The final audit's lanes file no report, and on a `--review final` run it is the only review — raised 2026-12-20
+
+`audit --lanes` records the lanes the lead lists, and a lane left out of the file leaves no trace: a `BLOCK` that was never listed, by accident or on purpose, closes the pass and `--max-rounds` never counts it. Per-task lanes file their own report and `review` reads it, so the same omission there is a refusal. Before `--review final` the per-task review stood beside the audit; on a final run the audit stands alone, and at the `--max-rounds` bound a blocked pass is abort-only, which raises the incentive to leave a `BLOCK` lane out. `review-contract.md` Final Audit now tells the lead to name every dispatched lane.
+
+Closing the gap means final-audit lanes filing the way task lanes do (`file-report` into the run, `audit` reading what filed, and refusing a pass that omits a filed lane). That changes what a final audit is beyond this plan's R1.6, so it is the owner's call. **Reopen when** a run's receipt shows an audit pass whose lane list is shorter than the lanes its transcript dispatched, or the owner asks.

@@ -1397,6 +1397,22 @@ def _verification_gaps(task: Dict[str, Any], commands: Iterable[str], skipped: A
     return [entry for entry in task.get("verification_path") or [] if entry not in covered]
 
 
+def _initial_acceptance_errors(task: Dict[str, Any], candidate: Dict[str, Any]) -> List[str]:
+    """What an accepted task on an initial checkpoint owes on a final run: no `submit` stands behind it to re-run, so its saved verification has to be green and cover the verification_path itself, as an accepting re-run does, and a task run takes no skipped records."""
+    acceptance = task.get("acceptance")
+    skipped = acceptance.get("skipped") if isinstance(acceptance, dict) else None
+    if _review_mode(candidate) != "final":
+        return [f"{task.get('id', '?')}: skipped records on an acceptance belong to a final run; this run's review is {_review_mode(candidate)}"] if skipped is not None else []
+    items = [item for item in task.get("latest_verification") or [] if isinstance(item, dict)]
+    errors: List[str] = []
+    if not items or any(item.get("exit_code") != 0 for item in items):
+        errors.append(f"{task.get('id', '?')}: on a final run an accepted task on the initial checkpoint needs a green verification")
+    gaps = _verification_gaps(task, {item.get("command") for item in items}, skipped)
+    if gaps:
+        errors.append(f"{task.get('id', '?')}: on a final run an acceptance's commands and skipped records must cover every verification_path entry; not covered: {'; '.join(gaps)}")
+    return errors
+
+
 def _later_than_all(new_items: List[Dict[str, Any]], old_items: List[Dict[str, Any]]) -> bool:
     """Whether every entry of a re-run is stamped later than every entry of the verification it re-runs."""
     return bool(new_items) and all(_later_than(item.get("observed_at"), [old.get("observed_at") for old in old_items]) for item in new_items)
@@ -1772,6 +1788,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             # A task declared accepted on the initial checkpoint is a first acceptance no transition rule below ever reads, so the one rule supersession depends on is applied to it here.
             if task.get("status") == "accepted":
                 errors.extend(_one_verdict_per_role_errors(task_id, task.get("acceptance")))
+                errors.extend(_initial_acceptance_errors(task, candidate))
             # A first checkpoint that declares a task already `reviewing` moves it there as much as a later one does, so it owes the same verification; otherwise it is a way past the rule that no checkpoint after it has.
             if task.get("status") == "reviewing":
                 initial_observed = (candidate.get("worktree") or {}).get("observed") if isinstance(candidate.get("worktree"), dict) else None
@@ -1886,6 +1903,9 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
             if old.get("scope") != task.get("scope") or old.get("completion_condition") != task.get("completion_condition"):
                 errors.append("Existing task scope and completion condition cannot change during execution")
             if _review_mode(candidate) == "final":
+                # The coverage rule measures a re-run against the task's verification_path, so a path rewritten after the task left `pending` would let the lead shrink what the re-run has to cover; the reconfirm route holds it fixed the same way.
+                if old_status != "pending" and old.get("verification_path") != task.get("verification_path"):
+                    errors.append(f"{task['id']}: On a final run a task's verification_path cannot change once the task has left pending")
                 # The saved set is what the accepting re-run is measured against, so it cannot move while the task is reviewed: `submit` writes it on the way into `reviewing` and the accepting re-run on the way out.
                 if old_status == "reviewing" and new_status == "reviewing" and old.get("latest_verification") != task.get("latest_verification"):
                     errors.append(f"{task['id']}: On a final run a reviewing task's latest_verification cannot change; submit and the accepting re-run write it")
@@ -1906,6 +1926,11 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                     uncovered = _verification_gaps(task, new_commands, skipped_records)
                     if uncovered:
                         errors.append(f"{task['id']}: on a final run an acceptance's commands and skipped records must cover every verification_path entry; not covered: {'; '.join(uncovered)}")
+                    unknown_skips = [record.get("entry") for record in skipped_records if isinstance(record, dict) and record.get("entry") not in (task.get("verification_path") or [])] if isinstance(skipped_records, list) else []
+                    if unknown_skips:
+                        errors.append(f"{task['id']}: an acceptance skips what the verification_path does not hold: {'; '.join(map(str, unknown_skips))}")
+            elif new_status == "accepted" and isinstance(task.get("acceptance"), dict) and "skipped" in task["acceptance"]:
+                errors.append(f"{task['id']}: skipped records on an acceptance belong to a final run; this run's review is {_review_mode(candidate)}")
             if new_status == "accepted" and old_status != "accepted" and isinstance(task.get("acceptance"), dict) and "reconfirmed" in task["acceptance"]:
                 errors.append(f"{task['id']} acceptance cannot carry reconfirmed at its first acceptance; only reconfirm writes it")
             if new_status == "accepted" and old_status != "accepted":

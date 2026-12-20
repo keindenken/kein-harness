@@ -982,6 +982,23 @@ def _section_initial_checkpoint_seal_bypass(tmp):
     elif "must hold one verdict per role" not in result.stderr:
         failures.append(f"an initial checkpoint declaring two verdicts of one role was refused for the wrong reason: {result.stderr.strip()}")
 
+    # Repro 4: on a final run an initial checkpoint declaring a task accepted has no `submit` behind it to re-run, so it owes the coverage the accepting call owes; and a task run takes no skipped records.
+    for mode, extra, reviewers, expected in (("final", {}, [], "must cover every verification_path entry"),
+                                             ("task", {"skipped": [{"entry": "check b5", "reason": "prose"}]}, [split_verdict("bypass-5", "PASS", 0)], "belong to a final run")):
+        candidate = bypass_initial({
+            "id": "bypass-5", "title": "b5", "scope": ["b5.txt"], "completion_condition": "b5",
+            "verification_path": ["check b5", "check b5 again"], "rationale": "fixture", "status": "accepted", "round": 0,
+            "latest_verification": [split_verification("bypass-5", 0)], "unresolved_findings": [],
+            "acceptance": dict({"round": 0, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": reviewers}, **extra),
+        })
+        candidate["review"] = mode
+        write(bypass_cand, candidate)
+        result = run(bypass_repo, "checkpoint", str(bypass_state), str(bypass_cand))
+        if result.returncode == 0:
+            failures.append(f"an initial checkpoint declaring an accepted task on a {mode} run that does not cover its verification_path was accepted and must not be")
+        elif expected not in result.stderr:
+            failures.append(f"an initial checkpoint declaring an accepted task on a {mode} run was refused for the wrong reason, expected {expected!r}: {result.stderr.strip()}")
+
     # Sanity: a genuine pending-only initial checkpoint, `start`'s own opening position, still succeeds.
     write(bypass_cand, bypass_initial({
         "id": "bypass-3", "title": "b3", "scope": ["b3.txt"], "completion_condition": "b3",
@@ -5453,7 +5470,7 @@ def _section_review_mode(tmp):
     if context is not None:
         repo, state_path, candidate_path, current, must, refuse = context
         refuse("a checkpoint writing review task over a final run", lambda state: state.update({"review": "task"}), "Transition cannot change review")
-        refuse("a checkpoint writing an unknown review mode", lambda state: state.update({"review": "bogus"}), "review")
+        refuse("a checkpoint writing an unknown review mode", lambda state: state.update({"review": "bogus"}), "is present only as final or task")
         must("a checkpoint that omits review", lambda state: (state.pop("review", None), state.update({"phase": "task"})))
         if current().get("review") != "final":
             failures.append(f"review-mode: a checkpoint that omitted review left {current().get('review')!r}, not the predecessor's final")
@@ -5995,6 +6012,27 @@ def _section_final_acceptance(tmp):
     if lane.ok:
         lane.to_reviewing("ff-t", ("true", "echo t"))
         lane.must("the same rewrite on a task run", lambda state: by_id(state, "ff-t").update({"latest_verification": by_id(state, "ff-t")["latest_verification"][:1]}))
+    lane = _FaLane(tmp, "final-acceptance-hand-task-skipped", [_fa_task("ff-s", ("true", "prose entry"))], review="task")
+    if lane.ok:
+        lane.to_reviewing("ff-s", ("true", "prose entry"))
+        lane.wait("ff-s")
+        lane.refuse("a hand acceptance carrying skipped records on a task run", hand_accept("ff-s", 0, restamped(("true", "prose entry"), 0), [reviewer("ff-s", "code-reviewer", 0)], skipped=[{"entry": "prose entry", "reason": "prose"}]), "belong to a final run")
+
+    # The verification_path is what the accepting re-run is measured against: a hand checkpoint cannot shrink it, neither before the acceptance nor in it, and a skipped record names an entry the path holds.
+    lane = _FaLane(tmp, "final-acceptance-path", [_fa_task("fl-a", ("true", "make e2e")), _fa_task("fl-b", ("true", "make e2e"))])
+    if lane.ok:
+        lane.to_reviewing("fl-a")
+        before = lane.state_path.read_bytes()
+        lane.refuse("a hand rewrite of a reviewing task's verification_path", lambda state: by_id(state, "fl-a").update({"verification_path": ["true"]}), "verification_path cannot change once the task has left pending")
+        lane.wait("fl-a")
+        shrunk = hand_accept("fl-a", 0, restamped(("true",), 0))
+        lane.refuse("a hand acceptance that shrinks the verification_path beside its re-run", lambda state: (by_id(state, "fl-a").update({"verification_path": ["true"]}), shrunk(state)), "verification_path cannot change once the task has left pending")
+        if lane.state_path.read_bytes() != before:
+            failures.append("final-acceptance: a refused rewrite of the verification_path changed the state file")
+        check("the re-run still has to cover the unchanged path", lane.review("fl-a", items=_fa_ran("true")), 1, "make e2e")
+        lane.to_reviewing("fl-b")
+        lane.wait("fl-b")
+        lane.refuse("a hand acceptance skipping an entry the path does not hold", hand_accept("fl-b", 0, restamped(("true", "make e2e"), 0), skipped=[{"entry": "no such entry", "reason": "prose"}]), "skips what the verification_path does not hold")
 
     # A role that blocked is closed only by an acceptance carrying a reviewer of that role: one role, then two, then across rounds.
     lane = _FaLane(tmp, "final-acceptance-roles", [_fa_task("fg-a"), _fa_task("fg-b"), _fa_task("fg-c")])
@@ -6068,7 +6106,7 @@ def _section_final_acceptance(tmp):
         lane.report("fh-d", "code-reviewer", "BLOCK", _FA_BLOCKS)
         lane.review("fh-d", "--roles", "code-reviewer")
         lane.submit("fh-d", [{"command": "false", "exit_code": 1}], expect=1)
-        lane.must("a hand checkpoint moving the task from verifying to correcting", set_round("fh-d", "correcting", 2, latest_verification=[], acceptance=None, blocking_roles=[]))
+        lane.must("a hand checkpoint moving the task from verifying to correcting", set_round("fh-d", "correcting", 2, latest_verification=[], acceptance=None, blocking_roles=[], unresolved_findings=[]))
         if lane.task("fh-d").get("blocking_roles") != ["code-reviewer"]:
             failures.append(f"final-acceptance: a hand correction dropped the blocking role: {lane.task('fh-d').get('blocking_roles')}")
 

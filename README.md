@@ -10,7 +10,7 @@ Most agent harnesses grow by adding: more personas, more rules, more reminders. 
 
 **A review finding blocks only by quoting what it breaks.** In `/kein:execute`, a reviewer that wants to stop a task must quote the clause of that task's completion condition the finding defeats, and the run's state checks that the clause is really there. Severity does not decide acceptance. A critical bug outside the task becomes a task of its own instead of holding this one hostage, and a minor gap that defeats the condition still blocks.
 
-**Every correction gets a fresh pair of eyes.** With `--review task`, the fix after a blocked round is reviewed by a newly spawned, independent reviewer that has not seen the earlier attempt; unless the run is `--primed`, the reviewer that raised the block may check the correction but cannot approve it. The default, `--review final`, accepts each task on the lead's own re-run of its verification and reviews the whole change in the final audit.
+**With `--review task`, every correction gets a fresh pair of eyes.** The fix after a blocked round is reviewed by a newly spawned, independent reviewer that has not seen the earlier attempt; unless the run is `--primed`, the reviewer that raised the block may check the correction but cannot approve it. The default, `--review final`, accepts each task on the lead's own re-run of its verification and reviews the whole change in the final audit.
 
 **What is not fixed is written down, with the reason.** A finding the run chooses not to fix stays in the receipt next to why. This is from one of kein's own runs on this repository:
 

@@ -63,7 +63,7 @@ Execute는 계획 또는 범위가 정해진 작업 브리프를 받습니다. �
 /kein:fsd "add a --json flag to the export command"
 /kein:fsd .agents/kein/requirements/260101-export-json.md
 /kein:fsd .agents/kein/plans/export-json.md
-/kein:fsd .agents/kein/plans/export-json.md --executor lead --max-rounds 3 --execute '--primed'
+/kein:fsd .agents/kein/plans/export-json.md --executor lead --max-rounds 3 --execute '--review task --primed'
 ```
 
 `/kein:fsd`("full self driving")는 인터뷰, ralplan, execute, 마무리 순으로 실행합니다. 사용자는 두 지점에서 참여합니다. 앞쪽의 인터뷰와 그 승인, 그리고 끝의 최종 요약입니다. 그 사이에는 아무것도 묻지 않습니다. 물었을 결정은 기록된 가정으로 처리되거나 질문으로 보류되며, 둘 다 최종 메시지와 회고에 나타납니다. 회고는 런이 완료되면 `.agents/kein/retros/`로 옮겨지고, 일시 중지된 런은 런 디렉터리에 둡니다.
@@ -98,7 +98,7 @@ Orca가 설치되어 실행 중이어야 합니다. 세션은 `orca agent launch
 
 ```
 /kein:paralplan .agents/kein/requirements/260101-export-json.md .agents/kein/requirements/260101-import-csv.md
-/kein:paralplan "retry policy for the uploader" --reviewer claude,codex --execute '--primed'
+/kein:paralplan "retry policy for the uploader" --reviewer claude,codex --execute '--review task --primed'
 ```
 
 `/kein:paralplan`에서는 리드 한 명이 `/kein:ralplan` 런 여러 개를 함께 진행하므로, 서로 독립적인 문서를 차례로 하지 않고 동시에 계획합니다. 파일을 가리키는 위치 인자는 요구사항 문서이고, 그 밖의 위치 인자는 주제이며 리드가 먼저 `.agents/kein/requirements/`에 씁니다. 각 런은 ralplan 스킬을 그대로 통해 시작하므로, 런은 `/kein:ralplan` 하나를 돌릴 때와 똑같이 판정되고 모든 런의 판정자는 여전히 리드 하나입니다. ralplan 플래그는 모든 런에 적용되고, `--execute '<flags>'`는 보드에 저장되어 모든 toss에 execute의 플래그로 전달됩니다.
