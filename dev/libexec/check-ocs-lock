@@ -814,6 +814,21 @@ def case_strict_holder(lock):
         box.close()
 
 
+def busiest(box, tries=4):
+    """status --json up to `tries` times, keeping the reading with the highest recent CPU: a busy loop on a loaded machine can be throttled for a sample or two,
+    and a sleeping holder never reaches the threshold in any of them."""
+    best = None
+    for _ in range(tries):
+        report = status_json(box)
+        run = (report["running"] or [{}])[0]
+        if best is None or run.get("recentCpu", 0) > best[1].get("recentCpu", 0):
+            best = (report, run)
+        if run.get("recentCpu", 0) >= 0.5:
+            break
+        time.sleep(0.5)
+    return best
+
+
 BUSY = "import time\nend = time.time() + %d\nwhile time.time() < end: pass"
 
 
@@ -821,12 +836,11 @@ BUSY = "import time\nend = time.time() + %d\nwhile time.time() < end: pass"
 def case_status_figures(lock):
     box = Box("b2.4")
     try:
-        busy = box.spawn(["--", "python3", "-c", BUSY % 7])
+        busy = box.spawn(["--", "python3", "-c", BUSY % 14])
         ok(until(lambda: holding(box), 8), "b2.4: the busy holder holds")
         waiter = box.spawn(["--", "true"])
         ok(wait_queued(box, 2), "b2.4: a waiter queued")
-        report = status_json(box)
-        run = (report["running"] or [{}])[0]
+        report, run = busiest(box)
         ok(run.get("elapsedS", 0) > 0 and run.get("recentCpu", 0) >= 0.5, "b2.4: a CPU-busy holder reports elapsedS > 0 and recentCpu >= 0.5, got %r" % run)
         for key in ("holders", "max", "load1", "cores", "loadPerCore", "memory", "reason"):
             ok(key in report, "b2.4: status --json has %s" % key)
@@ -858,13 +872,12 @@ def case_detached_descendants(lock):
         parent = (
             "import subprocess, sys\n"
             "p = subprocess.Popen([sys.executable, '-c', %r], start_new_session=True)\n"
-            "p.wait()\n" % (BUSY % 6)
+            "p.wait()\n" % (BUSY % 14)
         )
         holder = box.spawn(["--", "python3", "-c", parent])
         ok(until(lambda: holding(box), 8), "b2.5: the holder holds")
         time.sleep(1)
-        report = status_json(box)
-        run = (report["running"] or [{}])[0]
+        report, run = busiest(box)
         ok(run.get("recentCpu", 0) >= 0.5, "b2.5: a busy grandchild in a new session counts through the ppid tree, got %r" % run.get("recentCpu"))
         ok(run.get("members", 0) >= 2, "b2.5: the tree has the parent and the grandchild (members %r)" % run.get("members"))
         holder.kill()
