@@ -1029,6 +1029,317 @@ def case_no_machine_numbers(lock):
     ok("os.cpu_count()" in source and "os.getloadavg()" in source, "b2.12: cores and load come from the OS at run time")
 
 
+# ---------------------------------------------------------------------------
+# B3: the express lane.
+
+EXP = {"OCS_LOCK_EXPRESS": "1", "OCS_LOCK_MAX": "1", "OCS_LOCK_TEST_SAMPLE": "8 10 1", "OCS_LOCK_SETTLE": "0"}
+
+
+def seed_history(box, lock, argv, cwd=None, **fields):
+    """One history entry for the key `argv` has when run from `cwd` (the box directory by default)."""
+    box.q.mkdir(exist_ok=True)
+    entry = {"key": lock.make_key(os.path.realpath(str(cwd or box.dir)), argv), "label": " ".join(argv), "durationS": 2, "exit": 0, "signal": None,
+             "forwarded": False, "express": False, "overran": False, "released": False, "heldAt": time.time() - 60, "expressAt": None}
+    entry.update(fields)
+    with open(str(box.q / "history.jsonl"), "a") as fh:
+        fh.write(json.dumps(entry) + "\n")
+
+
+def event_times(box, name_part, word):
+    """The times of the events whose line carries `word` as its first text word, for tickets whose name contains name_part."""
+    out = []
+    for line in box.events():
+        parts = line.split(" ", 3)
+        if len(parts) == 4 and name_part in parts[1] and parts[3].split(" ")[0] == word:
+            out.append(float(parts[0]))
+    return out
+
+
+@case("b3.1", "express")
+def case_express_start(lock):
+    box = Box("b3.1")
+    try:
+        argv = ["sh", "-c", "exit 0"]
+        seed_history(box, lock, argv)
+        holder = box.spawn(["--", "sleep", "6"], **EXP)
+        ok(until(lambda: holding(box), 8), "b3.1: a holder holds at max")
+        res = box.run(["--"] + argv, timeout=6, **EXP)
+        ok(res.rc == 0 and res.elapsed < 2.2 and holder.poll() is None, "b3.1: an eligible short run starts at once while the holder holds (rc=%r, %.1fs)" % (res.rc, res.elapsed))
+        mine = [e for e in box.history() if e.get("argv") == argv and e.get("express")]
+        ok(len(mine) == 1 and mine[0]["overran"] is False, "b3.1: its history entry has express: true, overran: false (%r)" % mine)
+        holder.kill()
+        box.finish(holder, 5)
+    finally:
+        box.close()
+
+
+@case("b3.2", "express")
+def case_no_history(lock):
+    box = Box("b3.2")
+    try:
+        holder = box.spawn(["--", "sleep", "6"], **EXP)
+        ok(until(lambda: holding(box), 8), "b3.2: a holder holds")
+        waiter = box.spawn(["--", "sh", "-c", "exit 0"], **EXP)
+        time.sleep(2.5)
+        ok(waiter.poll() is None, "b3.2: with no history the same command waits for the holder")
+        holder.kill()
+        waiter.kill()
+        box.finish(holder, 5)
+        box.finish(waiter, 5)
+    finally:
+        box.close()
+
+
+@case("b3.3", "express")
+def case_unclean_history(lock):
+    box = Box("b3.3")
+    try:
+        variants = [
+            ("forwarded", {"forwarded": True, "exit": 130}),
+            ("forwarded with exit 0", {"forwarded": True, "exit": 0}),
+            ("signal", {"signal": "SIGTERM", "exit": 143}),
+            ("failed", {"exit": 1}),
+            ("slow", {"durationS": 31}),
+        ]
+        holder = box.spawn(["--", "sleep", "9"], **EXP)
+        ok(until(lambda: holding(box), 8), "b3.3: a holder holds")
+        waiters = []
+        for tag, fields in variants:
+            argv = ["sh", "-c", "exit 0 # %s" % tag]
+            seed_history(box, lock, argv, **fields)
+            waiters.append((tag, box.spawn(["--"] + argv, **EXP)))
+        time.sleep(2.5)
+        for tag, proc in waiters:
+            ok(proc.poll() is None, "b3.3: a history of only a %s short run does not open the lane" % tag)
+            proc.kill()
+        holder.kill()
+        box.finish(holder, 5)
+        for _, proc in waiters:
+            box.finish(proc, 5)
+    finally:
+        box.close()
+
+
+@case("b3.4", "express")
+def case_saturation(lock):
+    box = Box("b3.4")
+    try:
+        argv = ["sh", "-c", "exit 0"]
+        seed_history(box, lock, argv)
+        holder = box.spawn(["--", "sleep", "6"], **EXP)
+        ok(until(lambda: holding(box), 8), "b3.4: a holder holds")
+        waiter = box.spawn(["--"] + argv, **dict(EXP, OCS_LOCK_TEST_SAMPLE="10 10 1"))
+        time.sleep(2.5)
+        ok(waiter.poll() is None, "b3.4: at saturation (load per core 1.0) the lane is closed")
+        holder.kill()
+        waiter.kill()
+        box.finish(holder, 5)
+        box.finish(waiter, 5)
+    finally:
+        box.close()
+
+
+@case("b3.5", "express")
+def case_off_and_strict(lock):
+    box = Box("b3.5")
+    try:
+        argv = ["sh", "-c", "exit 0"]
+        seed_history(box, lock, argv)
+        holder = box.spawn(["--", "sleep", "9"], **EXP)
+        ok(until(lambda: holding(box), 8), "b3.5: a holder holds")
+        waiter = box.spawn(["--"] + argv, **dict(EXP, OCS_LOCK_EXPRESS="0"))
+        time.sleep(2.5)
+        ok(waiter.poll() is None, "b3.5: OCS_LOCK_EXPRESS=0 turns the lane off")
+        holder.kill()
+        waiter.kill()
+        box.finish(holder, 5)
+        box.finish(waiter, 5)
+    finally:
+        box.close()
+    box = Box("b3.5b")
+    try:
+        argv = ["sh", "-c", "exit 0"]
+        seed_history(box, lock, argv)
+        holder = box.spawn(["--", "sleep", "9"], **dict(EXP, OCS_LOCK_EXPRESS="0"))
+        ok(until(lambda: holding(box), 8), "b3.5: a strict holder holds")
+        waiter = box.spawn(["--"] + argv, **EXP)
+        time.sleep(2.5)
+        ok(waiter.poll() is None, "b3.5: a holder whose recorded express is 0 closes the lane for a caller with default settings")
+        holder.kill()
+        waiter.kill()
+        box.finish(holder, 5)
+        box.finish(waiter, 5)
+    finally:
+        box.close()
+
+
+@case("b3.6", "express")
+def case_overrun(lock):
+    box = Box("b3.6")
+    try:
+        argv = ["sh", "-c", "sleep 3; echo done > $F"]
+        seed_history(box, lock, argv, durationS=0.5)
+        holder = box.spawn(["--", "sleep", "9"], **EXP)
+        ok(until(lambda: holding(box), 8), "b3.6: a holder holds")
+        marker = box.dir / "done"
+        runner = box.spawn(["--"] + argv, F=marker, **dict(EXP, OCS_LOCK_GRACE="1"))
+        ok(until(lambda: any(box.ticket(n)["state"] == "express" for n in box.tickets()), 6), "b3.6: the run starts as express")
+        time.sleep(1.8)
+        report = status_json(box, **dict(EXP, OCS_LOCK_GRACE="30"))
+        ours = [r for r in report["running"] if r["state"] == "express"]
+        ok(len(ours) == 1 and ours[0]["overran"] is True, "b3.6: past its own grace window it shows as express, overran (seen by a caller whose grace is 30): %r" % ours)
+        ok(report.get("holders") == 2, "b3.6: and counts as a holder, holders = 2, got %r" % report.get("holders"))
+        res = box.finish(runner, 8)
+        ok(res.rc == 0 and marker.exists(), "b3.6: it is not stopped: its marker is written after the loop")
+        entry = [e for e in box.history() if e.get("express")]
+        ok(len(entry) == 1 and entry[0]["overran"] is True, "b3.6: its history entry records overran: true")
+        ok(any(" overran" in l for l in box.events()), "b3.6: events.log has the overran event")
+        later = status_json(box, **EXP)
+        ok(any(h["overran"] >= 1 for h in later.get("history", [])), "b3.6: status history counts the overrun (%r)" % later.get("history"))
+        holder.kill()
+        box.finish(holder, 5)
+    finally:
+        box.close()
+
+
+@case("b3.7", "express")
+def case_slot_cap(lock):
+    box = Box("b3.7")
+    try:
+        argv = ["sh", "-c", "sleep 2; echo $N >> $F"]
+        seed_history(box, lock, argv)
+        log = box.dir / "order"
+        holder = box.spawn(["--", "sleep", "14"], **EXP)
+        ok(until(lambda: holding(box), 8), "b3.7: a holder holds")
+        a = box.spawn(["--"] + argv, N="a", F=log, **EXP)
+        b = box.spawn(["--"] + argv, N="b", F=log, **EXP)
+        peak = 0
+        end = time.monotonic() + 14
+        while time.monotonic() < end and (a.poll() is None or b.poll() is None):
+            states = [box.ticket(n)["state"] for n in box.tickets()]
+            peak = max(peak, states.count("express"))
+            time.sleep(0.1)
+        box.finish(a, 4)
+        box.finish(b, 4)
+        ok(peak == 1, "b3.7: at most one express ticket lives at a time (peak %d)" % peak)
+        ok(sorted(slurp(log).split()) == ["a", "b"] and holder.poll() is None, "b3.7: both ran as express while the holder still held (%r)" % slurp(log).split())
+        starts = sorted(float(l.split(" ")[0]) for l in box.events() if l.split(" ", 3)[3:] == ["express"])
+        ends = sorted(float(l.split(" ")[0]) for l in box.events() if " ended " in l and " ended exit=0" in l)
+        if len(starts) == 2 and ends:
+            ok(0 <= starts[1] - ends[0] < 2.6, "b3.7: the second starts as express within about 2 s of the first ending (%.2fs)" % (starts[1] - ends[0]))
+        else:
+            ok(False, "b3.7: two express starts in events.log, got %r" % starts)
+        holder.kill()
+        box.finish(holder, 5)
+    finally:
+        box.close()
+
+
+@case("b3.8", "express")
+def case_memory(lock):
+    box = Box("b3.8")
+    try:
+        argv = ["sh", "-c", "exit 0"]
+        seed_history(box, lock, argv)
+        holder = box.spawn(["--", "sleep", "6"], **EXP)
+        ok(until(lambda: holding(box), 8), "b3.8: a holder holds")
+        waiter = box.spawn(["--"] + argv, **dict(EXP, OCS_LOCK_TEST_SAMPLE="1 10 2"))
+        time.sleep(2.5)
+        ok(waiter.poll() is None, "b3.8: under memory warn the lane is closed")
+        holder.kill()
+        waiter.kill()
+        box.finish(holder, 5)
+        box.finish(waiter, 5)
+    finally:
+        box.close()
+
+
+@case("b3.9", "express")
+def case_shared_key(lock):
+    box = Box("b3.9")
+    try:
+        env = box.env()
+        git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+        repo, wt, other = box.dir / "repo", box.dir / "repo-wt", box.dir / "other"
+        for d in (repo, other):
+            d.mkdir()
+            subprocess.run(git + ["init", "-q"], cwd=str(d), env=env, check=True)
+        subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "x"], cwd=str(repo), env=env, check=True)
+        subprocess.run(git + ["worktree", "add", "-q", str(wt)], cwd=str(repo), env=env, check=True)
+        for cwd in (repo, wt, other):
+            box.finish(box.spawn(["--", "true"], cwd=cwd), 8)
+        keys = [e["key"] for e in box.history()]
+        ok(len(keys) == 3 and keys[0] == keys[1], "b3.9: two worktrees of one repository share a key")
+        ok(len(keys) == 3 and keys[2] != keys[0], "b3.9: a different repository has a different key")
+    finally:
+        box.close()
+
+
+@case("b3.10", "express")
+def case_trimming(lock):
+    box = Box("b3.10")
+    try:
+        box.q.mkdir()
+        lines = []
+        for i in range(2001):
+            lines.append(json.dumps({"key": "k%d" % (i % 3), "label": "x", "durationS": i, "exit": 0, "signal": None, "forwarded": False, "heldAt": time.time() - 60}))
+        (box.q / "history.jsonl").write_text("\n".join(lines) + "\n")
+        res = box.run(["--", "true"], timeout=6)
+        after = box.history()
+        per = {}
+        for e in after:
+            per[e["key"]] = per.get(e["key"], 0) + 1
+        ok(res.rc == 0 and len(after) <= 20 * 4 and all(n <= 20 for n in per.values()), "b3.10: a history of 2001 lines is rewritten to at most 20 per key (%d lines, %r)" % (len(after), per))
+        ok(any(e.get("argv") == ["true"] for e in after), "b3.10: and the run that ended is in it")
+    finally:
+        box.close()
+
+
+@case("b3.11", "express")
+def case_nested_in_express(lock):
+    box = Box("b3.11")
+    try:
+        ocs = KEIN_ROOT / "bin" / "ocs"
+        argv = ["sh", "-c", '"$OCS" lock -- true; echo $? > $RC']
+        seed_history(box, lock, argv)
+        holder = box.spawn(["--", "sleep", "6"], **EXP)
+        ok(until(lambda: holding(box), 8), "b3.11: a holder holds")
+        rc_file = box.dir / "rc"
+        res = box.run(["--"] + argv, OCS=ocs, RC=rc_file, timeout=8, **EXP)
+        ok(res.rc == 0 and slurp(rc_file).strip() == "0" and any(" express" in l for l in box.events()), "b3.11: a run starts as express and its nested ocs lock returns (rc=%r)" % res.rc)
+        ok(queued_lines(box) == 2, "b3.11: the nested call made no ticket (queued %d, want holder + express)" % queued_lines(box))
+        holder.kill()
+        box.finish(holder, 5)
+    finally:
+        box.close()
+
+
+@case("b3.12", "express")
+def case_strict_head_behind_express(lock):
+    box = Box("b3.12")
+    try:
+        argv = ["sh", "-c", "sleep 4; echo E >> $F"]
+        seed_history(box, lock, argv)
+        log = box.dir / "order"
+        holder = box.spawn(["--", "sleep", "2"], **EXP)
+        ok(until(lambda: holding(box), 8), "b3.12: holder H holds")
+        express = box.spawn(["--"] + argv, F=log, **dict(EXP, OCS_LOCK_MAX="2"))
+        ok(until(lambda: any(box.ticket(n)["state"] == "express" for n in box.tickets()), 6), "b3.12: a default caller's eligible run starts as express")
+        strict_env = dict(EXP, OCS_LOCK_MAX="1", OCS_LOCK_EXPRESS="0")
+        strict = box.spawn(["--", "sh", "-c", "echo S >> $F"], F=log, **strict_env)
+        ok(wait_queued(box, 3), "b3.12: a strict head queued")
+        box.finish(holder, 6)
+        time.sleep(1.6)
+        ok(strict.poll() is None and "S" not in slurp(log).split(), "b3.12: H ended inside the express run's grace window and the strict head still waits")
+        report = status_json(box, **strict_env)
+        ok(report.get("reason") == "at max", "b3.12: its reason is at max, got %r" % report.get("reason"))
+        res = box.finish(strict, 12)
+        ok(res.rc == 0 and slurp(log).split() == ["E", "S"], "b3.12: it runs after the express run ends, got %r" % slurp(log).split())
+        box.finish(express, 6)
+    finally:
+        box.close()
+
+
 def main(argv):
     only = None
     if "--list" in argv:

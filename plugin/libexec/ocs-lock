@@ -478,8 +478,69 @@ def write_last_admit(qdir, now):
     os.replace(tmp, os.path.join(qdir, "last-admit"))
 
 
-def holders_of(tickets, now):
-    return [t for _, t in tickets if t.get("state") == "held"]
+def base_holders(tickets, now):
+    """Live `held` tickets, and `express` ones past their own grace window; a dead ticket with an original group survived the sweep and counts too."""
+    out = []
+    for _, ticket in tickets:
+        state = ticket.get("state")
+        if state == "held":
+            out.append(ticket)
+        elif state == "express":
+            since = ticket.get("expressAt") or now
+            grace = ticket.get("grace")
+            if now - since > (grace if isinstance(grace, (int, float)) else DEFAULTS["grace"]):
+                out.append(ticket)
+    return out
+
+
+def effective_express(settings, holders):
+    """The strictest holder wins here too: the caller's own express value, lowered by every holder's recorded one."""
+    values = [settings["express"]]
+    for holder in holders:
+        recorded = holder.get("express")
+        if isinstance(recorded, int) and recorded >= 0:
+            values.append(recorded)
+    return min(values)
+
+
+def holders_of(tickets, now, settings=None):
+    """The holders a head with `settings` counts. A head whose effective express is 0 also counts every express run still inside its grace window,
+    or rule 1 could admit a strict head beside a default caller's express run that later overruns."""
+    base = base_holders(tickets, now)
+    if settings is not None and effective_express(settings, base) == 0:
+        seen = set(id(t) for t in base)
+        return base + [t for _, t in tickets if t.get("state") == "express" and id(t) not in seen]
+    return base
+
+
+def clean_short_run(entry, grace):
+    """Only a fast success is evidence of a no-work mode: not an interrupted run, not a fast failure."""
+    duration = entry.get("durationS")
+    return (
+        isinstance(duration, (int, float))
+        and duration <= grace
+        and entry.get("exit") == 0
+        and entry.get("signal") is None
+        and entry.get("forwarded") is False
+    )
+
+
+def express_eligible(key, history, live_tickets, sample, settings):
+    """May a run that cannot be admitted start now, as an express run? Pure: no clock, no file."""
+    running = [t for t in live_tickets if t.get("state") in ("held", "express")]
+    values = [settings["express"]]
+    values += [t["express"] for t in running if isinstance(t.get("express"), int)]
+    cap = min(values)
+    if cap <= 0:
+        return False
+    if sum(1 for t in running if t.get("state") == "express") >= cap:
+        return False
+    if sample.mem != 1:
+        return False
+    if sample.load1 / max(sample.cores, 1) >= settings["express_load_per_core"]:
+        return False
+    recent = [e for e in history if e.get("key") == key][-20:]
+    return any(clean_short_run(e, settings["grace"]) for e in recent)
 
 
 def recent_cpu(tree_before, tree_after, ps_before, ps_after, seconds):
@@ -546,6 +607,8 @@ class Run(object):
         self.forwarded = False
         self.child = None
         self.pgid = None
+        self.express = False
+        self.overran = False
 
     @property
     def path(self):
@@ -642,7 +705,7 @@ def describe(ticket, now):
 
 
 def poll_once(run):
-    """One look at the queue under the flock -> ("admitted" | "released" | "wait", info)."""
+    """One look at the queue under the flock -> ("admitted" | "express" | "released" | "wait", info)."""
     with flocked(run.qdir):
         table = ps_table()
         tickets = sweep(run.qdir, table)
@@ -651,11 +714,12 @@ def poll_once(run):
             return "released", None
         waiting = [(n, t) for n, t in tickets if t.get("state") == "waiting"]
         names = [n for n, _ in waiting]
-        holders = holders_of(tickets, now)
+        holders = holders_of(tickets, now, run.settings)
         position = names.index(run.name) + 1 if run.name in names else 1
         info = {"position": position, "queued": len(waiting), "holders": holders, "reason": None, "table": table, "now": now, "head_stopped": None}
+        sample = sample_system(run.env)
         if names and names[0] == run.name:
-            ok, reason = admit(sample_system(run.env), holders, run.settings, now, read_last_admit(run.qdir))
+            ok, reason = admit(sample, holders, run.settings, now, read_last_admit(run.qdir))
             info["reason"] = reason
             if ok:
                 def become_holder(ticket):
@@ -674,6 +738,17 @@ def poll_once(run):
             row = table.get(head.get("pid")) if table else None
             if row is not None and row["stat"].startswith("T"):
                 info["head_stopped"] = head_name
+        # Every waiting ticket, head or not, asks the express lane at each poll. An express start does not write last-admit.
+        if run.settings["express"] > 0 and express_eligible(run.key, read_history(run.qdir), [t for _, t in tickets], sample, run.settings):
+            def start_express(ticket):
+                ticket["state"] = "express"
+                ticket["expressAt"] = now
+            if not rewrite_ticket(run.qdir, run.name, start_express):
+                return "released", None
+            run.ticket["state"] = "express"
+            run.ticket["expressAt"] = now
+            run.event("express")
+            return "express", info
         return "wait", info
 
 
@@ -821,10 +896,19 @@ def spawn(run):
 
 
 def reap(run):
-    """Wait for the child. Returns (exit code, signal name or None)."""
+    """Wait for the child -> (exit code, signal name or None). An express run is polled, so the wrapper can note the moment its grace window ends."""
     while True:
         try:
-            _, status = os.waitpid(run.child, 0)
+            if run.express and not run.overran:
+                pid, status = os.waitpid(run.child, os.WNOHANG)
+                if pid == 0:
+                    if time.time() - run.ticket["expressAt"] > run.settings["grace"]:
+                        run.overran = True
+                        run.event("overran")
+                    time.sleep(0.05)
+                    continue
+            else:
+                pid, status = os.waitpid(run.child, 0)
             break
         except InterruptedError:
             continue
@@ -845,27 +929,56 @@ def wait_group(run, window):
         time.sleep(0.2)
 
 
-def finish(run, code, sig_name, held_at, remaining):
+def trim_history(qdir):
+    """A history past 2000 lines is rewritten to the last 20 entries per key."""
+    path = os.path.join(qdir, "history.jsonl")
+    try:
+        with open(path) as fh:
+            lines = fh.read().splitlines()
+        if len(lines) <= 2000:
+            return
+        kept = collections.OrderedDict()
+        for line in lines:
+            try:
+                key = json.loads(line).get("key")
+            except ValueError:
+                continue
+            kept.setdefault(key, []).append(line)
+        out = []
+        for entries in kept.values():
+            out.extend(entries[-20:])
+        tmp = path + ".tmp"
+        with open(tmp, "w") as fh:
+            fh.write("\n".join(out) + "\n")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def finish(run, code, sig_name, started_at, remaining):
     now = time.time()
+    duration = now - started_at
+    grace = run.settings["grace"]
     entry = {
         "key": run.key,
         "label": run.label,
         "repo": run.repo,
         "argv": run.argv,
-        "heldAt": held_at,
-        "expressAt": None,
-        "durationS": round(now - held_at, 3),
+        "heldAt": None if run.express else started_at,
+        "expressAt": started_at if run.express else None,
+        "durationS": round(duration, 3),
         "exit": code,
         "signal": sig_name,
         "forwarded": run.forwarded,
-        "express": False,
-        "overran": False,
+        "express": run.express,
+        "overran": bool(run.express and (run.overran or duration > grace)),
         "released": not os.path.exists(run.path),
     }
     try:
         with flocked(run.qdir):
             with open(os.path.join(run.qdir, "history.jsonl"), "a") as fh:
                 fh.write(json.dumps(entry) + "\n")
+            trim_history(run.qdir)
             if not remaining:
                 try:
                     os.unlink(run.path)
@@ -909,7 +1022,8 @@ def run_command(argv, label, env):
     if outcome == "released":
         say("ocs lock: ticket released by hand; running without queuing")
         exec_direct(argv)
-    held_at = run.ticket["heldAt"]
+    run.express = outcome == "express"
+    started_at = run.ticket["expressAt"] if run.express else run.ticket["heldAt"]
     try:
         spawn(run)
     except Interrupted:
@@ -922,7 +1036,7 @@ def run_command(argv, label, env):
             "ocs lock: the command ended but %d process(es) of its group are still running (pids %s); the slot stays held until they end; "
             "to stop them: kill -INT -%d" % (len(remaining), ", ".join(str(p) for p in remaining[:8]), run.pgid)
         )
-    finish(run, code, sig_name, held_at, remaining)
+    finish(run, code, sig_name, started_at, remaining)
     if run.received is not None:
         return 128 + run.received
     return code
@@ -964,6 +1078,25 @@ def running_entry(name, ticket, table_before, table_after, seconds, now, history
     }
 
 
+def history_summary(history, now):
+    """For each key seen in the last 7 days: its last five durations, and how many runs overran or were interrupted."""
+    keys = collections.OrderedDict()
+    for entry in history:
+        at = entry.get("heldAt") or entry.get("expressAt")
+        if isinstance(at, (int, float)) and now - at <= 7 * 86400:
+            keys.setdefault(entry.get("key"), []).append(entry)
+    out = []
+    for key, entries in keys.items():
+        out.append({
+            "key": key,
+            "label": entries[-1].get("label"),
+            "durationsS": [round(e.get("durationS", 0)) for e in entries[-5:]],
+            "overran": sum(1 for e in entries if e.get("overran")),
+            "interrupted": sum(1 for e in entries if e.get("forwarded") or e.get("signal")),
+        })
+    return out
+
+
 def cmd_status(args, env):
     as_json = False
     for arg in args:
@@ -996,7 +1129,7 @@ def cmd_status(args, env):
     now = time.time()
     seconds = now - t_before if table_before is not None else 0
     history = read_history(qdir)
-    holders = holders_of(tickets, now)
+    holders = holders_of(tickets, now, settings)
     running = [running_entry(n, t, table_before, table_after, max(seconds, 0.001), now, history, settings) for n, t in tickets if t.get("state") in ("held", "express")]
     waiting = []
     rank = 0
@@ -1011,6 +1144,7 @@ def cmd_status(args, env):
     report = {
         "holders": len(holders), "max": effective_max(settings, holders), "load1": round(sample.load1, 2), "cores": sample.cores,
         "loadPerCore": round(sample.load1 / max(sample.cores, 1), 2), "memory": sample.mem, "reason": reason, "running": running, "waiting": waiting,
+        "history": history_summary(history, now),
     }
     if as_json:
         print(json.dumps(report, indent=2))
@@ -1023,6 +1157,8 @@ def cmd_status(args, env):
             r["ticket"], r["label"], r["repo"], r["pid"], r["state"], r["elapsedS"], r["recentCpu"], r["cpuTimeS"], r["members"], flags))
         if r["possiblyStuck"] or r["stopped"]:
             print("      to free its slot: ocs lock release %s" % r["ticket"])
+    for h in report["history"]:
+        print("  history %s  last durations %s  overran %d  interrupted %d" % (h["label"], ", ".join("%ds" % d for d in h["durationsS"]), h["overran"], h["interrupted"]))
     for w in waiting:
         print("  waiting %d. %s  %s  (pid %s)  %ds%s" % (w["position"], w["ticket"], w["label"], w["pid"], w["waitedS"], "  STOPPED: ocs lock release %s" % w["ticket"] if w["stopped"] else ""))
     return 0
