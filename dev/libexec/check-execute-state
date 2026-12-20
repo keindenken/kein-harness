@@ -30,8 +30,15 @@ STATE = ROOT / "skills" / "execute" / "scripts" / "state.py"
 failures = []
 
 
-def run(work, *args):
+def run_unpinned(work, *args):
     return subprocess.run([sys.executable, str(STATE), *args], cwd=work, capture_output=True, text=True)
+
+
+def run(work, *args):
+    # Every section but `review-mode` and `final-acceptance` keeps testing the per-task review `task` mode, which is what `start` wrote before `--review` existed, so a `start` that names no mode is pinned to it here; a section that wants the default or `final` names it, or calls `run_unpinned`.
+    if args and args[0] == "start" and "--review" not in args and "--help" not in args and "-h" not in args:
+        args = (*args, "--review", "task")
+    return run_unpinned(work, *args)
 
 
 def git(work, *args):
@@ -231,19 +238,19 @@ def _seeded_repo(tmp, name):
     return repo
 
 
-def _start_lane(repo, run_name, tasks, summary, plan=None, max_rounds=None, primed=False, executor=None, lead_flag=False, review=None):
+def _start_lane(repo, run_name, tasks, summary, plan=None, max_rounds=None, primed=False, executor=None, lead_flag=False, review="task"):
     """Start a fresh execute run in `repo` with exactly `tasks` pending, the same `start` call every
     standalone-repo section already makes over its own `tasks.json` -- hoisted for the same reason
     `_seeded_repo` is: many small lanes now make this call where one section used to make it once.
-    `plan` is the path of a plan file to start a plan input from instead of the brief `summary`, `max_rounds` the `--max-rounds` bound to start the run with, `primed` whether it starts `--primed`, `executor` the `--executor` value to start it with, and `lead_flag` whether it starts with the shorthand `--lead`, and `review` the `--review` value to start it with, none when the flag is left out."""
+    `plan` is the path of a plan file to start a plan input from instead of the brief `summary`, `max_rounds` the `--max-rounds` bound to start the run with, `primed` whether it starts `--primed`, `executor` the `--executor` value to start it with, and `lead_flag` whether it starts with the shorthand `--lead`, and `review` the `--review` value to start it with, `task` by default, and `False` to leave the flag out and take the default."""
     run_dir = repo / ".agents" / "kein" / "runs" / "execute" / run_name
     run_dir.parent.mkdir(parents=True, exist_ok=True)
     tasks_path = run_dir.parent / f"{run_name}-tasks.json"
     write(tasks_path, tasks)
     state_path = run_dir / "state.json"
     input_args = ["--kind", "brief", "--summary", summary] if plan is None else ["--kind", "plan", "--input", str(plan)]
-    result = run(repo, "start", str(state_path), *input_args,
-                 "--worktree", str(repo), "--tasks", str(tasks_path), *([] if max_rounds is None else ["--max-rounds", str(max_rounds)]), *(["--primed"] if primed else []), *([] if executor is None else ["--executor", executor]), *(["--lead"] if lead_flag else []), *([] if review is None else ["--review", review]))
+    result = (run_unpinned if review is False else run)(repo, "start", str(state_path), *input_args,
+                 "--worktree", str(repo), "--tasks", str(tasks_path), *([] if max_rounds is None else ["--max-rounds", str(max_rounds)]), *(["--primed"] if primed else []), *([] if executor is None else ["--executor", executor]), *(["--lead"] if lead_flag else []), *([] if review in (None, False) else ["--review", review]))
     if result.returncode != 0:
         failures.append(f"the {run_name} fixture did not start: {result.stderr.strip()}")
     candidate_path = run_dir / "candidate.json"
@@ -5400,7 +5407,7 @@ def _section_review_mode(tmp):
 
     def lane(name, review=None, *, accepted=False, audited=False):
         repo = _seeded_repo(tmp, name)
-        state_path, candidate_path = _start_lane(repo, f"260101-000095-{name}", spec, f"{name} fixture", review=review)
+        state_path, candidate_path = _start_lane(repo, f"260101-000095-{name}", spec, f"{name} fixture", review=False if review is None else review)
         if not state_path.exists():
             return None
         current, attempt, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
@@ -5516,6 +5523,368 @@ def _section_review_mode(tmp):
         result = run(repo, "review", str(state_path), "rm-task")
         if result.returncode == 0 or "review needs the round's lanes" not in result.stderr:
             failures.append(f"review-mode: the reviewerless route over a state without the key exited {result.returncode}: {result.stderr.strip()}")
+
+
+class _FaLane:
+    """One throwaway repository and one run for a `final-acceptance` case, driven through the real commands: `dispatch`, `submit`, `file-report`, `review`. `lead` starts it `--executor lead`, `review` is the mode it starts in, `start` the other start flags."""
+    counter = 0
+
+    def __init__(self, tmp, name, tasks, review="final", lead=False, **start):
+        _FaLane.counter += 1
+        self.repo = _seeded_repo(tmp, name)
+        self.lead = lead
+        self.state_path, self.candidate_path = _start_lane(self.repo, f"260101-0003{_FaLane.counter:02d}-{name}", tasks, name, review=review, executor="lead" if lead else None, **start)
+        self.ok = self.state_path.exists()
+        self.files = self.repo / "fa-files"
+        self.files.mkdir(exist_ok=True)
+        self.current, self.attempt, self.must, self.refuse = _checkpoint_helpers(self.repo, self.state_path, self.candidate_path)
+        self.written = 0
+
+    def task(self, task_id):
+        return by_id(self.current(), task_id)
+
+    def write(self, payload):
+        self.written += 1
+        path = self.files / f"f{self.written}.json"
+        write(path, payload)
+        return str(path)
+
+    def command(self, *args):
+        return run(self.repo, args[0], str(self.state_path), *args[1:])
+
+    def dispatch(self, task_id, citing=None):
+        if citing is None:
+            citing = self.lead
+        extra = ["--lead", "--cite", "seed.txt"] if citing else (["--delegated-because", "final-acceptance fixture"] if self.lead else [])
+        result = self.command("dispatch", task_id, *extra)
+        if result.returncode != 0:
+            failures.append(f"final-acceptance: dispatching {task_id} was refused: {result.stderr.strip()}")
+
+    def submit(self, task_id, items, expect=0):
+        result = self.command("submit", task_id, "--verification", self.write(items))
+        if (result.returncode == 0) != (expect == 0):
+            failures.append(f"final-acceptance: submitting {task_id} exited {result.returncode}: {result.stderr.strip()}")
+        return result
+
+    def to_reviewing(self, task_id, commands=("true",), citing=None):
+        self.dispatch(task_id, citing)
+        self.submit(task_id, [{"command": command, "exit_code": 0} for command in commands])
+
+    def wait(self, task_id):
+        """Past the second the task's saved verification was stamped in, so a re-run's stamp is later than it."""
+        stamps = [item["observed_at"] for item in self.task(task_id)["latest_verification"]]
+        if stamps:
+            newest = max(datetime.fromisoformat(stamp) for stamp in stamps)
+            while datetime.now().astimezone().replace(microsecond=0) <= newest:
+                time.sleep(0.1)
+
+    def fingerprint(self, task_id):
+        return self.task(task_id)["latest_verification"][0]["worktree_fingerprint"]
+
+    def report(self, task_id, role, verdict, *findings):
+        body = {"verdict": verdict, "worktree_fingerprint": self.fingerprint(task_id), "findings": list(findings), "uncertainty": []}
+        path = self.files / f"report-{role}-{task_id}-{self.task(task_id)['round']}.json"
+        write(path, body)
+        result = self.command("file-report", task_id, "--role", role, "--file", str(path))
+        if result.returncode != 0:
+            failures.append(f"final-acceptance: filing {role}'s {verdict} for {task_id} was refused: {result.stderr.strip()}")
+
+    def review(self, task_id, *args, items=None, wait=True):
+        if items is not None:
+            if wait:
+                self.wait(task_id)
+            args = (*args, "--verification", self.write(items))
+        return self.command("review", task_id, *args)
+
+
+def _fa_ran(*commands):
+    return [{"command": command, "exit_code": 0} for command in commands]
+
+
+def _fa_task(task_id, verification_path=("true",)):
+    return {"id": task_id, "title": task_id, "scope": [f"{task_id}.txt"], "completion_condition": "it works", "verification_path": list(verification_path), "rationale": "final-acceptance fixture"}
+
+
+_FA_BLOCKS = {"claim": "it does not work", "evidence": "e", "impact": "i", "required_correction": "r", "severity": "important", "confidence": 2, "blocks": "it works"}
+_FA_NOTE = {"claim": "a wording note", "evidence": "e", "impact": "i", "required_correction": "r", "severity": "minor", "confidence": 2, "blocks": None}
+
+
+def _fa_lane_entry(role, verdict, *findings):
+    return {"role": role, "verdict": verdict, "fresh": True, "independent": True, "findings": list(findings)}
+
+
+def _section_final_acceptance(tmp):
+    # Under `--review final` a task is accepted on the lead's re-run of its verification, with an optional reviewer; every rule here binds only there, and a `task` run keeps today's semantics. Each case drives a repository of its own with the real commands, and a refusal is held to its words.
+    def check(label, result, code, *says, absent=()):
+        if (result.returncode == 0) != (code == 0):
+            failures.append(f"final-acceptance: {label} exited {result.returncode}, expected {'0' if code == 0 else 'non-zero'}: {result.stderr.strip()}")
+        for text in says:
+            if text not in result.stderr:
+                failures.append(f"final-acceptance: {label} does not say {text!r}: {result.stderr.strip()}")
+        for text in absent:
+            if text in result.stderr:
+                failures.append(f"final-acceptance: {label} says {text!r}, which it must not: {result.stderr.strip()}")
+
+    def state_is(label, lane, task_id, status, round_number):
+        task = lane.task(task_id)
+        if task["status"] != status or task["round"] != round_number:
+            failures.append(f"final-acceptance: {label}: {task_id} is {task['status']} at round {task['round']}, expected {status} at round {round_number}")
+        return task
+
+    def restamped(commands, round_number, stamp=None):
+        stamp = stamp or datetime.now().astimezone().isoformat(timespec="seconds")
+        return [{"command": command, "exit_code": 0, "observed_at": stamp, "round": round_number, "worktree_fingerprint": "auto"} for command in commands]
+
+    def hand_accept(task_id, round_number, commands, reviewers=(), skipped=None):
+        acceptance = {"round": round_number, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": list(reviewers)}
+        if skipped:
+            acceptance["skipped"] = skipped
+
+        def mutate(state):
+            state["phase"] = "task"
+            by_id(state, task_id).update({"status": "accepted", "latest_verification": commands, "acceptance": acceptance})
+        return mutate
+
+    def reviewer(task_id, role, round_number, fingerprint="auto"):
+        return {"reviewer_role": role, "verdict": "PASS", "task_id": task_id, "round": round_number, "worktree_fingerprint": fingerprint,
+                "reviewed_at": datetime.now().astimezone().isoformat(timespec="seconds"), "fresh": True, "independent": True}
+
+    # A delegated task at round 0 is accepted on a re-run that names every submitted command and covers every verification_path entry, by a command or by a skipped record with a reason.
+    lane = _FaLane(tmp, "final-acceptance-delegated", [_fa_task("fa-a", ("true", "prose entry"))])
+    if lane.ok:
+        lane.to_reviewing("fa-a", ("true", "echo a"))
+        if "review fa-a --verification" not in lane.current()["next_action"]:
+            failures.append(f"final-acceptance: submit's next_action on a final run does not name the re-run: {lane.current()['next_action']!r}")
+        check("a delegated task reviewed with no re-run", lane.review("fa-a"), 1, "--verification")
+        check("a re-run missing a submitted command", lane.review("fa-a", items=_fa_ran("true") + [{"skipped": "prose entry", "reason": "prose"}]), 1, "echo a")
+        check("a re-run omitting a verification_path entry", lane.review("fa-a", items=_fa_ran("true", "echo a")), 1, "prose entry")
+        check("a skipped record with a blank reason", lane.review("fa-a", items=_fa_ran("true", "echo a") + [{"skipped": "prose entry", "reason": "  "}]), 1, "blank reason")
+        state_is("the refusals wrote nothing", lane, "fa-a", "reviewing", 0)
+        check("a re-run covering the entry with a skipped record", lane.review("fa-a", items=_fa_ran("true", "echo a") + [{"skipped": "prose entry", "reason": "prose"}]), 0)
+        task = state_is("the delegated acceptance", lane, "fa-a", "accepted", 0)
+        if task["acceptance"]["reviewers"] != [] or task["acceptance"].get("skipped") != [{"entry": "prose entry", "reason": "prose"}]:
+            failures.append(f"final-acceptance: the delegated acceptance holds {task['acceptance']}, not no reviewer and the skipped record")
+        if not all(item["observed_at"] > "" and item["exit_code"] == 0 for item in task["latest_verification"]) or {item["command"] for item in task["latest_verification"]} != {"true", "echo a"}:
+            failures.append(f"final-acceptance: the delegated acceptance's verification is {task['latest_verification']}")
+
+    # A task the lead implemented is accepted at round 0 on its own submit, and needs a re-run from round 1.
+    lane = _FaLane(tmp, "final-acceptance-lead", [_fa_task("fb-a"), _fa_task("fb-b"), _fa_task("fb-c", ("true", "prose"))], lead=True)
+    if lane.ok:
+        lane.to_reviewing("fb-a")
+        if "to accept on your own verification" not in lane.current()["next_action"]:
+            failures.append(f"final-acceptance: submit's next_action over the lead's own task is {lane.current()['next_action']!r}")
+        check("the lead's own task at round 0 with no file", lane.review("fb-a"), 0)
+        state_is("the lead's own acceptance", lane, "fb-a", "accepted", 0)
+        lane.to_reviewing("fb-b")
+        red = lane.review("fb-b", items=_fa_ran("true") + [{"command": "false", "exit_code": 1}])
+        check("a red re-run of the lead's own task", red, 1, "re-run failed: false (exit 1)")
+        state_is("the red re-run opens a correction", lane, "fb-b", "correcting", 1)
+        lane.submit("fb-b", _fa_ran("true"))
+        check("round 1 of a lead task with no re-run", lane.review("fb-b"), 1, "--verification")
+        check("round 1 of a lead task with a re-run", lane.review("fb-b", items=_fa_ran("true")), 0)
+        state_is("the round-1 acceptance", lane, "fb-b", "accepted", 1)
+        lane.to_reviewing("fb-c", ("true",))
+        check("a submitted set missing a verification_path entry, with no file", lane.review("fb-c"), 1, "prose")
+        check("the same with a skipped record", lane.review("fb-c", items=_fa_ran("true") + [{"skipped": "prose", "reason": "prose"}], wait=False), 0)
+        if lane.task("fb-c")["acceptance"].get("skipped") != [{"entry": "prose", "reason": "prose"}]:
+            failures.append("final-acceptance: the lead task's acceptance does not keep the skipped record")
+
+    # A round a lane blocks is a correction as today, with no re-run owed; a red file beside it names its commands, a green one is refused.
+    lane = _FaLane(tmp, "final-acceptance-blocked", [_fa_task("fc-a"), _fa_task("fc-b")])
+    if lane.ok:
+        lane.to_reviewing("fc-a")
+        lane.report("fc-a", "code-reviewer", "BLOCK", _FA_BLOCKS)
+        check("a BLOCK from an optional reviewer, no re-run", lane.review("fc-a", "--roles", "code-reviewer"), 0)
+        task = state_is("the BLOCK opens a correction", lane, "fc-a", "correcting", 1)
+        if task.get("blocking_roles") != ["code-reviewer"]:
+            failures.append(f"final-acceptance: the BLOCK left blocking_roles {task.get('blocking_roles')}")
+        lane.submit("fc-a", _fa_ran("true"))
+        lane.report("fc-a", "critic", "BLOCK", _FA_BLOCKS)
+        check("a BLOCK from a second role filed alone at round 1", lane.review("fc-a", "--roles", "critic"), 0, absent=("blocking roles still missing",))
+        task = state_is("the second BLOCK opens round 2", lane, "fc-a", "correcting", 2)
+        if task.get("blocking_roles") != ["code-reviewer", "critic"]:
+            failures.append(f"final-acceptance: the second BLOCK left blocking_roles {task.get('blocking_roles')}, not both roles")
+        lane.to_reviewing("fc-b")
+        lane.report("fc-b", "code-reviewer", "BLOCK", _FA_BLOCKS)
+        check("a green file beside a BLOCK lane", lane.review("fc-b", "--roles", "code-reviewer", items=_fa_ran("true")), 1, "contradicts a BLOCK round")
+        state_is("the refused green file wrote nothing", lane, "fc-b", "reviewing", 0)
+        check("a red file beside a BLOCK lane", lane.review("fc-b", "--roles", "code-reviewer", items=[{"command": "false", "exit_code": 1}]), 1, "re-run failed: false (exit 1)")
+        state_is("the red file beside a BLOCK lane", lane, "fc-b", "correcting", 1)
+        if "re-run failed: false" not in lane.current()["next_action"]:
+            failures.append(f"final-acceptance: the next_action beside a BLOCK lane and a red file is {lane.current()['next_action']!r}")
+
+    # Once a lane has filed, the reviewerless route is refused and `--roles` takes over; `--lanes` needs the re-run too.
+    lane = _FaLane(tmp, "final-acceptance-filed", [_fa_task("fd-a"), _fa_task("fd-b")])
+    if lane.ok:
+        lane.to_reviewing("fd-a", ("true", "echo d"))
+        lane.report("fd-a", "code-reviewer", "PASS")
+        check("the reviewerless route after a lane filed", lane.review("fd-a", items=_fa_ran("true", "echo d")), 1, "reports filed")
+        check("--roles with no re-run for a delegated task", lane.review("fd-a", "--roles", "code-reviewer"), 1, "--verification")
+        check("--roles with the re-run", lane.review("fd-a", "--roles", "code-reviewer", items=_fa_ran("true", "echo d")), 0)
+        if len(lane.task("fd-a")["acceptance"]["reviewers"]) != 1:
+            failures.append("final-acceptance: the --roles acceptance does not record its reviewer")
+        lane.to_reviewing("fd-b", ("true", "echo d"))
+        entry = _fa_lane_entry("code-reviewer", "PASS")
+        check("--lanes with no re-run", lane.review("fd-b", "--lanes", lane.write([entry])), 1, "--verification")
+        check("--lanes with a re-run missing a submitted command", lane.review("fd-b", "--lanes", lane.write([entry]), items=_fa_ran("true")), 1, "echo d")
+        check("--lanes with the full re-run", lane.review("fd-b", "--lanes", lane.write([entry]), items=_fa_ran("true", "echo d")), 0)
+
+    # A hand checkpoint is held to the same re-run, and the saved set cannot move while the task is reviewed.
+    lane = _FaLane(tmp, "final-acceptance-hand", [_fa_task("fe-a", ("true", "prose")), _fa_task("fe-b"), _fa_task("fe-c", ("true",))], lead=True)
+    if lane.ok:
+        lane.to_reviewing("fe-a", ("true", "echo e"), citing=False)
+        submitted = lane.task("fe-a")["latest_verification"]
+        lane.refuse("a hand acceptance carrying the submitted verification unchanged", hand_accept("fe-a", 0, submitted, skipped=[{"entry": "prose", "reason": "prose"}]), "not later than that")
+        lane.refuse("a hand acceptance stamped before the submit", hand_accept("fe-a", 0, restamped(("true", "echo e"), 0, STAMP), skipped=[{"entry": "prose", "reason": "prose"}]), "not later than that")
+        lane.wait("fe-a")
+        lane.refuse("a hand acceptance dropping a submitted command", hand_accept("fe-a", 0, restamped(("true",), 0), skipped=[{"entry": "prose", "reason": "prose"}]), "must name every submitted command")
+        lane.refuse("a hand acceptance missing a verification_path entry", hand_accept("fe-a", 0, restamped(("true", "echo e"), 0)), "cover every verification_path entry")
+        lane.must("a hand acceptance with the re-run covering the set", hand_accept("fe-a", 0, restamped(("true", "echo e"), 0), skipped=[{"entry": "prose", "reason": "prose"}]))
+
+        def drop_skipped(state):
+            acceptance = by_id(state, "fe-a")["acceptance"]
+            acceptance.pop("skipped", None)
+            acceptance["reviewers"] = acceptance["reviewers"] + [reviewer("fe-a", "code-reviewer", 0, acceptance["worktree_fingerprint"])]
+        lane.refuse("an accepted task's skipped record dropped beside an appended verdict", drop_skipped, "acceptance can only change by a re-confirmation")
+        lane.to_reviewing("fe-b", citing=True)
+        lane.must("a hand acceptance of the lead's own round 0 on the submitted verification", hand_accept("fe-b", 0, lane.task("fe-b")["latest_verification"]))
+        lane.to_reviewing("fe-c", ("true", "echo c"), citing=False)
+        before = lane.state_path.read_bytes()
+        lane.refuse("a reviewing task's saved set replaced by a smaller one", lambda state: by_id(state, "fe-c").update({"latest_verification": by_id(state, "fe-c")["latest_verification"][:1]}), "On a final run a reviewing task's latest_verification cannot change")
+        if lane.state_path.read_bytes() != before:
+            failures.append("final-acceptance: a refused rewrite of the saved set changed the state file")
+        lane.wait("fe-c")
+        lane.refuse("a hand acceptance covering only the smaller set", hand_accept("fe-c", 0, restamped(("true",), 0)), "must name every submitted command")
+    lane = _FaLane(tmp, "final-acceptance-hand-task", [_fa_task("ff-t")], review="task")
+    if lane.ok:
+        lane.to_reviewing("ff-t", ("true", "echo t"))
+        lane.must("the same rewrite on a task run", lambda state: by_id(state, "ff-t").update({"latest_verification": by_id(state, "ff-t")["latest_verification"][:1]}))
+
+    # A role that blocked is closed only by an acceptance carrying a reviewer of that role: one role, then two, then across rounds.
+    lane = _FaLane(tmp, "final-acceptance-roles", [_fa_task("fg-a"), _fa_task("fg-b"), _fa_task("fg-c")])
+    if lane.ok:
+        lane.to_reviewing("fg-a")
+        lane.report("fg-a", "code-reviewer", "BLOCK", _FA_BLOCKS)
+        check("the round-0 BLOCK", lane.review("fg-a", "--roles", "code-reviewer"), 0)
+        lane.submit("fg-a", _fa_ran("true"))
+        check("round 1 on a green re-run alone", lane.review("fg-a", items=_fa_ran("true")), 1, "blocking roles still missing: code-reviewer")
+        check("--lanes with another role's lane", lane.review("fg-a", "--lanes", lane.write([_fa_lane_entry("critic", "PASS")]), items=_fa_ran("true"), wait=False), 1, "blocking roles still missing: code-reviewer")
+        lane.report("fg-a", "critic", "PASS")
+        check("--roles with another role's lane", lane.review("fg-a", "--roles", "critic", items=_fa_ran("true"), wait=False), 1, "blocking roles still missing: code-reviewer")
+        lane.refuse("a hand acceptance with another role's reviewer", hand_accept("fg-a", 1, restamped(("true",), 1), [reviewer("fg-a", "critic", 1)]), "blocking roles still missing: code-reviewer")
+        lane.report("fg-a", "code-reviewer", "PASS")
+        check("--roles with the blocking role's lane", lane.review("fg-a", "--roles", "code-reviewer,critic", items=_fa_ran("true"), wait=False), 0)
+        state_is("the one-role acceptance", lane, "fg-a", "accepted", 1)
+
+        lane.to_reviewing("fg-b")
+        lane.report("fg-b", "code-reviewer", "BLOCK", _FA_BLOCKS)
+        lane.report("fg-b", "critic", "BLOCK", _FA_BLOCKS)
+        check("two roles BLOCK in one round", lane.review("fg-b", "--roles", "code-reviewer,critic"), 0)
+        if lane.task("fg-b").get("blocking_roles") != ["code-reviewer", "critic"]:
+            failures.append(f"final-acceptance: two BLOCKs left blocking_roles {lane.task('fg-b').get('blocking_roles')}")
+        lane.submit("fg-b", _fa_ran("true"))
+        lane.report("fg-b", "critic", "PASS")
+        check("round 1 with only one of two blocking roles", lane.review("fg-b", "--roles", "critic", items=_fa_ran("true")), 1, "blocking roles still missing: code-reviewer")
+        state_is("the refusal left the task reviewing", lane, "fg-b", "reviewing", 1)
+        lane.refuse("a hand acceptance with only one of two blocking roles", hand_accept("fg-b", 1, restamped(("true",), 1), [reviewer("fg-b", "critic", 1)]), "blocking roles still missing: code-reviewer")
+        lane.report("fg-b", "code-reviewer", "PASS")
+        check("both blocking roles", lane.review("fg-b", "--roles", "critic,code-reviewer", items=_fa_ran("true"), wait=False), 0)
+
+        lane.to_reviewing("fg-c")
+        lane.report("fg-c", "code-reviewer", "BLOCK", _FA_BLOCKS)
+        lane.review("fg-c", "--roles", "code-reviewer")
+        lane.submit("fg-c", _fa_ran("true"))
+        lane.report("fg-c", "code-reviewer", "PASS")
+        lane.report("fg-c", "critic", "BLOCK", _FA_BLOCKS)
+        check("a BLOCK from a second role beside the first role's PASS", lane.review("fg-c", "--roles", "code-reviewer,critic"), 0)
+        if lane.task("fg-c").get("blocking_roles") != ["code-reviewer", "critic"] or lane.task("fg-c")["round"] != 2:
+            failures.append(f"final-acceptance: the round after a second role's BLOCK holds {lane.task('fg-c').get('blocking_roles')} at round {lane.task('fg-c')['round']}")
+        lane.submit("fg-c", _fa_ran("true"))
+        lane.report("fg-c", "critic", "PASS")
+        check("round 2 with the second role alone", lane.review("fg-c", "--roles", "critic", items=_fa_ran("true")), 1, "blocking roles still missing: code-reviewer")
+
+    # A red re-run is recorded at any round and keeps a reviewer's BLOCK binding.
+    lane = _FaLane(tmp, "final-acceptance-red", [_fa_task("fh-a"), _fa_task("fh-b"), _fa_task("fh-c"), _fa_task("fh-d"), _fa_task("fh-e")])
+    if lane.ok:
+        lane.to_reviewing("fh-a")
+        result = lane.review("fh-a", items=_fa_ran("true") + [{"command": "false", "exit_code": 1}])
+        check("a red re-run", result, 1, "re-run failed: false (exit 1)")
+        state_is("the red re-run", lane, "fh-a", "correcting", 1)
+        if lane.current()["next_action"] != "correct fh-a at round 1: re-run failed: false":
+            failures.append(f"final-acceptance: the red re-run's next_action is {lane.current()['next_action']!r}")
+        lane.to_reviewing("fh-b", ("true", "echo h"))
+        check("a red file that drops a submitted command", lane.review("fh-b", items=[{"command": "false", "exit_code": 1}]), 1, "re-run failed: false (exit 1)")
+        state_is("the red file that drops a command", lane, "fh-b", "correcting", 1)
+
+        lane.to_reviewing("fh-c")
+        lane.report("fh-c", "code-reviewer", "BLOCK", _FA_BLOCKS)
+        lane.review("fh-c", "--roles", "code-reviewer")
+        lane.submit("fh-c", _fa_ran("true"))
+        check("a reviewerless red re-run at round 1", lane.review("fh-c", items=[{"command": "false", "exit_code": 1}]), 1, "re-run failed: false (exit 1)")
+        task = state_is("the reviewerless red re-run", lane, "fh-c", "correcting", 2)
+        if task.get("blocking_roles") != ["code-reviewer"] or not any(f.get("reviewer_role") == "code-reviewer" and f.get("blocks") for f in task["unresolved_findings"]):
+            failures.append(f"final-acceptance: the red re-run lost the BLOCK: blocking_roles {task.get('blocking_roles')}, findings {task['unresolved_findings']}")
+        skipped_file = lane.write([{"command": "true", "exit_code": 0}, {"skipped": "true", "reason": "no"}])
+        check("submit over a skipped record", lane.command("submit", "fh-c", "--verification", skipped_file), 1, "must carry exactly command and exit_code")
+        check("audit --verification over a skipped record", lane.command("audit", "--verification", skipped_file), 1, "must carry exactly command and exit_code")
+
+        lane.to_reviewing("fh-d")
+        lane.report("fh-d", "code-reviewer", "BLOCK", _FA_BLOCKS)
+        lane.review("fh-d", "--roles", "code-reviewer")
+        lane.submit("fh-d", [{"command": "false", "exit_code": 1}], expect=1)
+        lane.must("a hand checkpoint moving the task from verifying to correcting", set_round("fh-d", "correcting", 2, latest_verification=[], acceptance=None, blocking_roles=[]))
+        if lane.task("fh-d").get("blocking_roles") != ["code-reviewer"]:
+            failures.append(f"final-acceptance: a hand correction dropped the blocking role: {lane.task('fh-d').get('blocking_roles')}")
+
+        lane.to_reviewing("fh-e")
+        lane.report("fh-e", "critic", "REVISE", _FA_NOTE)
+        check("a reviewerless red re-run after a lane filed", lane.review("fh-e", items=[{"command": "false", "exit_code": 1}]), 1, "re-run failed: false (exit 1)")
+        if not any(f.get("claim") == "a wording note" for f in lane.task("fh-e")["unresolved_findings"]):
+            failures.append("final-acceptance: the red re-run's brief does not carry the filed lane's finding")
+
+    # A verdict read at one fingerprint cannot accept a tree at another.
+    lane = _FaLane(tmp, "final-acceptance-fingerprint", [_fa_task("fi-a")])
+    if lane.ok:
+        lane.to_reviewing("fi-a")
+        read_at = lane.fingerprint("fi-a")
+        (lane.repo / "fi-a.txt").write_text("moved\n")
+        lane.wait("fi-a")
+        lane.refuse("a reviewer's verdict at one fingerprint with the acceptance at another", hand_accept("fi-a", 0, restamped(("true",), 0), [reviewer("fi-a", "code-reviewer", 0, read_at)]), "Review verdict fingerprint does not match")
+
+    # A `task` run is as it was: no reviewerless route, no empty acceptance, any fresh reviewer closes a correction, and a correction not opened by a BLOCK derives its own roles.
+    lane = _FaLane(tmp, "final-acceptance-task", [_fa_task("fj-a"), _fa_task("fj-b")], review="task")
+    if lane.ok:
+        lane.to_reviewing("fj-a")
+        check("the reviewerless route on a task run", lane.review("fj-a"), 1, "review needs the round's lanes")
+        lane.refuse("an empty-reviewers hand acceptance on a task run", hand_accept("fj-a", 0, restamped(("true",), 0)), "fresh independent PASS or REVISE")
+        check("a critic BLOCK on a task run", lane.review("fj-a", "--lanes", lane.write([_fa_lane_entry("critic", "BLOCK", _FA_BLOCKS)])), 0)
+        lane.submit("fj-a", _fa_ran("true"))
+        check("a fresh code-reviewer alone closes the round", lane.review("fj-a", "--lanes", lane.write([_fa_lane_entry("code-reviewer", "PASS")])), 0)
+        state_is("the task-run acceptance", lane, "fj-a", "accepted", 1)
+        lane.to_reviewing("fj-b")
+        lane.review("fj-b", "--lanes", lane.write([_fa_lane_entry("critic", "BLOCK", _FA_BLOCKS)]))
+        lane.submit("fj-b", [{"command": "false", "exit_code": 1}], expect=1)
+        lane.must("a hand correction opened by a red verification", set_round("fj-b", "correcting", 2, latest_verification=[], acceptance=None, unresolved_findings=[]))
+        if lane.task("fj-b").get("blocking_roles") != []:
+            failures.append(f"final-acceptance: a task run's red-verification correction holds blocking_roles {lane.task('fj-b').get('blocking_roles')}")
+
+    # The run flags: `--max-rounds` bounds no task on a final run, and `--primed` changes no outcome.
+    lane = _FaLane(tmp, "final-acceptance-flags", [_fa_task("fk-a"), _fa_task("fk-b")], max_rounds=1)
+    if lane.ok:
+        lane.to_reviewing("fk-a")
+        lane.report("fk-a", "code-reviewer", "BLOCK", _FA_BLOCKS)
+        check("a BLOCK at --max-rounds 1", lane.review("fk-a", "--roles", "code-reviewer"), 0)
+        state_is("the bound does not stop a final task", lane, "fk-a", "correcting", 1)
+        if lane.current()["lifecycle"] != "active":
+            failures.append(f"final-acceptance: --max-rounds 1 blocked the run: {lane.current()['lifecycle']}")
+        lane.submit("fk-a", _fa_ran("true"))
+        check("a red re-run at the old bound", lane.review("fk-a", items=[{"command": "false", "exit_code": 1}]), 1)
+        state_is("a final task reaches round 2 under --max-rounds 1", lane, "fk-a", "correcting", 2)
+    lane = _FaLane(tmp, "final-acceptance-primed", [_fa_task("fl-a")], primed=True)
+    if lane.ok:
+        lane.to_reviewing("fl-a")
+        check("a primed final run accepts on the re-run", lane.review("fl-a", items=_fa_ran("true")), 0)
+        state_is("the primed acceptance", lane, "fl-a", "accepted", 0)
 
 
 def _section_flow_pointer(tmp):
@@ -5867,13 +6236,13 @@ EXECUTE_HELP = {
     "submit": ("implementing|correcting|verifying -> reviewing",
                "[-h] --verification VERIFICATION [--next NEXT_ACTION] [state.json] task-id",
                ["JSON array of {command, exit_code}, one entry per command that was run"]),
-    "review": ("reviewing -> accepted | correcting, from a lanes file",
+    "review": ("reviewing -> accepted | correcting, on the lead's re-run or the lanes",
                "[-h] [--lanes LANES | --roles ROLES [--fixed ROLE#N] [--carried ROLE#N=REASON]] [--verification VERIFICATION] [--next NEXT_ACTION] [state.json] task-id",
                ["JSON array of lanes, each {role, verdict, fresh, independent, findings}, one lane per role",
                 "the roles dispatched, comma-separated: the lanes are the reports they filed with file-report for this round, in this order",
                 "finding N (from 0) of that role's report is fixed",
                 "finding N of that role's report is carried for REASON",
-                "JSON array of {command, exit_code} run on the corrected tree, replacing the task's verification on an acceptance"]),
+                "the lead's re-run of the task's verification on the current tree, a JSON array of {command, exit_code} (or {skipped, reason} for a verification_path entry that cannot be run); required to accept on a final run, except round 0 of the lead's own task; under task, run on the corrected tree"]),
     "file-report": ("a lane files its report",
                     "[-h] --role ROLE [--primed] [--file FILE] [state.json] task-id",
                     ["the lane's role, e.g. code-reviewer or kein:code-reviewer; the two name one report",
@@ -7212,6 +7581,8 @@ def _dr_run(cwd, *args, state_root=None, project_dir=None, config_dir=None, stdi
     if config_dir is not None:
         env["CLAUDE_CONFIG_DIR"] = str(config_dir)
     env.update(extra_env or {})
+    if args and args[0] == "start" and "--review" not in args:
+        args = (*args, "--review", "task")
     return subprocess.run([sys.executable, str(STATE), *args], cwd=cwd, env=env, capture_output=True, text=True, input=stdin_text)
 
 
@@ -8500,6 +8871,7 @@ SECTIONS = [
     ("close-refusal-cause", (), _section_close_refusal_cause),
     ("close-waiver", (), _section_close_waiver),
     ("review-mode", (), _section_review_mode),
+    ("final-acceptance", (), _section_final_acceptance),
     ("lead-dispatch", (), _section_lead_dispatch),
     ("submit", (), _section_submit),
     ("revision-confirmation", (), _section_revision_confirmation),

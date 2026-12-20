@@ -63,6 +63,9 @@ def fsd(work, *args):
 
 
 def execute(work, *args):
+    # These checks exercise fsd around the per-task review `task` mode, which is what an execute `start` wrote before `--review` existed, so a `start` that names no mode is pinned to it here.
+    if args and args[0] == "start" and "--review" not in args:
+        args = (*args, "--review", "task")
     return _run(EXECUTE, work, *args)
 
 

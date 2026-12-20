@@ -15,7 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 
 def _load_flow():
@@ -173,7 +173,7 @@ INSTRUCTION_FILES = "a repository AGENTS.md or CLAUDE.md at any depth or a .md u
 # never did. Optional, like `fixed`, so an acceptance written before this field existed still
 # validates -- `_acceptance_input_hash` says what an absent one reads as.
 ACCEPTANCE_FIELDS = frozenset({"round", "worktree_fingerprint", "reviewers"})
-ACCEPTANCE_OPTIONAL = frozenset({"fixed", "input_sha256"})
+ACCEPTANCE_OPTIONAL = frozenset({"fixed", "input_sha256", "skipped"})
 COMPLETED_INPUT_FIELDS = frozenset({"reference", "sha256"})
 COMPLETED_WORKTREE_FIELDS = frozenset({"root", "final_fingerprint"})
 ACCEPTED_TASK_FIELDS = frozenset({"id", "title", "completion_condition", "carried_findings"})
@@ -954,7 +954,7 @@ def _unconfirmed_task_ids(state: Dict[str, Any]) -> List[str]:
 
 def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = frozenset(),
                     now: Optional[datetime] = None, primed: bool = False, existing_stamps: frozenset = frozenset(),
-                    existing_roles: frozenset = frozenset()) -> List[str]:
+                    existing_roles: frozenset = frozenset(), review_mode: str = "task") -> List[str]:
     if not isinstance(task, dict) or set(task) - TASK_OPTIONAL != TASK_FIELDS:
         return [_field_set_error("Task must use the exact task field set", task, TASK_FIELDS, TASK_OPTIONAL)]
     if task.get("scope_fingerprint") is not None:
@@ -1081,6 +1081,8 @@ def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = f
                 errors.append("Task acceptance requires a valid worktree fingerprint")
             if "input_sha256" in acceptance and not _valid_hash(acceptance.get("input_sha256")):
                 errors.append("Task acceptance input_sha256 must be a valid hash when present")
+            if "skipped" in acceptance:
+                errors.extend(_skipped_errors(acceptance["skipped"], "Task acceptance"))
             reviewers = acceptance.get("reviewers")
             if not isinstance(reviewers, list):
                 errors.append("Task acceptance reviewers must be a list")
@@ -1114,6 +1116,8 @@ def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = f
                 errors.append("Task acceptance records fixed findings but the tree the reviewers read is the tree accepted; nothing was fixed")
             if not fixed:
                 reviewed_fingerprint = acceptance_fingerprint
+            if fixed and not reviewers:
+                errors.append("Task acceptance records fixed findings but no reviewer: a finding is fixed after a lane found it")
             for reviewer in reviewers:
                 expected_fingerprint = acceptance_fingerprint if (isinstance(reviewer, dict) and reviewer.get("worktree_fingerprint") == acceptance_fingerprint) else reviewed_fingerprint
                 errors.extend(_validate_verdict(reviewer, task.get("id", ""), task.get("round", -1), expected_fingerprint, now=now, existing_stamps=existing_stamps, existing_roles=existing_roles))
@@ -1146,7 +1150,16 @@ def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = f
                 and item.get("worktree_fingerprint") == reviewed_fingerprint
                 for item in reviewers
             )
-            if not current_pass:
+            if review_mode == "final":
+                # Under `final` the lead's own re-run accepts a task and a reviewer is optional, so freshness is not asked of a verdict that is present; every other rule on a verdict still holds. A reviewer of each role that blocked this task's earlier round is owed, though, whatever else filed: the blocking role is closed only by a reviewer of that role.
+                if blocking_roles and task.get("round", 0) > 0:
+                    closers = {_normalize_role(item.get("reviewer_role")) for item in reviewers
+                               if isinstance(item, dict) and item.get("verdict") in {"PASS", "REVISE"} and item.get("independent") is True
+                               and item.get("round") == task.get("round") and item.get("worktree_fingerprint") == reviewed_fingerprint}
+                    missing_roles = sorted(blocking_roles - closers)
+                    if missing_roles:
+                        errors.append(f"blocking roles still missing: {', '.join(missing_roles)}")
+            elif not current_pass:
                 errors.append("Accepted task requires a fresh independent PASS or REVISE")
             if any(isinstance(item, dict) and item.get("verdict") == "BLOCK" for item in reviewers):
                 errors.append("Accepted task cannot retain a current BLOCK verdict")
@@ -1279,6 +1292,47 @@ def _validate_final_audit_history(value: Any, now: Optional[datetime] = None, ex
     return errors
 
 
+def _lead_produced_round(state: Any, task: Any) -> bool:
+    """Whether the verification the lead's own `submit` recorded is the re-run an acceptance needs: round 0 of a task the lead implemented, where the lead ran the commands itself. Every other round, and every delegated task, needs a re-run of its own."""
+    return isinstance(task, dict) and task.get("round") == 0 and "lead_citations" in task
+
+
+def _skipped_errors(skipped: Any, label: str) -> List[str]:
+    """The shape of a list of skipped records, `{entry, reason}` each: a `verification_path` entry the lead did not run, and why."""
+    if not isinstance(skipped, list) or not skipped:
+        return [f"{label} skipped must be a non-empty list of {{entry, reason}}"]
+    errors: List[str] = []
+    for index, item in enumerate(skipped):
+        if not isinstance(item, dict) or set(item) != {"entry", "reason"}:
+            errors.append(f"{label} skipped record {index} must carry exactly entry and reason")
+        elif not all(isinstance(item[key], str) and item[key].strip() for key in ("entry", "reason")):
+            errors.append(f"{label} skipped record {index} needs a non-empty entry and a non-blank reason")
+    return errors
+
+
+def _verification_gaps(task: Dict[str, Any], commands: Iterable[str], skipped: Any) -> List[str]:
+    """The `verification_path` entries of `task` that neither a command run nor a skipped record with a reason covers."""
+    covered = set(commands)
+    if isinstance(skipped, list):
+        covered |= {item["entry"] for item in skipped if isinstance(item, dict) and isinstance(item.get("entry"), str)
+                    and isinstance(item.get("reason"), str) and item["reason"].strip()}
+    return [entry for entry in task.get("verification_path") or [] if entry not in covered]
+
+
+def _later_than_all(new_items: List[Dict[str, Any]], old_items: List[Dict[str, Any]]) -> bool:
+    """Whether every entry of a re-run is stamped later than every entry of the verification it re-runs."""
+    return bool(new_items) and all(_later_than(item.get("observed_at"), [old.get("observed_at") for old in old_items]) for item in new_items)
+
+
+def _later_than(stamp: Any, others: Iterable[Any]) -> bool:
+    """Whether `stamp` is later than every one of `others`, as instants."""
+    try:
+        moment = datetime.fromisoformat(stamp)
+        return all(moment > datetime.fromisoformat(other) for other in others)
+    except (TypeError, ValueError):
+        return False
+
+
 def _review_mode(state: Any) -> str:
     """The run's review mode: `final` or `task`. A state without the key reads as `task`, so every run and fixture from before the key keeps its meaning."""
     mode = state.get("review") if isinstance(state, dict) else None
@@ -1371,7 +1425,7 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
         primed = payload.get("primed") is True
         identifiers = []
         for task in tasks:
-            errors.extend(_validate_task(task, current_fingerprint, inherited, now, primed, existing_stamps, existing_roles))
+            errors.extend(_validate_task(task, current_fingerprint, inherited, now, primed, existing_stamps, existing_roles, _review_mode(payload)))
             if isinstance(task, dict):
                 identifiers.append(task.get("id"))
                 if "lead_citations" in task and payload.get("executor") != "lead":
@@ -1387,7 +1441,7 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
         # Evidence Gate already stops the run, so the lead's next action is to report the open findings
         # rather than silently sit on a task nothing can advance.
         max_rounds = payload.get("max_rounds")
-        if type(max_rounds) is int:
+        if type(max_rounds) is int and _review_mode(payload) == "task":
             for task in tasks:
                 if (isinstance(task, dict) and task.get("status") == "reviewing"
                         and isinstance(task.get("round"), int) and task["round"] + 1 >= max_rounds
@@ -1744,10 +1798,31 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                 # them: a further correction is refused once it would need round `max_rounds` or later.
                 # Nothing is accepted by running out of rounds -- the run stops instead, at the invariant
                 # above requiring `blocked` once a task is stuck here with a `BLOCK` still open.
-                if type(candidate.get("max_rounds")) is int and new_round >= candidate["max_rounds"]:
+                if type(candidate.get("max_rounds")) is int and _review_mode(candidate) == "task" and new_round >= candidate["max_rounds"]:
                     errors.append(f"{task['id']} cannot open round {new_round}: --max-rounds {candidate['max_rounds']} allows at most {candidate['max_rounds']} round(s) per task; checkpoint phase blocked and report the open findings instead")
             if old.get("scope") != task.get("scope") or old.get("completion_condition") != task.get("completion_condition"):
                 errors.append("Existing task scope and completion condition cannot change during execution")
+            if _review_mode(candidate) == "final":
+                # The saved set is what the accepting re-run is measured against, so it cannot move while the task is reviewed: `submit` writes it on the way into `reviewing` and the accepting re-run on the way out.
+                if old_status == "reviewing" and new_status == "reviewing" and old.get("latest_verification") != task.get("latest_verification"):
+                    errors.append(f"{task['id']}: On a final run a reviewing task's latest_verification cannot change; submit and the accepting re-run write it")
+                if new_status == "accepted" and old_status != "accepted":
+                    new_acceptance = task.get("acceptance")
+                    skipped_records = new_acceptance.get("skipped") if isinstance(new_acceptance, dict) else None
+                    new_items = [item for item in task.get("latest_verification") or [] if isinstance(item, dict)]
+                    new_commands = {item.get("command") for item in new_items}
+                    if not _lead_produced_round(previous, old):
+                        old_items = [item for item in old.get("latest_verification") or [] if isinstance(item, dict)]
+                        if any(item.get("exit_code") != 0 for item in new_items):
+                            errors.append(f"{task['id']}: on a final run an acceptance needs the lead's re-run, and every entry of it must be green")
+                        if not _later_than_all(new_items, old_items):
+                            errors.append(f"{task['id']}: on a final run an acceptance needs the lead's re-run, re-stamped after the verification submit recorded; its entries are not later than that")
+                        dropped_commands = sorted(item.get("command") for item in old_items if item.get("command") not in new_commands)
+                        if dropped_commands:
+                            errors.append(f"{task['id']}: on a final run the accepting re-run must name every submitted command; missing: {', '.join(map(str, dropped_commands))}")
+                    uncovered = _verification_gaps(task, new_commands, skipped_records)
+                    if uncovered:
+                        errors.append(f"{task['id']}: on a final run an acceptance's commands and skipped records must cover every verification_path entry; not covered: {'; '.join(uncovered)}")
             if new_status == "accepted" and old_status != "accepted":
                 scoped = task.get("scope_fingerprint")
                 expected = scoped.get("fingerprint") if isinstance(scoped, dict) else None
@@ -1788,6 +1863,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                     new_acc.get("round") == old_acc.get("round")
                     and new_acc.get("worktree_fingerprint") == old_acc.get("worktree_fingerprint")
                     and new_acc.get("fixed") == old_acc.get("fixed")
+                    and new_acc.get("skipped") == old_acc.get("skipped")
                     and len(new_reviewers) == len(old_reviewers) + 1
                     and new_reviewers[:len(old_reviewers)] == old_reviewers
                 )
@@ -2351,10 +2427,15 @@ def _autofill(candidate: Dict[str, Any], destination: Path, root: Optional[Path]
             # Recomputed unconditionally whenever a correction newly opens, whatever the candidate wrote for it, because it needs nothing from outside the candidate's own findings to derive -- a stale value carried forward from an earlier round would otherwise bind primed acceptance to the wrong one's role, silently, on a lead who never thought to reset it.
             entering_correction_now = task.get("status") == "correcting" and previous_status.get(task.get("id")) != "correcting"
             if entering_correction_now:
-                task["blocking_roles"] = sorted({
+                derived_roles = {
                     finding.get("reviewer_role") for finding in task.get("unresolved_findings", [])
                     if isinstance(finding, dict) and finding.get("blocks") is not None and isinstance(finding.get("reviewer_role"), str)
-                })
+                }
+                # Under `final` a role's `BLOCK` is closed only by an acceptance, so a correction opened from a task that is not accepted (a red re-run, a later round's `BLOCK` of another role) keeps the roles the earlier correction named; one opened from an accepted task (a red reconfirm) starts from its own findings, because an acceptance already closed what came before.
+                if _review_mode(candidate) == "final" and previous_status.get(task.get("id")) not in {None, "accepted"}:
+                    held = next((old for old in previous_tasks if isinstance(old, dict) and old.get("id") == task.get("id")), {})
+                    derived_roles |= {role for role in held.get("blocking_roles") or [] if isinstance(role, str)}
+                task["blocking_roles"] = sorted(derived_roles)
             # The input hash current at the moment of acceptance -- the plan revision this acceptance is
             # made under, and what a later `amend` moves away from underneath it. A task newly entering
             # `accepted` this checkpoint fills it even when the field is left out entirely, not only when
@@ -2908,12 +2989,21 @@ def withdraw(destination: Path, task_ids: List[str], reason: str, next_action: O
     _promote(destination, candidate)
 
 
-def _load_submitted_verification(path: Path) -> List[Dict[str, Any]]:
-    """The commands a lead ran and the exit code of each, as `submit` takes them: a non-empty JSON array of objects with `command` and `exit_code` and nothing else. Everything else a verification record carries is derived by the checkpoint, so the lead types none of it."""
+def _load_submitted_verification(path: Path, allow_skipped: bool = False) -> List[Dict[str, Any]]:
+    """The commands a lead ran and the exit code of each, as `submit` takes them: a non-empty JSON array of objects with `command` and `exit_code` and nothing else. Everything else a verification record carries is derived by the checkpoint, so the lead types none of it.
+    `allow_skipped` is `review --verification` and `reconfirm --verification` on a final run: there an entry may also be `{skipped, reason}`, a `verification_path` entry the lead could not run and why. Anywhere else a skipped record is refused as the wrong shape."""
     payload = json.loads(path.read_text())
     if not isinstance(payload, list) or not payload:
         raise ValueError("The verification file must be a non-empty JSON array of {command, exit_code}")
     for index, item in enumerate(payload):
+        if allow_skipped and isinstance(item, dict) and "skipped" in item:
+            if set(item) != {"skipped", "reason"}:
+                raise ValueError(_field_set_error(f"Verification {index} must carry exactly skipped and reason", item, frozenset({"skipped", "reason"})))
+            if not isinstance(item["skipped"], str) or not item["skipped"].strip():
+                raise ValueError(f"Verification {index} requires a non-empty skipped entry")
+            if not isinstance(item["reason"], str) or not item["reason"].strip():
+                raise ValueError(f"Verification {index} skips {item['skipped']!r} with a blank reason; a skipped entry needs the reason it was not run")
+            continue
         if not isinstance(item, dict) or set(item) != {"command", "exit_code"}:
             raise ValueError(_field_set_error(f"Verification {index} must carry exactly command and exit_code", item, frozenset({"command", "exit_code"})))
         if not isinstance(item["command"], str) or not item["command"].strip():
@@ -2974,11 +3064,18 @@ def submit(destination: Path, task_id: str, verification_path: Path, next_action
         if task.get("id") == task_id:
             task["status"] = "reviewing"
             max_rounds = saved.get("max_rounds")
-            if type(max_rounds) is int and round_number + 1 >= max_rounds:
+            if type(max_rounds) is int and _review_mode(saved) == "task" and round_number + 1 >= max_rounds:
                 findings = task.get("unresolved_findings") or []
                 cleared = [finding for finding in findings if isinstance(finding, dict) and finding.get("blocks") is not None]
                 task["unresolved_findings"] = [finding for finding in findings if not (isinstance(finding, dict) and finding.get("blocks") is not None)]
-    candidate["next_action"] = next_action or f"await independent review of {task_id} round {round_number}"
+    if _review_mode(saved) == "final":
+        if _lead_produced_round(saved, saved_task):
+            default_next = f"review {task_id} to accept on your own verification"
+        else:
+            default_next = f"re-run the verification path and accept with review {task_id} --verification <file>"
+    else:
+        default_next = f"await independent review of {task_id} round {round_number}"
+    candidate["next_action"] = next_action or default_next
     _promote(destination, candidate)
     for finding in cleared:
         print(f"correction brief left the task as its last allowed round opened: {_finding_label(finding)}", file=sys.stderr)
@@ -3224,11 +3321,12 @@ def _lanes_from_reports(destination: Path, task_id: str, task: Dict[str, Any], f
 
 def review(destination: Path, task_id: str, lanes_path: Optional[Path], verification_path: Optional[Path], next_action: Optional[str],
            roles: Optional[List[str]] = None, fixed: Sequence[str] = (), carried: Sequence[str] = ()) -> bool:
-    """`reviewing -> accepted | correcting`, recording the round's reviewer verdicts and findings from a lanes file, or from the reports the lanes filed when `roles` names them, as one checkpoint. Returns False when the task did not advance, which is the blocked route below.
+    """`reviewing -> accepted | correcting`, recording the round's reviewer verdicts and findings from a lanes file, or from the reports the lanes filed when `roles` names them, as one checkpoint. Returns False when the task did not advance: the blocked route below, or, on a final run, a red re-run that opened a correction.
     The route is decided by the words alone: any lane returning `BLOCK` sends the task to correction, because the validator refuses an acceptance that retains one. Verdicts and findings are built by `_lane_records` from the fingerprint in the task's saved `latest_verification[0]`, which `submit` recorded at the tree the lanes were handed, and `reviewed_at` is read once, here, at the start.
     The findings standing from earlier rounds are the saved list's non-blocking ones whose normalized role is not among the roles of this round's lanes stating `fresh` and `independent`: a later fresh independent judgement of a role supersedes that role's earlier findings, and a role that did not run again keeps them. The saved list's blocking findings are dropped on every accepting route, since the validator requires none retained, and what was superseded or dropped is printed on stderr.
     An accepting round writes the standing findings and this round's unmarked findings as `unresolved_findings`, moves each finding marked `fixed: true` into `acceptance.fixed` with the marker removed, and with `--verification` replaces the task's `latest_verification` with entries stamped here, the task's round and `"auto"`. A correcting round writes `correcting` at round r+1 with verification cleared, acceptance null and the standing findings plus all of this round's as the correction brief; the verdict words are taken as returned and neither `_validate_verdict` nor `_verdict_coherence` runs on this route. At the `--max-rounds` bound (r+1 not below `max_rounds`) the validator refuses a correcting candidate and refuses a reviewing task left with an open BLOCK unless the run is blocked, so the blocked checkpoint is written instead: `lifecycle` and `phase` `blocked`, the task still `reviewing` at round r with the same list.
-    Refused before writing, and only for what cannot be built without or contradicts the round itself: a terminal run, a lifecycle other than `active`, an unknown task or one not `reviewing`, a lanes file, lane or finding of the wrong shape, two lanes of one normalized role, an empty `latest_verification[0]`, a red or malformed `--verification`, and `fixed` or `--verification` on a BLOCK round. Every verdict-coherence refusal on the accepting route is the validator's own message, with a sentence appended to two of them."""
+    On a final run (`--review final`) the round is one of three classes, decided in this order: a BLOCK lane (a red `--verification` file beside it is admitted and named, a green one is refused), a red re-run (a correction at round r+1 that keeps the blocking findings of the roles still in `blocking_roles`, returning False), and the accepting call. Only the accepting call is bound by the re-run, stamp, coverage, reviewerless-route and blocking-role rules, and its re-run is stored with any `{skipped, reason}` entries under `acceptance.skipped`; the exemption is a round-0 task the lead produced (`lead_citations`). With neither `--lanes` nor `--roles`, the lanes are whatever was filed, which may be none, and the per-task `--max-rounds` bound is not applied.
+    Refused before writing, and only for what cannot be built without or contradicts the round itself: a terminal run, a lifecycle other than `active`, an unknown task or one not `reviewing`, a lanes file, lane or finding of the wrong shape, two lanes of one normalized role, an empty `latest_verification[0]`, a malformed `--verification` (and, on a task run, a red one), and `fixed` or `--verification` on a BLOCK round of a task run. Every verdict-coherence refusal on the accepting route is the validator's own message, with a sentence appended to two of them."""
     state = _load(destination)
     at = datetime.now().astimezone().isoformat(timespec="seconds")
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
@@ -3245,7 +3343,9 @@ def review(destination: Path, task_id: str, lanes_path: Optional[Path], verifica
     root = Path(state["worktree"]["root"])
     if lanes_path is not None and roles is not None:
         raise ValueError("pass --lanes with a lanes file, or --roles with the roles whose reports are filed, not both")
-    if lanes_path is None and roles is None:
+    final = _review_mode(state) == "final"
+    reviewerless = lanes_path is None and roles is None
+    if reviewerless and not final:
         raise ValueError("review needs the round's lanes: --lanes with a lanes file, or --roles with the roles that filed their reports")
     if lanes_path is not None:
         if (fixed or carried):
@@ -3256,13 +3356,22 @@ def review(destination: Path, task_id: str, lanes_path: Optional[Path], verifica
             lanes = _load_review_lanes(lanes_path, root)
         except (OSError, UnicodeError, json.JSONDecodeError) as error:
             raise ValueError(f"The lanes file {lanes_path} could not be read as JSON: {error}") from None
-    else:
+    elif roles is not None:
         lanes = _check_review_lanes(_lanes_from_reports(destination, task_id, task, fingerprint, roles, fixed, carried), root)
+    else:
+        # The reviewerless route of a final run: the round's lanes are whatever was filed, and there may be none.
+        if fixed or carried:
+            raise ValueError("--fixed and --carried refer to filed reports, so they go with --roles")
+        filed = _filed_lanes(destination, task_id, task)
+        lanes = _check_review_lanes(_lanes_from_reports(destination, task_id, task, fingerprint, [report["role"] for report in filed.values()], (), ()), root) if filed else []
     try:
-        submitted = _load_submitted_verification(verification_path) if verification_path is not None else None
+        submitted = _load_submitted_verification(verification_path, allow_skipped=final) if verification_path is not None else None
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise ValueError(f"The verification file {verification_path} could not be read as JSON: {error}") from None
-    if submitted is not None:
+    ran_items = [item for item in submitted if "skipped" not in item] if submitted is not None else None
+    skipped_items = [{"entry": item["skipped"], "reason": item["reason"]} for item in submitted if "skipped" in item] if submitted is not None else []
+    red_items = [item for item in ran_items or [] if item["exit_code"] != 0]
+    if submitted is not None and not final:
         red = [item["command"] for item in submitted if item["exit_code"] != 0]
         if red:
             raise ValueError(f"--verification has {len(red)} red command(s), {', '.join(red)}; a red verification does not support an acceptance")
@@ -3271,7 +3380,8 @@ def review(destination: Path, task_id: str, lanes_path: Optional[Path], verifica
     blocked_round = any(verdict["verdict"] == "BLOCK" for verdict in verdicts)
     if blocked_round and any("fixed" in finding for finding in findings):
         raise ValueError("A finding marked fixed contradicts a BLOCK round, which opens a correction; a correction clears what was fixed")
-    if blocked_round and submitted is not None:
+    # Under `final` a round is one of three classes, decided here and in this order: a `BLOCK` lane (a correction as today, a red file beside it admitted and its commands named), a red re-run with no `BLOCK` lane (a correction at any round, with or without a filed lane), and an accepting call. A green file beside a `BLOCK` lane is refused as it always was.
+    if blocked_round and submitted is not None and not (final and red_items):
         raise ValueError("--verification contradicts a BLOCK round: a correction clears the verification, and submit records the next one")
     ran = {_normalize_role(verdict["reviewer_role"]) for verdict in verdicts if verdict["fresh"] and verdict["independent"]}
     saved_findings = [finding for finding in task.get("unresolved_findings") or [] if isinstance(finding, dict)]
@@ -3286,15 +3396,23 @@ def review(destination: Path, task_id: str, lanes_path: Optional[Path], verifica
     candidate["current_round"] = round_number
     target = next(item for item in candidate["tasks"] if item.get("id") == task_id)
     max_rounds = state.get("max_rounds")
-    if blocked_round:
-        target["unresolved_findings"] = standing + findings
-        for verdict in verdicts:
-            if verdict["verdict"] == "BLOCK" and not any(_normalize_role(finding["reviewer_role"]) == _normalize_role(verdict["reviewer_role"]) and finding.get("blocks") is not None for finding in findings):
-                print(f"warning: {verdict['reviewer_role']} returned BLOCK with no blocking finding of its own, so the round it opens has nothing from that role to close", file=sys.stderr)
-        for finding in findings:
-            if finding.get("severity") in {"critical", "important"} and finding.get("blocks") is None and not finding.get("carried_because"):
-                print(f"warning: {_finding_label(finding)} is important or critical, not blocking and has no carried_because, and one cannot be added in a later round", file=sys.stderr)
-        if type(max_rounds) is int and round_number + 1 >= max_rounds:
+    if blocked_round or (final and red_items):
+        red_commands = "; ".join(item["command"] for item in red_items)
+        if blocked_round:
+            target["unresolved_findings"] = standing + findings
+            for verdict in verdicts:
+                if verdict["verdict"] == "BLOCK" and not any(_normalize_role(finding["reviewer_role"]) == _normalize_role(verdict["reviewer_role"]) and finding.get("blocks") is not None for finding in findings):
+                    print(f"warning: {verdict['reviewer_role']} returned BLOCK with no blocking finding of its own, so the round it opens has nothing from that role to close", file=sys.stderr)
+            for finding in findings:
+                if finding.get("severity") in {"critical", "important"} and finding.get("blocks") is None and not finding.get("carried_because"):
+                    print(f"warning: {_finding_label(finding)} is important or critical, not blocking and has no carried_because, and one cannot be added in a later round", file=sys.stderr)
+        else:
+            if any("fixed" in finding for finding in findings):
+                raise ValueError("A finding marked fixed contradicts a red re-run, which opens a correction; a correction clears what was fixed")
+            # The brief of a red re-run: what stands, this round's findings, and the blocking findings of every role still blocking the task, which an earlier reviewer's `BLOCK` would otherwise lose with the re-run.
+            still_blocking = {_normalize_role(role) for role in task.get("blocking_roles") or [] if isinstance(role, str)}
+            target["unresolved_findings"] = standing + findings + [finding for finding in dropped if _normalize_role(finding.get("reviewer_role")) in still_blocking]
+        if type(max_rounds) is int and not final and round_number + 1 >= max_rounds:
             candidate["lifecycle"] = "blocked"
             candidate["phase"] = "blocked"
             candidate["next_action"] = next_action or f"report the open findings of {task_id}: its BLOCK at round {round_number} is past --max-rounds {max_rounds}"
@@ -3306,25 +3424,70 @@ def review(destination: Path, task_id: str, lanes_path: Optional[Path], verifica
         target["latest_verification"] = []
         target["acceptance"] = None
         candidate["current_round"] = round_number + 1
-        candidate["next_action"] = next_action or f"correct {task_id} at round {round_number + 1}, then submit"
+        default_next = f"correct {task_id} at round {round_number + 1}: re-run failed: {red_commands}" if red_items else f"correct {task_id} at round {round_number + 1}, then submit"
+        candidate["next_action"] = next_action or default_next
         _promote(destination, candidate)
-        print(f"{task_id} blocked at round {round_number}; correcting at round {round_number + 1}", file=sys.stderr)
-        return True
+        for item in red_items:
+            print(f"re-run failed: {item['command']} (exit {item['exit_code']})", file=sys.stderr)
+        if blocked_round:
+            print(f"{task_id} blocked at round {round_number}; correcting at round {round_number + 1}", file=sys.stderr)
+        else:
+            print(f"{task_id} re-run failed at round {round_number}; correcting at round {round_number + 1}", file=sys.stderr)
+        return not red_items
+    if final:
+        if reviewerless and lanes:
+            raise Refusal([f"{task_id} has reports filed for round {round_number}, and an accepting call with none named would leave them out"], ["pass --roles with every role that filed, so the filed reports are this round's lanes"])
+        # A role that blocked an earlier round of this task is closed only by a reviewer of that role, whichever route accepts.
+        blocking = sorted({_normalize_role(role) for role in task.get("blocking_roles") or [] if isinstance(role, str)})
+        if blocking and round_number > 0:
+            closers = {_normalize_role(verdict["reviewer_role"]) for verdict in verdicts if verdict["verdict"] in {"PASS", "REVISE"} and verdict["independent"]}
+            missing_roles = [role for role in blocking if role not in closers]
+            if missing_roles:
+                raise ValueError(f"blocking roles still missing: {', '.join(missing_roles)}")
+        saved_items = [item for item in saved_verification if isinstance(item, dict)]
+        saved_commands = [item["command"] for item in saved_items if isinstance(item.get("command"), str)]
+        exempt = _lead_produced_round(state, task)
+        if submitted is None:
+            if not exempt:
+                raise ValueError(f"{task_id} is accepted on a final run on the lead's re-run of its verification: pass --verification with the task's verification path run again on the current tree")
+            gaps = _verification_gaps(task, saved_commands, None)
+            if gaps:
+                raise ValueError(f"The verification submit recorded does not cover {task_id}'s verification_path: {'; '.join(gaps)}; pass --verification with a command that ran it or a skipped record with a reason")
+        else:
+            ran_commands = {item["command"] for item in ran_items}
+            absent = [command for command in saved_commands if command not in ran_commands]
+            if absent:
+                raise ValueError(f"--verification must name every command of the verification submit recorded; missing: {'; '.join(absent)}")
+            unknown = [record["entry"] for record in skipped_items if record["entry"] not in task.get("verification_path", [])]
+            if unknown:
+                raise ValueError(f"--verification skips what {task_id}'s verification_path does not hold: {'; '.join(unknown)}")
+            gaps = _verification_gaps(task, ran_commands, skipped_items)
+            if gaps:
+                raise ValueError(f"--verification does not cover {task_id}'s verification_path: {'; '.join(gaps)}; name the command or add a skipped record with a reason")
+            if not exempt:
+                stamps = [item.get("observed_at") for item in saved_items]
+                if not _later_than(at, stamps):
+                    raise ValueError(f"--verification is stamped {at}, not later than the submitted verification's {max((stamp for stamp in stamps if isinstance(stamp, str)), default='?')}; run the verification again once that second has passed")
     fixed = [{key: value for key, value in finding.items() if key != "fixed"} for finding in findings if "fixed" in finding]
     target["unresolved_findings"] = standing + [finding for finding in findings if "fixed" not in finding]
     target["status"] = "accepted"
     target["acceptance"] = {"round": round_number, "worktree_fingerprint": AUTO, "reviewers": verdicts}
     if fixed:
         target["acceptance"]["fixed"] = fixed
+    if skipped_items:
+        target["acceptance"]["skipped"] = skipped_items
     if submitted is not None:
-        target["latest_verification"] = [{"command": item["command"], "exit_code": item["exit_code"], "observed_at": at, "round": round_number, "worktree_fingerprint": AUTO} for item in submitted]
+        target["latest_verification"] = [{"command": item["command"], "exit_code": item["exit_code"], "observed_at": at, "round": round_number, "worktree_fingerprint": AUTO} for item in ran_items]
     candidate["next_action"] = next_action or f"{task_id} accepted at round {round_number}; continue with the next task or finalization"
     try:
         _promote(destination, candidate)
     except ValueError as error:
         message = str(error)
         if "Accepted task requires current-round verification" in message:
-            error = _followed_by(error, ". The tree changed after submit; that is cured by a finding marked fixed: true plus --verification run on the corrected tree, or by a new round, which only a BLOCK opens, and never by --verification alone, because the verdicts keep the old fingerprint.")
+            if final and not verdicts:
+                error = _followed_by(error, ". The tree changed after the verification that was run; run the task's verification path again on the current tree and pass it as --verification.")
+            else:
+                error = _followed_by(error, ". The tree changed after submit; that is cured by a finding marked fixed: true plus --verification run on the corrected tree, or by a new round, which only a BLOCK opens, and never by --verification alone, because the verdicts keep the old fingerprint.")
         if "returned PASS over its own recorded finding" in message:
             error = _followed_by(error, ". A finding of that role stands from an earlier round or is marked fixed or carried in this file; a lane that saw it must answer REVISE.")
         raise error from None
@@ -3786,14 +3949,14 @@ def main() -> int:
     submit_parser.add_argument("--verification", type=Path, required=True, help="JSON array of {command, exit_code}, one entry per command that was run")
     submit_parser.add_argument("--next", dest="next_action", default=None)
 
-    review_parser = commands.add_parser("review", usage="%(prog)s [-h] [--lanes LANES | --roles ROLES [--fixed ROLE#N] [--carried ROLE#N=REASON]] [--verification VERIFICATION] [--next NEXT_ACTION] [state.json] task-id", help="reviewing -> accepted | correcting, from a lanes file")
+    review_parser = commands.add_parser("review", usage="%(prog)s [-h] [--lanes LANES | --roles ROLES [--fixed ROLE#N] [--carried ROLE#N=REASON]] [--verification VERIFICATION] [--next NEXT_ACTION] [state.json] task-id", help="reviewing -> accepted | correcting, on the lead's re-run or the lanes")
     review_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     review_parser.add_argument("task_id", metavar="task-id", help=TASK_ID_HELP)
     review_parser.add_argument("--lanes", type=Path, default=None, help="JSON array of lanes, each {role, verdict, fresh, independent, findings}, one lane per role")
     review_parser.add_argument("--roles", default=None, help="the roles dispatched, comma-separated: the lanes are the reports they filed with file-report for this round, in this order")
     review_parser.add_argument("--fixed", action="append", default=[], metavar="ROLE#N", help="with --roles: finding N (from 0) of that role's report is fixed, as `fixed: true` in a lanes file; repeatable")
     review_parser.add_argument("--carried", action="append", default=[], metavar="ROLE#N=REASON", help="with --roles: finding N of that role's report is carried for REASON, as `carried_because` in a lanes file; repeatable")
-    review_parser.add_argument("--verification", type=Path, default=None, help="JSON array of {command, exit_code} run on the corrected tree, replacing the task's verification on an acceptance")
+    review_parser.add_argument("--verification", type=Path, default=None, help="the lead's re-run of the task's verification on the current tree, a JSON array of {command, exit_code} (or {skipped, reason} for a verification_path entry that cannot be run); required to accept on a final run, except round 0 of the lead's own task; under task, run on the corrected tree")
     review_parser.add_argument("--next", dest="next_action", default=None)
 
     file_parser = commands.add_parser("file-report", usage="%(prog)s [-h] --role ROLE [--primed] [--file FILE] [state.json] task-id", help="a lane files its report")
