@@ -93,9 +93,20 @@ def read_settings(env):
     return out
 
 
+def signame(num):
+    try:
+        return signal.Signals(num).name
+    except ValueError:
+        return "SIG%d" % num
+
+
+# Whether the wrapper was started with SIGHUP ignored (nohup): the command then keeps it ignored, as it would unwrapped.
+HUP_IGNORED = False
+
+
 def queue_dir(env):
     if env.get("OCS_LOCK_DIR"):
-        return env["OCS_LOCK_DIR"]
+        return os.path.abspath(env["OCS_LOCK_DIR"])
     # The home the system's user database has, so neither HOME nor TMPDIR (which the harness moves for lanes) moves the queue.
     return os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".cache", "kein", "ocs-lock")
 
@@ -270,7 +281,7 @@ def flocked(qdir, timeout=30.0):
 
 
 def log_event(qdir, name, pid, text):
-    """One O_APPEND write per event: atomic for a short line, and safe inside a signal handler, which must never take the flock."""
+    """One O_APPEND write per event: atomic for a short line, and safe inside a signal handler, which must never take the flock. A trim that lands between another line's append and its own replace can drop that line; the log is advice, not state."""
     line = "%.3f %s pid=%d %s\n" % (time.time(), name or "-", pid, text)
     try:
         fd = os.open(os.path.join(qdir, "events.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
@@ -431,7 +442,8 @@ def read_memory_pressure(env):
     """1 normal, 2 warn, 4 critical. darwin: the kernel's own level; Linux: PSI against OCS_LOCK_MEM_PSI. Anything unreadable is normal."""
     try:
         if sys.platform == "darwin":
-            done = subprocess.run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
+            sysctl = "/usr/sbin/sysctl" if os.path.exists("/usr/sbin/sysctl") else "sysctl"
+            done = subprocess.run([sysctl, "-n", "kern.memorystatus_vm_pressure_level"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5)
             level = int(done.stdout.decode().strip())
             return level if level in (1, 2, 4) else 1
         if os.path.exists("/proc/pressure/memory"):
@@ -576,9 +588,11 @@ def read_history(qdir):
         with open(os.path.join(qdir, "history.jsonl")) as fh:
             for line in fh:
                 try:
-                    entries.append(json.loads(line))
+                    entry = json.loads(line)
                 except ValueError:
                     continue
+                if isinstance(entry, dict):
+                    entries.append(entry)
     except OSError:
         pass
     return entries
@@ -631,6 +645,9 @@ def repo_of(cwd):
 
 def exec_direct(argv, env=None):
     """Replace the wrapper with the command itself, which is the nested, off and fail-open path."""
+    # Python starts with SIGPIPE and SIGXFSZ ignored and an ignored signal survives exec; the command must see the defaults it would get unwrapped.
+    for sig in (signal.SIGPIPE, signal.SIGXFSZ):
+        signal.signal(sig, signal.SIG_DFL)
     try:
         os.execvpe(argv[0], argv, env if env is not None else os.environ)
     except OSError as err:
@@ -794,36 +811,40 @@ def wait_for_turn(run):
 
 def on_signal(run):
     def handler(signum, frame):
-        name = signal.Signals(signum).name
+        name = signame(signum)
         if run.mode == "waiting":
             raise Interrupted(signum)
         run.signals += 1
         if run.received is None:
             run.received = signum
         run.event("signal %s" % name)
-        target = run.pgid or run.child
-        if target is None:
-            return
-        # The first signal reaches the command as SIGINT, which is what test runners clean up on; a second is SIGKILL.
-        sig = signal.SIGINT if run.signals == 1 else signal.SIGKILL
-        try:
-            os.killpg(target, sig)
-        except OSError:
-            try:
-                os.kill(run.child, sig)
-            except OSError:
-                pass
-        run.forwarded = True
-        run.event("forwarded %s" % sig.name)
+        forward(run)
 
     return handler
+
+
+def forward(run):
+    """The first signal reaches the command as SIGINT, which is what test runners clean up on; a second is SIGKILL. Before the fork there is no target yet, and spawn calls this again once there is."""
+    target = run.pgid or run.child
+    if target is None or run.signals == 0:
+        return
+    sig = signal.SIGINT if run.signals == 1 else signal.SIGKILL
+    try:
+        os.killpg(target, sig)
+    except OSError:
+        try:
+            os.kill(run.child, sig)
+        except OSError:
+            pass
+    run.forwarded = True
+    run.event("forwarded %s" % sig.name)
 
 
 def child_main(run, r, w, env):
     """The forked child. Nothing here may return: an exception would run the wrapper's code a second time."""
     try:
         for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGPIPE, signal.SIGXFSZ):
-            signal.signal(sig, signal.SIG_DFL)
+            signal.signal(sig, signal.SIG_IGN if sig == signal.SIGHUP and HUP_IGNORED else signal.SIG_DFL)
         os.setpgrp()
         os.close(w)
         byte = os.read(r, 1)
@@ -856,7 +877,6 @@ def spawn(run):
             stream.flush()
         except (OSError, ValueError):
             pass
-    run.mode = "running"
     pid = os.fork()
     if pid == 0:
         child_main(run, r, w, env)
@@ -867,6 +887,10 @@ def spawn(run):
     except OSError:
         pass
     run.pgid = pid
+    if run.signals and not run.forwarded:
+        forward(run)
+    if run.test and run.env.get("OCS_LOCK_TEST_PAUSE_BEFORE_HANDSHAKE"):
+        time.sleep(float(run.env["OCS_LOCK_TEST_PAUSE_BEFORE_HANDSHAKE"]))
     if run.test and run.env.get("OCS_LOCK_TEST_DIE_BEFORE_HANDSHAKE"):
         say("ocs lock: test child pid %d" % pid)
         os.kill(os.getpid(), signal.SIGKILL)
@@ -891,7 +915,10 @@ def spawn(run):
         say("ocs lock: queue unavailable (%s); the command runs and its group is not recorded" % err)
     run.ticket["pgid"] = pid
     run.ticket["childStarted"] = child_started
-    os.write(w, b"g")
+    try:
+        os.write(w, b"g")
+    except OSError:
+        pass  # the child already died of a forwarded signal; reap reports it
     os.close(w)
 
 
@@ -914,7 +941,7 @@ def reap(run):
             continue
     if os.WIFSIGNALED(status):
         sig = os.WTERMSIG(status)
-        return 128 + sig, signal.Signals(sig).name
+        return 128 + sig, signame(sig)
     return os.WEXITSTATUS(status), None
 
 
@@ -940,10 +967,11 @@ def trim_history(qdir):
         kept = collections.OrderedDict()
         for line in lines:
             try:
-                key = json.loads(line).get("key")
+                entry = json.loads(line)
             except ValueError:
                 continue
-            kept.setdefault(key, []).append(line)
+            if isinstance(entry, dict):
+                kept.setdefault(entry.get("key"), []).append(line)
         out = []
         for entries in kept.values():
             out.extend(entries[-20:])
@@ -985,7 +1013,7 @@ def finish(run, code, sig_name, started_at, remaining):
                 except OSError:
                     pass
             trim_events(run.qdir)
-    except (QueueUnavailable, OSError) as err:
+    except Exception as err:
         say("ocs lock: queue unavailable (%s); no history entry was written" % err)
     run.event("ended exit=%d%s" % (code, " signal=" + sig_name if sig_name else ""))
 
@@ -1005,17 +1033,22 @@ def run_command(argv, label, env):
         say("ocs lock: queue unavailable (%s); running without queuing" % err)
         exec_direct(argv)
     handler = on_signal(run)
+    global HUP_IGNORED
+    HUP_IGNORED = signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        if sig == signal.SIGHUP and HUP_IGNORED:
+            continue
         signal.signal(sig, handler)
     try:
         if enqueue(run):
             exec_direct(argv)
         outcome = wait_for_turn(run)
+        run.mode = "running"
     except Interrupted as err:
-        run.event("signal %s" % signal.Signals(err.signum).name)
+        run.event("signal %s" % signame(err.signum))
         remove_own_ticket(run)
         return 128 + err.signum
-    except (QueueUnavailable, OSError) as err:
+    except Exception as err:  # the queue is a courtesy: whatever goes wrong in it, the command still runs
         say("ocs lock: queue unavailable (%s); running without queuing" % (err.strerror if isinstance(err, OSError) and err.strerror else err))
         remove_own_ticket(run)
         exec_direct(argv)
@@ -1024,11 +1057,7 @@ def run_command(argv, label, env):
         exec_direct(argv)
     run.express = outcome == "express"
     started_at = run.ticket["expressAt"] if run.express else run.ticket["heldAt"]
-    try:
-        spawn(run)
-    except Interrupted:
-        remove_own_ticket(run)
-        return 128 + signal.SIGTERM
+    spawn(run)
     code, sig_name = reap(run)
     remaining = wait_group(run, run.settings["group_wait"])
     if remaining:
@@ -1152,9 +1181,9 @@ def cmd_status(args, env):
     print("ocs lock: %d holding (limit %d), %d waiting; load %.2f over %d cores (%.2f per core), memory %s; a new run would get: %s" % (
         report["holders"], report["max"], len(waiting), sample.load1, sample.cores, report["loadPerCore"], {1: "normal", 2: "warn", 4: "critical"}.get(sample.mem, sample.mem), reason))
     for r in running:
-        flags = (" overran" if r["overran"] else "") + (" stopped" if r["stopped"] else "") + (" possibly stuck" if r["possiblyStuck"] else "")
+        flags = (" stopped" if r["stopped"] else "") + (" possibly stuck" if r["possiblyStuck"] else "")
         print("  running %s  %s  (%s, pid %s)  %s %ds  cpu %.2f cores now, %.1fs total, %d procs%s" % (
-            r["ticket"], r["label"], r["repo"], r["pid"], r["state"], r["elapsedS"], r["recentCpu"], r["cpuTimeS"], r["members"], flags))
+            r["ticket"], r["label"], r["repo"], r["pid"], r["state"] + (" (overran)" if r["overran"] else ""), r["elapsedS"], r["recentCpu"], r["cpuTimeS"], r["members"], flags))
         if r["possiblyStuck"] or r["stopped"]:
             print("      to free its slot: ocs lock release %s" % r["ticket"])
     for h in report["history"]:
@@ -1173,6 +1202,9 @@ def cmd_release(args, env):
         say("ocs lock: release refused: the queue directory %s is not available" % qdir)
         return 1
     want = args[0]
+    if not want[:1].isdigit():
+        say("ocs lock: release takes a ticket name as status prints it, or its leading digits\n" + USAGE)
+        return 2
     own = env.get("OCS_LOCK_HELD")
     try:
         with flocked(qdir):

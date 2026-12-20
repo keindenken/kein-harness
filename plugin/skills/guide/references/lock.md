@@ -22,7 +22,7 @@ Measured in a main session on Claude Code 2.1.353, with an explicit 5000 ms time
 
 ## Reading `ocs lock status`
 
-`ocs lock status` lists each holder with its elapsed time and recent CPU in cores, then the waiters in order, then why a new run would or would not be admitted now. A holder marked `stopped` has every process stopped. One marked `possibly stuck` has used under 0.05 cores and has run longer than any earlier run of its command; the mark is advice, and admission never reads it. A waiter marked `stopped` is a head of the queue that never polls, which blocks everyone behind it.
+`ocs lock status` lists each holder with its elapsed time and recent CPU in cores, then the waiters in order, then why a new run would or would not be admitted now. A holder marked `stopped` has every process stopped. One marked `possibly stuck` has used under 0.05 cores and has run longer than any earlier run of its command; the mark is advice, and admission never reads it. A waiter marked `stopped` never polls; when it is the head of the queue it blocks everyone behind it.
 
 Strict exclusion is `OCS_LOCK_MAX=1 OCS_LOCK_EXPRESS=0` on every caller; one holder's recorded values bind the rest while it holds.
 

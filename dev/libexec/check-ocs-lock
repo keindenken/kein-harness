@@ -7,6 +7,7 @@
 #
 #   check-ocs-lock [--only <id|tag>[,<id|tag>...]] [--list]
 # An id is `b1.5a`; a tag is a group such as `queue`. The whole check is the default. Fix a section with --only and run everything once at the end.
+import fcntl
 import importlib.machinery
 import importlib.util
 import json
@@ -110,13 +111,14 @@ class Box(object):
                 env[key] = str(value)
         return env
 
-    def spawn(self, args, cwd=None, **extra):
+    def spawn(self, args, cwd=None, ignore_hup=False, **extra):
         self.counter += 1
         stem = self.dir / ("p%d" % self.counter)
         out, err = open(str(stem) + ".out", "w"), open(str(stem) + ".err", "w")
         proc = subprocess.Popen(
             [str(LOCK)] + list(args), env=self.env(**extra), stdout=out, stderr=err, stdin=subprocess.DEVNULL,
             cwd=str(cwd or self.dir), start_new_session=True,
+            preexec_fn=(lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN)) if ignore_hup else None,
         )
         out.close()
         err.close()
@@ -540,6 +542,18 @@ def case_fds_signals(lock):
         ok("open" not in res.out, "14: the command inherits no fd above 2 (%r)" % res.out.strip())
         ok("PIPE=DEFAULT" in res.out and "XFSZ=DEFAULT" in res.out, "14: SIGPIPE and SIGXFSZ are not left ignored (%r)" % res.out.strip())
         ok("PIPE=IGNORE" not in res.out and "XFSZ=IGNORE" not in res.out and "INT=DEFAULT" in res.out, "14: no inherited signal is ignored (%r)" % res.out.strip())
+        # The same witness on the paths that exec the command directly: off, nested inside a run, and the queue unavailable.
+        probe_cmd = ["sh", "-c", "perl $PL"]
+        off = box.run(["--"] + probe_cmd, PL=probe, OCS_LOCK="off", timeout=6)
+        ok("PIPE=DEFAULT" in off.out and "XFSZ=DEFAULT" in off.out, "14: OCS_LOCK=off leaves SIGPIPE and SIGXFSZ at their defaults (%r)" % off.out.strip())
+        nested = box.run(["--", "sh", "-c", '"$LOCK" -- sh -c "perl $PL"'], PL=probe, LOCK=LOCK, timeout=8)
+        ok("PIPE=DEFAULT" in nested.out and "XFSZ=DEFAULT" in nested.out, "14: a nested run leaves them at their defaults (%r)" % nested.out.strip())
+        blocked = box.dir / "notadir"
+        blocked.write_text("a file where the queue directory should be")
+        failopen = box.run(["--"] + probe_cmd, PL=probe, OCS_LOCK_DIR=blocked / "q", timeout=6)
+        ok("PIPE=DEFAULT" in failopen.out and "XFSZ=DEFAULT" in failopen.out, "14: a fail-open run leaves them at their defaults (%r)" % failopen.out.strip())
+        pipeline = box.run(["--", "sh", "-c", "while :; do echo y; done | head -1"], OCS_LOCK="off", timeout=6)
+        ok(pipeline.rc == 0 and pipeline.elapsed < 4, "14: a shell producer loop piped into head ends on the off path (rc=%r, %.1fs)" % (pipeline.rc, pipeline.elapsed))
     finally:
         box.close()
 
@@ -578,9 +592,9 @@ def case_release_before_pgid(lock):
     box = Box("b1.16")
     try:
         marker = box.dir / "ran"
-        res = box.run(["--", "sh", "-c", "echo ran > $F"], F=marker, OCS_LOCK_TEST_RELEASE_BEFORE_PGID="1", timeout=8)
-        ok(res.rc == 0 and slurp(marker).strip() == "ran", "16: the command still runs when its ticket was released before the pgid write")
-        ok(not box.tickets(), "16: the ticket is not recreated")
+        res = box.run(["--", "sh", "-c", "ls $Q | grep -c '^[0-9]\\{10\\}-.*[.]json$' > $F; true"], F=marker, Q=box.q, OCS_LOCK_TEST_RELEASE_BEFORE_PGID="1", timeout=8)
+        ok(res.rc == 0 and slurp(marker).strip() == "0", "16: the command still runs when its ticket was released before the pgid write, and the ticket is not recreated while it runs (saw %r tickets)" % slurp(marker).strip())
+        ok(not box.tickets(), "16: nor afterwards")
         ok(any("released before start" in line for line in box.events()), "16: events.log has 'released before start'")
     finally:
         box.close()
@@ -679,7 +693,7 @@ def case_group_wait(lock):
         log = box.dir / "order"
         wrapper = box.spawn(["--", "sh", "-c", "sleep 5 & exit 0"], OCS_LOCK_GROUP_WAIT="2")
         res = box.finish(wrapper, 8)
-        ok(res.rc == 0 and res.elapsed < 3.6, "21: the wrapper exits 0 after the group wait (rc=%r, %.1fs)" % (res.rc, res.elapsed))
+        ok(res.rc == 0 and res.elapsed < 3.2, "21: the wrapper exits 0 after the group wait (rc=%r, %.1fs)" % (res.rc, res.elapsed))
         ok("kill -INT -" in res.err and "still running" in res.err, "21: it names the remaining member and kill -INT -<pgid> (%r)" % res.err.strip())
         t_end = time.monotonic()
         waiter = box.spawn(["--", "sh", "-c", "echo w > $F"], F=log)
@@ -700,6 +714,64 @@ def case_nesting_without_var(lock):
         res = box.run(["--", "sh", "-c", outer], OCS=ocs, Q=box.q, D=box.dir, timeout=10)
         ok(res.rc == 0 and slurp(box.dir / "rc").strip() == "0", "22: without OCS_LOCK_HELD a call inside a holder still runs (rc=%r)" % res.rc)
         ok(slurp(box.dir / "count").strip() == "1" and queued_lines(box) == 1, "22: and makes no ticket (during=%s)" % slurp(box.dir / "count").strip())
+    finally:
+        box.close()
+
+
+@case("b1.23", "queue", "history")
+def case_foreign_history_lines(lock):
+    box = Box("b1.23")
+    try:
+        box.q.mkdir()
+        good = json.dumps({"key": "k", "label": "x", "durationS": 1, "exit": 0, "signal": None, "forwarded": False, "heldAt": time.time() - 60})
+        (box.q / "history.jsonl").write_text("null\n[1, 2]\n3\n\"text\"\n" + good + "\n")
+        out = box.dir / "w"
+        # The express lane is on, since that is the waiter path that reads the history.
+        holder = box.spawn(["--", "sleep", "2"], OCS_LOCK_EXPRESS="1", OCS_LOCK_TEST_SAMPLE=SEAM_FREE)
+        ok(until(lambda: holding(box), 8), "23: a holder holds")
+        waiter = box.spawn(["--", "sh", "-c", "echo ran > $F"], F=out, OCS_LOCK_EXPRESS="1", OCS_LOCK_TEST_SAMPLE=SEAM_FREE)
+        res = box.finish(waiter, 12)
+        ok(res.rc == 0 and slurp(out).strip() == "ran" and "unavailable" not in res.err and "Traceback" not in res.err and res.elapsed > 1.0,
+           "23: a waiter beside non-object history lines still queues behind the holder and runs, and does not fail open (rc=%r, %.1fs, %r)" % (res.rc, res.elapsed, res.err.strip()[-200:]))
+        box.finish(holder, 8)
+        status = box.run(["status"], timeout=20, OCS_LOCK_STATUS_SAMPLE="1")
+        ok(status.rc == 0 and "Traceback" not in status.err, "23: status reads that history (rc=%r)" % status.rc)
+        lines = [json.dumps({"key": "k%d" % (i % 3), "durationS": i}) for i in range(2001)] + ["null"]
+        (box.q / "history.jsonl").write_text("\n".join(lines) + "\n")
+        res = box.run(["--", "true"], timeout=8)
+        ok(res.rc == 0 and "Traceback" not in res.err, "23: trimming beside a non-object line does not crash (rc=%r)" % res.rc)
+    finally:
+        box.close()
+
+
+@case("b1.24", "queue", "signals")
+def case_signal_in_handshake(lock):
+    box = Box("b1.24")
+    try:
+        marker = box.dir / "ran"
+        wrapper = box.spawn(["--", "sh", "-c", "echo ran > $F; sleep 5"], F=marker, OCS_LOCK_TEST_PAUSE_BEFORE_HANDSHAKE="2")
+        ok(until(lambda: any(box.ticket(n).get("state") == "held" for n in box.tickets()), 8), "24: the run was admitted and is in its handshake")
+        time.sleep(0.5)
+        wrapper.send_signal(signal.SIGTERM)
+        res = box.finish(wrapper, 10)
+        ok(res.rc == 143 and "Traceback" not in res.err, "24: SIGTERM during the handshake exits 143 without a traceback (rc=%r, %r)" % (res.rc, res.err.strip()[-200:]))
+        ok(not marker.exists(), "24: the command never started")
+        ok(any("forwarded SIGINT" in line for line in box.events()), "24: the signal was forwarded to the child")
+        ok(until(lambda: not box.tickets(), 4), "24: the ticket is gone")
+    finally:
+        box.close()
+
+
+@case("b1.25", "queue", "signals")
+def case_hup_ignored_at_entry(lock):
+    box = Box("b1.25")
+    try:
+        marker = box.dir / "survived"
+        wrapper = box.spawn(["--", "sh", "-c", "sleep 2; echo survived > $F"], F=marker, ignore_hup=True)
+        ok(until(lambda: holding(box), 8), "25: the run holds")
+        wrapper.send_signal(signal.SIGHUP)
+        res = box.finish(wrapper, 10)
+        ok(res.rc == 0 and slurp(marker).strip() == "survived", "25: a wrapper started with SIGHUP ignored (nohup) leaves the command running through a hangup (rc=%r)" % res.rc)
     finally:
         box.close()
 
@@ -886,6 +958,18 @@ def case_detached_descendants(lock):
         box.close()
 
 
+def stop_outside_lock(box, send):
+    """Send a stop only while holding the queue's flock ourselves: a waiter is then asleep or blocked on the lock, never inside its own locked section,
+    where a stopped process would keep every other caller waiting until the lock times out (the residual the fail-open paragraph of cli.md names)."""
+    box.q.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(box.q / "queue.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        send()
+    finally:
+        os.close(fd)
+
+
 @case("b2.6", "status")
 def case_stopped_and_stuck(lock):
     box = Box("b2.6")
@@ -893,7 +977,7 @@ def case_stopped_and_stuck(lock):
         holder = box.spawn(["--", "sleep", "30"])
         ok(until(lambda: holding(box), 8), "b2.6: the holder holds")
         pgid = box.ticket(box.tickets()[0])["pgid"]
-        os.kill(pgid, signal.SIGSTOP)
+        stop_outside_lock(box, lambda: os.kill(pgid, signal.SIGSTOP))
         time.sleep(0.5)
         run = (status_json(box)["running"] or [{}])[0]
         ok(run.get("stopped") is True, "b2.6: a holder whose child is stopped shows stopped: true, got %r" % run.get("stopped"))
@@ -949,8 +1033,11 @@ def case_inverted_order(lock):
         run_a = box.spawn(["--", "sh", "-c", "echo A-ran > $FA"], FA=fa, **seam)
         time.sleep(5)
         ok(run_a.poll() is None and not fa.exists(), "b2.8: A waits for 5 s without being admitted: the deadlock exists")
+        b_pgid = box.ticket(b_name)["pgid"]
+        res = box.run(["release", ""], timeout=8, **seam)
+        ok(res.rc == 2 and b_name in box.tickets(), "b2.8: release with an empty name changes nothing and exits 2 (rc=%r)" % res.rc)
         res = box.run(["release", b_name], timeout=8, **seam)
-        ok(res.rc == 0 and "kill -INT -" in res.out and "not signalled" in res.out, "b2.8: release exits 0 and prints the pgid and the kill hint (rc=%r, %r)" % (res.rc, res.out))
+        ok(res.rc == 0 and ("kill -INT -%d" % b_pgid) in res.out and "not signalled" in res.out, "b2.8: release exits 0 and prints B's pgid %r and the kill hint (rc=%r, %r)" % (b_pgid, res.rc, res.out))
         res_a = box.finish(run_a, 6)
         ok(res_a.rc == 0 and fa.exists() and res_a.elapsed < 8, "b2.8: A is then admitted (rc=%r)" % res_a.rc)
         ok(not fb.exists(), "b2.8: B was not signalled")
@@ -1010,7 +1097,7 @@ def case_stopped_head(lock):
         ok(until(lambda: holding(box), 8), "b2.11: a holder holds")
         head = box.spawn(["--", "true"])
         ok(wait_queued(box, 2), "b2.11: the head waiter queued")
-        head.send_signal(signal.SIGSTOP)
+        stop_outside_lock(box, lambda: head.send_signal(signal.SIGSTOP))
         time.sleep(0.3)
         head_name = [n for n in box.tickets() if box.ticket(n)["state"] == "waiting"][0]
         marker = box.dir / "second"
@@ -1040,6 +1127,41 @@ def case_no_machine_numbers(lock):
     for needle in ("descvi", "hw.logicalcpu"):
         ok(needle not in source.lower(), "b2.12: the source never names %s" % needle)
     ok("os.cpu_count()" in source and "os.getloadavg()" in source, "b2.12: cores and load come from the OS at run time")
+
+
+@case("b2.13", "admission")
+def case_memory_unreadable(lock):
+    import types
+    real_run, real_sys = lock.subprocess.run, lock.sys
+    calls = []
+
+    def failing(cmd, *a, **k):
+        calls.append(cmd[0])
+        raise FileNotFoundError(cmd[0])
+
+    def junk(cmd, *a, **k):
+        calls.append(cmd[0])
+        return types.SimpleNamespace(stdout=b"not a number\n", returncode=0)
+
+    def level(n):
+        def fn(cmd, *a, **k):
+            calls.append(cmd[0])
+            return types.SimpleNamespace(stdout=b"%d\n" % n, returncode=0)
+        return fn
+
+    try:
+        lock.sys = types.SimpleNamespace(platform="darwin")
+        lock.subprocess.run = failing
+        ok(lock.read_memory_pressure({}) == 1, "b2.13: a sysctl that cannot be run counts as normal")
+        lock.subprocess.run = junk
+        ok(lock.read_memory_pressure({}) == 1, "b2.13: a sysctl that prints junk counts as normal")
+        lock.subprocess.run = level(4)
+        ok(lock.read_memory_pressure({}) == 4, "b2.13: a readable critical level is critical")
+        ok(calls and all(c.endswith("sysctl") for c in calls), "b2.13: the darwin sampler runs sysctl (%r)" % calls[:1])
+        if os.path.exists("/usr/sbin/sysctl"):
+            ok(calls[-1] == "/usr/sbin/sysctl", "b2.13: by its absolute path, so a PATH without /usr/sbin still reads it (%r)" % calls[-1])
+    finally:
+        lock.subprocess.run, lock.sys = real_run, real_sys
 
 
 # ---------------------------------------------------------------------------
@@ -1304,6 +1426,9 @@ def case_trimming(lock):
             per[e["key"]] = per.get(e["key"], 0) + 1
         ok(res.rc == 0 and len(after) <= 20 * 4 and all(n <= 20 for n in per.values()), "b3.10: a history of 2001 lines is rewritten to at most 20 per key (%d lines, %r)" % (len(after), per))
         ok(any(e.get("argv") == ["true"] for e in after), "b3.10: and the run that ended is in it")
+        kept = sorted(e["durationS"] for e in after if e.get("key") == "k0")
+        newest = sorted(i for i in range(2001) if i % 3 == 0)[-20:]
+        ok(kept == newest, "b3.10: what a key keeps is its newest 20, got %r" % kept[:3])
     finally:
         box.close()
 
