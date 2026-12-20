@@ -1831,6 +1831,58 @@ def _section_flow_guard_restart_flags():
         expect_view("the flagged replacement", stage_view(work, fsd_state, "execute"), second, "flow", True)
 
 
+# Section "flow-guard-restart-review": the recovery `guard` prints keeps the review mode of the run it replaces, right after `--slug <s>`: the replaced run's own mode, a run without the key reading as `task`, and only when that run cannot be read the flow's recorded `--review`, and nothing when there is none.
+
+def _section_flow_guard_restart_review():
+    def scenario(tag, flow_flags, first_review, expected, strip_key=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            work = base / f"repo-{tag}"
+            init_repo(work)
+            plan_path = work / f"plan-{tag}.md"
+            write_plan(plan_path, "Approved")
+            fsd_root = work / ".agents" / "kein" / "runs" / "fsd"
+            fsd_state = require_path(must(f"{tag}: starting the fsd run", fsd(work, "start", "--run-root", str(fsd_root), "--slug", tag, "--input", str(plan_path), "--worktree", str(work), *flow_flags)))
+            must(f"{tag}: entering execute", fsd(work, "enter", str(fsd_state), "execute"))
+            runs = work / ".agents" / "kein" / "runs" / "execute"
+            tasks_path = base / f"tasks-{tag}-1.json"
+            tasks_path.write_text(json.dumps([execute_task("task-good", ["README.md"]), execute_task("task-bad", ["AGENTS.md"])]))
+            first = require_path(must(f"{tag}: starting the first execute run", execute(work, "start", "--run-root", str(runs), "--slug", f"{tag}-1", "--kind", "plan", "--input", str(plan_path),
+                                                                                       "--worktree", str(work), "--tasks", str(tasks_path), "--review", first_review)))
+            must(f"{tag}: dispatching task-bad", execute(work, "dispatch", str(first), "task-bad"))
+            if strip_key:
+                held = read_json(first)
+                held.pop("review", None)
+                write(first, held)
+            guard_result = fsd(work, "guard", str(fsd_state))
+            action = json.loads(guard_result.stdout).get("action", "") if guard_result.stdout.strip() else ""
+            if f"--slug <s> --review {expected} --kind plan" not in action:
+                failures.append(f"{tag}: the printed start does not carry `--slug <s> --review {expected} --kind plan`: {action!r}")
+            second = _run_recovery(f"{tag} recovery", work, base, action, first, f"{tag}-2", [execute_task("task-good", ["README.md"])])
+            if second is not None and read_json(second).get("review") != expected:
+                failures.append(f"{tag}: the replacement records review {read_json(second).get('review')!r}, not {expected!r}")
+
+    scenario("review-kept-task", [], "task", "task")
+    scenario("review-kept-final", ["--flags=--review task"], "final", "final")
+    scenario("review-absent-key", [], "task", "task", strip_key=True)
+
+    # The replaced run cannot be read: the flow's own recorded `--review` stands in, and with none nothing is rendered.
+    for tag, flow_flags, expected in (("review-unreadable-flag", ["--flags=--review task"], "task"), ("review-unreadable-none", [], None)):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            work = base / f"repo-{tag}"
+            init_repo(work)
+            plan_path = work / f"plan-{tag}.md"
+            write_plan(plan_path, "Approved")
+            fsd_root = work / ".agents" / "kein" / "runs" / "fsd"
+            fsd_state = require_path(must(f"{tag}: starting the fsd run", fsd(work, "start", "--run-root", str(fsd_root), "--slug", tag, "--input", str(plan_path), "--worktree", str(work), *flow_flags)))
+            action = load_fsd()._guard_action(read_json(fsd_state), work / "no-such-run" / "state.json", fsd_state)
+            if expected is not None and f"--slug <s> --review {expected} --kind plan" not in action:
+                failures.append(f"{tag}: the printed start does not carry `--review {expected}` after --slug <s>: {action!r}")
+            if expected is None and "--review" in action:
+                failures.append(f"{tag}: the printed start carries a --review though neither the run nor the flow holds one: {action!r}")
+
+
 # Section "cancel-cascade": the command sequence `/kein:cancel` prescribes ends every live run of a worktree.
 # A flow with a completed ralplan child and a live execute child, both joined by their pointers, and a live ralplan run that joined nothing: `fsd status` names the execute child, the nonterminal children abort before the fsd run, the unjoined run aborts last, and each reason lands where its workflow records it.
 # The completed receipt is never sent an abort, so its bytes stay as they were, and `check-worktree` finds no occupant afterwards.
@@ -1915,6 +1967,7 @@ SECTIONS = [
     ("flow-resume-from-another-session", (), _section_flow_resume_from_another_session),
     ("flow-guard-restart", (), _section_flow_guard_restart),
     ("flow-guard-restart-flags", (), _section_flow_guard_restart_flags),
+    ("flow-guard-restart-review", (), _section_flow_guard_restart_review),
     ("flow-pin", (), _section_flow_pin),
     ("enter-occupant", (), _section_enter_occupant),
     ("flow-seam-spelling", (), _section_flow_seam_spelling),

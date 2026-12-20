@@ -1,7 +1,7 @@
 ---
 name: execute
 description: Use when a bounded code change or executable implementation plan should be carried through implementation, verification, independent review, correction, and final audit.
-argument-hint: "[plan path or task brief] [--reviewer claude|codex] [--executor claude|codex|lead] [--lead] [--primed] [--max-rounds <n>]"
+argument-hint: "[plan path or task brief] [--reviewer claude|codex] [--executor claude|codex|lead] [--lead] [--primed] [--max-rounds <n>] [--review final|task]"
 ---
 
 # Execute

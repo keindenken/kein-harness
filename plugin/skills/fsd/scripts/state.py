@@ -74,6 +74,7 @@ STAGE_FLAGS = {
     "--executor":   {"execute": ("choice", ("claude", "codex", "lead"))},
     "--primed":     {"ralplan": ("switch",), "execute": ("switch",)},
     "--max-rounds": {"ralplan": ("count",), "execute": ("count",)},
+    "--review":     {"execute": ("choice", ("final", "task"))},
 }
 # alias -> {stage: (flag, value)}; expanded where it is parsed, so stage_flags never holds it.
 STAGE_FLAG_ALIASES = {"--lead": {"ralplan": ("--planner", "lead"), "execute": ("--executor", "lead")}}
@@ -1881,11 +1882,17 @@ def _covers_agents_md(entry: str, worktree_root: Path) -> bool:
 def _guard_action(state: Dict[str, Any], execute_run: Path, state_path: Path) -> str:
     """The recovery `guard` names when it finds a violation in `execute_run`'s own tasks: abort this run and start its replacement, without the offending task, joined into one Bash call with `&&` so no reader ever observes the run aborted with no replacement yet. Chaining the two commands into a single tool call is what actually closes the abort-to-replacement window this action opens: `PostToolUse`/`PreToolUse`/`Stop` fire around whole tool calls, never in the middle of one shell line, so nothing reads fsd's own state between the abort landing and the replacement's start. The replacement joins this flow by the pointer its own `execute start` writes when its run directory sits beside this flow's fsd directory, so no separate `attach` step is named here at all.
     The `--input` names the actual plan this flow is executing (`_plan_of_flow`) rather than a `<plan|brief>` placeholder: this flow always executes a plan, and a `--kind brief` replacement writes no pointer, so it would never join. When the plan cannot be read (should not happen once `guard` has already read a real ledger, but guarded against regardless), a placeholder names what the lead must supply instead of a guess. `--worktree` is likewise the run's own actual worktree rather than a placeholder: `execute start` requires it, so the printed command would fail as given without it. The abort half is `ocs state execute abort <execute_run> --reason <text>`: `execute abort` builds the aborted receipt from the run's saved state alone and stamps `aborted_at` itself, so there is no candidate file and no placeholder for one. Its first argument is `execute_run` itself -- the very state.json `guard` already read to find the violation, and so already knows without asking the lead to name it. The reason says what happened: a task scope meets AGENTS.md, and the run is replaced by one without that task. Of the substituted values, these four -- `execute_run`, the reason, the plan reference, and the worktree -- are `shlex.quote`d so the line still runs as printed when any of their paths holds a space; the angle-bracket placeholders the lead still has to fill in (`<runs/execute>`, `<s>`, and the rest) are left bare, since they are not values this substitutes at all.
-    It also renders `--primed`, `--max-rounds <n>` and `--executor lead` from `stage_flags["execute"]` after `--worktree`; the count is a validated int and goes in unquoted."""
+    It also renders `--primed`, `--max-rounds <n>` and `--executor lead` from `stage_flags["execute"]` after `--worktree`; the count is a validated int and goes in unquoted. ` --review <value>` follows `--slug <s>`: the value is the review mode of the run being replaced (`_review_mode` of `execute_run`'s state, so a run without the key reads `task`, as its absence does everywhere), so the replacement records the mode the run it replaces had. Only when that state cannot be read is the value the flow's own `stage_flags["execute"]["--review"]`, and when that holds none either nothing is rendered."""
     plan_reference = _plan_of_flow(state, state_path)
     abort_reason = "a task scope meets AGENTS.md, so this run is aborted and replaced by one without that task"
     plan_argument = shlex.quote(plan_reference) if plan_reference is not None else "<the plan this flow executes>"
     execute_flags = (state.get("stage_flags") or {}).get("execute", {})
+    replaced = _read_child(execute_run)
+    if isinstance(replaced, dict):
+        review_value = _execute._review_mode(replaced)
+    else:
+        review_value = execute_flags.get("--review")
+    review_argument = f" --review {review_value}" if review_value in {"final", "task"} else ""
     start_flags = (" --primed" if execute_flags.get("--primed") else "") + (f" --max-rounds {execute_flags['--max-rounds']}" if "--max-rounds" in execute_flags else "") + (" --executor lead" if execute_flags.get("--executor") == "lead" else "")
     return (
         "if every offending task is still pending or parked, `ocs state execute withdraw "
@@ -1896,7 +1903,7 @@ def _guard_action(state: Dict[str, Any], execute_run: Path, state_path: Path) ->
         "refusing. The fix is to abort this execute run and start its replacement, without the offending "
         "task, in the same Bash tool call, joined with && so no hook ever observes the run aborted with "
         f"no replacement yet: ocs state execute abort {shlex.quote(str(execute_run))} --reason {shlex.quote(abort_reason)} && "
-        "ocs state execute start --run-root <runs/execute> --slug <s> --kind plan --input "
+        f"ocs state execute start --run-root <runs/execute> --slug <s>{review_argument} --kind plan --input "
         f"{plan_argument} --worktree {shlex.quote(state['worktree'])}{start_flags} --tasks <replacement-tasks-ledger.json, "
         "without the offending task>. The replacement joins this flow on its own when its run directory sits "
         "beside this flow's fsd directory -- no attach step is needed. If the run cannot be restarted, close will keep "

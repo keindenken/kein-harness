@@ -15,7 +15,7 @@ Needs: `ocs` on PATH and a live run in this worktree; with none it says `nothing
 
 What it does: carries an idea, approved requirements or an approved plan through interview, ralplan and execute to an audited change, asking nothing after the interview's approval; every decision it could not take safely arrives in its final message.
 Reach for it when: you want to take part once at the front and once at the end and let the stages run in between.
-Arguments: `<idea | requirements path | plan path> [--reviewer claude|codex] [--planner codex|lead] [--executor claude|codex|lead] [--lead] [--primed] [--max-rounds <n>] [--ralplan '<flags>'] [--execute '<flags>']`
+Arguments: `<idea | requirements path | plan path> [--reviewer claude|codex] [--planner codex|lead] [--executor claude|codex|lead] [--lead] [--primed] [--max-rounds <n>] [--review final|task] [--ralplan '<flags>'] [--execute '<flags>']`
 Needs: `ocs` on PATH; a new run needs no other open fsd run in the worktree, and typing `/kein:fsd` while one is open resumes or continues it; the Codex CLI only when you ask for codex.
 
 ## generate-verify-skill

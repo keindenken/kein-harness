@@ -6564,6 +6564,12 @@ def _section_stage_flags_start():
         _sf_expect("--lead on a plan input", base, str(approved_plan), {"execute": {"--executor": "lead"}}, flags="--lead",
                    notices=("fsd: --planner lead dropped: only ralplan takes it, and this run skips ralplan",))
 
+        # `--review` is execute's alone: a shared one reaches only execute, an execute override takes it, ralplan refuses it, and a value other than final or task is refused.
+        _sf_expect("--review on the command line", base, str(plain_requirements), {"execute": {"--review": "task"}}, flags="--review task")
+        _sf_expect("--review final in an execute override", base, str(plain_requirements), {"execute": {"--review": "final"}}, flags="--execute '--review final'")
+        _sf_refuse("--review given to ralplan", base, str(plain_requirements), "ralplan does not take --review", flags="--ralplan '--review task'")
+        _sf_refuse("a review mode other than final or task", base, str(plain_requirements), "'x' is not one of final, task", flags="--review x")
+
         # The full precedence over a document whose line is a shared flag plus an override.
         override_document = base / "req-override.md"
         _sf_requirements(override_document, line="--reviewer codex --ralplan '--reviewer claude,codex'")
