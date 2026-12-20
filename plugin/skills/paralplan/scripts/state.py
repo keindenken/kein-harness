@@ -39,7 +39,10 @@ INPUT_FIELDS = frozenset({"reference", "summary"})
 PLANNER_FIELDS = frozenset({"kind", "handle"})
 PLANNER_KINDS = frozenset({"agent", "codex", "lead"})
 TOSS_FIELDS = frozenset({"worktree", "branch", "base_commit", "handle", "review_sha256", "scopes", "owner_ruling", "tossed_at"})
+# `overlaps` and `verified` are optional on read so a board written before they existed still loads: absent means no overlaps and nothing recorded.
+TOSS_OPTIONAL = frozenset({"overlaps"})
 MERGED_FIELDS = frozenset({"commit", "at"})
+MERGED_OPTIONAL = frozenset({"verified"})
 DROPPED_FIELDS = frozenset({"reason", "at"})
 QUESTION_FIELDS = frozenset({"id", "slug", "text", "asked_at", "answer", "answered_at", "delivered_at"})
 SLUG_PATTERN = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -53,7 +56,7 @@ _SKILLS_ROOT = Path(__file__).resolve().parents[2]
 _LIBEXEC = Path(__file__).resolve().parents[3] / "libexec"
 STATE_DIR_SCRIPT = _LIBEXEC / "ocs-state-dir"
 TOSS_SCRIPT = _SKILLS_ROOT / "toss" / "scripts" / "toss.sh"
-# The exit codes of the toss gate: 2 for a refusal about the slot, approval, commit or handle, 3 for a scope or footprint the owner has to rule on; toss.sh's own code otherwise.
+# The exit codes of the toss gate: 2 for a refusal about the slot, approval, commit or handle, 3 for a scope line or execute state that cannot be read, which the owner has to rule on; toss.sh's own code otherwise.
 EXIT_INPUT = 2
 EXIT_OVERLAP = 3
 # What an execute run writes under a worktree is its own ledger and never part of what it changed.
@@ -135,7 +138,7 @@ def _validate_planner(label: str, value: Any) -> List[str]:
 def _validate_toss(label: str, value: Any) -> List[str]:
     if value is None:
         return []
-    errors = _exact_keys(label, value, TOSS_FIELDS)
+    errors = _exact_keys(label, value, TOSS_FIELDS - TOSS_OPTIONAL, TOSS_OPTIONAL)
     if errors:
         return errors
     for key in ("worktree", "branch", "handle"):
@@ -152,6 +155,9 @@ def _validate_toss(label: str, value: Any) -> List[str]:
         errors.append(f"{label} scopes must be a list of non-empty strings")
     if value["owner_ruling"] is not None and not _text(value["owner_ruling"]):
         errors.append(f"{label} owner_ruling must be null or the owner's words")
+    overlaps = value.get("overlaps", [])
+    if not isinstance(overlaps, list) or not all(_text(item) for item in overlaps):
+        errors.append(f"{label} overlaps must be a list of non-empty strings")
     if not _valid_timestamp(value["tossed_at"]):
         errors.append(f"{label} tossed_at must be a timezone-aware timestamp")
     return errors
@@ -160,9 +166,11 @@ def _validate_toss(label: str, value: Any) -> List[str]:
 def _validate_merged(label: str, value: Any) -> List[str]:
     if value is None:
         return []
-    errors = _exact_keys(label, value, MERGED_FIELDS)
+    errors = _exact_keys(label, value, MERGED_FIELDS, MERGED_OPTIONAL)
     if errors:
         return errors
+    if "verified" in value and not _text(value["verified"]):
+        errors.append(f"{label} verified must be what was re-run on the merged tree")
     if not isinstance(value["commit"], str) or COMMIT_PATTERN.fullmatch(value["commit"]) is None:
         errors.append(f"{label} commit must be a full commit id")
     if not _valid_timestamp(value["at"]):
@@ -1132,16 +1140,20 @@ def _toss(board: Path, slug: str, owner_ruling: Optional[str], model: Optional[s
         raise Refusal(f"{plan} cannot be read ({error})", EXIT_INPUT)
     if not seen:
         problems.append("the plan has no scope line")
-    # 5. No scope meets the footprint of anything executing. It is computed even when step 4 stopped, so that one refusal shows everything a single ruling would override.
+    # 5. A scope that meets the footprint of anything executing is a warning, not a refusal: two plans that touch the same files can still merge, and `merged` asks for a re-run on the merged tree. What cannot be read is different, since there the overlap is unknown, not known to merge. It is computed even when step 4 stopped, so that one refusal shows everything a single ruling would override.
     sources, unreadable = _executing_footprints(state, checkout)
     refusals = [f"{slug} {problem}" for problem in problems]
     refusals += [f"{slug} cannot rule out an overlap: {item}" for item in unreadable]
+    overlaps: List[str] = []
     for task, entry in entries:
         for label, paths in sources:
             for other in paths:
                 if _execute._scopes_collide(entry, other):
-                    refusals.append(f"{slug} {task} {entry} meets {label} {other}")
+                    overlaps.append(f"{slug} {task} {entry} meets {label} {other}")
+    overlaps = list(dict.fromkeys(overlaps))
     refusals = list(dict.fromkeys(refusals))
+    for line in overlaps:
+        _notice(f"warning: {line}")
     if refusals and owner_ruling is None:
         raise Refusal("\n".join(refusals), EXIT_OVERLAP)
     for line in refusals:
@@ -1178,6 +1190,7 @@ def _toss(board: Path, slug: str, owner_ruling: Optional[str], model: Optional[s
         "review_sha256": _ralplan.review_sha256(plan),
         "scopes": scopes,
         "owner_ruling": owner_ruling,
+        "overlaps": overlaps,
         "tossed_at": _now(),
     }
 
@@ -1188,7 +1201,7 @@ def _toss(board: Path, slug: str, owner_ruling: Optional[str], model: Optional[s
     return _mutate(board, mutate)
 
 
-def merged(board: Path, slug: str, commit: Optional[str]) -> str:
+def merged(board: Path, slug: str, commit: Optional[str], verified: Optional[str] = None) -> str:
     state = _load_board(board)
     checkout = Path(state["worktree"])
     slot = _slot(state, slug)
@@ -1199,6 +1212,8 @@ def merged(board: Path, slug: str, commit: Optional[str]) -> str:
         raise ValueError(f"slot {slug} is already merged")
     if slot["dropped"] is not None:
         raise ValueError(f"slot {slug} is dropped")
+    if verified is not None and not verified.strip():
+        raise Refusal("--verified is empty", EXIT_INPUT)
     code, tip, _ = _git(checkout, "rev-parse", "--verify", "--quiet", f"refs/heads/{toss_record['branch']}^{{commit}}")
     if code != 0:
         raise ValueError(f"branch {toss_record['branch']} does not exist")
@@ -1235,8 +1250,16 @@ def merged(board: Path, slug: str, commit: Optional[str]) -> str:
         if branch_paths and not branch_paths & {item for item in commit_out.split("\0") if item}:
             raise ValueError(f"{commit} changes none of the files branch {toss_record['branch']} changed since base_commit, so it does not carry that branch")
 
+    # Last, so a merge that is wrong in itself is refused for that first. A slot tossed over an overlap was written beside plans whose footprint it shares, and nothing but a re-run on the merged tree shows the two still hold together.
+    overlaps = toss_record.get("overlaps", [])
+    if overlaps and verified is None:
+        raise Refusal(f"slot {slug} was tossed over an overlap, so merging it needs --verified <what was re-run on the merged tree, and that it passed>:\n" + "\n".join(overlaps), EXIT_INPUT)
+
     def mutate(candidate: Dict[str, Any]) -> str:
-        _slot(candidate, slug)["merged"] = {"commit": recorded, "at": _now()}
+        record: Dict[str, Any] = {"commit": recorded, "at": _now()}
+        if verified is not None:
+            record["verified"] = verified
+        _slot(candidate, slug)["merged"] = record
         return f"{slug} merged commit={recorded}"
 
     return _mutate(board, mutate)
@@ -1299,12 +1322,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     toss_parser = commands.add_parser("toss", help="toss an approved plan to execute in a new worktree, once the gate passes")
     operands(toss_parser, "[board] <slug>")
-    toss_parser.add_argument("--owner-ruling", default=None, dest="owner_ruling", help="the owner's words ruling on what the gate stopped on, stored on this toss only")
+    toss_parser.add_argument("--owner-ruling", default=None, dest="owner_ruling", help="the owner's words ruling on a scope line or execute state the gate could not read, stored on this toss only")
     toss_parser.add_argument("--model", default=None, help="the session's model[:effort], passed to toss.sh")
 
     merged_parser = commands.add_parser("merged", help="record that a tossed slot's branch is in this checkout's history")
     operands(merged_parser, "[board] <slug>")
     merged_parser.add_argument("--commit", default=None, help="for a squash merge, the commit on this branch that carries it")
+    merged_parser.add_argument("--verified", default=None, help="what was re-run on the merged tree and that it passed; required for a slot tossed over an overlap")
 
     drop_parser = commands.add_parser("drop", help="take a slot off the board, tossed or not, unless it merged")
     operands(drop_parser, "[board] <slug>")
@@ -1362,7 +1386,7 @@ def _run(args: argparse.Namespace) -> int:
     elif command == "toss":
         print(toss(board, target, args.owner_ruling, args.model))
     elif command == "merged":
-        print(merged(board, target, args.commit))
+        print(merged(board, target, args.commit, args.verified))
     else:
         print(drop(board, target, args.reason))
     return 0

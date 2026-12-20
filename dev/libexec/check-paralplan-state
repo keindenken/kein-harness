@@ -697,6 +697,30 @@ def refused(env, label, slug, code, *needles, extra=None, args=()):
     return result
 
 
+def warned(env, label, slug, *needles, args=(), exact=None):
+    """A toss that goes through over an overlap: exit 0, every needle printed as a `warning:` line and recorded in `toss.overlaps`, and, when `exact` is given, nothing else recorded."""
+    result = must(label, env.pl("toss", slug, *args))
+    recorded = slot_of(env, slug)["toss"]["overlaps"]
+    for needle in needles:
+        if not any(line.startswith("warning: ") and needle in line for line in result.stderr.splitlines()):
+            fail(f"{label}: stderr {result.stderr.strip()!r} holds no `warning: ` line with {needle!r}")
+        if not any(needle in line for line in recorded):
+            fail(f"{label}: toss.overlaps {recorded!r} holds nothing with {needle!r}")
+    if exact is not None and recorded != exact:
+        fail(f"{label}: toss.overlaps is {recorded!r}, expected {exact!r}")
+    if "owner ruling over" in result.stderr:
+        fail(f"{label}: an overlap was printed as something a ruling overrode: {result.stderr.strip()!r}")
+    return result
+
+
+def clear(env, label, slug):
+    """A toss that meets nothing: no warning, and an empty `toss.overlaps`."""
+    result = must(label, env.pl("toss", slug))
+    if "warning:" in result.stderr or slot_of(env, slug)["toss"]["overlaps"] != []:
+        fail(f"{label}: warned or recorded an overlap: {result.stderr.strip()!r} {slot_of(env, slug)['toss']['overlaps']!r}")
+    return result
+
+
 def section_toss_approval():
     env = Env("toss-approval")
     must("start", env.pl("start", "--slug", "sprint"))
@@ -779,7 +803,7 @@ def section_toss_basic():
     wanted = str(env.wts / "first")
     if result.stdout.strip() != f"first tossed worktree={wanted} handle=term_first":
         fail(f"toss printed {result.stdout.strip()!r}")
-    expected = {"worktree": wanted, "branch": "first", "base_commit": head, "handle": "term_first", "scopes": ["plugin/x/y.py"], "owner_ruling": None, "review_sha256": review_hash(first)}
+    expected = {"worktree": wanted, "branch": "first", "base_commit": head, "handle": "term_first", "scopes": ["plugin/x/y.py"], "owner_ruling": None, "overlaps": [], "review_sha256": review_hash(first)}
     for key, value in expected.items():
         if record[key] != value:
             fail(f"the toss record holds {key}={record[key]!r}, expected {value!r}")
@@ -791,18 +815,24 @@ def section_toss_basic():
         fail(f"toss tidied terminals with {env.tidy_calls()}, expected a list and a close of the two blank tabs only")
     expect("toss of a slot already tossed", env.pl("toss", "first"), 2, stderr="already tossed")
 
-    # An overlap stops the toss, the owner's ruling lets one toss through, and the ruling does not carry to the next.
+    # An overlap warns and the toss goes through, with the collision on the board; a ruling is optional, stored on that one toss, and does not carry to the next.
     planned(env, "second", "- **scope:** `plugin/x/`")
     planned(env, "third", "- **scope:** `plugin/x/y.py`")
-    result = refused(env, "an overlapping toss with no ruling", "second", 3, "second T1 plugin/x/ meets first plugin/x/y.py")
-    if result.stdout.strip():
-        fail("a refused toss printed on stdout")
-    must("toss with a ruling", env.pl("toss", "second", "--owner-ruling", "go"))
-    if slot_of(env, "second")["toss"]["owner_ruling"] != "go":
+    result = warned(env, "an overlapping toss with no ruling", "second", "second T1 plugin/x/ meets first plugin/x/y.py", exact=["second T1 plugin/x/ meets first plugin/x/y.py"])
+    if result.stdout.strip() != f"second tossed worktree={env.wts / 'second'} handle=term_second":
+        fail(f"an overlapping toss printed {result.stdout.strip()!r}")
+    if slot_of(env, "second")["toss"]["owner_ruling"] is not None:
+        fail("a toss with no ruling stored one")
+    warned(env, "an overlapping toss with a ruling", "third", "third T1 plugin/x/y.py meets first plugin/x/y.py", "third T1 plugin/x/y.py meets second plugin/x/", args=("--owner-ruling", "go"))
+    if slot_of(env, "third")["toss"]["owner_ruling"] != "go":
         fail("the owner's ruling was not stored on its toss")
-    refused(env, "a third overlapping toss with no ruling", "third", 3, "third T1 plugin/x/y.py meets first plugin/x/y.py", "third T1 plugin/x/y.py meets second plugin/x/")
-    if slot_of(env, "first")["toss"]["owner_ruling"] is not None:
-        fail("a ruling reached another toss")
+    if slot_of(env, "second")["toss"]["owner_ruling"] is not None or slot_of(env, "first")["toss"]["overlaps"] != []:
+        fail("a ruling or an overlap reached another toss")
+    # A board written before `overlaps` existed still loads, and reads as no overlaps.
+    board = read(env.board())
+    del board["slots"][0]["toss"]["overlaps"]
+    env.board().write_text(json.dumps(board))
+    must("status over a toss with no overlaps key", env.pl("status"))
 
 
 def section_toss_disjoint():
@@ -816,7 +846,8 @@ def section_toss_disjoint():
     tossed(env, "other")
     if slot_of(env, "other")["toss"]["scopes"] != ["plugin/xy.py", "plugin/zz.py"]:
         fail(f"`Scope: ...` was read as {slot_of(env, 'other')['toss']['scopes']}")
-    refused(env, "a toss scoped to the whole tree", "whole", 3, "whole T1 . meets first plugin/x/", "whole T1 . meets other plugin/xy.py")
+    warned(env, "a toss scoped to the whole tree", "whole", "whole T1 . meets first plugin/x/", "whole T1 . meets other plugin/xy.py")
+    must("drop the toss scoped to the whole tree", env.pl("drop", "whole", "--reason", "check"))
 
     # Scope lines: the shapes that read and the ones that stop the gate naming their task.
     module = load_module()
@@ -833,7 +864,7 @@ def section_toss_disjoint():
     planned(env, "parent", "- **scope:** `lib/../etc/a.py`")
     refused(env, "an absolute scope entry", "absolute", 3, "absolute path")
     refused(env, "a scope entry with a .. part", "parent", 3, ".. part")
-    # A step-4 refusal also shows what step 5 found, so one ruling covers everything it overrides.
+    # A step-4 refusal also prints the overlaps step 5 found, as warnings, so one refusal shows everything about the toss.
     planned(env, "both", body=scoped("T1", "- **scope:** `plugin/x/z.py`\n- **scope:** `src/*.py`"))
     refused(env, "a glob beside an overlap", "both", 3, "both T1 scope entry 'src/*.py' has glob characters", "both T1 plugin/x/z.py meets first plugin/x/")
     refused(env, "a scope line with a glob", "glob", 3, "glob T1 scope entry 'src/*.py' has glob characters")
@@ -846,33 +877,37 @@ def section_toss_disjoint():
     if slot_of(env, "none")["toss"]["scopes"] != ["."]:
         fail(f"a plan with no scope line recorded {slot_of(env, 'none')['toss']['scopes']}, expected the whole tree")
     planned(env, "later", "- **scope:** `elsewhere/z.py`")
-    refused(env, "a toss beside a slot of unknown scope", "later", 3, "later T1 elsewhere/z.py meets none .")
+    warned(env, "a toss beside a slot of unknown scope", "later", "later T1 elsewhere/z.py meets none .")
     must("drop the slot of unknown scope", env.pl("drop", "none", "--reason", "check"))
-    must("the same toss once that slot is dropped", env.pl("toss", "later"))
+    planned(env, "after", "- **scope:** `elsewhere/y.py`")
+    clear(env, "a toss once the slot of unknown scope is dropped", "after")
 
 
 def section_toss_footprints():
     env = Env("toss-footprints")
     must("start", env.pl("start", "--slug", "sprint"))
     planned(env, "first", "- **scope:** `a/only.py`")
-    for name, line in (("docs", "- **scope:** `docs/`"), ("docsc", "- **scope:** `docs/c.md`"), ("zed", "- **scope:** `zed/z.py`"), ("shape", "- **scope:** `shape/x.py`"), ("c1", "- **scope:** `c1/x.py`"), ("c2", "- **scope:** `c2/x.py`")):
+    for name, line in (("docs", "- **scope:** `docs/`"), ("docsb", "- **scope:** `docs/`"), ("docsc", "- **scope:** `docs/c.md`"), ("zed", "- **scope:** `zed/z.py`"), ("shape", "- **scope:** `shape/x.py`"), ("c1", "- **scope:** `c1/x.py`"), ("c2", "- **scope:** `c2/x.py`")):
         planned(env, name, line)
     tossed(env, "first")
     worktree = worktree_of(env, "first")
     # A task appended to the live ledger of the executing run.
     write_ledger(worktree, "260101-000000-run", "active", ["docs/a.md"])
-    refused(env, "a plan over a live ledger scope", "docs", 3, "docs T1 docs/ meets first docs/a.md")
+    warned(env, "a plan over a live ledger scope", "docs", "docs T1 docs/ meets first docs/a.md")
+    must("drop it", env.pl("drop", "docs", "--reason", "check"))
     # The completed window: the receipt keeps no scope, and only the branch diff still shows what the run wrote.
     write_ledger(worktree, "260101-000000-run", "completed")
     (worktree / "docs").mkdir()
     (worktree / "docs" / "b.md").write_text("b\n")
     env.commit(worktree / "docs" / "b.md", cwd=worktree)
-    result = refused(env, "a plan over a committed file of a completed run", "docs", 3, "docs T1 docs/ meets first docs/b.md")
+    result = warned(env, "a plan over a committed file of a completed run", "docsb", "docsb T1 docs/ meets first docs/b.md")
+    must("drop it", env.pl("drop", "docsb", "--reason", "check"))
     if "docs/a.md" in result.stderr:
         fail("a closed run's ledger scope still counted")
     # An uncommitted file in the worktree.
     (worktree / "docs" / "c.md").write_text("c\n")
-    refused(env, "a plan over an uncommitted file", "docsc", 3, "docsc T1 docs/c.md meets first docs/c.md")
+    warned(env, "a plan over an uncommitted file", "docsc", "docsc T1 docs/c.md meets first docs/c.md")
+    must("drop it", env.pl("drop", "docsc", "--reason", "check"))
     # A ledger that parses but whose task scopes cannot be read hides what it holds as much as one that does not parse.
     for label, raw in (("tasks that are not a list", {"workflow": "execute", "lifecycle": "active", "tasks": "x"}), ("a task with no scope", {"workflow": "execute", "lifecycle": "active", "tasks": [{"id": "t1"}]})):
         shape = write_ledger(worktree, "260101-000002-shape", "active", raw=json.dumps(raw))
@@ -924,7 +959,6 @@ def section_toss_merge():
     tossed(env, "first")
     base = slot_of(env, "first")["toss"]["base_commit"]
     worktree = worktree_of(env, "first")
-    refused(env, "a toss over an executing slot", "second", 3, "meets first m/a.py")
     expect("merged on a slot never tossed", env.pl("merged", "second"), 1, stderr="never tossed")
     expect("merged on a branch with no commit beyond base_commit", env.pl("merged", "first"), 1, stderr="no commit beyond")
     (worktree / "m" / "a.py").write_text("a\n")
@@ -937,7 +971,8 @@ def section_toss_merge():
     expect("merged --commit that names nothing", env.pl("merged", "first", "--commit", "nonesuch"), 1)
     if slot_of(env, "first")["merged"] is not None:
         fail("a refused merged recorded a merge")
-    refused(env, "a toss after only refused merges", "second", 3, "meets first m/a.py")
+    # Refused merges leave first executing, so a toss over it still meets it.
+    warned(env, "a toss after only refused merges", "second", "second T1 m/ meets first m/a.py", exact=["second T1 m/ meets first m/a.py"])
     env.git("merge", "--no-edit", "first")
     # A run still in flight in the worktree keeps the slot executing, merged branch or not.
     ledger = write_ledger(worktree, "260101-000000-run", "active", ["m/a.py"])
@@ -945,23 +980,24 @@ def section_toss_merge():
     if slot_of(env, "first")["merged"] is not None:
         fail("merged over a live execute run recorded a merge")
     ledger.unlink()
+    # A slot tossed over nothing needs no --verified, and stores none it was not given.
     merged_line = must("merged", env.pl("merged", "first")).stdout.strip()
-    if slot_of(env, "first")["merged"]["commit"] != tip or merged_line != f"first merged commit={tip}":
+    if slot_of(env, "first")["merged"]["commit"] != tip or merged_line != f"first merged commit={tip}" or "verified" in slot_of(env, "first")["merged"]:
         fail(f"merged recorded {slot_of(env, 'first')['merged']} and printed {merged_line!r}")
     expect("merged twice", env.pl("merged", "first"), 1, stderr="already merged")
-    calls = env.calls()
     expect("toss of a merged slot", env.pl("toss", "first"), 2, stderr="already merged")
-    tossed(env, "second")
-    # Dropping a tossed slot also takes it out of the executing set.
-    refused(env, "a toss over the second executing slot", "third", 3, "third T1 m/q.py meets second m/")
+    # Merged first no longer executes, so a toss over second alone warns of second only.
+    warned(env, "a toss over the second executing slot", "third", "third T1 m/q.py meets second m/", exact=["third T1 m/q.py meets second m/"])
+    calls = env.calls()
     must("drop a tossed slot", env.pl("drop", "second", "--reason", "abandoned"))
     expect("toss of a dropped slot", env.pl("toss", "second"), 2, stderr="already dropped")
     # A dropped slot stops counting as executing (D6, D3), run in its worktree or not: its worktree is not compared as an outside one either.
     write_ledger(worktree_of(env, "second"), "260101-000000-dropped", "active", ["m/q.py"])
-    if len(env.calls()) != len(calls) + 3:
+    if env.calls() != calls:
         fail(f"a toss of a merged or dropped slot reached orca: {env.calls()[len(calls):]}")
-    tossed(env, "third")
-    # A squash merge is named by the commit that carries it.
+    planned(env, "fourth", "- **scope:** `m/r.py`")
+    clear(env, "a toss beside only a dropped slot", "fourth")
+    # A slot tossed over an overlap is merged only with what was re-run on the merged tree; a squash merge is named by the commit that carries it.
     third_tree = worktree_of(env, "third")
     (third_tree / "m").mkdir(exist_ok=True)
     (third_tree / "m" / "q.py").write_text("q\n")
@@ -970,16 +1006,23 @@ def section_toss_merge():
     env.git("commit", "-qm", "squash third")
     squash = env.git("rev-parse", "HEAD")
     expect("merged on a squashed branch with no --commit", env.pl("merged", "third"), 1, stderr="not an ancestor")
-    must("merged --commit", env.pl("merged", "third", "--commit", squash))
-    if slot_of(env, "third")["merged"]["commit"] != squash:
-        fail("merged --commit did not record the squash commit")
+    refusal = expect("merged --commit over an overlap with no --verified", env.pl("merged", "third", "--commit", squash), 2, stderr="--verified")
+    if "third T1 m/q.py meets second m/" not in refusal.stderr:
+        fail(f"the refusal did not name the overlap: {refusal.stderr.strip()!r}")
+    expect("merged --commit over an overlap with an empty --verified", env.pl("merged", "third", "--commit", squash, "--verified", "  "), 2, stderr="--verified is empty")
+    if slot_of(env, "third")["merged"] is not None:
+        fail("a refused merged recorded a merge")
+    must("merged --commit with --verified", env.pl("merged", "third", "--commit", squash, "--verified", "ran m/ tests on the merged tree, all passed"))
+    if slot_of(env, "third")["merged"]["commit"] != squash or slot_of(env, "third")["merged"]["verified"] != "ran m/ tests on the merged tree, all passed":
+        fail(f"merged --commit --verified recorded {slot_of(env, 'third')['merged']}")
+    must("drop the plain slot", env.pl("drop", "fourth", "--reason", "check"))
     must("close", env.pl("close"))
 
 
 def section_toss_outside():
     env = Env("toss-outside")
     must("start", env.pl("start", "--slug", "sprint"))
-    for name, line in (("self", "- **scope:** `self/f.py`"), ("p", "- **scope:** `lib/z.py`"), ("d", "- **scope:** `lib/dirty.py`")):
+    for name, line in (("self", "- **scope:** `self/f.py`"), ("pa", "- **scope:** `lib/z.py`"), ("pb", "- **scope:** `lib/z.py`"), ("p", "- **scope:** `lib/z.py`"), ("d", "- **scope:** `lib/dirty.py`")):
         planned(env, name, line)
     # The checkout's own live ledger and a worktree holding only an fsd run are no one else's execution.
     write_ledger(env.repo, "260101-000000-self", "active", ["self/"])
@@ -998,20 +1041,20 @@ def section_toss_outside():
     outside = env.base / "outside"
     env.git("worktree", "add", "-q", "-b", "outside", str(outside))
     write_ledger(outside, "260101-000000-out", "active", ["lib/"])
-    refused(env, "a toss beside a worktree on no slot", "p", 3, f"p T1 lib/z.py meets {os.path.realpath(outside)} lib/")
+    warned(env, "a toss beside a worktree on no slot", "pa", f"pa T1 lib/z.py meets {os.path.realpath(outside)} lib/")
+    must("drop it", env.pl("drop", "pa", "--reason", "check"))
     # Its run closes with a commit not yet merged: still executing, and the branch diff shows what it wrote.
     write_ledger(outside, "260101-000000-out", "completed")
     (outside / "lib").mkdir()
     (outside / "lib" / "z.py").write_text("z\n")
     env.commit(outside / "lib" / "z.py", cwd=outside)
-    refused(env, "a toss beside an unmerged completed run", "p", 3, f"meets {os.path.realpath(outside)} lib/z.py")
+    warned(env, "a toss beside an unmerged completed run", "pb", f"meets {os.path.realpath(outside)} lib/z.py")
+    must("drop it", env.pl("drop", "pb", "--reason", "check"))
     env.git("merge", "--no-edit", "outside")
     # A merged run's worktree with a file of its own still written in it: a completed run no longer executes, so the file does not count.
     (outside / "lib" / "dirty.py").write_text("d\n")
-    must("the same plan once the branch is merged", env.pl("toss", "p"))
-    must("a plan over a dirty file of a completed, merged run", env.pl("toss", "d"))
-    if slot_of(env, "p")["toss"]["owner_ruling"] is not None:
-        fail("the toss after the merge needed a ruling")
+    clear(env, "the same plan once the branch is merged", "p")
+    clear(env, "a plan over a dirty file of a completed, merged run", "d")
 
 
 def section_toss_behind():
@@ -1026,7 +1069,7 @@ def section_toss_behind():
     expect("merged on a branch behind its base_commit", env.pl("merged", "first"), 1, stderr="no commit beyond")
     if slot_of(env, "first")["merged"] is not None:
         fail("a tip behind base_commit was recorded as a merge")
-    refused(env, "a toss after a refused merge of a branch behind its base", "second", 3, "meets first m/a.py")
+    warned(env, "a toss after a refused merge of a branch behind its base", "second", "meets first m/a.py")
 
 
 def section_toss_sibling():
@@ -1049,7 +1092,7 @@ def section_toss_sibling():
     expect("merged --commit a sibling slot's own commit", env.pl("merged", "b", "--commit", env.git("rev-parse", "a")), 1, stderr="does not carry")
     if slot_of(env, "b")["merged"] is not None:
         fail("a sibling's commit was recorded as the merge of another slot")
-    refused(env, "a toss over a slot whose merge named a sibling's commit", "c", 3, "c T1 m/ meets b m/b.py")
+    warned(env, "a toss over a slot whose merge named a sibling's commit", "c", "c T1 m/ meets b m/b.py")
     # A squash commit that does carry the branch is accepted.
     env.git("merge", "--squash", "b")
     env.git("commit", "-qm", "squash b")
@@ -1072,10 +1115,10 @@ def section_toss_renames():
     env.git("mv", "lib/old.py", "src/new.py", cwd=worktree)
     env.git("commit", "-qm", "rename", cwd=worktree)
     # Both sides of a rename are in the footprint, not only the destination.
-    refused(env, "a plan scoped to the path a slot renamed away", "second", 3, "second T1 lib/old.py meets first lib/old.py")
+    warned(env, "a plan scoped to the path a slot renamed away", "second", "second T1 lib/old.py meets first lib/old.py")
     # An uncommitted rename shows both paths in `git status`.
     env.git("mv", "lib/staged.py", "src/staged.py", cwd=worktree)
-    refused(env, "a plan scoped to the path a slot renamed away and has not committed", "third", 3, "third T1 lib/staged.py meets first lib/staged.py")
+    warned(env, "a plan scoped to the path a slot renamed away and has not committed", "third", "third T1 lib/staged.py meets first lib/staged.py")
 
 
 def section_toss_agents():
@@ -1093,7 +1136,7 @@ def section_toss_agents():
     # A real file under `.agents/` that the slot changed still counts.
     (worktree / ".agents" / "kein" / "requirements").mkdir(parents=True)
     (worktree / ".agents" / "kein" / "requirements" / "r.md").write_text("r\n")
-    refused(env, "a plan over a real path under .agents/ the slot changed", "narrow", 3, "narrow T1 .agents/kein/requirements/ meets first .agents/kein/requirements/r.md")
+    warned(env, "a plan over a real path under .agents/ the slot changed", "narrow", "narrow T1 .agents/kein/requirements/ meets first .agents/kein/requirements/r.md")
 
 
 def section_toss_unreadable():
@@ -1139,6 +1182,7 @@ def section_toss_hidden():
     env = Env("toss-hidden")
     must("start", env.pl("start", "--slug", "sprint"))
     planned(env, "p", "- **scope:** `lib/z.py`")
+    planned(env, "q", "- **scope:** `lib/x.py`")
     planned(env, "r", "- **scope:** `lib/y.py`")
     # A worktree whose directory the filesystem refuses to show, or whose gitdir link is gone, is listed by git as prunable and still holds its live run.
     shelf = env.base / "shelf"
@@ -1146,17 +1190,19 @@ def section_toss_hidden():
     hidden = shelf / "outside"
     env.git("worktree", "add", "-q", "-b", "outside", str(hidden))
     write_ledger(hidden, "260101-000000-out", "active", ["lib/"])
-    refused(env, "a toss beside a readable outside worktree", "p", 3, f"p T1 lib/z.py meets {os.path.realpath(hidden)} lib/")
+    warned(env, "a toss beside a readable outside worktree", "p", f"p T1 lib/z.py meets {os.path.realpath(hidden)} lib/")
+    must("drop it", env.pl("drop", "p", "--reason", "check"))
     if os.geteuid() != 0:
         shelf.chmod(0)
         try:
-            result = refused(env, "a toss beside an outside worktree behind a directory that cannot be read", "p", 3, "outside", "so nothing shows that it holds no execute run")
-            must("the same toss under a ruling", env.pl("toss", "p", "--owner-ruling", "that directory is locked on purpose"))
+            result = refused(env, "a toss beside an outside worktree behind a directory that cannot be read", "q", 3, "outside", "so nothing shows that it holds no execute run")
+            must("the same toss under a ruling", env.pl("toss", "q", "--owner-ruling", "that directory is locked on purpose"))
         finally:
             shelf.chmod(0o755)
     # Its directory is there and its gitdir link is not: git calls it prunable, and its ledger still counts.
     (hidden / ".git").unlink()
-    refused(env, "a toss beside an outside worktree whose gitdir link is gone", "r", 3, "r T1 lib/y.py meets")
+    # The overlap it reads is a warning; the status git cannot report is what refuses.
+    refused(env, "a toss beside an outside worktree whose gitdir link is gone", "r", 3, "warning: r T1 lib/y.py meets", "r cannot rule out an overlap")
 
 
 def section_toss_flags():
@@ -1227,11 +1273,14 @@ def section_toss_lock():
     children = [subprocess.Popen([sys.executable, str(PARALPLAN), "toss", slug], cwd=str(env.repo), env=env.environ(extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for slug in ("first", "second")]
     codes = sorted(child.wait() for child in children)
     errors = " ".join(child.stderr.read() for child in children)
-    if codes != [0, 3]:
-        fail(f"two overlapping tosses at once exited {codes}, expected one 0 and one 3: {errors.strip()}")
-    recorded = [slot["slug"] for slot in read(env.board())["slots"] if slot["toss"] is not None]
-    if len(recorded) != 1:
-        fail(f"two overlapping tosses at once recorded {recorded}")
+    if codes != [0, 0]:
+        fail(f"two overlapping tosses at once exited {codes}, expected both 0: {errors.strip()}")
+    recorded = [slot for slot in read(env.board())["slots"] if slot["toss"] is not None]
+    if len(recorded) != 2:
+        fail(f"two overlapping tosses at once recorded {[slot['slug'] for slot in recorded]}")
+    # Whichever passed the gate second saw the first as executing; with no lock both would have passed it first and recorded nothing.
+    if sorted(bool(slot["toss"]["overlaps"]) for slot in recorded) != [False, True] or "warning:" not in errors:
+        fail(f"two overlapping tosses at once recorded the overlaps {[slot['toss']['overlaps'] for slot in recorded]}, expected the later one's only: {errors.strip()}")
     if not (env.board().parent / "toss.lock").exists():
         fail("no lock file sits beside the board")
     must("status beside the lock file", env.pl("status"))
@@ -1335,13 +1384,13 @@ def section_parser():
             parser.parse_args(words)
         except SystemExit:
             fail(f"build_parser refused a line the commands accept: {words}")
-    for words in (["toss", "s", "--owner-ruling", "go", "--model", "m:high"], ["toss", "board.json", "s"], ["merged", "s", "--commit", "a" * 40], ["add", "board.json", "s", "--plan", "p.md", "--summary", "t"]):
+    for words in (["toss", "s", "--owner-ruling", "go", "--model", "m:high"], ["toss", "board.json", "s"], ["merged", "s", "--commit", "a" * 40], ["merged", "s", "--verified", "re-ran the suite"], ["add", "board.json", "s", "--plan", "p.md", "--summary", "t"]):
         try:
             parser.parse_args(words)
         except SystemExit:
             fail(f"build_parser refused a line the commands accept: {words}")
     # A third operand of a `[board] <slug>` command, and none at all, are refused by the parser itself.
-    for words in (["status", "--nope"], ["add", "s", "--plan", "p.md", "--inputs", "r.md"], ["nonesuch"], ["toss", "board.json", "s", "extra"], ["toss"], ["toss", "s", "--owner-rulings", "go"], ["toss", "s", "--owner", "go"], ["merged", "s", "--commits", "x"]):
+    for words in (["status", "--nope"], ["add", "s", "--plan", "p.md", "--inputs", "r.md"], ["nonesuch"], ["toss", "board.json", "s", "extra"], ["toss"], ["toss", "s", "--owner-rulings", "go"], ["toss", "s", "--owner", "go"], ["merged", "s", "--commits", "x"], ["merged", "s", "--verify", "x"]):
         stderr, sys.stderr = sys.stderr, open(os.devnull, "w")
         try:
             parser.parse_args(words)
@@ -1418,7 +1467,7 @@ def skill_line_failures(text, parser):
 
 def section_skill_lines():
     parser = load_module().build_parser()
-    valid = "```sh\nocs state paralplan toss [board] <slug> [--owner-ruling <text>] [--model <model>[:<effort>]]  # a note\nocs state paralplan add [board] <slug> --plan <path> (--input <req.md> | --summary <text>)\nocs state paralplan merged <slug> [--commit <sha>]\nocs state paralplan status 2>&1\nocs state paralplan answer [board] <Q<n>> --text <the owner's answer>\n```\n"
+    valid = "```sh\nocs state paralplan toss [board] <slug> [--owner-ruling <text>] [--model <model>[:<effort>]]  # a note\nocs state paralplan add [board] <slug> --plan <path> (--input <req.md> | --summary <text>)\nocs state paralplan merged <slug> [--commit <sha>] [--verified <text>]\nocs state paralplan status 2>&1\nocs state paralplan answer [board] <Q<n>> --text <the owner's answer>\n```\n"
     if len(skill_command_lines(valid)) != 6 or skill_line_failures(valid, parser):
         fail(f"a valid fenced block did not pass: {skill_line_failures(valid, parser)} {len(skill_command_lines(valid))}")
     # Bad cases: each must fail the loop on its own.
