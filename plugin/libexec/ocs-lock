@@ -1,0 +1,868 @@
+#!/usr/bin/env python3
+#: Run a command when this machine's queue of heavy runs gives it a turn; status shows who runs and who waits.
+"""
+  ocs lock [--label TEXT] -- <command> [args...]    wait for a turn, then run the command (no shell)
+  ocs lock status [--json]                           who runs, who waits, and why
+  ocs lock release <ticket>                          free one named slot by hand; signals nothing
+  ocs lock --help
+
+The queue is a directory of tickets under the per-user cache (`OCS_LOCK_DIR` moves it), with no daemon.
+A ticket is one JSON file per holder or waiter, numbered under a flock; the lowest live waiting ticket is next.
+`ocs lock` is the OUTERMOST lock: put it outside any lock wrapper a project has, never inside one.
+"""
+import calendar
+import contextlib
+import errno
+import fcntl
+import hashlib
+import json
+import os
+import pwd
+import re
+import signal
+import subprocess
+import sys
+import time
+
+TICKET_RE = re.compile(r"^[0-9]{10}-[0-9a-f]{8}\.json$")
+PS_FIELDS = "pid=,ppid=,pgid=,stat=,time=,lstart="
+POLL_S = 1.0
+NOTE_EVERY_S = 60.0
+SCHEMA_VERSION = 1
+
+# Every default has a stated source in the plan's D4, D5, D6 and D7 tables; none comes from a machine.
+DEFAULTS = {
+    "max": 2,
+    "load_per_core": 0.75,
+    "settle": 60.0,
+    "grace": 30.0,
+    "express": 1,
+    "express_load_per_core": 1.0,
+    "mem_psi": 10.0,
+    "group_wait": 10.0,
+    "status_sample": 2.0,
+}
+SETTING_ENV = {
+    "max": ("OCS_LOCK_MAX", int, 1),
+    "load_per_core": ("OCS_LOCK_LOAD_PER_CORE", float, 0.0),
+    "settle": ("OCS_LOCK_SETTLE", float, 0.0),
+    "grace": ("OCS_LOCK_GRACE", float, 0.0),
+    "express": ("OCS_LOCK_EXPRESS", int, 0),
+    "express_load_per_core": ("OCS_LOCK_EXPRESS_LOAD_PER_CORE", float, 0.0),
+    "mem_psi": ("OCS_LOCK_MEM_PSI", float, 0.0),
+    "group_wait": ("OCS_LOCK_GROUP_WAIT", float, 0.0),
+    "status_sample": ("OCS_LOCK_STATUS_SAMPLE", float, 0.0),
+}
+
+
+class QueueUnavailable(Exception):
+    """The queue directory cannot be written or its flock cannot be taken (D3: fail open)."""
+
+
+class Interrupted(Exception):
+    """A signal arrived while the wrapper was still waiting for its turn."""
+
+    def __init__(self, signum):
+        Exception.__init__(self, signum)
+        self.signum = signum
+
+
+def say(text):
+    try:
+        sys.stderr.write(text + "\n")
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def read_settings(env):
+    out = {}
+    for key, (name, cast, lo) in SETTING_ENV.items():
+        raw = env.get(name)
+        out[key] = DEFAULTS[key]
+        if raw is None or raw == "":
+            continue
+        try:
+            value = cast(raw)
+            if value < lo:
+                raise ValueError(raw)
+            out[key] = value
+        except ValueError:
+            say("ocs lock: ignoring %s=%s (not a valid value); using %s" % (name, raw, DEFAULTS[key]))
+    return out
+
+
+def queue_dir(env):
+    if env.get("OCS_LOCK_DIR"):
+        return env["OCS_LOCK_DIR"]
+    # The home the system's user database has, so neither HOME nor TMPDIR (which the harness moves for lanes) moves the queue.
+    return os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".cache", "kein", "ocs-lock")
+
+
+def testing(env):
+    """Test-only variables count only beside an explicit queue directory, so a stray one cannot change real admission."""
+    return bool(env.get("OCS_LOCK_DIR"))
+
+
+# ---------------------------------------------------------------------------
+# The process table: one pinned `ps` per poll serves every liveness and group test.
+
+
+def pinned_env():
+    env = dict(os.environ)
+    env["LC_ALL"] = "C"
+    env["TZ"] = "UTC"
+    return env
+
+
+def parse_lstart(text):
+    try:
+        return calendar.timegm(time.strptime(text.strip(), "%a %b %d %H:%M:%S %Y"))
+    except (ValueError, OverflowError):
+        return None
+
+
+def parse_cpu(text):
+    days = 0
+    if "-" in text:
+        head, text = text.split("-", 1)
+        try:
+            days = int(head)
+        except ValueError:
+            return 0.0
+    try:
+        nums = [float(p) for p in text.split(":")]
+    except ValueError:
+        return 0.0
+    if len(nums) == 3:
+        hours, minutes, seconds = nums
+    elif len(nums) == 2:
+        hours, (minutes, seconds) = 0, nums
+    else:
+        hours = minutes = 0
+        seconds = nums[0]
+    return days * 86400 + hours * 3600 + minutes * 60 + seconds
+
+
+def parse_ps(text):
+    """`ps -A -o pid=,ppid=,pgid=,stat=,time=,lstart=` -> {pid: {pid, ppid, pgid, stat, cpu, start}}, with `start` in epoch seconds or None."""
+    table = {}
+    for line in text.splitlines():
+        parts = line.split(None, 5)
+        if len(parts) < 5:
+            continue
+        try:
+            pid, ppid, pgid = int(parts[0]), int(parts[1]), int(parts[2])
+        except ValueError:
+            continue
+        table[pid] = {
+            "pid": pid,
+            "ppid": ppid,
+            "pgid": pgid,
+            "stat": parts[3],
+            "cpu": parse_cpu(parts[4]),
+            "start": parse_lstart(parts[5]) if len(parts) > 5 else None,
+        }
+    return table
+
+
+def ps_text(args):
+    try:
+        done = subprocess.run(["ps"] + args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=pinned_env(), timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    out = done.stdout.decode("utf-8", "replace")
+    if done.returncode != 0 and not out.strip():
+        return None
+    return out
+
+
+def ps_table():
+    """The whole table, or None when `ps` itself fails; None makes every ticket count as alive (conservative, as llmv's)."""
+    text = ps_text(["-A", "-o", PS_FIELDS])
+    return None if text is None else parse_ps(text)
+
+
+def own_start(pid):
+    """Epoch start time of one process, or None when it cannot be read."""
+    text = ps_text(["-o", "lstart=", "-p", str(pid)])
+    return None if text is None else parse_lstart(text)
+
+
+def is_zombie(row):
+    return row["stat"].startswith("Z")
+
+
+def alive(ticket, table):
+    """A ticket is alive when its pid is in the table, not a zombie, with the epoch start the ticket recorded."""
+    if table is None or ticket.get("_opaque"):
+        return True
+    row = table.get(ticket.get("pid"))
+    if row is None or is_zombie(row):
+        return False
+    started = ticket.get("started")
+    if started is None or row["start"] is None:
+        return True
+    return row["start"] == started
+
+
+def original_group(ticket, table):
+    """Pids still in the group the ticket's command started in, or [] when the group is empty or its id was reused."""
+    pgid = ticket.get("pgid")
+    if not pgid or table is None:
+        return []
+    members = [pid for pid, row in table.items() if row["pgid"] == pgid and not is_zombie(row)]
+    if not members:
+        return []
+    leader = table.get(pgid)
+    if leader is None or is_zombie(leader):
+        # No live process has pid == pgid: a pgid cannot be reallocated while a member lives, so these are the original group.
+        return sorted(members)
+    child_started = ticket.get("childStarted")
+    if child_started is None or leader["start"] is None or leader["start"] == child_started:
+        return sorted(members)
+    return []
+
+
+def holder_tree(ticket, table):
+    """The original group plus every process descended from a member by ppid: Playwright's detached browsers count while their parents live."""
+    seen = set(original_group(ticket, table))
+    if not seen or table is None:
+        return sorted(seen)
+    children = {}
+    for pid, row in table.items():
+        children.setdefault(row["ppid"], []).append(pid)
+    queue = list(seen)
+    while queue:
+        for kid in children.get(queue.pop(), []):
+            if kid not in seen:
+                seen.add(kid)
+                queue.append(kid)
+    return sorted(seen)
+
+
+# ---------------------------------------------------------------------------
+# Tickets, the flock, the event log and the history.
+
+
+@contextlib.contextmanager
+def flocked(qdir, timeout=30.0):
+    try:
+        fd = os.open(os.path.join(qdir, "queue.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as err:
+        raise QueueUnavailable(err.strerror or str(err))
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as err:
+                if err.errno not in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                    raise QueueUnavailable(err.strerror or str(err))
+                if time.monotonic() > deadline:
+                    raise QueueUnavailable("the queue lock is held too long")
+                time.sleep(0.05)
+        yield
+    finally:
+        os.close(fd)
+
+
+def log_event(qdir, name, pid, text):
+    """One O_APPEND write per event: atomic for a short line, and safe inside a signal handler, which must never take the flock."""
+    line = "%.3f %s pid=%d %s\n" % (time.time(), name or "-", pid, text)
+    try:
+        fd = os.open(os.path.join(qdir, "events.log"), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        try:
+            os.write(fd, line.encode("utf-8", "replace"))
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
+def trim_events(qdir):
+    path = os.path.join(qdir, "events.log")
+    try:
+        with open(path, "rb") as fh:
+            lines = fh.readlines()
+        if len(lines) <= 10000:
+            return
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as fh:
+            fh.writelines(lines[-5000:])
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def write_ticket(qdir, name, ticket):
+    path = os.path.join(qdir, name)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(ticket, fh)
+    os.replace(tmp, path)
+
+
+def rewrite_ticket(qdir, name, mutate):
+    """Rewrite one ticket under the caller's flock, only while its file still exists; False means it was released by hand."""
+    path = os.path.join(qdir, name)
+    try:
+        with open(path) as fh:
+            ticket = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    mutate(ticket)
+    write_ticket(qdir, name, ticket)
+    return True
+
+
+def normalize(ticket):
+    """A ticket whose schema this reader does not know is read by its five stable fields; with one missing it is alive and holding."""
+    if ticket.get("v") != SCHEMA_VERSION:
+        needed = ("pid", "started", "state", "pgid", "childStarted")
+        if any(key not in ticket for key in needed) or not isinstance(ticket.get("pid"), int):
+            ticket["_opaque"] = True
+            ticket["state"] = "held"
+            ticket.setdefault("pid", 0)
+            say("ocs lock: a ticket with an unknown schema is treated as alive and holding; ocs lock release removes it if that is wrong")
+    return ticket
+
+
+def read_tickets(qdir):
+    """[(name, ticket)] in number order. A final-name file that does not parse is a crash's residue: it is set aside as `.bad`."""
+    try:
+        names = sorted(os.listdir(qdir))
+    except OSError:
+        return []
+    found = []
+    for name in names:
+        if not TICKET_RE.match(name):
+            continue
+        path = os.path.join(qdir, name)
+        try:
+            with open(path) as fh:
+                ticket = json.load(fh)
+            if not isinstance(ticket, dict):
+                raise ValueError("not an object")
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            try:
+                os.replace(path, path + ".bad")
+                say("ocs lock: set aside an unreadable ticket as %s.bad" % name)
+            except OSError:
+                pass
+            continue
+        found.append((name, normalize(ticket)))
+    return found
+
+
+def sweep(qdir, table):
+    """Under the flock: clear dead tickets with no original group and stale temp files, and return the tickets that remain."""
+    remaining = []
+    for name, ticket in read_tickets(qdir):
+        if alive(ticket, table) or original_group(ticket, table):
+            remaining.append((name, ticket))
+            continue
+        try:
+            os.unlink(os.path.join(qdir, name))
+        except OSError:
+            continue
+        log_event(qdir, name, os.getpid(), "cleared dead ticket pid=%s" % ticket.get("pid"))
+    try:
+        for entry in os.listdir(qdir):
+            if entry.endswith(".tmp") and TICKET_RE.match(entry[:-4]):
+                path = os.path.join(qdir, entry)
+                if time.time() - os.stat(path).st_mtime > 3600:
+                    os.unlink(path)
+    except OSError:
+        pass
+    return remaining
+
+
+def next_number(qdir):
+    top = 0
+    try:
+        for entry in os.listdir(qdir):
+            if TICKET_RE.match(entry):
+                top = max(top, int(entry[:10]))
+    except OSError:
+        pass
+    return top + 1
+
+
+# ---------------------------------------------------------------------------
+# Admission (D4). `admit` is a pure function of its arguments: no clock, no file, no sampler.
+
+
+def effective_max(settings, holders):
+    """The strictest holder wins: the head's own max, lowered by every holder's recorded one."""
+    values = [settings["max"]]
+    for holder in holders:
+        recorded = holder.get("max")
+        if isinstance(recorded, int) and recorded >= 1:
+            values.append(recorded)
+    return min(values)
+
+
+def admit(sample, holders, settings, now, last_admit):
+    """-> (admit?, reason word)."""
+    if not holders:
+        return True, "empty"
+    if len(holders) >= effective_max(settings, holders):
+        return False, "at max"
+    return True, "room"
+
+
+def holders_of(tickets, now):
+    return [t for _, t in tickets if t.get("state") == "held"]
+
+
+# ---------------------------------------------------------------------------
+# The run path.
+
+
+class Run(object):
+    def __init__(self, argv, label, env):
+        self.argv = argv
+        self.label = label
+        self.env = env
+        self.settings = read_settings(env)
+        self.qdir = queue_dir(env)
+        self.test = testing(env)
+        self.cwd = os.getcwd()
+        self.repo = repo_of(self.cwd)
+        self.key = hashlib.sha256((self.repo + "\0" + "\0".join(argv)).encode("utf-8", "replace")).hexdigest()
+        self.name = None
+        self.ticket = None
+        self.mode = "waiting"
+        self.received = None
+        self.signals = 0
+        self.forwarded = False
+        self.child = None
+        self.pgid = None
+
+    @property
+    def path(self):
+        return os.path.join(self.qdir, self.name)
+
+    def event(self, text):
+        log_event(self.qdir, self.name, os.getpid(), text)
+
+
+def repo_of(cwd):
+    try:
+        done = subprocess.run(["git", "-C", cwd, "rev-parse", "--git-common-dir"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+        out = done.stdout.decode("utf-8", "replace").strip()
+        if done.returncode == 0 and out:
+            return os.path.realpath(os.path.join(cwd, out))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return os.path.realpath(cwd)
+
+
+def exec_direct(argv, env=None):
+    """Replace the wrapper with the command itself, which is the nested, off and fail-open path."""
+    try:
+        os.execvpe(argv[0], argv, env if env is not None else os.environ)
+    except OSError as err:
+        say("ocs lock: cannot run %s: %s" % (argv[0], err.strerror or err))
+        sys.exit(127 if isinstance(err, FileNotFoundError) else 126)
+
+
+def is_nested(run, tickets, table):
+    held = run.env.get("OCS_LOCK_HELD")
+    if held:
+        try:
+            with open(held) as fh:
+                ticket = normalize(json.load(fh))
+            if alive(ticket, table) or original_group(ticket, table):
+                return True
+        except (OSError, ValueError):
+            pass
+    own = os.getpid()
+    for _, ticket in tickets:
+        if own in holder_tree(ticket, table):
+            return True
+    return False
+
+
+def make_ticket(run, started):
+    s = run.settings
+    return {
+        "v": SCHEMA_VERSION,
+        "pid": os.getpid(),
+        "started": started,
+        "argv": run.argv,
+        "label": run.label,
+        "cwd": run.cwd,
+        "repo": run.repo,
+        "key": run.key,
+        "state": "waiting",
+        "queuedAt": time.time(),
+        "heldAt": None,
+        "expressAt": None,
+        "pgid": None,
+        "childStarted": None,
+        "max": s["max"],
+        "express": s["express"],
+        "grace": s["grace"],
+    }
+
+
+def enqueue(run):
+    """Create this run's ticket; returns True when the command should run directly because it is nested inside a holder."""
+    with flocked(run.qdir):
+        table = ps_table()
+        tickets = sweep(run.qdir, table)
+        if is_nested(run, tickets, table):
+            return True
+        row = table.get(os.getpid()) if table is not None else None
+        started = row["start"] if row else None
+        if started is None:
+            say("ocs lock: cannot read process start time; pid reuse is not detected for this ticket")
+        run.name = "%010d-%s.json" % (next_number(run.qdir), os.urandom(4).hex())
+        run.ticket = make_ticket(run, started)
+        write_ticket(run.qdir, run.name, run.ticket)
+        trim_events(run.qdir)
+    run.event("queued label=%s" % json.dumps(run.label))
+    return False
+
+
+def describe(ticket, now):
+    held_for = ""
+    if ticket.get("heldAt"):
+        held_for = ", held %ds" % int(now - ticket["heldAt"])
+    return "%s (%s, pid %s%s)" % (ticket.get("label"), ticket.get("cwd"), ticket.get("pid"), held_for)
+
+
+def poll_once(run):
+    """One look at the queue under the flock -> ("admitted" | "released" | "wait", info)."""
+    with flocked(run.qdir):
+        table = ps_table()
+        tickets = sweep(run.qdir, table)
+        now = time.time()
+        if not any(name == run.name for name, _ in tickets):
+            return "released", None
+        waiting = [(n, t) for n, t in tickets if t.get("state") == "waiting"]
+        holders = holders_of(tickets, now)
+        position = [n for n, _ in waiting].index(run.name) + 1 if any(n == run.name for n, _ in waiting) else 1
+        info = {"position": position, "queued": len(waiting), "holders": holders, "reason": None}
+        if waiting and waiting[0][0] == run.name:
+            ok, reason = admit(None, holders, run.settings, now, 0.0)
+            info["reason"] = reason
+            if ok:
+                def become_holder(ticket):
+                    ticket["state"] = "held"
+                    ticket["heldAt"] = now
+                if not rewrite_ticket(run.qdir, run.name, become_holder):
+                    return "released", None
+                run.ticket["state"] = "held"
+                run.ticket["heldAt"] = now
+                run.event("admitted %s" % reason)
+                return "admitted", info
+        else:
+            info["reason"] = "behind %d" % (position - 1)
+        return "wait", info
+
+
+def wait_note(info, now):
+    holders = info["holders"]
+    who = describe(holders[0], now) if holders else "nobody"
+    say(
+        "ocs lock: waiting, position %d of %d; holding: %s; limit: %s. "
+        "OCS_LOCK=off runs without queuing; ocs lock release <ticket> frees a stuck holder's slot."
+        % (info["position"], info["queued"], who, info["reason"])
+    )
+
+
+def wait_for_turn(run):
+    last_note = None
+    while True:
+        outcome, info = poll_once(run)
+        if outcome != "wait":
+            return outcome
+        now = time.monotonic()
+        if last_note is None or now - last_note >= NOTE_EVERY_S:
+            wait_note(info, time.time())
+            last_note = now
+        time.sleep(POLL_S)
+
+
+def on_signal(run):
+    def handler(signum, frame):
+        name = signal.Signals(signum).name
+        if run.mode == "waiting":
+            raise Interrupted(signum)
+        run.signals += 1
+        if run.received is None:
+            run.received = signum
+        run.event("signal %s" % name)
+        target = run.pgid or run.child
+        if target is None:
+            return
+        # The first signal reaches the command as SIGINT, which is what test runners clean up on; a second is SIGKILL.
+        sig = signal.SIGINT if run.signals == 1 else signal.SIGKILL
+        try:
+            os.killpg(target, sig)
+        except OSError:
+            try:
+                os.kill(run.child, sig)
+            except OSError:
+                pass
+        run.forwarded = True
+        run.event("forwarded %s" % sig.name)
+
+    return handler
+
+
+def child_main(run, r, w, env):
+    """The forked child. Nothing here may return: an exception would run the wrapper's code a second time."""
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGPIPE, signal.SIGXFSZ):
+            signal.signal(sig, signal.SIG_DFL)
+        os.setpgrp()
+        os.close(w)
+        byte = os.read(r, 1)
+        os.close(r)
+        if byte != b"g":
+            os._exit(125)
+        if os.isatty(0):
+            devnull = os.open(os.devnull, os.O_RDONLY)
+            os.dup2(devnull, 0)
+            os.close(devnull)
+        os.execvpe(run.argv[0], run.argv, env)
+    except OSError as err:
+        try:
+            os.write(2, ("ocs lock: cannot run %s: %s\n" % (run.argv[0], err.strerror or err)).encode("utf-8", "replace"))
+        except OSError:
+            pass
+        os._exit(127 if isinstance(err, FileNotFoundError) else 126)
+    except BaseException:
+        os._exit(125)
+    os._exit(125)
+
+
+def spawn(run):
+    """Fork with a handshake: the child waits on a pipe until the parent has written its group into the ticket (D6)."""
+    env = dict(os.environ)
+    env["OCS_LOCK_HELD"] = run.path
+    r, w = os.pipe()
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.flush()
+        except (OSError, ValueError):
+            pass
+    run.mode = "running"
+    pid = os.fork()
+    if pid == 0:
+        child_main(run, r, w, env)
+    os.close(r)
+    run.child = pid
+    try:
+        os.setpgid(pid, pid)
+    except OSError:
+        pass
+    run.pgid = pid
+    if run.test and run.env.get("OCS_LOCK_TEST_DIE_BEFORE_HANDSHAKE"):
+        say("ocs lock: test child pid %d" % pid)
+        os.kill(os.getpid(), signal.SIGKILL)
+    child_started = own_start(pid)
+    if child_started is None:
+        say("ocs lock: cannot read process start time; pid reuse is not detected for this ticket")
+    if run.test and run.env.get("OCS_LOCK_TEST_RELEASE_BEFORE_PGID"):
+        try:
+            os.unlink(run.path)
+        except OSError:
+            pass
+
+    def record_group(ticket):
+        ticket["pgid"] = pid
+        ticket["childStarted"] = child_started
+
+    try:
+        with flocked(run.qdir):
+            if not rewrite_ticket(run.qdir, run.name, record_group):
+                run.event("released before start")
+    except (QueueUnavailable, OSError) as err:
+        say("ocs lock: queue unavailable (%s); the command runs and its group is not recorded" % err)
+    run.ticket["pgid"] = pid
+    run.ticket["childStarted"] = child_started
+    os.write(w, b"g")
+    os.close(w)
+
+
+def reap(run):
+    """Wait for the child. Returns (exit code, signal name or None)."""
+    while True:
+        try:
+            _, status = os.waitpid(run.child, 0)
+            break
+        except InterruptedError:
+            continue
+    if os.WIFSIGNALED(status):
+        sig = os.WTERMSIG(status)
+        return 128 + sig, signal.Signals(sig).name
+    return os.WEXITSTATUS(status), None
+
+
+def wait_group(run, window):
+    """Wait for the original group to empty, for at most `window` seconds -> the pids that remain."""
+    deadline = time.monotonic() + window
+    while True:
+        table = ps_table()
+        members = original_group(run.ticket, table)
+        if not members or time.monotonic() >= deadline:
+            return members
+        time.sleep(0.2)
+
+
+def finish(run, code, sig_name, held_at, remaining):
+    now = time.time()
+    entry = {
+        "key": run.key,
+        "label": run.label,
+        "repo": run.repo,
+        "argv": run.argv,
+        "heldAt": held_at,
+        "expressAt": None,
+        "durationS": round(now - held_at, 3),
+        "exit": code,
+        "signal": sig_name,
+        "forwarded": run.forwarded,
+        "express": False,
+        "overran": False,
+        "released": not os.path.exists(run.path),
+    }
+    try:
+        with flocked(run.qdir):
+            with open(os.path.join(run.qdir, "history.jsonl"), "a") as fh:
+                fh.write(json.dumps(entry) + "\n")
+            if not remaining:
+                try:
+                    os.unlink(run.path)
+                except OSError:
+                    pass
+            trim_events(run.qdir)
+    except (QueueUnavailable, OSError) as err:
+        say("ocs lock: queue unavailable (%s); no history entry was written" % err)
+    run.event("ended exit=%d%s" % (code, " signal=" + sig_name if sig_name else ""))
+
+
+def run_command(argv, label, env):
+    if env.get("OCS_LOCK") == "off":
+        exec_direct(argv)
+    run = Run(argv, label, env)
+    try:
+        os.makedirs(run.qdir, exist_ok=True)
+        if not os.access(run.qdir, os.W_OK):
+            raise QueueUnavailable("%s is not writable" % run.qdir)
+    except OSError as err:
+        say("ocs lock: queue unavailable (%s); running without queuing" % (err.strerror or err))
+        exec_direct(argv)
+    except QueueUnavailable as err:
+        say("ocs lock: queue unavailable (%s); running without queuing" % err)
+        exec_direct(argv)
+    handler = on_signal(run)
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, handler)
+    try:
+        if enqueue(run):
+            exec_direct(argv)
+        outcome = wait_for_turn(run)
+    except Interrupted as err:
+        run.event("signal %s" % signal.Signals(err.signum).name)
+        remove_own_ticket(run)
+        return 128 + err.signum
+    except (QueueUnavailable, OSError) as err:
+        say("ocs lock: queue unavailable (%s); running without queuing" % (err.strerror if isinstance(err, OSError) and err.strerror else err))
+        remove_own_ticket(run)
+        exec_direct(argv)
+    if outcome == "released":
+        say("ocs lock: ticket released by hand; running without queuing")
+        exec_direct(argv)
+    held_at = run.ticket["heldAt"]
+    try:
+        spawn(run)
+    except Interrupted:
+        remove_own_ticket(run)
+        return 128 + signal.SIGTERM
+    code, sig_name = reap(run)
+    remaining = wait_group(run, run.settings["group_wait"])
+    if remaining:
+        say(
+            "ocs lock: the command ended but %d process(es) of its group are still running (pids %s); the slot stays held until they end; "
+            "to stop them: kill -INT -%d" % (len(remaining), ", ".join(str(p) for p in remaining[:8]), run.pgid)
+        )
+    finish(run, code, sig_name, held_at, remaining)
+    if run.received is not None:
+        return 128 + run.received
+    return code
+
+
+def remove_own_ticket(run):
+    if not run.name:
+        return
+    try:
+        with flocked(run.qdir):
+            try:
+                os.unlink(run.path)
+            except OSError:
+                pass
+    except (QueueUnavailable, OSError):
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Command line.
+
+USAGE = """usage: ocs lock [--label TEXT] -- <command> [args...]
+       ocs lock status [--json]
+       ocs lock release <ticket>
+       ocs lock --help
+
+Runs <command> (no shell: use sh -c '...' for a pipeline) when the machine's queue gives it a turn.
+OCS_LOCK=off runs it with no queue. A command that must read the terminal runs unwrapped: its stdin is /dev/null when the wrapper's is a terminal."""
+
+
+def main(args):
+    env = os.environ
+    if not args:
+        say(USAGE)
+        return 2
+    if args[0] in ("-h", "--help"):
+        print(USAGE)
+        return 0
+    if args[0] in ("status", "release"):
+        say("ocs lock: %s is not available in this build" % args[0])
+        return 2
+    label = None
+    rest = list(args)
+    command = None
+    while rest:
+        arg = rest.pop(0)
+        if arg == "--":
+            command = rest
+            break
+        if arg == "--label":
+            if not rest:
+                say("ocs lock: --label needs a value\n" + USAGE)
+                return 2
+            label = rest.pop(0)
+        elif arg.startswith("--label="):
+            label = arg[len("--label="):]
+        elif arg.startswith("-"):
+            say("ocs lock: unknown option %s\n%s" % (arg, USAGE))
+            return 2
+        else:
+            say("ocs lock: put -- before the command\n" + USAGE)
+            return 2
+    if not command:
+        say("ocs lock: no command after --\n" + USAGE)
+        return 2
+    return run_command(command, label if label is not None else " ".join(command), env)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
