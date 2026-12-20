@@ -3635,7 +3635,7 @@ def _section_close_waiver(tmp):
 def _section_close(tmp):
     # Before `close`, ending a run that finished meant a lead hand-building the completed receipt and calling `checkpoint`, with `completed_at` typed in by whoever wrote it and every other field copied by hand from the state. `close` builds the receipt from the saved state alone, reads the time at the checkpoint, and takes no candidate file. The oracle is the receipt the completion sections build by hand (`_hand_receipt`), put through `checkpoint` over the same saved state: `close`'s receipt must equal it in everything but `completed_at`. The fixture is chosen so that every optional part of the receipt is present: `primed`, `max_rounds`, an amendment, a withdrawn task, a task carrying a finding, a task that fixed one, and a run-level finding.
     receipt_fields = {"schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input", "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings"}
-    receipt_optional = {"primed", "max_rounds", "executor", "review", "withdrawn_tasks", "flow", "audit_waiver", "final_audit_history"}
+    receipt_optional = {"primed", "max_rounds", "executor", "review", "audit_by", "withdrawn_tasks", "flow", "audit_waiver", "final_audit_history"}
     module = state_module()
     if set(module.COMPLETED_FIELDS) != receipt_fields or set(module.COMPLETED_OPTIONAL) != receipt_optional:
         failures.append(f"the completed receipt's field set changed: {sorted(module.COMPLETED_FIELDS)} + {sorted(module.COMPLETED_OPTIONAL)}")
@@ -3797,7 +3797,7 @@ def _section_close(tmp):
     oracle = current()
     state_path.write_bytes(saved)
     # `audit_waiver` is the one optional part a run that was audited never carries, so the `close-waiver` section proves it and this fixture does not; `final_audit_history` is carried only by a run whose audit was blocked or reopened, which the `audit` section drives.
-    if set(oracle) != receipt_fields | (receipt_optional - {"audit_waiver", "final_audit_history"}) or oracle["completed_at"] != STAMP:
+    if set(oracle) != receipt_fields | (receipt_optional - {"audit_waiver", "final_audit_history", "audit_by"}) or oracle["completed_at"] != STAMP:
         failures.append(f"the hand-built receipt does not carry every part the fixture exists to prove: {sorted(oracle)}")
         return
 
@@ -5409,12 +5409,12 @@ def _section_review_mode(tmp):
     # `start --review final|task` writes the run's review mode, `review`, on every new run; it is held across every transition, filled into a candidate that omits it, and carried into the completed and aborted receipts. A state without the key reads as `task`, which is what every run before the key existed did. Each case builds a repository of its own with the real commands.
     module = state_module()
     for name, want in (
-        ("NONTERMINAL_OPTIONAL", {"primed", "max_rounds", "executor", "flow", "final_audit_history", "review"}),
-        ("COMPLETED_OPTIONAL", {"primed", "max_rounds", "executor", "withdrawn_tasks", "flow", "audit_waiver", "final_audit_history", "review"}),
-        ("ABORTED_OPTIONAL", {"flow", "review"}),
+        ("NONTERMINAL_OPTIONAL", {"primed", "max_rounds", "executor", "flow", "final_audit_history", "review", "audit_by"}),
+        ("COMPLETED_OPTIONAL", {"primed", "max_rounds", "executor", "withdrawn_tasks", "flow", "audit_waiver", "final_audit_history", "review", "audit_by"}),
+        ("ABORTED_OPTIONAL", {"flow", "review", "input_reference"}),
     ):
         if set(getattr(module, name)) != want:
-            failures.append(f"review-mode: {name} is {sorted(getattr(module, name))}, not its prior set plus review: {sorted(want)}")
+            failures.append(f"review-mode: {name} is {sorted(getattr(module, name))}, not its prior set plus review, audit_by and input_reference where they belong: {sorted(want)}")
     if module._review_mode({}) != "task" or module._review_mode({"review": "final"}) != "final" or module._review_mode({"review": "task"}) != "task":
         failures.append("review-mode: _review_mode does not read an absent key as task and a present one as itself")
 
@@ -5540,6 +5540,189 @@ def _section_review_mode(tmp):
         result = run(repo, "review", str(state_path), "rm-task")
         if result.returncode == 0 or "review needs the round's lanes" not in result.stderr:
             failures.append(f"review-mode: the reviewerless route over a state without the key exited {result.returncode}: {result.stderr.strip()}")
+
+
+def _section_audit_by_parent(tmp):
+    # A worktree lane's child holds `audit_by: parent`, written by `start` only for a plan that carries `final-audit: parent` and a live `report-to:` line above its first `## ` heading and lies under another run's `lanes/` directory, as `toss.sh` leaves it. The run's final audit is its parent's: it opens the audit with `audit --verification`, `audit --lanes` is refused, `close` skips only the final-audit verdict rule, and the aborted receipt names the input. Every case builds a repository of its own and drives the real commands, on runs started `--review final`.
+    module = state_module()
+    verification = {"command": "true", "exit_code": 0, "observed_at": STAMP, "round": 1, "worktree_fingerprint": "auto"}
+    later = "2026-01-01T00:00:05+09:00"
+    spec = [{"id": "ab-task", "title": "task", "scope": ["task.txt"], "completion_condition": "task works", "verification_path": ["true"], "rationale": "audit-by fixture"}]
+
+    def plan_text(marker="final-audit: parent", report="report-to: term_parent", body="the lane plan\n"):
+        lines = ["# Lane plan", "", "Status: Approved"]
+        lines += [line for line in (marker, report) if line]
+        return "\n".join(lines) + f"\n\n## Scope\n\n{body}"
+
+    def write_plan(repo, parent, text, name="t.md", directory="lanes"):
+        path = repo / ".agents" / "kein" / "runs" / "execute" / parent / directory / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+
+    def attempt_start(repo, run_name, plan):
+        run_dir = repo / ".agents" / "kein" / "runs" / "execute" / run_name
+        run_dir.parent.mkdir(parents=True, exist_ok=True)
+        tasks_path = run_dir.parent / f"{run_name}-tasks.json"
+        write(tasks_path, spec)
+        result = run(repo, "start", str(run_dir / "state.json"), "--kind", "plan", "--input", str(plan), "--worktree", str(repo), "--tasks", str(tasks_path), "--review", "final")
+        return result, run_dir
+
+    def lane(name, text=None, *, accepted=False, audited=False):
+        repo = _seeded_repo(tmp, name)
+        plan = write_plan(repo, "260101-000199-parent", plan_text() if text is None else text)
+        state_path, candidate_path = _start_lane(repo, f"260101-0002{lane.count:02d}-{name}", spec, name, plan=plan, review="final")
+        lane.count += 1
+        if not state_path.exists():
+            return None
+        current, attempt, must, refuse = _checkpoint_helpers(repo, state_path, candidate_path)
+        if accepted:
+            must("dispatching ab-task", set_status("ab-task", "implementing"))
+            must("verifying ab-task", set_status("ab-task", "verifying", latest_verification=[verification]))
+            must("reviewing ab-task", set_status("ab-task", "reviewing"))
+            must("accepting ab-task", set_status("ab-task", "accepted", latest_verification=[dict(verification, observed_at=later)],
+                 acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": [split_verdict("ab-task", "PASS", 1)]}))
+            candidate_path.unlink(missing_ok=True)
+        if audited:
+            # Outside the repository, since an untracked file inside it moves the fingerprint the audit binds to.
+            green = Path(tmp) / f"{name}-audit-green.json"
+            write(green, [{"command": "true", "exit_code": 0}])
+            result = run(repo, "audit", str(state_path), "--verification", str(green))
+            if result.returncode != 0:
+                failures.append(f"audit-by-parent: {name}: audit --verification was refused: {result.stderr.strip()}")
+        return repo, plan, state_path, candidate_path, current, must, refuse
+    lane.count = 0
+
+    # Accepted: the marker, a live report-to and a path under another run's lanes/ give the run audit_by, and it validates.
+    context = lane("audit-by-marked")
+    if context is not None:
+        repo, plan, state_path, _, current, _, _ = context
+        if current().get("audit_by") != "parent":
+            failures.append(f"audit-by-parent: a marked lane plan started a run with audit_by {current().get('audit_by')!r}, not 'parent'")
+        if run(repo, "validate", str(state_path)).returncode != 0:
+            failures.append("audit-by-parent: the marked run does not validate")
+    context = lane("audit-by-unmarked", plan_text(marker=None))
+    if context is not None and "audit_by" in context[4]():
+        failures.append("audit-by-parent: a plan with no marker started a run holding audit_by")
+
+    # Refused at start, each naming what is missing, and no state is written.
+    repo = _seeded_repo(tmp, "audit-by-start")
+    own = write_plan(repo, "260101-000250-own", plan_text())
+    result, run_dir = attempt_start(repo, "260101-000250-own", own)
+    if result.returncode == 0 or "this run's own id" not in result.stderr or (run_dir / "state.json").exists():
+        failures.append(f"audit-by-parent: the marker under the started run's own id exited {result.returncode}, state present {(run_dir / 'state.json').exists()}: {result.stderr.strip()}")
+    for label, text, reason, name in (
+        ("no report-to line", plan_text(report=None), "live `report-to:` line", "260101-000251-noreport"),
+        ("report-to none", plan_text(report="report-to: none (this shell is not an Orca terminal)"), "report-to: none", "260101-000252-none"),
+        ("another marker value", plan_text(marker="final-audit: child"), "takes the one value parent", "260101-000253-child"),
+    ):
+        plan = write_plan(repo, "260101-000199-parent", text, name=f"{name}.md")
+        result, run_dir = attempt_start(repo, name, plan)
+        if result.returncode == 0 or reason not in result.stderr or (run_dir / "state.json").exists():
+            failures.append(f"audit-by-parent: the marker with {label} exited {result.returncode}, state present {(run_dir / 'state.json').exists()}: {result.stderr.strip()}")
+    for label, path in (
+        ("outside a lanes directory", write_plan(repo, "260101-000199-parent", plan_text(), name="elsewhere.md", directory="notes")),
+        ("outside the run root", repo / "plan-elsewhere.md"),
+    ):
+        if not path.exists():
+            path.write_text(plan_text())
+        result, run_dir = attempt_start(repo, "260101-000254-away", path)
+        if result.returncode == 0 or "lanes/" not in result.stderr or (run_dir / "state.json").exists():
+            failures.append(f"audit-by-parent: the marker {label} exited {result.returncode}, state present {(run_dir / 'state.json').exists()}: {result.stderr.strip()}")
+
+    # Close: the audit opens with --verification and the run closes with an empty final_audit; the receipt carries audit_by and review final.
+    context = lane("audit-by-close", accepted=True, audited=True)
+    if context is not None:
+        repo, _, state_path, _, current, _, _ = context
+        saved = current()
+        if saved.get("phase") != "final_audit" or saved.get("final_audit") != [] or "never pushes or merges" not in saved.get("next_action", ""):
+            failures.append(f"audit-by-parent: the opened audit holds phase {saved.get('phase')!r}, final_audit {saved.get('final_audit')!r}, next_action {saved.get('next_action')!r}")
+        # On the marked run in final_audit there is nothing to waive.
+        result = run(repo, "close", str(state_path), "--waive" + "-audit", "a lane's audit is its parent's")
+        if result.returncode == 0 or "nothing to waive" not in result.stderr:
+            failures.append(f"audit-by-parent: a waiver on a marked run in final_audit exited {result.returncode}: {result.stderr.strip()}")
+        result = run(repo, "close", str(state_path))
+        receipt = current()
+        if result.returncode != 0 or receipt.get("lifecycle") != "completed" or receipt.get("audit_by") != "parent" or receipt.get("review") != "final" or receipt.get("final_audit") != [] or "audit_waiver" in receipt:
+            failures.append(f"audit-by-parent: close of a marked run exited {result.returncode} or built {sorted(receipt)} with final_audit {receipt.get('final_audit')!r}: {result.stderr.strip()}")
+    # A marked run that has not opened its audit is refused for the phase, not for the verdict.
+    context = lane("audit-by-early", accepted=True)
+    if context is not None:
+        repo, _, state_path, _, current, _, _ = context
+        result = run(repo, "close", str(state_path))
+        if result.returncode == 0 or module.FINAL_AUDIT_PHASE_REFUSAL not in result.stderr or module.FINAL_AUDIT_VERDICT_REFUSAL in result.stderr:
+            failures.append(f"audit-by-parent: close of a marked run before its audit exited {result.returncode}: {result.stderr.strip()}")
+    # An unmarked run with the same empty final_audit is refused for the verdict.
+    context = lane("audit-by-unmarked-close", plan_text(marker=None), accepted=True, audited=True)
+    if context is not None:
+        repo, _, state_path, candidate_path, current, must, refuse = context
+        result = run(repo, "close", str(state_path))
+        if result.returncode == 0 or module.FINAL_AUDIT_VERDICT_REFUSAL not in result.stderr:
+            failures.append(f"audit-by-parent: close of an unmarked run with an empty final_audit exited {result.returncode}: {result.stderr.strip()}")
+        # A checkpoint cannot add the marker, and a hand receipt cannot carry it, over a run that never held it.
+        refuse("a checkpoint adding audit_by to an unmarked run", lambda state: state.update({"audit_by": "parent"}), "Transition cannot change audit_by")
+        ready = current()
+        receipt = _hand_receipt(ready, [{"id": "ab-task", "title": "task", "completion_condition": "task works", "carried_findings": []}], reference=ready["input"]["reference"])
+        receipt.update({"audit_by": "parent", "final_audit": []})
+        write(candidate_path, receipt)
+        result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+        if result.returncode == 0 or "must carry audit_by as the run held it" not in result.stderr:
+            failures.append(f"audit-by-parent: a hand receipt with audit_by and an empty final_audit over an unmarked run exited {result.returncode}: {result.stderr.strip()}")
+        candidate_path.unlink(missing_ok=True)
+
+    # Refused on a marked run: audit --lanes, an amendment that drops the marker, and a checkpoint that drops audit_by; an amendment that keeps the marker is taken.
+    context = lane("audit-by-held", accepted=True, audited=True)
+    if context is not None:
+        repo, plan, state_path, candidate_path, current, must, refuse = context
+        lanes_file = Path(tmp) / "audit-by-held-lanes.json"
+        write(lanes_file, [{"role": "code-reviewer", "verdict": "PASS", "fresh": True, "independent": True, "findings": []}])
+        before = state_path.read_bytes()
+        result = run(repo, "audit", str(state_path), "--lanes", str(lanes_file))
+        if result.returncode == 0 or "its parent's" not in result.stderr or state_path.read_bytes() != before:
+            failures.append(f"audit-by-parent: audit --lanes on a marked run exited {result.returncode} or wrote: {result.stderr.strip()}")
+        refuse("a checkpoint dropping audit_by", lambda state: state.pop("audit_by"), "Transition cannot change audit_by")
+        original = plan.read_text()
+        plan.write_text(original.replace("final-audit: parent\n", ""))
+        before = state_path.read_bytes()
+        result = run(repo, "amend", str(state_path), "--reason", "drop the marker")
+        if result.returncode == 0 or "no longer carries" not in result.stderr or state_path.read_bytes() != before:
+            failures.append(f"audit-by-parent: an amendment dropping the marker exited {result.returncode} or wrote: {result.stderr.strip()}")
+        plan.write_text(original.replace("the lane plan", "the lane plan, reworded"))
+        result = run(repo, "amend", str(state_path), "--reason", "reword the plan")
+        if result.returncode != 0 or current().get("audit_by") != "parent":
+            failures.append(f"audit-by-parent: an amendment that kept the marker was refused: {result.stderr.strip()}")
+    # An amendment cannot add the marker to a run that never held it.
+    context = lane("audit-by-amend-add", plan_text(marker=None))
+    if context is not None:
+        repo, plan, state_path, _, current, _, _ = context
+        plan.write_text(plan.read_text().replace("Status: Approved\n", "Status: Approved\nfinal-audit: parent\n"))
+        before = state_path.read_bytes()
+        result = run(repo, "amend", str(state_path), "--reason", "add the marker")
+        if result.returncode == 0 or "carries the `final-audit:` marker" not in result.stderr or state_path.read_bytes() != before:
+            failures.append(f"audit-by-parent: an amendment adding the marker exited {result.returncode} or wrote: {result.stderr.strip()}")
+
+    # Abort: a marked run's receipt names its input; an unmarked run's carries no such key, and a hand receipt cannot add or drop it.
+    context = lane("audit-by-abort")
+    if context is not None:
+        repo, plan, state_path, _, current, _, _ = context
+        reference = current()["input"]["reference"]
+        result = run(repo, "abort", str(state_path), "--reason", "the lane stops")
+        receipt = current()
+        if result.returncode != 0 or receipt.get("input_reference") != reference or receipt.get("lifecycle") != "aborted":
+            failures.append(f"audit-by-parent: aborting a marked run exited {result.returncode} with input_reference {receipt.get('input_reference')!r}, not {reference!r}: {result.stderr.strip()}")
+    context = lane("audit-by-abort-unmarked", plan_text(marker=None))
+    if context is not None:
+        repo, plan, state_path, candidate_path, current, _, _ = context
+        hand = {"schema_version": 1, "revision": "auto", "workflow": "execute", "run_id": current()["run_id"], "lifecycle": "aborted", "aborted_at": STAMP,
+                "worktree_root": current()["worktree"]["root"], "reason": "the fixture stops", "review": "final", "input_reference": str(plan)}
+        write(candidate_path, hand)
+        result = run(repo, "checkpoint", str(state_path), str(candidate_path))
+        if result.returncode == 0 or "input_reference" not in result.stderr:
+            failures.append(f"audit-by-parent: a hand receipt naming input_reference over an unmarked run exited {result.returncode}: {result.stderr.strip()}")
+        candidate_path.unlink(missing_ok=True)
+        result = run(repo, "abort", str(state_path), "--reason", "the fixture stops")
+        if result.returncode != 0 or "input_reference" in current():
+            failures.append(f"audit-by-parent: aborting an unmarked run exited {result.returncode} and built {sorted(current())}")
 
 
 class _FaLane:
@@ -9197,6 +9380,7 @@ SECTIONS = [
     ("close-refusal-cause", (), _section_close_refusal_cause),
     ("close-waiver", (), _section_close_waiver),
     ("review-mode", (), _section_review_mode),
+    ("audit-by-parent", (), _section_audit_by_parent),
     ("final-acceptance", (), _section_final_acceptance),
     ("final-receipt", (), _section_final_receipt),
     ("final-reconfirm", (), _section_final_reconfirm),

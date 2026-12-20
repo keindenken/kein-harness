@@ -101,12 +101,15 @@ NONTERMINAL_FIELDS = frozenset({
 # `review` is the run's review mode, `final` or `task`, written by `start` on every new run, held across every transition and carried into the completed and aborted receipts; a state without it reads as `task` (`_review_mode`), which is what every run before the key existed did.
 # `flow` is the pointer to the fsd run this run joined, written once at `start` and carried unchanged into every receipt.
 # `final_audit_history` is the record of final-audit passes the run did not end on: a list of `{at, round, worktree_fingerprint, outcome, verdicts, findings}`, appended by `audit` and only ever grown, and carried into the receipt. `blocked` is a pass whose lanes returned `BLOCK` or a blocking finding, which `final_audit` cannot hold; `voided` is the standing audit a later `audit --verification` reopened on a new tree. A run whose audit was never blocked or reopened has no such key.
-NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "review", "flow", "final_audit_history"})
+# `audit_by` is the one value `parent`, written by `start` only for a worktree lane's plan (`final-audit: parent` above the plan's first `## ` heading, a live `report-to:` line, and a path under another run's `lanes/` directory), fixed for the run and carried into the completed receipt: the run's final audit is its parent's, so `audit --lanes` is refused, `close` skips the final-audit verdict rule, and the run never pushes or merges its branch. `abort` copies the input's reference into the aborted receipt as `input_reference`, so the parent can still tell which run a lane was.
+NONTERMINAL_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "review", "audit_by", "flow", "final_audit_history"})
+AUDIT_BY_VALUES = ("parent",)
+AUDIT_MARKER_KEY = "final-audit"
 REVIEW_MODES = ("final", "task")
 FINAL_AUDIT_HISTORY_FIELDS = frozenset({"at", "round", "worktree_fingerprint", "outcome", "verdicts", "findings"})
 FINAL_AUDIT_HISTORY_OUTCOMES = frozenset({"blocked", "voided"})
 # `audit_waiver` is written only by `close --waive-audit <reason>`: `{"reason": <non-empty text>, "waived": [<the final-audit rules that would have refused>]}`, and it is what lets a receipt carry an empty `final_audit`.
-COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "review", "withdrawn_tasks", "flow", "audit_waiver", "final_audit_history"})
+COMPLETED_OPTIONAL = frozenset({"primed", "max_rounds", "executor", "review", "audit_by", "withdrawn_tasks", "flow", "audit_waiver", "final_audit_history"})
 COMPLETED_FIELDS = frozenset({
     "schema_version", "revision", "workflow", "run_id", "lifecycle", "completed_at", "input",
     "worktree", "accepted_tasks", "final_verification", "final_audit", "carried_findings",
@@ -114,7 +117,7 @@ COMPLETED_FIELDS = frozenset({
 ABORTED_FIELDS = frozenset({
     "schema_version", "revision", "workflow", "run_id", "lifecycle", "aborted_at", "worktree_root", "reason",
 })
-ABORTED_OPTIONAL = frozenset({"review", "flow"})
+ABORTED_OPTIONAL = frozenset({"review", "flow", "input_reference"})
 INPUT_FIELDS = frozenset({"kind", "reference", "summary", "sha256", "declared_status"})
 INPUT_OPTIONAL = frozenset({"amendments"})
 AMENDMENT_FIELDS = frozenset({"at", "reason", "from", "to"})
@@ -1446,6 +1449,8 @@ def _validate_run_options(payload: Dict[str, Any]) -> List[str]:
         errors.append("`max_rounds` must be a positive integer")
     if "executor" in payload and payload["executor"] != "lead":
         errors.append("`executor` is present only as lead")
+    if "audit_by" in payload and payload["audit_by"] not in AUDIT_BY_VALUES:
+        errors.append("`audit_by` is present only as parent")
     return errors
 
 
@@ -1670,8 +1675,8 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
         if not isinstance(final_audit, list):
             errors.append("Completed receipt requires final audit PASS or coherent REVISE facts")
         elif not final_audit:
-            # An empty final audit is the one shape only a waiver explains; a receipt without it must carry the audit.
-            if "audit_waiver" not in payload:
+            # An empty final audit is the one shape only a waiver explains, or a run whose audit is its parent's (`audit_by`); a receipt with neither must carry the audit.
+            if "audit_waiver" not in payload and "audit_by" not in payload:
                 errors.append("Completed receipt requires final audit PASS or coherent REVISE facts")
         else:
             for verdict in final_audit:
@@ -1695,6 +1700,8 @@ def validate_state(payload: Any, state_path: Path, inherited: frozenset = frozen
         for key in ("worktree_root", "reason"):
             if not isinstance(payload.get(key), str) or not payload[key]:
                 errors.append(f"Aborted receipt requires non-empty {key}")
+        if "input_reference" in payload and (not isinstance(payload["input_reference"], str) or not payload["input_reference"]):
+            errors.append("Aborted receipt input_reference must be a non-empty string")
     else:
         errors.append("State lifecycle is invalid")
     return errors
@@ -1722,12 +1729,13 @@ def _failing_audit_rules(previous: Dict[str, Any], final_fingerprint: Any) -> Li
     if previous.get("phase") != "final_audit":
         failing.append("final_audit_phase")
     previous_audit = previous.get("final_audit", [])
-    if not previous_audit or any(
+    # A run whose final audit is its parent's holds no verdicts of its own, so only the phase rule binds it.
+    if "audit_by" not in previous and (not previous_audit or any(
         not isinstance(item, dict) or item.get("verdict") not in {"PASS", "REVISE"}
         or item.get("fresh") is not True or item.get("independent") is not True
         or item.get("worktree_fingerprint") != final_fingerprint
         for item in previous_audit
-    ):
+    )):
         failing.append("final_audit_verdict")
     return failing
 
@@ -1841,12 +1849,17 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         errors.append("Transition cannot change flow")
     if previous.get("review") != candidate.get("review"):
         errors.append("Transition cannot change review")
+    if candidate.get("lifecycle") == "aborted":
+        # The receipt of a run holding `audit_by` names the input it ran on, since nothing else of the input survives an abort; no other receipt carries the key.
+        expected_reference = (previous.get("input") or {}).get("reference") if "audit_by" in previous else None
+        if candidate.get("input_reference") != expected_reference:
+            errors.append("Aborted receipt must carry input_reference as the input's reference when the run held audit_by, and only then")
     if candidate.get("lifecycle") in NONTERMINAL_LIFECYCLES:
         input_changed = previous.get("input") != candidate.get("input")
         if input_changed:
             errors.extend(_amendment_transition_errors(previous.get("input"), candidate.get("input")))
         # Fixed at `start`, for the life of the run: there is no round-opening command here to hook a raise onto the way `ralplan open --max-rounds` does, and `amend` moves only the input, so a run that needs a higher bound is aborted and a new run started.
-        for key in ("primed", "max_rounds", "executor"):
+        for key in ("primed", "max_rounds", "executor", "audit_by"):
             if previous.get(key) != candidate.get(key):
                 errors.append(f"Transition cannot change {key}")
         if previous.get("worktree", {}).get("root") != candidate.get("worktree", {}).get("root"):
@@ -2127,7 +2140,7 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
         unconfirmed_ids = _unconfirmed_task_ids(previous)
         if unconfirmed_ids:
             errors.append(f"Completion requires every accepted task confirmed against the run's current input revision; unconfirmed: {', '.join(unconfirmed_ids)}")
-        for key in ("primed", "max_rounds", "executor"):
+        for key in ("primed", "max_rounds", "executor", "audit_by"):
             if previous.get(key) != candidate.get(key):
                 errors.append(f"Completion receipt must carry {key} as the run held it")
         final_fingerprint = candidate.get("worktree", {}).get("final_fingerprint")
@@ -2823,6 +2836,38 @@ TASK_AUTHORED_FIELDS = frozenset({
 })
 
 
+def _plan_header_values(text: str, key: str) -> List[str]:
+    """The values of every `<key>:` line above the plan's first `## ` heading, in order: the routing lines `toss.sh` writes sit there, and a line of the same name below the heading is plan content."""
+    values: List[str] = []
+    for line in text.splitlines():
+        if line.startswith("## "):
+            break
+        if line.startswith(f"{key}:"):
+            values.append(line[len(key) + 1:].strip())
+    return values
+
+
+def _lane_marker_problem(text: str, reference: Path, destination: Path) -> Optional[str]:
+    """Why a plan that carries a `final-audit:` line cannot be a worktree lane's plan, or None when it can: the one value is `parent`, the plan names a live `report-to:` (a value starting with `none` is the toss script's word for no waiting session), and its path lies under `<run root>/<X>/lanes/` for a run id `X` other than the one being started, which is where `toss.sh` leaves the parent's `lanes/<task>.md` once it copies it to the same repository-relative path in the child."""
+    values = _plan_header_values(text, AUDIT_MARKER_KEY)
+    if values != ["parent"]:
+        return f"`{AUDIT_MARKER_KEY}:` takes the one value parent and appears once above the plan's first `## ` heading, and this plan has {values!r}"
+    report_to = _plan_header_values(text, "report-to")
+    if not report_to or not report_to[0] or report_to[0].startswith("none"):
+        return f"`{AUDIT_MARKER_KEY}: parent` needs a live `report-to:` line, since the parent waits on this run's report, and this plan has {'report-to: ' + report_to[0] if report_to else 'none'}"
+    run_root = destination.parent.parent.resolve()
+    try:
+        relative = reference.resolve().relative_to(run_root)
+    except ValueError:
+        return f"`{AUDIT_MARKER_KEY}: parent` is honoured only for a plan under {run_root}/<parent run id>/lanes/, and {reference} is not under {run_root}"
+    parts = relative.parts
+    if len(parts) < 3 or parts[1] != "lanes":
+        return f"`{AUDIT_MARKER_KEY}: parent` is honoured only for a plan under {run_root}/<parent run id>/lanes/, and {reference} is at {'/'.join(parts)}"
+    if parts[0] == destination.parent.name:
+        return f"`{AUDIT_MARKER_KEY}: parent` names another run as the parent, and {reference} is under this run's own id {parts[0]}"
+    return None
+
+
 def _load_tasks(path: Path) -> List[Dict[str, Any]]:
     """The ledger the lead writes, and the five fields per task it does not.
 
@@ -2864,14 +2909,22 @@ def start(destination: Path, kind: str, reference: Optional[Path], summary: Opti
     if destination.exists():
         raise ValueError(f"{destination} already exists; a run is started once")
     root, common = canonical_worktree(worktree)
+    audit_by: Optional[str] = None
     if kind == "plan":
         if reference is None:
             raise ValueError("A plan input needs --input <path>")
         if summary is not None:
             raise ValueError("A plan input carries no --summary; the reference is the input")
-        digest = _sha256_bytes(reference.read_bytes())
+        plan_bytes = reference.read_bytes()
+        digest = _sha256_bytes(plan_bytes)
         reference_value: Optional[str] = str(reference)
         summary_value: Optional[str] = None
+        plan_text = plan_bytes.decode("utf-8", errors="replace")
+        if _plan_header_values(plan_text, AUDIT_MARKER_KEY):
+            problem = _lane_marker_problem(plan_text, reference, destination)
+            if problem is not None:
+                raise ValueError(problem)
+            audit_by = "parent"
     else:
         if summary is None:
             raise ValueError("A brief input needs --summary <text>")
@@ -2906,6 +2959,8 @@ def start(destination: Path, kind: str, reference: Optional[Path], summary: Opti
     if executor is not None:
         candidate["executor"] = executor
     candidate["review"] = review
+    if audit_by is not None:
+        candidate["audit_by"] = audit_by
     if flow is not None:
         candidate["flow"] = flow
     _promote(destination, candidate)
@@ -2926,7 +2981,12 @@ def amend(destination: Path, reason: str, summary: Optional[str], next_action: O
         reference = Path(input_value["reference"])
         if not reference.is_file():
             raise ValueError(f"Plan input {reference} is not a file")
-        digest = _sha256_bytes(reference.read_bytes())
+        plan_bytes = reference.read_bytes()
+        digest = _sha256_bytes(plan_bytes)
+        # The marker is read once, at `start`, and fixed for the run, so an amendment that adds it to a run that has none, or takes it from one that has it, would leave the plan and the run disagreeing about who audits.
+        marked = bool(_plan_header_values(plan_bytes.decode("utf-8", errors="replace"), AUDIT_MARKER_KEY))
+        if marked != ("audit_by" in state):
+            raise ValueError(f"The amended plan {'carries' if marked else 'no longer carries'} the `{AUDIT_MARKER_KEY}:` marker, and this run {'does not hold' if marked else 'holds'} audit_by, which is fixed at start: put the marker back as it was, or start another run")
     else:
         if summary is None:
             raise ValueError("A brief input is amended with --summary <new text>")
@@ -3671,6 +3731,8 @@ def audit(destination: Path, verification_path: Optional[Path], lanes_path: Opti
     state = _load(destination)
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
         raise ValueError("Terminal state cannot transition")
+    if lanes_path is not None and "audit_by" in state:
+        raise ValueError("This run's final audit is its parent's (audit_by), so it records no lanes: open the audit with `audit --verification`, then close")
     if state.get("lifecycle") != "active":
         raise ValueError(f"The run's lifecycle is {state.get('lifecycle')}, and audit needs an active one: clear it with a hand-written checkpoint first")
     at = datetime.now().astimezone().isoformat(timespec="seconds")
@@ -3702,7 +3764,11 @@ def audit(destination: Path, verification_path: Optional[Path], lanes_path: Opti
         candidate["phase"] = "final_audit"
         candidate["final_audit"] = []
         candidate["latest_verification"] = [{"command": item["command"], "exit_code": item["exit_code"], "observed_at": at, "round": round_number, "worktree_fingerprint": AUTO} for item in commands]
-        candidate["next_action"] = next_action or "dispatch the final audit lanes over this tree, then record them with `audit --lanes`"
+        if "audit_by" in state:
+            default_next = "close the run with `ocs state execute close`; its final audit is the parent's, and this run never pushes or merges its branch: the parent run merges it"
+        else:
+            default_next = "dispatch the final audit lanes over this tree, then record them with `audit --lanes`"
+        candidate["next_action"] = next_action or default_next
         _promote(destination, candidate)
         return True
     if state.get("phase") != "final_audit":
@@ -3948,6 +4014,8 @@ def abort(destination: Path, reason: str) -> None:
         candidate["review"] = state["review"]
     if "flow" in state:
         candidate["flow"] = copy.deepcopy(state["flow"])
+    if "audit_by" in state:
+        candidate["input_reference"] = (state.get("input") or {}).get("reference")
     _promote(destination, candidate)
 
 
@@ -4020,7 +4088,7 @@ def close(destination: Path, waive_audit: Optional[str] = None) -> None:
         "final_audit": state.get("final_audit", []),
         "carried_findings": state.get("unresolved_findings", []),
     }
-    for key in ("primed", "max_rounds", "executor", "review", "flow", "final_audit_history"):
+    for key in ("primed", "max_rounds", "executor", "review", "audit_by", "flow", "final_audit_history"):
         if key in state:
             candidate[key] = state[key]
     withdrawn = [
