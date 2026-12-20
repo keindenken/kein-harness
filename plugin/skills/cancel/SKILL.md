@@ -68,7 +68,7 @@ List each run ended with its path, workflow, previous lifecycle and the reason r
 
 ## `--complete <reason>`
 
-Complete mode closes one run with a waiver the owner gives by typing the command: an execute run that finished its work but whose final audit does not bind to the tree, for example because the branch was rebased after the audit, or a ralplan run whose round left only `REVISE` findings standing, which you apply to the plan and record as a fix nobody reviews. It keeps every other completion rule.
+Complete mode closes one run with a waiver the owner gives by typing the command: an execute run that finished its work but whose final audit does not bind to the tree, for example because the branch was rebased after the audit, or a ralplan run whose round left only `REVISE` findings standing, which you apply to the plan and record as a fix nobody reviews. It keeps every other completion rule. On an execute run whose `review` is `final` the waiver waives the run's only review, since the final audit is the one review that run has.
 
 If `<r>` is empty, say that `--complete` needs a reason, as in `/kein:cancel --complete <reason>`, and stop.
 
@@ -80,7 +80,7 @@ Do not touch a joined fsd run. When the receipt you end with has a `flow` field,
 
 ### execute
 
-1. `check-worktree` printed the run's state file as `occupying_state`; that is `<state>`. If a scan of `execute/*/state.json` under `ocs state-dir runs` shows a second live run for this worktree, list them and stop. Read the `lifecycle` of `<state>`. If it is not `active`, report the lifecycle and stop, because a blocked or interrupted run is refused with or without the waiver, and its plain refusal looks the same as one that can be waived. Recovery: clear the blocked or interrupted state with a checkpoint, or end the run with `/kein:cancel <reason>`.
+1. `check-worktree` printed the run's state file as `occupying_state`; that is `<state>`. If a scan of `execute/*/state.json` under `ocs state-dir runs` shows a second live run for this worktree, list them and stop. Read the `lifecycle` of `<state>`. If it is not `active`, report the lifecycle and stop, because a blocked or interrupted run is refused with or without the waiver, and its plain refusal looks the same as one that can be waived. Recovery: clear the blocked or interrupted state with a checkpoint, or end the run with `/kein:cancel <reason>`. A final run blocked at its audit bound (`review` is `final`, `max_rounds` is set, and `final_audit_history` holds that many `blocked` entries) is not cleared by a checkpoint and not completed by the waiver: its exit is `ocs state execute abort <state> --reason <why>`.
 2. Run `ocs state execute close <state>` with no flag. If it succeeds, report the receipt path, say that no waiver was needed, and stop.
 3. Read its refusal. Remove from it the messages `Completion requires a checkpointed final_audit phase` and `Completion requires checkpointed final audit PASS or coherent REVISE`, the message `Completed receipt requires final audit PASS or coherent REVISE facts` (it comes with them whenever no verdict is recorded), and the closing span that begins `The tree is the one the run last checkpointed` and runs to the end of the refusal, ending `Otherwise the final audit has not run on it.` (three sentences, with the HEAD in parentheses). If any text is left, or if neither of the first two messages was there, report the whole refusal verbatim, do not use the waiver, and stop. Text that is left means something other than the audit is wrong. These are the common ones.
    - `The tree no longer matches` or `Completed fingerprint does not match the worktree`: the tree moved. The sentence `The final audit is also not checkpointed` comes only with it. Recovery: undo the change, or run the verification again on the current tree and checkpoint it into the run, then ask the user to retype `/kein:cancel --complete <reason>`.
@@ -88,7 +88,7 @@ Do not touch a joined fsd run. When the receipt you end with has a `flow` field,
    - `Completion requires every task accepted or withdrawn`, `Completion requires at least one accepted task` or `Completion requires every accepted task confirmed`: the work is not finished. Recovery: finish, withdraw or re-confirm the tasks, or end the run with `/kein:cancel <reason>`, then retype.
    - `Terminal state cannot transition` or `Previous state is invalid`: the run is already ended or its state is damaged. Name the recovery as reading the state, not closing it.
 4. Otherwise run `ocs state execute close <state> --waive-audit '<r>'` once. If `close` refuses, report its message verbatim and stop.
-5. Report the receipt path (`<state>`) and the `waived` list from the `audit_waiver` field of the receipt, then the reason it records.
+5. Report the receipt path (`<state>`) and the `waived` list from the `audit_waiver` field of the receipt, then the reason it records. When the receipt carries `review: "final"`, say that the waiver stood in for the run's only review.
 
 ### ralplan
 

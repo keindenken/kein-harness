@@ -24,7 +24,7 @@ Every lane blocks.
 ## The lead as implementer
 
 Under `--executor lead` this section outranks `SKILL.md` Task Loop steps 1 and 3, which dispatch a `kein:executor` and capture its self-verification.
-For a task the lead implemented it also outranks step 5's choice of Executor and the review contract's fresh `kein:executor` verification after correction, and the lead's `submit` of the verification path counts as that verification.
+For a task the lead implemented it also outranks, under `--review task`, step 5's choice of Executor and the review contract's fresh `kein:executor` verification after correction, and the lead's `submit` of the verification path counts as that verification. Under `--review final` the lead's re-run of the path accepts the task and a reviewer is optional.
 The flag is a permission, not a mandate: per task the lead implements it or delegates it, and a delegated task goes to one native `kein:executor`.
 The lead implements a task by default, and delegates it when its scope is disjoint from the lead's own work and can run at the same time, or when its exploration or output would crowd the lead's context: a delegate first re-gathers context the lead already holds, so delegation pays through concurrency or by keeping that context small.
 A delegation is dispatched with `--delegated-because <reason>`, which stores the reason on the task and carries it into the receipt; `dispatch` without `--lead` refuses on a lead run until it has one.
@@ -63,7 +63,7 @@ The home it pins is `KEIN_CODEX_HOME`, and without it the operator's own `~/.cod
 
 Two things do fall to the lead. The task package must carry the repository instructions, for the same reason a review lane's does — the bridge assembles the role prompt and the worker layers and nothing else. Which files those are is the repository's to settle, and it settles it by putting them where the vendor's own runtime looks: a rule kept only in a file that vendor never opens has to be carried by hand into every package, which makes it a rule the lead is remembering rather than one the repository holds. And the worker's report arrives as a file whose path the command prints; treat that file as the Executor's self-verification evidence, exactly as you would a native Executor's returned account, and hold it to the same standard. Self-verification is still not approval.
 
-A vendor Executor is otherwise an ordinary Executor. It takes one task, its scope, completion condition, repository instructions, and verification path; its work is reviewed by the round's reviewer lanes; and a `BLOCK` returns to a correction round in the usual way. A correction may go to a fresh vendor Executor or a native one, whichever the evidence favours.
+A vendor Executor is otherwise an ordinary Executor. It takes one task, its scope, completion condition, repository instructions, and verification path; under `--review task` its work is reviewed by the round's reviewer lanes, and under `final` the lead's re-run accepts it and a reviewer is optional; and a `BLOCK` returns to a correction round in the usual way. A correction may go to a fresh vendor Executor or a native one, whichever the evidence favours.
 
 ## Mechanism
 

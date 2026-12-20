@@ -10,7 +10,7 @@ Most agent harnesses grow by adding: more personas, more rules, more reminders. 
 
 **A review finding blocks only by quoting what it breaks.** In `/kein:execute`, a reviewer that wants to stop a task must quote the clause of that task's completion condition the finding defeats, and the run's state checks that the clause is really there. Severity does not decide acceptance. A critical bug outside the task becomes a task of its own instead of holding this one hostage, and a minor gap that defeats the condition still blocks.
 
-**Every correction gets a fresh pair of eyes.** After a blocked round, the fix is reviewed by a newly spawned, independent reviewer that has not seen the earlier attempt. By default, the reviewer that raised the block may check the correction but cannot approve it.
+**Every correction gets a fresh pair of eyes.** With `--review task`, the fix after a blocked round is reviewed by a newly spawned, independent reviewer that has not seen the earlier attempt; unless the run is `--primed`, the reviewer that raised the block may check the correction but cannot approve it. The default, `--review final`, accepts each task on the lead's own re-run of its verification and reviews the whole change in the final audit.
 
 **What is not fixed is written down, with the reason.** A finding the run chooses not to fix stays in the receipt next to why. This is from one of kein's own runs on this repository:
 
@@ -64,7 +64,7 @@ Shape the work with you, then build it:
 /kein:execute
 ```
 
-The interview asks one question at a time and writes approved requirements to `.agents/kein/requirements/`. `ralplan` writes a plan and has an independent architect and critic review it. `execute` works through the plan task by task, with independent review, correction and a final audit.
+The interview asks one question at a time and writes approved requirements to `.agents/kein/requirements/`. `ralplan` writes a plan and has an independent architect and critic review it. `execute` works through the plan task by task, accepts each on the lead's re-run of its verification, and has the whole change audited at the end; `--review task` adds an independent review of every task and a blind re-review after each blocked round.
 
 Or hand it off and read the result later:
 
