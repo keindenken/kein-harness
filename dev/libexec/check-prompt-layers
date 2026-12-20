@@ -417,7 +417,7 @@ PY
   warrives() { has "$tctx" W_DIS_BODY && ! has "$tctx" 'skipped in tossed session' || fail "$1: the worker layer did not arrive"; }
   tfixture; rec session-s1 "{\"at\": $now}"; before=$(snap); tcall worker h1 s1 startup; wskipped 'worker, alias'
   [ "$(snap)" = "$before" ] || fail "worker, alias: a record changed"
-  tfixture; rec h1 "{\"at\": $now, \"session\": \"\"}"; before=$(snap); tcall worker h1 s1 startup; wskipped 'worker, unbound marker'
+  tfixture; rec h1 "{\"at\": $now, \"session\": \"\"}"; before=$(snap); tcall worker h1 s1 startup; warrives 'worker, unbound marker'
   [ "$(snap)" = "$before" ] || fail "worker, unbound marker: a record changed"
   tfixture; rec h1 "{\"at\": $now, \"session\": \"s1\"}"; before=$(snap); tcall worker h1 s1 startup; wskipped 'worker, marker bound to its session'
   [ "$(snap)" = "$before" ] || fail "worker, marker bound to its session: a record changed"
