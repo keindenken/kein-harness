@@ -5,14 +5,14 @@
 #
 # Three modes and one chain. `-f`/`--fsd` (the default) runs `/kein:fsd <doc>`, flags go into the document's `fsd-flags:` line, and the session starts as opus:medium. `-r`/`--ralplan` runs `/kein:ralplan <doc>` as opus:medium and `-x`/`--execute` runs `/kein:execute <doc>` as sonnet:high, with the flags on the prompt line. `-rx` runs ralplan and, once its plan is approved, execute in the same worktree: the ralplan session's last step is `toss.sh <plan> --then <doc>`, which reads the `toss-then:` line this script wrote into the document and launches execute, reporting to the original caller.
 #
-# `-l`/`--lead` is `--lead` on the run: in the prompt for -r and -x, and in the `fsd-flags:` line for -f. `--in <worktree>` launches `-x` in an existing worktree instead of a new one. Short flags bundle (`-rxl`).
+# `-l`/`--lead` is `--lead` on the run: in the prompt for -r and -x, and in the `fsd-flags:` line for -f. `--in <worktree>` launches `-x` in an existing worktree instead of a new one. `--branch`, `--issue` and `--base` go to `orca worktree create` as `--branch`, `--issue` and `--base-branch`, and are refused with `--in`, `--here` and `--then`, which create nothing. Short flags bundle (`-rxl`).
 #
 # Exit codes: 0 launched, 1 Orca missing or down, or a step failed (the message says which; a worktree already created is left in place and named), 2 bad input, `-x` over a plan that a ralplan run has not approved, or a `--then` that found its toss-then: line taken during the launch (that launch happened and is named).
 set -eu
 
 usage() {
   cat >&2 <<'USAGE'
-usage: toss.sh <document> [-f | -r | -x | -rx] [-l] [--in WORKTREE] [--model MODEL[:EFFORT][,MODEL[:EFFORT]]] [--name NAME] [--flags 'FLAGS'] [--here]
+usage: toss.sh <document> [-f | -r | -x | -rx] [-l] [--in WORKTREE] [--model MODEL[:EFFORT][,MODEL[:EFFORT]]] [--name NAME] [--branch NAME] [--issue NUMBER] [--base REF] [--flags 'FLAGS'] [--here]
        toss.sh <plan> --then <requirements>
 
   document   a requirements or plan file inside a git repository
@@ -24,6 +24,9 @@ usage: toss.sh <document> [-f | -r | -x | -rx] [-l] [--in WORKTREE] [--model MOD
   --in            -x only: launch in this existing worktree, which must be a git toplevel holding the document; nothing is created or copied
   --model         the session's model and, after a colon, its effort: opus:high, sonnet:medium, claude-opus-5-5:high. With -rx, MODEL,MODEL gives ralplan's and then execute's. Default: opus:medium, sonnet:high for -x
   --name          the worktree name; default: the document's file name without .md and without a leading YYMMDD-
+  --branch        the new worktree's branch name, instead of Orca's prefixed default; a valid branch name; not with --in or --here
+  --issue         the GitHub issue number (digits) Orca links the new worktree to; not with --in or --here
+  --base          the ref the new worktree starts from, which must resolve to a commit here (nothing is fetched); default: this checkout's current branch; not with --in or --here
   --flags         -f: written into the document as its one `fsd-flags:` line, replacing any line it carries; -r and -x: appended to the prompt line; not with -rx
   --here          launch in this checkout (`--worktree active`) instead of a new worktree; no copy
   --then          the ralplan session's last step under -rx: launch the execute run the requirements' toss-then: line names; not for typing by hand
@@ -34,7 +37,7 @@ USAGE
 
 die() { printf 'toss.sh: %s\n' "$1" >&2; exit "${2:-1}"; }
 
-here=0 name='' flags='' doc='' model='' want_f=0 want_r=0 want_x=0 lead=0 in_wt='' then_doc='' value_opts=''
+here=0 name='' branch='' issue='' base_ref='' flags='' doc='' model='' want_f=0 want_r=0 want_x=0 lead=0 in_wt='' then_doc='' value_opts=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --name)  [ $# -ge 2 ] || usage; name=$2; value_opts=${value_opts}n; shift 2 ;;
@@ -42,6 +45,9 @@ while [ $# -gt 0 ]; do
     --in)    [ $# -ge 2 ] || usage; [ -n "$2" ] || die '--in needs the path of a worktree' 2; in_wt=$2; value_opts=${value_opts}i; shift 2 ;;
     --then)  [ $# -ge 2 ] || usage; [ -n "$2" ] || die '--then needs the path of the requirements document' 2; then_doc=$2; shift 2 ;;
     --model) [ $# -ge 2 ] || usage; model=$2; value_opts=${value_opts}m; shift 2 ;;
+    --branch) [ $# -ge 2 ] || usage; [ -n "$2" ] || die '--branch needs a branch name' 2; branch=$2; value_opts=${value_opts}b; shift 2 ;;
+    --issue) [ $# -ge 2 ] || usage; [ -n "$2" ] || die '--issue needs an issue number' 2; issue=$2; value_opts=${value_opts}u; shift 2 ;;
+    --base)  [ $# -ge 2 ] || usage; [ -n "$2" ] || die '--base needs a ref' 2; base_ref=$2; value_opts=${value_opts}s; shift 2 ;;
     --here)  here=1; shift ;;
     --fsd)     want_f=1; shift ;;
     --ralplan) want_r=1; shift ;;
@@ -109,6 +115,10 @@ else
   if [ -n "$in_wt" ]; then
     [ "$kind" = execute ] && [ "$want_f" -eq 0 ] && [ "$here" -eq 0 ] && [ -z "$name" ] || die '--in goes with -x alone: not with -f, -r, -rx, --here or --name' 2
   fi
+  # --branch, --issue and --base are options of the worktree this script creates, which --in and --here do not create.
+  if [ -n "$branch$issue$base_ref" ]; then
+    [ -z "$in_wt" ] && [ "$here" -eq 0 ] || die '--branch, --issue and --base go to the new worktree, so they are not taken with --in or --here' 2
+  fi
   if [ "$kind" = chain ]; then
     [ -z "$flags" ] || die '--flags is not taken under -rx, since ralplan and execute do not take the same flags: run -r, then -x --in <worktree>' 2
     case "$model" in
@@ -138,6 +148,23 @@ fi
 docdir=$(cd "$(dirname "$doc")" && pwd -P)
 repo=$(git -C "$docdir" rev-parse --show-toplevel 2>/dev/null) || die "$doc is not inside a git repository" 2
 abs=$docdir/$(basename "$doc")
+
+case "$issue" in *[!0-9]*) die "bad issue number: $issue (digits only)" 2 ;; esac
+if [ -n "$branch" ]; then
+  # `--branch` also expands `@{-1}` to a branch name, which is not what was typed.
+  [ "$(git -C "$repo" check-ref-format --branch "$branch" 2>/dev/null)" = "$branch" ] || die "bad branch name: $branch" 2
+fi
+if [ -n "$base_ref" ]; then
+  case "$base_ref" in -*) die "bad base ref: $base_ref" 2 ;; esac
+  base_commit=$(git -C "$repo" rev-parse --verify --quiet "$base_ref^{commit}" 2>/dev/null) || die "--base $base_ref does not resolve to a commit in $repo (nothing is fetched)" 2
+  # A branch, tag or remote ref goes to Orca by name. Anything else (HEAD, HEAD~1, a hash, ORIG_HEAD) is a name that means a commit only in this checkout, so Orca gets the commit.
+  # `HEAD` also has a full name, its branch's, which the ref as typed does not end with.
+  base_full=$(git -C "$repo" rev-parse --symbolic-full-name "$base_ref" 2>/dev/null) || base_full=''
+  case "$base_full" in
+    refs/heads/*|refs/tags/*|refs/remotes/*) case "$base_full" in */"$base_ref") ;; *) base_ref=$base_commit ;; esac ;;
+    *) base_ref=$base_commit ;;
+  esac
+fi
 
 if [ -n "$in_wt" ]; then
   [ -d "$in_wt" ] || die "no such directory: $in_wt" 2
@@ -231,10 +258,14 @@ elif [ -n "$in_wt" ] || [ "$kind" = then ]; then
   target=path:$repo
   wt_path=$repo
 else
-  # Orca records the lineage from --parent-worktree but starts the worktree from the repository's base unless --base-branch says otherwise, so the parent's branch is named as the base too. A detached parent is named by its commit.
-  base=$(git -C "$repo" branch --show-current)
+  # Orca records the lineage from --parent-worktree but starts the worktree from the repository's base unless --base-branch says otherwise, so the parent's branch is named as the base too, unless --base names another ref. A detached parent is named by its commit.
+  base=$base_ref
+  [ -n "$base" ] || base=$(git -C "$repo" branch --show-current)
   [ -n "$base" ] || base=$(git -C "$repo" rev-parse HEAD)
-  created_json=$(cd "$repo" && orca worktree create --name "$name" --parent-worktree "path:$repo" --base-branch "$base" --json) || die 'orca worktree create failed'
+  set -- worktree create --name "$name" --parent-worktree "path:$repo" --base-branch "$base"
+  [ -z "$branch" ] || set -- "$@" --branch "$branch"
+  [ -z "$issue" ] || set -- "$@" --issue "$issue"
+  created_json=$(cd "$repo" && orca "$@" --json) || die 'orca worktree create failed'
   wt_id=$(printf '%s' "$created_json" | json_field result.worktree.id) || die 'orca worktree create did not succeed'
   wt_path=$(printf '%s' "$created_json" | json_field result.worktree.path)
   [ -n "$wt_id" ] && [ -n "$wt_path" ] || die 'orca worktree create returned no id or path'

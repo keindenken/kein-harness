@@ -1,7 +1,7 @@
 ---
 name: toss
 description: Toss a requirements or plan document to a fresh Claude session in a new Orca worktree, which runs /kein:fsd, /kein:ralplan or /kein:execute on it, or ralplan and then execute.
-argument-hint: "<requirements or plan path> [-f | -r | -x | -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [worktree name] [flags of the run]"
+argument-hint: "<requirements or plan path> [-f | -r | -x | -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [--branch <name>] [--issue <number>] [--base <ref>] [worktree name] [flags of the run]"
 disable-model-invocation: true
 ---
 
@@ -17,13 +17,14 @@ Start a run on the given document in a new Orca worktree, then stop. This is a f
 | `--in <worktree>` | `-x` in that existing worktree, with no new one | `sonnet:high` | `-r` wrote the plan there and you have read it |
 
 - Short flags bundle (`-rxl`); `-f` excludes `-r` and `-x`; `--in` goes with `-x` (and `-l`) alone, not with `-f`, `-r`, `--here` or `--name`; `-l` excludes `--planner` and `--executor` in the flags of the run, which then take the long forms without `-l`. fsd's own stage flags (`--ralplan '<flags>'`, `--execute '<flags>'`) are not these mode flags: a bare `--execute` is the mode, and the flags of the run go in one `--flags '<flags>'` string, which `-rx` does not take.
+- `--branch <name>` names the new worktree's branch, where Orca would otherwise pick its own prefixed one; `--issue <number>` links it to that GitHub issue; `--base <ref>` starts it from that ref, not from this checkout's current branch, and the ref has to resolve to a commit here, since nothing is fetched. They shape the worktree the script creates, so `--in`, `--here` and `--then` refuse them with exit 2, as does a malformed issue number, branch name or ref.
 - `--model <model>[:<effort>]` overrides the model; under `-rx` it takes `<ralplan model>,<execute model>`. The model is an alias (`opus`, `sonnet`) or a model id (`claude-opus-5-5`); the effort after the colon is `low`, `medium`, `high`, `xhigh` or `max`. Examples: `opus:high`, `sonnet:medium`, `opus:high,sonnet:medium`.
 
 1. **The document carries the brief.** Anything the new session should know beyond the document goes into the document itself, not into the prompt. If the user gave only an idea, `-f` writes it to `$(ocs state-dir requirements)/YYMMDD-<slug>.md` first. `-x` skips the interview and the planning only after they have happened, so run `/kein:interview` and `/kein:plan` (or `/kein:ralplan`) here until the plan is approved, and toss the plan. `/kein:ralplan --lead` is the planning route that keeps this session's interview context, and `-r` then, after reading the plan, `-x --in <worktree>` is the route that reads it first.
 2. **Run the script once.** It does everything else:
 
    ```sh
-   sh "${CLAUDE_SKILL_DIR}/scripts/toss.sh" <document> [-f | -r | -x | -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [--name <worktree name>] [--flags '<flags of the run>'] [--here]
+   sh "${CLAUDE_SKILL_DIR}/scripts/toss.sh" <document> [-f | -r | -x | -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [--name <worktree name>] [--branch <name>] [--issue <number>] [--base <ref>] [--flags '<flags of the run>'] [--here]
    ```
 
    It checks Orca (`missing`, `down` or `ready`, the same words as `ocs doctor`), puts the flags and the `report-to: <this terminal's handle>` line where the run reads them, creates the worktree as a child of this checkout's branch (under `--in` it uses the named one), copies the document to the same repository-relative path there (not under `--in`), launches Claude with the model and a one-line prompt, and closes the blank shell tab Orca opens with a new worktree. It writes small records under `.agents/kein/runs/toss/` in the launched session's checkout (this one under `--here`), which the prompt-layers hook reads to skip layers marked `disable-in-toss`; they are run state under `runs/`, not for commits. For `-f` the flags become the document's one `fsd-flags:` line, and `-l` puts `--lead` in front of them; for `-r` and `-x` they follow the command on the prompt line. Under `-rx` it also writes a `toss-then:` line, which the ralplan session's last step uses to start execute in the same worktree, reporting to this session. `--name` defaults to the document's file name; pass the user's worktree name.

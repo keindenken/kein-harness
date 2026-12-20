@@ -20,24 +20,25 @@ REPORT_BACK = ROOT / "libexec" / "ocs-report-back"
 OCS = ROOT / "bin" / "ocs"
 SCRIPT_NAME = "check-toss"
 failures = []
-# `worktree create` makes a real worktree on a branch named for the slug; `agent launch` fails while ORCA_STUB_FAIL_LAUNCH names an existing file, and deletes the toss-then: lines of the file ORCA_STUB_STEAL names, as a second --then that got there first would.
+# `worktree create` makes a real worktree on the `--branch` name, else a branch named for the slug; `agent launch` fails while ORCA_STUB_FAIL_LAUNCH names an existing file, and deletes the toss-then: lines of the file ORCA_STUB_STEAL names, as a second --then that got there first would.
 ORCA_STUB = """#!/bin/sh
 printf '%s\\n' "$*" >> "$ORCA_STUB_LOG"
 case "$1" in
   status) echo '{"ok":true}' ;;
   worktree)
     shift 2
-    name='' parent='' base=''
+    name='' parent='' base='' branch=''
     while [ $# -gt 0 ]; do
       case "$1" in
         --name) name=$2; shift 2 ;;
+        --branch) branch=$2; shift 2 ;;
         --parent-worktree) parent=${2#path:}; shift 2 ;;
         --base-branch) base=$2; shift 2 ;;
         *) shift ;;
       esac
     done
     path="$ORCA_STUB_WORKTREES/$name"
-    git -C "$parent" worktree add -q -b "$name" "$path" "$base" >&2 || exit 1
+    git -C "$parent" worktree add -q -b "${branch:-$name}" "$path" "$base" >&2 || exit 1
     # Only the document's destination is made unwritable, so the copy dies while the records directory stays writable: a claim written too early would land.
     [ -z "$ORCA_STUB_RO_WORKTREE" ] || { mkdir -p "$path/.agents/kein/plans" "$path/.agents/kein/runs/toss" && chmod 555 "$path/.agents/kein/plans"; }
     if [ -n "$ORCA_STUB_RO_RECORDS" ]; then mkdir -p "$path/.agents/kein/runs/toss" && chmod 555 "$path/.agents/kein/runs/toss"; fi
@@ -378,6 +379,87 @@ def section_exclusions():
     outside = Env("exclusions-in-outside-wt")
     refused("--in a worktree that does not hold the document", env, ["-x", "--in", str(outside.repo), PLAN], "is not inside the worktree", str(outside.repo))
     refused("--in a directory that does not exist", Env("exclusions-in-none"), ["-x", "--in", str(SCRATCH / "nowhere"), PLAN], "no such directory")
+
+
+def create_call(env):
+    """The one `worktree create` call, or None."""
+    creates = [call for call in env.calls() if call.startswith("worktree create")]
+    return creates[-1] if creates else None
+
+
+def section_worktree_options():
+    # All three reach `orca worktree create` with their values, and the worktree starts from the ref on the branch asked for.
+    env = Env("wtopts-all")
+    side = git(env.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "side")
+    git(env.repo, "branch", "side", side)
+    launched("--branch --issue --base", env, ["--branch", "feat/topic", "--issue", "42", "--base", "side", REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium")
+    call = create_call(env)
+    for needle in ("--branch feat/topic", "--issue 42", "--base-branch side"):
+        if call is None or needle not in call:
+            fail(f"--branch --issue --base: the create call {call!r} does not hold {needle!r}")
+    wt = env.worktree_path("r")
+    if git(wt, "branch", "--show-current") != "feat/topic" or git(wt, "rev-parse", "HEAD") != side:
+        fail(f"--branch --issue --base: the worktree is on {git(wt, 'branch', '--show-current')!r} at {git(wt, 'rev-parse', 'HEAD')}, expected feat/topic at {side}")
+    # Each alone passes only itself, and with none of them the base is still the current branch.
+    here_branch = git(Env("wtopts-probe").repo, "branch", "--show-current")
+    for label, args, wanted, unwanted in (
+        ("no option", [], (f"--base-branch {here_branch}",), ("--branch", "--issue")),
+        ("--issue alone", ["--issue", "7"], ("--issue 7", f"--base-branch {here_branch}"), ("--branch",)),
+        ("--branch alone", ["--branch", "topic"], ("--branch topic", f"--base-branch {here_branch}"), ("--issue",)),
+        ("--base a branch name", ["--base", here_branch], (f"--base-branch {here_branch} ",), ("--branch", "--issue")),
+        ("--base HEAD", ["--base", "HEAD"], ("--base-branch HEADHASH ",), ("--branch", "--issue")),
+        ("--base HEAD~0", ["--base", "HEAD~0"], ("--base-branch HEADHASH ",), ("--branch", "--issue")),
+    ):
+        env = Env("wtopts-one")
+        expect(label, env.toss(*args, REQUIREMENTS), 0)
+        call = create_call(env) or ""
+        for needle in wanted:
+            needle = needle.replace("HEADHASH", git(env.repo, "rev-parse", "HEAD"))
+            if needle not in call:
+                fail(f"{label}: the create call {call!r} does not hold {needle!r}")
+        for needle in unwanted:
+            if needle in call:
+                fail(f"{label}: the create call {call!r} holds {needle!r}")
+    # --base takes any ref that resolves to a commit, a hash included; a tag goes by name.
+    env = Env("wtopts-sha")
+    sha = git(env.repo, "rev-parse", "HEAD")
+    expect("--base a commit hash", env.toss("--base", sha, REQUIREMENTS), 0)
+    if f"--base-branch {sha}" not in (create_call(env) or ""):
+        fail(f"--base a commit hash: the create call is {create_call(env)!r}")
+    env = Env("wtopts-tag")
+    git(env.repo, "tag", "v1")
+    expect("--base a tag", env.toss("--base", "v1", REQUIREMENTS), 0)
+    if "--base-branch v1 " not in (create_call(env) or ""):
+        fail(f"--base a tag: the create call is {create_call(env)!r}")
+    # A refusal is exit 2, a message and no orca call.
+    other = Env("wtopts-other")
+    cases = [
+        ("a non-numeric --issue", ["--issue", "abc"], "bad issue number"),
+        ("an --issue with a suffix", ["--issue", "12x"], "bad issue number"),
+        ("a negative --issue", ["--issue", "-3"], "bad issue number"),
+        ("an --issue with a newline", ["--issue", "12\n34"], "bad issue number"),
+        ("a --branch with two dots", ["--branch", "a..b"], "bad branch name"),
+        ("a --branch with a space", ["--branch", "a b"], "bad branch name"),
+        ("a --branch with a leading dash", ["--branch", "-x"], "bad branch name"),
+        ("a --branch that is a previous-branch reference", ["--branch", "@{-1}"], "bad branch name"),
+        ("a --base that does not resolve", ["--base", "nowhere"], "does not resolve to a commit"),
+        ("a --base that is an option", ["--base", "--all"], "bad base ref"),
+        ("an empty --branch", ["--branch", ""], "--branch needs a branch name"),
+        ("an empty --issue", ["--issue", ""], "--issue needs an issue number"),
+        ("an empty --base", ["--base", ""], "--base needs a ref"),
+    ]
+    for option, value in (("--branch", "x"), ("--issue", "5"), ("--base", "HEAD")):
+        cases.append((f"{option} with --here", ["--here", option, value], "not taken with --in or --here"))
+        cases.append((f"{option} with --in", ["-x", "--in", str(other.repo), option, value], "not taken with --in or --here"))
+    for label, args, needle in cases:
+        env = Env("wtopts-refuse")
+        doc = PLAN if "--in" in args else REQUIREMENTS
+        refused(label, env, [*args, doc], needle)
+    # --then creates nothing and takes no option of its own, these included.
+    for option, value in (("--branch", "x"), ("--issue", "5"), ("--base", "HEAD")):
+        env = Env("wtopts-then")
+        then_setup(env)
+        refused(f"--then with {option}", env, [PLAN, "--then", REQUIREMENTS, option, value], "accepts no other option")
 
 
 def section_chain():
@@ -738,7 +820,7 @@ def section_hint():
         fail(f"toss.sh --help exited {result.returncode} and printed {result.stderr[:60]!r}")
         return
     synopsis = result.stderr.splitlines()[0]
-    # The hint spells --name and --flags as `[worktree name] [flags of the run]` and does not name --here, so only the mode, model and --in flags are held equal; --then is not typed by a user and is not in the synopsis.
+    # The hint spells --name and --flags as `[worktree name] [flags of the run]` and does not name --here, so only the mode, model, --in, --branch, --issue and --base flags are held equal; --then is not typed by a user and is not in the synopsis.
     spelled_in_words = {"--name", "--flags", "--here"}
     usage_flags = usage_tokens(synopsis) - spelled_in_words
     hint_flags = usage_tokens(match.group(1)) - {"--then", "--help"}
@@ -838,6 +920,7 @@ SECTIONS = [
     ("chain", section_chain),
     ("then", section_then),
     ("hint", section_hint),
+    ("worktree-options", section_worktree_options),
     ("in", section_in),
     ("report-back", section_report_back),
     ("toss-marker", section_toss_marker),

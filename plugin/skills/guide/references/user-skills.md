@@ -64,5 +64,5 @@ Needs: a repository and `ocs` on PATH; the `gh` CLI for pull requests and issues
 
 What it does: hands a requirements or plan document to a fresh Claude session in a new Orca worktree, which runs fsd, ralplan or execute on it, or ralplan and then execute, and then stops without waiting.
 Reach for it when: a document is ready and the next stage should run in its own worktree and session while this one moves on.
-Arguments: `<requirements or plan path> [-f | -r | -x | -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [worktree name] [flags of the run]`
+Arguments: `<requirements or plan path> [-f | -r | -x | -rx] [-l] [--in <worktree>] [--model <model>[:<effort>][,<model>[:<effort>]]] [--branch <name>] [--issue <number>] [--base <ref>] [worktree name] [flags of the run]`
 Needs: Orca installed and running, which the script checks as `missing`, `down` or `ready`; an Orca terminal for the run's result to come back to this session.
