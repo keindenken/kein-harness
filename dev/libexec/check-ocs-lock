@@ -838,6 +838,14 @@ def case_fork_failure(lock):
         ok(res.rc == 0 and slurp(marker).strip() == "ran" and "unavailable" in res.err and "Traceback" not in res.err,
            "28: a failing fork runs the command unqueued and says so (rc=%r, %r)" % (res.rc, res.err.strip()[-200:]))
         ok(not box.tickets(), "28: and leaves no ticket")
+        # A signal held across the failing fork still ends the run by the exit rule.
+        marker2 = box.dir / "ran2"
+        wrapper = box.spawn(["--", "sh", "-c", "echo ran > $F"], F=marker2, OCS_LOCK_TEST_FAIL_FORK="1", OCS_LOCK_TEST_PAUSE_BEFORE_FORK="2")
+        ok(until(lambda: any(box.ticket(n).get("state") == "held" for n in box.tickets()), 8), "28: the run was admitted and is about to fork")
+        time.sleep(0.5)
+        wrapper.send_signal(signal.SIGTERM)
+        res = box.finish(wrapper, 10)
+        ok(res.rc == 143 and not marker2.exists() and "Traceback" not in res.err, "28: a signal held across a failing fork exits 143 without running the command (rc=%r)" % res.rc)
     finally:
         box.close()
 
@@ -861,6 +869,22 @@ def case_failopen_leaves_no_ticket(lock):
         ok(waiter.poll() is None and not waiting, "30: its own ticket is gone while its unqueued command still runs, so it does not hold the queue (waiting tickets %r)" % waiting)
         box.finish(waiter, 10)
         box.finish(holder, 10)
+    finally:
+        box.close()
+
+
+@case("b1.31", "queue", "spawn")
+def case_queue_cannot_be_placed(lock):
+    box = Box("b1.31")
+    try:
+        # A working directory that is gone: Run cannot be built, and the command still has to run.
+        marker = box.dir / "ran"
+        gone = box.dir / "gone"
+        script = 'mkdir "$G"; cd "$G"; rmdir "$G"; exec "$L" -- sh -c "echo ran > $F"'
+        proc = subprocess.Popen(["sh", "-c", script], env=box.env(G=gone, L=LOCK, F=marker), stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, cwd=str(box.dir))
+        out, err = proc.communicate(timeout=10)
+        err = err.decode("utf-8", "replace")
+        ok(proc.returncode == 0 and marker.exists() and "Traceback" not in err, "31: a wrapper that cannot place its queue runs the command and does not crash (rc=%r, %r)" % (proc.returncode, err.strip()[-200:]))
     finally:
         box.close()
 

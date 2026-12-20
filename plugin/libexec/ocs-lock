@@ -899,6 +899,8 @@ def spawn(run):
         signal.pthread_sigmask(signal.SIG_SETMASK, run.old_mask)
         say("ocs lock: queue unavailable (cannot start the command's process: %s); running without queuing" % (err.strerror or err))
         drop_ticket_unlocked(run)
+        if run.received is not None:
+            sys.exit(128 + run.received)
         exec_direct(run.argv)
     if pid == 0:
         child_main(run, r, w, env)
@@ -1043,8 +1045,8 @@ def finish(run, code, sig_name, started_at, remaining):
 def run_command(argv, label, env):
     if env.get("OCS_LOCK") == "off":
         exec_direct(argv)
-    run = Run(argv, label, env)
     try:
+        run = Run(argv, label, env)
         os.makedirs(run.qdir, exist_ok=True)
         if not os.access(run.qdir, os.W_OK):
             raise QueueUnavailable("%s is not writable" % run.qdir)
@@ -1052,6 +1054,9 @@ def run_command(argv, label, env):
         say("ocs lock: queue unavailable (%s); running without queuing" % (err.strerror or err))
         exec_direct(argv)
     except QueueUnavailable as err:
+        say("ocs lock: queue unavailable (%s); running without queuing" % err)
+        exec_direct(argv)
+    except Exception as err:  # no home directory for this uid, a working directory that is gone: the queue cannot be placed, the command still runs
         say("ocs lock: queue unavailable (%s); running without queuing" % err)
         exec_direct(argv)
     handler = on_signal(run)
@@ -1082,6 +1087,8 @@ def run_command(argv, label, env):
         run.mode = "leaving"
         say("ocs lock: queue unavailable (%s); running without queuing" % (err.strerror if isinstance(err, OSError) and err.strerror else err))
         drop_ticket_unlocked(run)
+        if run.received is not None:
+            sys.exit(128 + run.received)
         exec_direct(argv)
     run.express = outcome == "express"
     started_at = run.ticket["expressAt"] if run.express else run.ticket["heldAt"]
