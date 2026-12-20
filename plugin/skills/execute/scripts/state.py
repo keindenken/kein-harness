@@ -173,7 +173,7 @@ INSTRUCTION_FILES = "a repository AGENTS.md or CLAUDE.md at any depth or a .md u
 # never did. Optional, like `fixed`, so an acceptance written before this field existed still
 # validates -- `_acceptance_input_hash` says what an absent one reads as.
 ACCEPTANCE_FIELDS = frozenset({"round", "worktree_fingerprint", "reviewers"})
-ACCEPTANCE_OPTIONAL = frozenset({"fixed", "input_sha256", "skipped"})
+ACCEPTANCE_OPTIONAL = frozenset({"fixed", "input_sha256", "skipped", "reconfirmed"})
 COMPLETED_INPUT_FIELDS = frozenset({"reference", "sha256"})
 COMPLETED_WORKTREE_FIELDS = frozenset({"root", "final_fingerprint"})
 ACCEPTED_TASK_FIELDS = frozenset({"id", "title", "completion_condition", "carried_findings"})
@@ -1083,6 +1083,8 @@ def _validate_task(task: Any, current_fingerprint: str, inherited: frozenset = f
                 errors.append("Task acceptance input_sha256 must be a valid hash when present")
             if "skipped" in acceptance:
                 errors.extend(_skipped_errors(acceptance["skipped"], "Task acceptance"))
+            if "reconfirmed" in acceptance:
+                errors.extend(_reconfirmed_errors(acceptance["reconfirmed"], acceptance.get("round"), now, existing_stamps))
             reviewers = acceptance.get("reviewers")
             if not isinstance(reviewers, list):
                 errors.append("Task acceptance reviewers must be a list")
@@ -1307,6 +1309,82 @@ def _skipped_errors(skipped: Any, label: str) -> List[str]:
             errors.append(f"{label} skipped record {index} must carry exactly entry and reason")
         elif not all(isinstance(item[key], str) and item[key].strip() for key in ("entry", "reason")):
             errors.append(f"{label} skipped record {index} needs a non-empty entry and a non-blank reason")
+    return errors
+
+
+RECONFIRMED_FIELDS = frozenset({"at", "input_sha256", "verification"})
+
+
+def _reconfirmed_errors(entries: Any, acceptance_round: Any, now: Optional[datetime], existing_stamps: frozenset) -> List[str]:
+    """The shape of `acceptance.reconfirmed`: one entry per `reconfirm --verification`, each `{at, input_sha256, verification[, skipped]}`, the verification being non-empty green entries at the acceptance's own round."""
+    if not isinstance(entries, list) or not entries:
+        return ["Task acceptance reconfirmed must be a non-empty list of entries"]
+    errors: List[str] = []
+    for index, entry in enumerate(entries):
+        label = f"Task acceptance reconfirmed entry {index}"
+        if not isinstance(entry, dict) or set(entry) - {"skipped"} != RECONFIRMED_FIELDS:
+            errors.append(f"{label} must use the exact field set at, input_sha256, verification and optionally skipped")
+            continue
+        if not _valid_time(entry.get("at")):
+            errors.append(f"{label} requires a timezone-aware at")
+        if not _valid_hash(entry.get("input_sha256")):
+            errors.append(f"{label} input_sha256 must be a valid hash")
+        items = entry.get("verification")
+        if not isinstance(items, list) or not items:
+            errors.append(f"{label} verification must be a non-empty list")
+        else:
+            for item in items:
+                errors.extend(_validate_verification(item, acceptance_round if type(acceptance_round) is int else None, None, now, existing_stamps))
+                if isinstance(item, dict) and _valid_time(entry.get("at")) and item.get("observed_at") != entry.get("at"):
+                    errors.append(f"{label} verification must be stamped at the entry's own at, as reconfirm writes it")
+                if isinstance(item, dict) and item.get("exit_code") != 0:
+                    errors.append(f"{label} verification must be green; {item.get('command')} exited {item.get('exit_code')}")
+        if "skipped" in entry:
+            errors.extend(_skipped_errors(entry["skipped"], label))
+    return errors
+
+
+def _reconfirm_by_verification_errors(task: Dict[str, Any], old: Dict[str, Any], candidate: Dict[str, Any]) -> List[str]:
+    """What the validator holds an `accepted -> accepted` task to when its acceptance moved by one appended `reconfirmed` entry and no verdict (a final run's `reconfirm --verification`): the shape `reconfirm` writes, and nothing else on the task changed. Whether the entry's fingerprint is the live scope's is `validate_external_state`'s."""
+    task_id = task["id"]
+    old_acc, new_acc = old["acceptance"], task["acceptance"]
+    entry = new_acc["reconfirmed"][-1]
+    errors: List[str] = []
+    if old_acc.get("input_sha256") == new_acc.get("input_sha256"):
+        errors.append(f"{task_id} re-confirmation must move input_sha256 to a different revision than it was accepted under")
+    elif new_acc.get("input_sha256") != candidate.get("input", {}).get("sha256"):
+        errors.append(f"{task_id} re-confirmation must move input_sha256 to the run's current input hash")
+    if not isinstance(entry, dict):
+        return errors
+    if entry.get("input_sha256") != new_acc.get("input_sha256"):
+        errors.append(f"{task_id} reconfirmed entry must name the input hash the acceptance now stands over")
+    amendments = candidate.get("input", {}).get("amendments") or []
+    latest_amendment = amendments[-1].get("at") if amendments and isinstance(amendments[-1], dict) else None
+    items = [item for item in entry.get("verification") or [] if isinstance(item, dict)]
+    if _valid_time(latest_amendment):
+        stamps = [entry.get("at")] + [item.get("observed_at") for item in items]
+        if any(not _valid_time(stamp) or datetime.fromisoformat(stamp) < datetime.fromisoformat(latest_amendment) for stamp in stamps):
+            errors.append(f"{task_id} reconfirmed entry was run before the amendment it has to answer")
+    commands = {item.get("command") for item in items}
+    saved = [item.get("command") for item in old.get("latest_verification") or [] if isinstance(item, dict)]
+    missing = [command for command in saved if command not in commands]
+    if missing:
+        errors.append(f"{task_id} reconfirmed entry must name every command of the task's latest_verification; missing: {', '.join(map(str, missing))}")
+    skipped = entry.get("skipped")
+    if isinstance(skipped, list):
+        unknown = [item.get("entry") for item in skipped if isinstance(item, dict) and item.get("entry") not in task.get("verification_path", [])]
+        if unknown:
+            errors.append(f"{task_id} reconfirmed entry skips what the verification_path does not hold: {'; '.join(map(str, unknown))}")
+    uncovered = _verification_gaps(task, commands, skipped)
+    if uncovered:
+        errors.append(f"{task_id} reconfirmed entry's commands and skipped records must cover every verification_path entry; not covered: {'; '.join(uncovered)}")
+    changed = [key for key in ("verification_path", "title", "rationale") if task.get(key) != old.get(key)]
+    if changed:
+        errors.append(f"{task_id} re-confirmation by verification changes nothing else on the task; {', '.join(changed)} changed")
+    if task.get("latest_verification") != old.get("latest_verification"):
+        errors.append(f"{task_id} re-confirmation by verification leaves latest_verification as it was")
+    if task.get("unresolved_findings") != old.get("unresolved_findings"):
+        errors.append(f"{task_id} re-confirmation by verification changes no finding")
     return errors
 
 
@@ -1823,6 +1901,8 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                     uncovered = _verification_gaps(task, new_commands, skipped_records)
                     if uncovered:
                         errors.append(f"{task['id']}: on a final run an acceptance's commands and skipped records must cover every verification_path entry; not covered: {'; '.join(uncovered)}")
+            if new_status == "accepted" and old_status != "accepted" and isinstance(task.get("acceptance"), dict) and "reconfirmed" in task["acceptance"]:
+                errors.append(f"{task['id']} acceptance cannot carry reconfirmed at its first acceptance; only reconfirm writes it")
             if new_status == "accepted" and old_status != "accepted":
                 scoped = task.get("scope_fingerprint")
                 expected = scoped.get("fingerprint") if isinstance(scoped, dict) else None
@@ -1859,16 +1939,33 @@ def validate_transition(previous: Optional[Dict[str, Any]], candidate: Dict[str,
                 new_acc = task.get("acceptance") if isinstance(task.get("acceptance"), dict) else {}
                 old_reviewers = old_acc.get("reviewers") if isinstance(old_acc.get("reviewers"), list) else []
                 new_reviewers = new_acc.get("reviewers") if isinstance(new_acc.get("reviewers"), list) else []
-                is_confirmation = (
+                same_facts = (
                     new_acc.get("round") == old_acc.get("round")
                     and new_acc.get("worktree_fingerprint") == old_acc.get("worktree_fingerprint")
                     and new_acc.get("fixed") == old_acc.get("fixed")
                     and new_acc.get("skipped") == old_acc.get("skipped")
+                )
+                is_confirmation = (
+                    same_facts
+                    and new_acc.get("reconfirmed") == old_acc.get("reconfirmed")
                     and len(new_reviewers) == len(old_reviewers) + 1
                     and new_reviewers[:len(old_reviewers)] == old_reviewers
                 )
-                if not is_confirmation:
-                    errors.append(f"{task['id']} acceptance can only change by a re-confirmation lane appending one fresh independent verdict and moving input_sha256 to the run's current input hash")
+                old_entries = old_acc.get("reconfirmed") if isinstance(old_acc.get("reconfirmed"), list) else []
+                new_entries = new_acc.get("reconfirmed") if isinstance(new_acc.get("reconfirmed"), list) else []
+                # On a final run the revision also moves by the lead's re-run, one appended `reconfirmed` entry and no verdict.
+                is_verification_confirmation = (
+                    _review_mode(candidate) == "final"
+                    and same_facts
+                    and new_reviewers == old_reviewers
+                    and len(new_entries) == len(old_entries) + 1
+                    and new_entries[:len(old_entries)] == old_entries
+                )
+                if is_verification_confirmation:
+                    errors.extend(_reconfirm_by_verification_errors(task, old, candidate))
+                elif not is_confirmation:
+                    errors.append(f"{task['id']} acceptance can only change by a re-confirmation lane appending one fresh independent verdict and moving input_sha256 to the run's current input hash"
+                                  + (", or on a final run by a reconfirm --verification entry" if _review_mode(candidate) == "final" else ""))
                 else:
                     added = new_reviewers[-1]
                     if old_acc.get("input_sha256") == new_acc.get("input_sha256"):
@@ -2527,6 +2624,16 @@ def _promote(destination: Path, candidate: Dict[str, Any]) -> None:
                 old_status, new_status, scope = old_task.get("status"), task.get("status"), task.get("scope")
                 if not isinstance(scope, list):
                     continue
+                # A `reconfirm --verification` entry is a run on the scope as it stands now, so the fingerprint it names is the live one; an accepted task's own scope fingerprint stays sealed at its acceptance, which a later commit moves past.
+                if old_status == "accepted" and new_status == "accepted" and isinstance(task.get("acceptance"), dict) and isinstance(old_task.get("acceptance"), dict):
+                    held = old_task["acceptance"].get("reconfirmed") if isinstance(old_task["acceptance"].get("reconfirmed"), list) else []
+                    now_entries = task["acceptance"].get("reconfirmed") if isinstance(task["acceptance"].get("reconfirmed"), list) else []
+                    if len(now_entries) > len(held) and now_entries[:len(held)] == held:
+                        live_scope = worktree_fingerprint(root, list(scope))["fingerprint"]
+                        for entry in now_entries[len(held):]:
+                            stale = [item.get("command") for item in (entry.get("verification") if isinstance(entry, dict) and isinstance(entry.get("verification"), list) else []) if isinstance(item, dict) and item.get("worktree_fingerprint") != live_scope]
+                            if stale:
+                                raise ValueError(f"{task['id']} reconfirmed entry names a fingerprint other than the scope's current one for {', '.join(map(str, stale))}; run the verification on the tree as it stands")
                 # `_autofill` already seals a fresh `dispatch_scope_fingerprint` on every `pending -> implementing` candidate that leaves the field unset, so by the time a candidate reaches here it always carries one; this only re-checks a value the candidate supplied explicitly, and it must be exactly what this checkpoint computes -- nothing else -- so a candidate cannot forge a seal or carry one held over from a stale read. A task carrying no seal at all is a different fact about a *later* checkpoint: case (c) is a task already `implementing` in a state written before the field existed, which cannot park from a write-active status, not a task dispatching now.
                 if old_status == "pending" and new_status == "implementing" and task.get("dispatch_scope_fingerprint") is not None:
                     fresh = _scope_content_digest(root, scope)
@@ -2803,10 +2910,12 @@ def amend(destination: Path, reason: str, summary: Optional[str], next_action: O
         task.get("id") for task in candidate.get("tasks", [])
         if isinstance(task, dict) and task.get("status") == "accepted"
     )
-    default_next = (
-        f"re-confirm {', '.join(accepted_ids)} against the amended plan: one fresh independent lane, recorded with reconfirm"
-        if accepted_ids else "reassess the remaining tasks against the amended input, then continue"
-    )
+    if accepted_ids and _review_mode(state) == "final":
+        default_next = f"re-confirm {', '.join(accepted_ids)} against the amended plan: re-run each task's verification path and record it with reconfirm <task> --verification <file>, or dispatch one fresh independent lane and record it with reconfirm --lanes"
+    elif accepted_ids:
+        default_next = f"re-confirm {', '.join(accepted_ids)} against the amended plan: one fresh independent lane, recorded with reconfirm"
+    else:
+        default_next = "reassess the remaining tasks against the amended input, then continue"
     candidate["next_action"] = next_action or default_next
     _promote(destination, candidate)
 
@@ -3607,8 +3716,81 @@ def audit(destination: Path, verification_path: Optional[Path], lanes_path: Opti
     _promote(destination, candidate)
 
 
-def reconfirm(destination: Path, lanes_path: Path, next_action: Optional[str]) -> None:
+def _reconfirm_by_verification(destination: Path, state: Dict[str, Any], task_id: Optional[str], verification_path: Path, next_action: Optional[str], at: str) -> bool:
+    """`accepted -> accepted | correcting` for one task an amendment left waiting, on the lead's re-run of its verification path instead of a lane, on a final run only.
+    The file is `review --verification`'s: `{command, exit_code}` entries and `{skipped, reason}` records, which must name every command of the task's `latest_verification` and cover every `verification_path` entry, by a command or a skipped record. Green, it appends one `{at, input_sha256, verification, skipped?}` entry to `acceptance.reconfirmed`, each verification entry stamped here with the task's round and the literal scope fingerprint read now, and moves `acceptance.input_sha256` to the current input hash; `latest_verification`, the reviewers, the round, the acceptance fingerprint, `fixed`, the findings and `blocking_roles` stay as they were. Red, the task goes `accepted -> correcting` at the acceptance round + 1 with its own findings kept, which is a correction opened from an accepted task, so `blocking_roles` is derived from those alone, and each red command is printed; returns False, which is exit 1."""
+    if _review_mode(state) != "final":
+        raise ValueError("reconfirm --verification is taken only on a final run; this run reviews per task, so dispatch one fresh independent lane and record it with reconfirm --lanes")
+    if task_id is None:
+        raise ValueError("reconfirm --verification names the task it re-runs: reconfirm <task-id> --verification <file>")
+    task = _named_tasks(state, [task_id])[task_id]
+    if task.get("status") != "accepted":
+        raise ValueError(f"{task_id} is {task.get('status')}; only an accepted task can be re-confirmed")
+    awaiting = _unconfirmed_task_ids(state)
+    if task_id not in awaiting:
+        raise ValueError(f"{task_id} is not waiting for a re-confirmation: its acceptance already stands over the run's current input; awaiting: {', '.join(awaiting) or 'none'}")
+    try:
+        submitted = _load_submitted_verification(verification_path, allow_skipped=True)
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise ValueError(f"The verification file {verification_path} could not be read as JSON: {error}") from None
+    ran_items = [item for item in submitted if "skipped" not in item]
+    skipped_items = [{"entry": item["skipped"], "reason": item["reason"]} for item in submitted if "skipped" in item]
+    red_items = [item for item in ran_items if item["exit_code"] != 0]
+    candidate = copy.deepcopy(state)
+    candidate["revision"] = AUTO
+    candidate["worktree"]["observed"] = AUTO
+    target = next(item for item in candidate["tasks"] if item.get("id") == task_id)
+    acceptance = target["acceptance"]
+    if red_items:
+        red_commands = "; ".join(item["command"] for item in red_items)
+        target["status"] = "correcting"
+        target["round"] = task["round"] + 1
+        target["latest_verification"] = []
+        target["acceptance"] = None
+        candidate["phase"] = "task"
+        candidate["current_task_id"] = task_id
+        candidate["current_round"] = target["round"]
+        candidate["next_action"] = next_action or f"correct {task_id} at round {target['round']}: re-run failed: {red_commands}"
+        _promote(destination, candidate)
+        for item in red_items:
+            print(f"re-run failed: {item['command']} (exit {item['exit_code']})", file=sys.stderr)
+        print(f"{task_id} re-run failed against the amended plan; correcting at round {target['round']}", file=sys.stderr)
+        return False
+    ran_commands = {item["command"] for item in ran_items}
+    saved_commands = [item["command"] for item in task.get("latest_verification") or [] if isinstance(item, dict) and isinstance(item.get("command"), str)]
+    absent = [command for command in saved_commands if command not in ran_commands]
+    if absent:
+        raise ValueError(f"--verification must name every command of {task_id}'s latest_verification; missing: {'; '.join(absent)}")
+    unknown = [record["entry"] for record in skipped_items if record["entry"] not in task.get("verification_path", [])]
+    if unknown:
+        raise ValueError(f"--verification skips what {task_id}'s verification_path does not hold: {'; '.join(unknown)}")
+    gaps = _verification_gaps(task, ran_commands, skipped_items)
+    if gaps:
+        raise ValueError(f"--verification does not cover {task_id}'s verification_path: {'; '.join(gaps)}; name the command or add a skipped record with a reason")
+    current_hash = state.get("input", {}).get("sha256")
+    fingerprint = worktree_fingerprint(Path(state["worktree"]["root"]), list(task["scope"]))["fingerprint"]
+    entry: Dict[str, Any] = {
+        "at": at,
+        "input_sha256": current_hash,
+        "verification": [{"command": item["command"], "exit_code": item["exit_code"], "observed_at": at, "round": acceptance["round"], "worktree_fingerprint": fingerprint} for item in ran_items],
+    }
+    if skipped_items:
+        entry["skipped"] = skipped_items
+    acceptance["reconfirmed"] = list(acceptance.get("reconfirmed") or []) + [entry]
+    acceptance["input_sha256"] = current_hash
+    remaining = _unconfirmed_task_ids(candidate)
+    if remaining:
+        default_next = f"re-run the verification path of {', '.join(remaining)} and record each with reconfirm <task> --verification <file>"
+    else:
+        default_next = "every accepted task is confirmed against the amended plan; continue with the next task or finalization"
+    candidate["next_action"] = next_action or default_next
+    _promote(destination, candidate)
+    return True
+
+
+def reconfirm(destination: Path, lanes_path: Optional[Path], next_action: Optional[str], task_id: Optional[str] = None, verification_path: Optional[Path] = None) -> bool:
     """`accepted -> accepted | correcting` for the tasks an amendment left waiting for a re-confirmation lane, recording each lane's verdict from a lanes file as one checkpoint, so the lead writes no verdict into the ledger by hand.
+    The command takes `--lanes <file>`, or on a final run `<task-id> --verification <file>` (`_reconfirm_by_verification`), never both. It returns False when the task did not stay accepted on the second route, which is exit 1.
     The file is a non-empty JSON array with one entry per task, each `{task_id, role, verdict, fresh, independent, input_sha256, findings}`, validated by `_load_review_lanes`. `input_sha256` is the hash of the amended input the lane judged and must equal the run's current one: staleness is read from content, never from time. The verdict record is built by `_lane_records` with the acceptance's own round and `worktree_fingerprint` and a `reviewed_at` read here, once.
     An entry confirms its task when its verdict is `PASS` with no findings, or `REVISE` with findings none of which blocks: the verdict is appended to `acceptance.reviewers`, `acceptance.input_sha256` moves to the current input hash, and a `REVISE`'s findings join the findings standing from other roles as the task's `unresolved_findings`, which the validator holds to its carried-finding rules. This is what a hand-written candidate for the same route carries and what the validator holds to its re-confirmation rule, including that a `fixed` finding does not stop the lane's role answering `PASS`. A `REVISE` supersedes the role's earlier verdicts for the coherence read, which stay on record, so a role that passed the task before can record a finding; a `PASS` supersedes nothing, and a `PASS` over the role's standing finding is still refused. A `BLOCK`, or any finding that blocks, opens a correction: the task goes `accepted -> correcting` at round r+1 with verification and acceptance cleared and the lane's findings joined to the non-blocking ones standing from roles that did not answer again, the same edge `review` takes on a BLOCK; the `--max-rounds` bound, scope collisions and the rest of that transition are the validator's own refusals.
     Refused before writing: a terminal run, a lifecycle other than `active`, a task that is not accepted or is not in `_unconfirmed_task_ids` (the set completion refuses on), one named twice, an entry with `fresh` or `independent` false, a stale `input_sha256` (naming the task and both hashes), a `PASS` that carries findings, a non-`PASS` that carries none, and a finding marked `fixed`. A `PASS` over a role that already has a standing finding is the validator's refusal, with a hint appended."""
@@ -3618,12 +3800,19 @@ def reconfirm(destination: Path, lanes_path: Path, next_action: Optional[str]) -
         raise ValueError("Terminal state cannot transition")
     if state.get("lifecycle") != "active":
         raise ValueError(f"The run's lifecycle is {state.get('lifecycle')}, and reconfirm needs an active one: clear it with a hand-written checkpoint first")
+    if lanes_path is not None and (verification_path is not None or task_id is not None):
+        raise ValueError("reconfirm takes --lanes <file> or <task-id> --verification <file>, never both")
+    if lanes_path is None and verification_path is None:
+        raise ValueError("reconfirm needs --lanes <file>, or on a final run <task-id> --verification <file>")
+    if verification_path is not None:
+        return _reconfirm_by_verification(destination, state, task_id, verification_path, next_action, at)
     try:
         entries = _load_review_lanes(lanes_path, Path(state["worktree"]["root"]), extra_fields=frozenset({"task_id", "input_sha256"}), one_per_role=False)
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
         raise ValueError(f"The lanes file {lanes_path} could not be read as JSON: {error}") from None
     awaiting = _unconfirmed_task_ids(state)
     current_hash = state.get("input", {}).get("sha256")
+    final = _review_mode(state) == "final"
     tasks = _named_tasks(state, [entry["task_id"] for entry in entries])
     candidate = copy.deepcopy(state)
     candidate["revision"] = AUTO
@@ -3674,6 +3863,8 @@ def reconfirm(destination: Path, lanes_path: Path, next_action: Optional[str]) -
     remaining = _unconfirmed_task_ids(candidate)
     if corrected:
         default_next = f"correct {', '.join(corrected)}, then submit; the amended plan no longer holds for them as accepted"
+    elif remaining and final:
+        default_next = f"re-run the verification path of {', '.join(remaining)} and record each with reconfirm <task> --verification <file>, or dispatch one fresh independent lane and record it with reconfirm --lanes"
     elif remaining:
         default_next = f"dispatch one fresh independent re-confirmation lane against the amended plan for: {', '.join(remaining)}"
     else:
@@ -3685,6 +3876,7 @@ def reconfirm(destination: Path, lanes_path: Path, next_action: Optional[str]) -
         if "returned PASS over its own recorded finding" in str(error):
             error = _followed_by(error, ". A finding of that role stands on the task; a lane that saw it must answer REVISE.")
         raise error from None
+    return True
 
 
 def abort(destination: Path, reason: str) -> None:
@@ -3833,7 +4025,7 @@ def _close_summary(receipt: Dict[str, Any]) -> str:
 STATE_OPERAND_HELP = "the run's state.json; left out, the one live run of the default worktree (the `ocs state-dir` project, not cwd)"
 TASK_ID_HELP = "the task id(s) to act on; a first operand ending in .json is taken as the state path, so a task id that ends so needs the state named before it"
 # What each command takes after its state: the least and the most task ids, `None` for no most.
-TASK_ARITY = {"dispatch": (1, None), "park": (1, None), "unpark": (1, None), "withdraw": (1, None), "submit": (1, 1), "review": (1, 1), "file-report": (1, 1), "reopen-lane": (1, 1), "lanes": (1, 1)}
+TASK_ARITY = {"dispatch": (1, None), "park": (1, None), "unpark": (1, None), "withdraw": (1, None), "submit": (1, 1), "review": (1, 1), "file-report": (1, 1), "reopen-lane": (1, 1), "lanes": (1, 1), "reconfirm": (0, 1)}
 PER_RUN_COMMANDS = frozenset({"validate", "reconcile", "amend", "dispatch", "park", "unpark", "withdraw", "submit", "review", "file-report", "reopen-lane", "lanes", "reconfirm", "audit", "abort", "close", "checkpoint"})
 # The state path is the first operand of every per-run command and may be left out; argparse then fails on a missing operand, and the command is parsed again with this placeholder in front, which is the old grammar with its first operand given.
 # Everything the old grammar refused, in whatever order the operands and options came, is refused here in the same words, because the first parse is the old parse.
@@ -3974,9 +4166,11 @@ def main() -> int:
     lanes_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
     lanes_parser.add_argument("task_id", metavar="task-id", help=TASK_ID_HELP)
 
-    reconfirm_parser = commands.add_parser("reconfirm", usage="%(prog)s [-h] --lanes LANES [--next NEXT_ACTION] [state.json]", help="accepted -> accepted | correcting after an amendment")
+    reconfirm_parser = commands.add_parser("reconfirm", usage="%(prog)s [-h] (--lanes LANES | --verification VERIFICATION) [--next NEXT_ACTION] [state.json] [task-id]", help="accepted -> accepted | correcting after an amendment")
     reconfirm_parser.add_argument("destination", metavar="state.json", help=STATE_OPERAND_HELP)
-    reconfirm_parser.add_argument("--lanes", type=Path, required=True, help="JSON array with one entry per task, each {task_id, role, verdict, fresh, independent, input_sha256, findings}, input_sha256 being the hash of the amended input the lane judged")
+    reconfirm_parser.add_argument("task_id", metavar="task-id", nargs="?", default=None, help=TASK_ID_HELP + "; only with --verification")
+    reconfirm_parser.add_argument("--lanes", type=Path, default=None, help="JSON array with one entry per task, each {task_id, role, verdict, fresh, independent, input_sha256, findings}, input_sha256 being the hash of the amended input the lane judged")
+    reconfirm_parser.add_argument("--verification", type=Path, default=None, help="on a final run, with a task-id: the lead's re-run of that task's verification path on the current tree, a JSON array of {command, exit_code} (or {skipped, reason} for a verification_path entry that cannot be run); green moves the task to the amended revision, red opens a correction")
     reconfirm_parser.add_argument("--next", dest="next_action", default=None)
 
     audit_parser = commands.add_parser("audit", usage="%(prog)s [-h] (--verification FILE | --lanes LANES) [--next NEXT_ACTION] [state.json]", help="final audit: open on this tree, or record a pass")
@@ -4021,9 +4215,9 @@ def main() -> int:
             if args.command in TASK_ARITY:
                 # A first operand ending in `.json` is the state; otherwise every operand is a task id.
                 # That is a rule about the spelling and not about a file on disk, so a mistyped path is refused for the file it names and never read as a task.
-                ids = list(args.task_ids) if args.command in ("dispatch", "park", "unpark", "withdraw") else [args.task_id]
+                ids = list(args.task_ids) if args.command in ("dispatch", "park", "unpark", "withdraw") else ([] if args.task_id is None else [args.task_id])
                 operands = ([] if left_out else [str(args.destination)]) + ids
-                state_operand = Path(operands[0]) if operands[0].endswith(".json") else None
+                state_operand = Path(operands[0]) if operands and operands[0].endswith(".json") else None
                 task_ids = operands[1:] if state_operand is not None else operands
                 least, most = TASK_ARITY[args.command]
                 if len(task_ids) < least:
@@ -4126,9 +4320,9 @@ def main() -> int:
                 print(line)
             return 0
         if args.command == "reconfirm":
-            reconfirm(args.destination, args.lanes, args.next_action)
+            confirmed = reconfirm(args.destination, args.lanes, args.next_action, args.task_id, args.verification)
             echo_state()
-            return 0
+            return 0 if confirmed else 1
         if args.command == "audit":
             audit(args.destination, args.verification, args.lanes, args.next_action)
             echo_state()

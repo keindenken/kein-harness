@@ -5613,6 +5613,161 @@ def _fa_lane_entry(role, verdict, *findings):
     return {"role": role, "verdict": verdict, "fresh": True, "independent": True, "findings": list(findings)}
 
 
+def _section_final_reconfirm(tmp):
+    # On a final run an amendment is answered by the lead's re-run of each accepted task's verification path: `reconfirm <task> --verification` appends one entry to `acceptance.reconfirmed` stamped with the live scope fingerprint and moves the revision, or opens a correction when the re-run is red. Each case drives a repository of its own with the real commands; the hand checkpoints use the same `checkpoint` route as the sections around it.
+    def check(label, result, code, *says, absent=()):
+        if (result.returncode == 0) != (code == 0):
+            failures.append(f"final-reconfirm: {label} exited {result.returncode}, expected {'0' if code == 0 else 'non-zero'}: {result.stderr.strip()}")
+        for text in says:
+            if text not in result.stderr:
+                failures.append(f"final-reconfirm: {label} does not say {text!r}: {result.stderr.strip()}")
+        for text in absent:
+            if text in result.stderr:
+                failures.append(f"final-reconfirm: {label} says {text!r}, which it must not: {result.stderr.strip()}")
+        if "Traceback" in result.stderr:
+            failures.append(f"final-reconfirm: {label} raised a traceback: {result.stderr.strip()}")
+
+    def state_is(label, lane, task_id, status, round_number):
+        task = lane.task(task_id)
+        if task["status"] != status or task["round"] != round_number:
+            failures.append(f"final-reconfirm: {label}: {task_id} is {task['status']} at round {task['round']}, expected {status} at round {round_number}")
+        return task
+
+    def reconfirm(lane, task_id, items):
+        return lane.command("reconfirm", task_id, "--verification", lane.write(items))
+
+    def live_scope(lane, task_id):
+        return state_module().worktree_fingerprint(lane.repo, lane.task(task_id)["scope"])["fingerprint"]
+
+    def amend(lane, text):
+        result = lane.command("amend", "--summary", text, "--reason", "owner ruling")
+        if result.returncode != 0:
+            failures.append(f"final-reconfirm: the amendment was refused: {result.stderr.strip()}")
+
+    def hand_entry(task_id, commands, fingerprint, skipped=None):
+        def mutate(state):
+            task = by_id(state, task_id)
+            moment = datetime.now().astimezone().isoformat(timespec="seconds")
+            entry = {"at": moment, "input_sha256": state["input"]["sha256"],
+                     "verification": [{"command": command, "exit_code": 0, "observed_at": moment, "round": task["acceptance"]["round"], "worktree_fingerprint": fingerprint} for command in commands]}
+            if skipped:
+                entry["skipped"] = skipped
+            task["acceptance"]["reconfirmed"] = list(task["acceptance"].get("reconfirmed") or []) + [entry]
+            task["acceptance"]["input_sha256"] = state["input"]["sha256"]
+        return mutate
+
+    # A commit after the acceptances and an amendment: the green, red and refused routes.
+    tasks = [_fa_task("ra-a", ("true", "echo a")), _fa_task("ra-b"), _fa_task("ra-c", ("true", "prose entry")), _fa_task("ra-d"), _fa_task("ra-e", ("true", "echo e"))]
+    lane = _FaLane(tmp, "final-reconfirm-main", tasks, lead=True)
+    if lane.ok:
+        for task_id, commands in (("ra-a", ("true", "echo a")), ("ra-b", ("true",)), ("ra-d", ("true",)), ("ra-e", ("true", "echo e"))):
+            lane.to_reviewing(task_id, commands)
+            if lane.review(task_id).returncode != 0:
+                failures.append(f"final-reconfirm: accepting {task_id} at round 0 was refused")
+        lane.to_reviewing("ra-c", ("true",))
+        check("accepting ra-c with a skipped record", lane.review("ra-c", items=_fa_ran("true") + [{"skipped": "prose entry", "reason": "prose"}], wait=False), 0)
+        check("reconfirm on a run never amended", reconfirm(lane, "ra-a", _fa_ran("true", "echo a")), 1, "is not waiting for a re-confirmation")
+        git(lane.repo, "commit", "--allow-empty", "-qm", "later")
+        amend(lane, "amended after the acceptances")
+        next_action = lane.current()["next_action"]
+        if "reconfirm <task> --verification" not in next_action:
+            failures.append(f"final-reconfirm: amend's default next_action does not name the verification route: {next_action}")
+        sealed = lane.task("ra-a")["scope_fingerprint"]["fingerprint"]
+        before = json.dumps(lane.task("ra-a")["latest_verification"], sort_keys=True)
+        old_hash = lane.task("ra-a")["acceptance"].get("input_sha256")
+
+        check("a file naming one command of two", reconfirm(lane, "ra-a", _fa_ran("true")), 1, "must name every command")
+        check("a file missing a verification_path entry", reconfirm(lane, "ra-c", _fa_ran("true")), 1, "does not cover")
+        check("a skipped record of an entry the path does not hold", reconfirm(lane, "ra-c", _fa_ran("true") + [{"skipped": "elsewhere", "reason": "r"}]), 1, "skips what")
+        check("a skipped record with a blank reason", reconfirm(lane, "ra-c", _fa_ran("true") + [{"skipped": "prose entry", "reason": " "}]), 1, "blank reason")
+        check("a task that is not named", lane.command("reconfirm", "--verification", lane.write(_fa_ran("true"))), 1, "names the task")
+        check("--lanes beside a task and --verification", lane.command("reconfirm", "ra-a", "--lanes", lane.write([]), "--verification", lane.write(_fa_ran("true"))), 1, "never both")
+        check("neither flag", lane.command("reconfirm"), 1, "needs --lanes")
+        state_is("the refusals left ra-a accepted", lane, "ra-a", "accepted", 0)
+
+        check("a green re-run of ra-a", reconfirm(lane, "ra-a", _fa_ran("true", "echo a")), 0)
+        task = state_is("the green re-run", lane, "ra-a", "accepted", 0)
+        acceptance = task["acceptance"]
+        entries = acceptance.get("reconfirmed") or []
+        if acceptance.get("input_sha256") != lane.current()["input"]["sha256"] or acceptance.get("input_sha256") == old_hash:
+            failures.append(f"final-reconfirm: the green re-run did not move the hash: {acceptance.get('input_sha256')}")
+        if len(entries) != 1 or entries[0]["input_sha256"] != acceptance["input_sha256"]:
+            failures.append(f"final-reconfirm: the green re-run did not append one entry: {entries}")
+        else:
+            fingerprints = {item["worktree_fingerprint"] for item in entries[0]["verification"]}
+            if fingerprints != {live_scope(lane, "ra-a")} or sealed in fingerprints:
+                failures.append(f"final-reconfirm: the entry is not stamped with the live scope fingerprint {live_scope(lane, 'ra-a')}: {fingerprints} (sealed {sealed})")
+            if [item["command"] for item in entries[0]["verification"]] != ["true", "echo a"] or any(item["round"] != 0 for item in entries[0]["verification"]):
+                failures.append(f"final-reconfirm: the entry's commands or round are wrong: {entries[0]['verification']}")
+        if json.dumps(task["latest_verification"], sort_keys=True) != before:
+            failures.append("final-reconfirm: the green re-run changed latest_verification")
+        if acceptance["reviewers"] != [] or acceptance.get("fixed") or task["round"] != 0:
+            failures.append(f"final-reconfirm: the green re-run changed the reviewers, fixed or round: {acceptance}")
+        close = lane.command("close")
+        if "ra-a" in close.stderr.split("unconfirmed:")[-1] or "unconfirmed:" not in close.stderr:
+            failures.append(f"final-reconfirm: close still lists ra-a as unconfirmed, or does not list the others: {close.stderr.strip()}")
+        check("a second re-run of the same task", reconfirm(lane, "ra-a", _fa_ran("true", "echo a")), 1, "is not waiting")
+        lane.refuse("a hand entry missing a verification_path entry", hand_entry("ra-c", ("true",), live_scope(lane, "ra-c")), "must cover every verification_path entry")
+        check("the skipped record covering a prose entry", reconfirm(lane, "ra-c", _fa_ran("true") + [{"skipped": "prose entry", "reason": "prose"}]), 0)
+        if lane.task("ra-c")["acceptance"]["reconfirmed"][0].get("skipped") != [{"entry": "prose entry", "reason": "prose"}]:
+            failures.append(f"final-reconfirm: the skipped record is not kept in the entry: {lane.task('ra-c')['acceptance']['reconfirmed']}")
+
+        check("a red re-run", reconfirm(lane, "ra-d", [{"command": "false", "exit_code": 1}]), 1, "re-run failed: false (exit 1)")
+        task = state_is("the red re-run", lane, "ra-d", "correcting", 1)
+        if task["acceptance"] is not None or task["latest_verification"] != [] or lane.current()["next_action"] != "correct ra-d at round 1: re-run failed: false":
+            failures.append(f"final-reconfirm: the red re-run left {task['acceptance']}, {task['latest_verification']}, next {lane.current()['next_action']}")
+
+        # Hand checkpoints are held to the command's rule.
+        lane.refuse("a hand checkpoint moving only the hash", lambda state: by_id(state, "ra-e")["acceptance"].update({"input_sha256": state["input"]["sha256"]}), "acceptance can only change by a re-confirmation")
+        lane.refuse("a hand entry dropping a latest_verification command", hand_entry("ra-e", ("true",), live_scope(lane, "ra-e"), [{"entry": "echo e", "reason": "r"}]), "must name every command of the task's latest_verification")
+        lane.refuse("a hand entry carrying the sealed fingerprint after HEAD moved", hand_entry("ra-e", ("true", "echo e"), lane.task("ra-e")["scope_fingerprint"]["fingerprint"]), "other than the scope's current one")
+        def shrink_path(state):
+            hand_entry("ra-e", ("true",), live_scope(lane, "ra-e"))(state)
+            by_id(state, "ra-e")["verification_path"] = ["true"]
+        lane.refuse("a hand entry that shrinks the verification_path beside it", shrink_path, "changes nothing else on the task")
+
+        def future_at(state):
+            hand_entry("ra-e", ("true", "echo e"), live_scope(lane, "ra-e"))(state)
+            by_id(state, "ra-e")["acceptance"]["reconfirmed"][-1]["at"] = "2099-01-01T00:00:00+00:00"
+        lane.refuse("a hand entry whose at is not the stamp of its items", future_at, "stamped at the entry's own at")
+        lane.must("a hand entry with the live fingerprint", hand_entry("ra-e", ("true", "echo e"), live_scope(lane, "ra-e")))
+        state_is("the hand entry", lane, "ra-e", "accepted", 0)
+
+        # `--lanes` still confirms on a final run, and a hand entry on a task run is refused.
+        confirmed_lane = {"task_id": "ra-b", "role": "architect", "verdict": "PASS", "fresh": True, "independent": True, "input_sha256": lane.current()["input"]["sha256"], "findings": []}
+        check("reconfirm --lanes on a final run", lane.command("reconfirm", "--lanes", lane.write([confirmed_lane])), 0)
+        if len(lane.task("ra-b")["acceptance"]["reviewers"]) != 1 or lane.task("ra-b")["acceptance"].get("reconfirmed"):
+            failures.append(f"final-reconfirm: the lane route did not append a verdict alone: {lane.task('ra-b')['acceptance']}")
+
+    # On a task run the command is refused, and a hand entry beside a task run's acceptance is refused too.
+    lane = _FaLane(tmp, "final-reconfirm-task", [_fa_task("rb-a")], review="task")
+    if lane.ok:
+        lane.to_reviewing("rb-a")
+        lane.report("rb-a", "code-reviewer", "PASS")
+        lane.review("rb-a", "--roles", "code-reviewer")
+        amend(lane, "amended on a task run")
+        check("reconfirm --verification on a task run", reconfirm(lane, "rb-a", _fa_ran("true")), 1, "only on a final run")
+        lane.refuse("a hand entry on a task run", hand_entry("rb-a", ("true",), live_scope(lane, "rb-a")), "acceptance can only change by a re-confirmation")
+
+    # A closed role stays closed: a code-reviewer BLOCK closed by a code-reviewer PASS does not bind a reconfirm correction.
+    lane = _FaLane(tmp, "final-reconfirm-closed", [_fa_task("rc-a")])
+    if lane.ok:
+        lane.to_reviewing("rc-a")
+        lane.report("rc-a", "code-reviewer", "BLOCK", _FA_BLOCKS)
+        lane.review("rc-a", "--roles", "code-reviewer")
+        lane.submit("rc-a", _fa_ran("true"))
+        lane.report("rc-a", "code-reviewer", "PASS")
+        check("closing the BLOCK at round 1", lane.review("rc-a", "--roles", "code-reviewer", items=_fa_ran("true")), 0)
+        state_is("the round-1 acceptance", lane, "rc-a", "accepted", 1)
+        amend(lane, "amended after a closed BLOCK")
+        check("a red re-run after a closed BLOCK", reconfirm(lane, "rc-a", [{"command": "false", "exit_code": 1}]), 1, "re-run failed: false (exit 1)")
+        task = state_is("the red re-run", lane, "rc-a", "correcting", 2)
+        if task.get("blocking_roles") != []:
+            failures.append(f"final-reconfirm: a closed role still blocks the correction: {task.get('blocking_roles')}")
+        lane.submit("rc-a", _fa_ran("true"))
+        check("a green re-run closing the correction with no reviewer", lane.review("rc-a", items=_fa_ran("true")), 0)
+        state_is("the round-2 acceptance", lane, "rc-a", "accepted", 2)
+
 def _section_final_acceptance(tmp):
     # Under `--review final` a task is accepted on the lead's re-run of its verification, with an optional reviewer; every rule here binds only there, and a `task` run keeps today's semantics. Each case drives a repository of its own with the real commands, and a refusal is held to its words.
     def check(label, result, code, *says, absent=()):
@@ -6254,8 +6409,9 @@ EXECUTE_HELP = {
     "lanes": ("the lanes that have filed for the task's round",
               "[-h] [state.json] task-id", []),
     "reconfirm": ("accepted -> accepted | correcting after an amendment",
-                  "[-h] --lanes LANES [--next NEXT_ACTION] [state.json]",
-                  ["JSON array with one entry per task, each {task_id, role, verdict, fresh, independent, input_sha256, findings}, input_sha256 being the hash of the amended input the lane judged"]),
+                  "[-h] (--lanes LANES | --verification VERIFICATION) [--next NEXT_ACTION] [state.json] [task-id]",
+                  ["JSON array with one entry per task, each {task_id, role, verdict, fresh, independent, input_sha256, findings}, input_sha256 being the hash of the amended input the lane judged",
+                   "on a final run, with a task-id: the lead's re-run of that task's verification path on the current tree, a JSON array of {command, exit_code} (or {skipped, reason} for a verification_path entry that cannot be run); green moves the task to the amended revision, red opens a correction"]),
     "abort": ("any nonterminal run -> aborted",
               "[-h] --reason REASON [state.json]",
               ["why the run stops, recorded in the aborted receipt"]),
@@ -8872,6 +9028,7 @@ SECTIONS = [
     ("close-waiver", (), _section_close_waiver),
     ("review-mode", (), _section_review_mode),
     ("final-acceptance", (), _section_final_acceptance),
+    ("final-reconfirm", (), _section_final_reconfirm),
     ("lead-dispatch", (), _section_lead_dispatch),
     ("submit", (), _section_submit),
     ("revision-confirmation", (), _section_revision_confirmation),
