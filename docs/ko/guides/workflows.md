@@ -55,7 +55,7 @@ Execute는 계획 또는 범위가 정해진 작업 브리프를 받습니다. �
 
 각 리뷰어는 자기 보고서를 디스크에 직접 제출하고, 리드는 리뷰어마다 요약 한 줄(`code-reviewer REVISE critical=0/0 important=1/0 minor=0/0`)만 읽습니다. 이 줄에는 건수만 있고 주장은 없습니다. 보고서의 경로는 런의 배치에서 나옵니다. `review --roles`는 제출된 보고서를 직접 가져가고, executor에게는 그 경로를 넘깁니다. 리뷰어는 서로의 보고서를 읽을 수 없습니다. 훅이 막으며, 잠금이 아니라 속도 방지턱입니다([설정](../reference/configuration.md) 참고).
 
-`--reviewer claude|codex`와 `--executor claude|codex`는 레인을 Codex로 옮깁니다. `--executor lead`(또는 `--lead`)는 리드가 읽은 파일(작업의 범위 안의 파일이나 워크트리에서 git이 추적하는 아무 파일)을 인용하며 작업을 직접 구현하거나 `kein:executor`에 `--delegated-because <reason>`으로 위임할 수 있게 하며, `--executor codex`와는 함께 쓸 수 없습니다. `--review final|task`는 리뷰가 놓일 자리를 고르며 런을 시작할 때 고정됩니다. 기본값 `final`은 리드가 직접 다시 실행한 검증으로 작업을 수락하고 변경 전체를 최종 감사에서 리뷰하며, `task`는 위의 설명대로 작업마다 리뷰합니다. `--max-rounds <n>`은 최종 감사의 막힌 패스 수를 제한하고, `--review task`에서는 대신 수정 라운드를 제한하며 상한에 이르렀는데도 `BLOCK`이 열려 있는 작업은 승인되지 않고 사용자에게 보고됩니다.
+`--reviewer claude|codex`와 `--executor claude|codex`는 레인을 Codex로 옮깁니다. `--executor lead`(또는 `--lead`)는 리드가 읽은 파일(작업의 범위 안의 파일이나 워크트리에서 git이 추적하는 아무 파일)을 인용하며 작업을 직접 구현하거나 범위가 겹치지 않는 다른 작업이 동시에 작성 중일 때 `kein:executor`에 `--delegated-because <reason>`으로 위임할 수 있게 하며, `--executor codex`와는 함께 쓸 수 없습니다. `--review final|task`는 리뷰가 놓일 자리를 고르며 런을 시작할 때 고정됩니다. 기본값 `final`은 리드가 직접 다시 실행한 검증으로 작업을 수락하고 변경 전체를 최종 감사에서 리뷰하며, `task`는 위의 설명대로 작업마다 리뷰합니다. `--max-rounds <n>`은 최종 감사의 막힌 패스 수를 제한하고, `--review task`에서는 대신 수정 라운드를 제한하며 상한에 이르렀는데도 `BLOCK`이 열려 있는 작업은 승인되지 않고 사용자에게 보고됩니다.
 
 ### 워크트리 레인
 

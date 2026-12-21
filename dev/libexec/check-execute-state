@@ -2932,12 +2932,12 @@ def _section_lead_dispatch(tmp):
     elif by_id(current(), "ld-a").get("lead_citations") != ["src/a.py:3", "src/b.py"]:
         failures.append(f"ld-a recorded lead_citations {by_id(current(), 'ld-a').get('lead_citations')!r}")
 
-    # On a run started with --executor lead a delegation says why: the refusal names the default and the two grounds, a blank reason is no reason, and the reason belongs to a delegated task, never to one the lead implements.
-    refused_dispatch("a delegation on a lead run with no reason", "crowd the lead's context", "ld-del")
-    refused_dispatch("a delegation with a blank reason", "crowd the lead's context", "ld-del", "--delegated-because", "   ")
+    # On a run started with --executor lead a delegation says why: the refusal names the default and the one ground, concurrency, a blank reason is no reason, and the reason belongs to a delegated task, never to one the lead implements.
+    refused_dispatch("a delegation on a lead run with no reason", "runs at the same time", "ld-del")
+    refused_dispatch("a delegation with a blank reason", "runs at the same time", "ld-del", "--delegated-because", "   ")
     refused_dispatch("a reason beside --lead", "not one the lead implements", "ld-del", "--lead", "--cite", "del/d.txt", "--delegated-because", "x")
     result = run(repo, "dispatch", str(state_path), "ld-del")
-    for needle in ("--executor lead", "implements a task itself by default", "disjoint from the lead's own work", "--delegated-because <reason>"):
+    for needle in ("--executor lead", "implements a task itself", "disjoint from other work that runs at the same time", "--delegated-because <reason>"):
         if needle not in result.stderr:
             failures.append(f"the refusal of a delegation with no reason does not say {needle!r}: {result.stderr.strip()}")
     result = run(repo, "dispatch", str(state_path), "ld-del", "--delegated-because", "  scope disjoint from the lead's own work, run at the same time  ")
@@ -6195,8 +6195,10 @@ def _section_final_acceptance(tmp):
         check("--lanes with the full re-run", lane.review("fd-b", "--lanes", lane.write([entry]), items=_fa_ran("true", "echo d")), 0)
 
     # A hand checkpoint is held to the same re-run, and the saved set cannot move while the task is reviewed.
-    lane = _FaLane(tmp, "final-acceptance-hand", [_fa_task("fe-a", ("true", "prose")), _fa_task("fe-b"), _fa_task("fe-c", ("true",))], lead=True)
+    # fe-d is the lead's own task, dispatched first and left being written, so fe-a and fe-c can be delegated: a lead run delegates only work written beside another task.
+    lane = _FaLane(tmp, "final-acceptance-hand", [_fa_task("fe-a", ("true", "prose")), _fa_task("fe-b"), _fa_task("fe-c", ("true",)), _fa_task("fe-d")], lead=True)
     if lane.ok:
+        lane.dispatch("fe-d", citing=True)
         lane.to_reviewing("fe-a", ("true", "echo e"), citing=False)
         submitted = lane.task("fe-a")["latest_verification"]
         lane.refuse("a hand acceptance carrying the submitted verification unchanged", hand_accept("fe-a", 0, submitted, skipped=[{"entry": "prose", "reason": "prose"}]), "not later than that")
@@ -6220,6 +6222,37 @@ def _section_final_acceptance(tmp):
             failures.append("final-acceptance: a refused rewrite of the saved set changed the state file")
         lane.wait("fe-c")
         lane.refuse("a hand acceptance covering only the smaller set", hand_accept("fe-c", 0, restamped(("true",), 0)), "must name every submitted command")
+    # A lead run delegates only work written beside another task: alone, or beside tasks that are only pending, however disjoint, the delegation is refused and the state is untouched; beside the lead's own write-active task, or dispatched together with another, it goes through. The refusal comes after the checks that name a wrong task id or a task not pending, so those keep their own message.
+    def delegation_refused(label, lane, needle, *task_ids):
+        before = lane.state_path.read_bytes()
+        result = lane.command("dispatch", *task_ids, "--delegated-because", "it would crowd the lead's context")
+        if result.returncode == 0:
+            failures.append(f"concurrency-only delegation: {label} was accepted and must not be")
+        elif needle not in result.stderr:
+            failures.append(f"concurrency-only delegation: {label} was refused for the wrong reason: {result.stderr.strip()}")
+        if lane.state_path.read_bytes() != before:
+            failures.append(f"concurrency-only delegation: the refused {label} changed the state file")
+    lane = _FaLane(tmp, "delegation-alone", [_fa_task("dg-a")], lead=True)
+    if lane.ok:
+        delegation_refused("a delegation of the only task", lane, "nothing is being written beside dg-a", "dg-a")
+        delegation_refused("a delegation of an unknown task", lane, "no such task: dg-x", "dg-x")
+    lane = _FaLane(tmp, "delegation-beside", [_fa_task("dg-a"), _fa_task("dg-b"), _fa_task("dg-c"), _fa_task("dg-d")], lead=True)
+    if lane.ok:
+        delegation_refused("a delegation beside disjoint tasks that are only pending", lane, "nothing is being written beside dg-b", "dg-b")
+        lane.dispatch("dg-a", citing=True)
+        delegation_refused("a delegation of a task already being written", lane, "dg-a is implementing", "dg-a")
+        result = lane.command("dispatch", "dg-b", "--delegated-because", "the lead writes dg-a beside it")
+        if result.returncode != 0:
+            failures.append(f"concurrency-only delegation: a delegation beside the lead's write-active task was refused: {result.stderr.strip()}")
+    lane = _FaLane(tmp, "delegation-pipelined", [_fa_task("dg-a"), _fa_task("dg-b")], lead=True)
+    if lane.ok:
+        lane.to_reviewing("dg-a", citing=True)
+        delegation_refused("a delegation beside a task only waiting in review", lane, "nothing is being written beside dg-b", "dg-b")
+    lane = _FaLane(tmp, "delegation-together", [_fa_task("dg-a"), _fa_task("dg-b")], lead=True)
+    if lane.ok:
+        result = lane.command("dispatch", "dg-a", "dg-b", "--delegated-because", "two disjoint tasks dispatched together")
+        if result.returncode != 0:
+            failures.append(f"concurrency-only delegation: two disjoint tasks delegated together were refused: {result.stderr.strip()}")
     lane = _FaLane(tmp, "final-acceptance-hand-task", [_fa_task("ff-t")], review="task")
     if lane.ok:
         lane.to_reviewing("ff-t", ("true", "echo t"))
@@ -9370,7 +9403,7 @@ def _section_worktree_lane(tmp):
     # A worktree lane hands one delegated task of a lead run to a child session in a worktree of its own: `dispatch --lane-plan` records the intent and prints the toss command, `lane --toss-output` records the launch, and the task is accepted only once the lane's branch is merged into the run's own branch and, on `submit`'s own run, the child run is completed. Nothing here runs Orca: the child's worktree is a `git worktree` of the fixture repository, its toss output a file written by hand, and its run a state file holding what the checks read.
     module = state_module()
     spec = [{"id": f"ln-{n}", "title": f"lane {n}", "scope": [f"{name}.txt"], "completion_condition": f"{name} exists", "verification_path": ["true"], "rationale": "worktree-lane fixture"}
-            for n, name in ((1, "a"), (2, "b"), (3, "c"), (4, "d"), (5, "e"), (6, "f"), (7, "g"))]
+            for n, name in ((1, "a"), (2, "b"), (3, "c"), (4, "d"), (5, "e"), (6, "f"), (7, "g"), (8, "h"))]
     green = Path(tmp) / "lane-green.json"
     write(green, [{"command": "true", "exit_code": 0}])
     saved_handle = os.environ.get("ORCA_TERMINAL_HANDLE")
@@ -9463,6 +9496,10 @@ def _worktree_lane_cases(tmp, module, spec, green):
 
     # dispatch --lane-plan: each refusal names its cause and writes nothing.
     plan1 = write_plan(run_dir, "ln-1")
+    # A lane is a delegation, so it needs work written beside it: refused while nothing else is active, then ln-8 becomes the lead's own task, left being written for the rest of the section.
+    before = state_path.read_bytes()
+    expect_refused("a lane with nothing written beside it", run(repo, "dispatch", str(state_path), "--delegated-because", "r", "--lane-plan", str(plan1), "ln-1"), "nothing is being written beside ln-1", state_before=before, state_path=state_path)
+    expect_ok("the lead's own ln-8", run(repo, "dispatch", str(state_path), "ln-8", "--lead", "--cite", "seed.txt"))
     before = state_path.read_bytes()
     for what, args, needles in (
         ("--lane-plan with --lead", ["--lead", "--delegated-because", "r", "--lane-plan", str(plan1), "ln-1"], ("drop --lead",)),

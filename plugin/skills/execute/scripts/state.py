@@ -3441,9 +3441,27 @@ def _named_tasks(state: Dict[str, Any], task_ids: List[str]) -> Dict[str, Dict[s
     return by_id
 
 
-DELEGATION_REFUSAL = ("this run was started with --executor lead, so the lead implements a task itself by default (`dispatch <task> --lead --cite <path>`); "
-                      "delegate it to a native executor only for one of two grounds, a scope disjoint from the lead's own work that can run at the same time, or exploration or output that would crowd the lead's context, "
-                      "and say which with `--delegated-because <reason>`")
+DELEGATION_REFUSAL = ("this run was started with --executor lead, so the lead implements a task itself (`dispatch <task> --lead --cite <path>`); "
+                      "delegate it to a native executor only when its scope is disjoint from other work that runs at the same time, "
+                      "and say what runs beside it with `--delegated-because <reason>`")
+
+
+# The statuses in which a task's scope is actually being written. `verifying` and `reviewing` are write-active for scope collisions, but nothing is written in them: a task waiting for its re-run or its reviewers is no partner for a delegation.
+BEING_WRITTEN_STATUSES = frozenset({"implementing", "correcting"})
+
+
+def _refuse_sequential_delegation(state: Dict[str, Any], task_ids: List[str]) -> None:
+    """A delegation on a lead run pays only through concurrency, so one is refused unless something is written beside it.
+
+    That holds when the dispatch names two or more tasks, or when another task is being written (`implementing` or `correcting`): the lead's own task or another delegate in flight. A task waiting in `verifying` or `reviewing` does not count, or a lead could pipeline one delegation per task by accepting each task only after dispatching the next. Whether the scopes meet is the checkpoint's collision check, which runs after this and names the paths. A task that merely could run beside it does not count, since a lead could then delegate every task of a disjoint plan one at a time; and a forecast that the task would crowd the lead's context is not a ground, because nothing can check it and every large task can claim it.
+    """
+    if len(task_ids) > 1:
+        return
+    if any(task.get("status") in BEING_WRITTEN_STATUSES and task.get("id") not in task_ids for task in state.get("tasks", []) if isinstance(task, dict)):
+        return
+    raise ValueError(f"nothing is being written beside {task_ids[0]}: no other task is implementing or correcting and the dispatch names one task. "
+                     f"A delegation on a --executor lead run is for concurrent work only, so implement it with `dispatch {task_ids[0]} --lead --cite <path>`, "
+                     f"or dispatch the task you will write beside it first, or name two disjoint tasks in one delegated dispatch")
 
 
 def _lane_plan_checks(destination: Path, state: Dict[str, Any], task_ids: List[str], lead: bool, delegated_because: Optional[str]) -> None:
@@ -3505,7 +3523,7 @@ def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str],
 
     `lead` takes one task the lead implements itself, on a run started with `--executor lead`, and records `cites` on it as `lead_citations`; whether each citation is a file inside the task's scope or one git tracks in the worktree is the checkpoint's validation, which this builder runs.
 
-    On a run started with `--executor lead` a task dispatched without `--lead` is delegated, and `delegated_because` is the reason, required there and stored on the task; on any other run it is refused, as `--lead` is.
+    On a run started with `--executor lead` a task dispatched without `--lead` is delegated, and `delegated_because` is the reason, required there and stored on the task; on any other run it is refused, as `--lead` is. A delegation there is refused unless it names two or more tasks or another task is being written (`_refuse_sequential_delegation`).
     """
     state = _load(destination)
     if state.get("lifecycle") in TERMINAL_LIFECYCLES:
@@ -3545,6 +3563,8 @@ def dispatch(destination: Path, task_ids: List[str], next_action: Optional[str],
         if status != "pending":
             raise ValueError(f"{task_id} is {status}; only a pending task can be dispatched")
     _refuse_unreadable_scope([by_id[task_id] for task_id in task_ids])
+    if reason:
+        _refuse_sequential_delegation(state, task_ids)
     root = Path(state["worktree"]["root"])
     prepared = _lane_plan_prepare(destination, state, task_ids[0], lane_plan) if lane_plan is not None else None
     for task_id in task_ids:
