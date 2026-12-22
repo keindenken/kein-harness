@@ -49,6 +49,7 @@ def arms():
     contract = section(body, "Role", "Operating_Contract")
     return {
         "brief": dict(prompt=BRIEF, model=DEEP, effort="medium"),
+        "brief-prove": dict(prompt=BRIEF + PROVE, model=DEEP, effort="medium"),
         "medium": dict(prompt=contract, model=DEEP, effort="medium"),
         "prove": dict(prompt=contract + PROVE, model=DEEP, effort="high"),
         "lens": dict(prompt=contract + LENS, model=DEEP, effort="high"),
@@ -60,7 +61,7 @@ def arms():
     }
 
 
-# What a reviewer might do differently, each added to the `contract` prompt so that one thing changes at a time.
+# What a reviewer might do differently, each added to one base prompt (`contract`, or `brief` for `brief-prove`) so that one thing changes at a time.
 PROVE = """
 Reading alone is not enough here. Once you know what the change does, list the inputs, states and orders of events most likely to break it, then try them: write throwaway tests or scripts against the real code and run them. Report what you saw fail, and also a defect you are sure of from reading but could not run. Leave no probe files behind.
 """

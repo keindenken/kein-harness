@@ -1,8 +1,8 @@
 # What changes a review's recall: role text, criteria, effort and review mode, measured on the defect bank
 
-Date: 2026-12-23. Instrument and rules: `261222-defect-bank.md`. Tools: `dev/kein-dev bank`, `dev/kein-dev criteria`. Runs, checks and their outputs are in `~/Documents/workspace/data/defect-bank-261222/` (`runs/`, `checks/`). Reviewer sessions ran on `claude-opus-5-6`. The cleanroom audit flagged 30 of 195, 30 of 255 and 4 of 84 sessions; the texts are stock Tailwind and tsconfig lines and fragments that also stand in the code before the fix or in an installed dependency, and no answer leaked. Findings were matched to cards by `gpt-6.2-sol` and `claude-opus-5-6`, both at high, and a hit needs both. No session was void in any run below.
+Date: 2026-12-23. Instrument and rules: `261222-defect-bank.md`. Tools: `dev/kein-dev bank`, `dev/kein-dev criteria`. Runs, checks and their outputs are in `~/Documents/workspace/data/defect-bank-261222/` (`runs/`, `checks/`). Reviewer sessions ran on `claude-opus-5-6`. The cleanroom audit flagged 30 of 195, 30 of 255, 4 of 84 and 19 of 170 sessions (6 of the 19 are reused and already among the 30 of 255); the texts are stock Tailwind and tsconfig lines and fragments that also stand in the code before the fix or in an installed dependency, and no answer leaked. Findings were matched to cards by `gpt-6.2-sol` and `claude-opus-5-6`, both at high, and a hit needs both. No session was void in any run below.
 
-The short answer: a reviewer with a 60-word prompt at medium effort stays within the margin of the 442-word one at high effort, for less money and time. Having the reviewer choose breaking inputs and run them is promising and undecided. Twelve more checks written by one planner before the code exists fully cover about a tenth of the defects a plan had missed.
+The short answer: a reviewer with a 60-word prompt at medium effort stays within the margin of the 442-word one at high effort, for less money and time. Telling that reviewer to choose breaking inputs and run them was not confirmed to raise recall when measured again, so it stays out of the default. Twelve more checks written by one planner before the code exists fully cover about a tenth of the defects a plan had missed.
 
 ## Role text does not carry the reviewer
 
@@ -59,6 +59,23 @@ On the 21 live defects, the set the margin was fixed for:
 | lens | 0.58 (-0.17 to -0.03 against contract) | 0.22 |
 
 The other five defects neither rater would hold; `lens` finds 0.40 of them and `contract` none. On the first group `prove` minus `contract` is +0.00 with an interval of -0.12 to +0.10, so a difference either way is not excluded. On the 38 defects sol would hold, `prove` reaches 0.46 against 0.39. Two `contract` sessions together reach 0.72 on the first group and `prove` plus `lens` 0.70. This split was chosen after seeing the results, and one of its two raters is the model that did the reviewing, so it is a lead and not a result. Four defects both would hold were found by none of the twelve sessions of the first four arms, all in descvi's editor and canvas code.
+
+## Breaking inputs do not earn a place in the default
+
+`prove` led without being decided over all 45. Rather than extend that arm, the instruction was measured on top of `brief`, because `brief` is the prompt 2.0 would ship. The rules were written before any session of the new arm ran (`checks/prove-confirm-rules.md`): it enters the default only if recall over all 45 is better with the 90% interval above zero, and the estimate on the 20 defects both raters would hold is not below zero. Seventeen trees, five sessions per tree and arm (170); 51 of the `brief` sessions are those of the table above, so 119 are new, and the `brief` figures differ from that table because of the two added sessions per tree.
+
+| Recall | brief | brief-prove | Difference (90% interval) |
+|---|---|---|---|
+| all 45 (primary) | 0.33 | 0.32 | -0.01 (-0.07 to +0.04), undecided |
+| both would hold, 20 (secondary) | 0.65 | 0.59 | -0.06 (-0.16 to +0.05) |
+| live 21 | 0.67 | 0.62 | -0.05 (-0.14 to +0.03), within |
+| only one would hold, 20 | 0.09 | 0.12 | +0.03 (+0.00 to +0.05) |
+| findings off the list, per session | 3.5 | 4.6 | +1.0 (+0.6 to +1.5) |
+| cost, time | $1.41, 2.1 min | $1.65, 3.1 min | |
+
+Neither condition holds. The instruction is an option for risky changes and is not measured again on this bank. The earlier +0.07 did not repeat; that arm used the longer prompt at high effort, so chance and the changed base cannot be told apart. The sessions did follow the instruction: at least 76 of 85 wrote a file, against 50 of 85 for `brief` (`checks/prove-confirm-wrote-files.py`).
+
+The instruction does return more findings that match no card. These were not checked; by the reviewers' own labels, counting all findings, minor ones rose from 126 to 184, major from 204 to 227 and blocking from 40 to 45. It may also shift which defects are found, which these data do not establish: `dv-batch-edit-2` was found in 4 of 5 sessions here and in none of `brief`'s, but `prove` found it in 0 of 3, and `full` and `line` once in 5 each without the instruction.
 
 ## The reviewers' other findings are true
 
