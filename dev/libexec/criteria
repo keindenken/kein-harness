@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+#: Measure whether checks added to an approved plan cover the defects it let through.
+set -eu
+exec python3 "$KEIN_DEV_ROOT/eval/criteria.py" "$@"

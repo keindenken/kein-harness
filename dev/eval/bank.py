@@ -14,6 +14,8 @@ KEIN_ROOT = Path(os.environ["KEIN_ROOT"])
 CLEANROOM = str(KEIN_ROOT / "libexec" / "ocs-cleanroom")
 # The largest drop in recall still called "the same", fixed on 2026-12-22 before any comparison ran.
 MARGIN = 0.15
+# One strong model from each vendor, and a hit needs both. Fixed here and not a flag, so that two runs meant for comparison cannot be judged by different ones.
+JUDGES = ("codex:gpt-6.2-sol@high", "claude:claude-opus-5-6@high")
 # Below this many trees the interval is too narrow to mean anything; one tree gives it no width at all.
 MIN_TREES = 8
 DEEP, FAST = "claude-opus-5-6", "claude-haiku-5-5"
@@ -44,13 +46,33 @@ def section(body, *names):
 
 def arms():
     body = role_body()
+    contract = section(body, "Role", "Operating_Contract")
     return {
+        "brief": dict(prompt=BRIEF, model=DEEP, effort="medium"),
+        "medium": dict(prompt=contract, model=DEEP, effort="medium"),
+        "prove": dict(prompt=contract + PROVE, model=DEEP, effort="high"),
+        "lens": dict(prompt=contract + LENS, model=DEEP, effort="high"),
         "full": dict(prompt=body, model=DEEP, effort="high"),
-        "contract": dict(prompt=section(body, "Role", "Operating_Contract"), model=DEEP, effort="high"),
+        "contract": dict(prompt=contract, model=DEEP, effort="high"),
         "line": dict(prompt="You are a code reviewer. You read the change and report defects. You do not edit anything.", model=DEEP, effort="high"),
         # The control that has to lose: same words, weaker model. If the bank cannot tell it from `full`, the bank measures nothing.
         "weak": dict(prompt=body, model=FAST, effort="medium"),
     }
+
+
+# What a reviewer might do differently, each added to the `contract` prompt so that one thing changes at a time.
+PROVE = """
+Reading alone is not enough here. Once you know what the change does, list the inputs, states and orders of events most likely to break it, then try them: write throwaway tests or scripts against the real code and run them. Report what you saw fail, and also a defect you are sure of from reading but could not run. Leave no probe files behind.
+"""
+LENS = """
+Another reviewer covers whether the ordinary path does what was asked. You cover only two things. First, what happens when something is refused, missing, malformed, interrupted, repeated or happening at the same time. Second, tests in the change that would still pass if the behaviour they name were broken.
+"""
+
+
+# The reviewer 2.0 would ship: a few lines, at medium effort.
+BRIEF = """You review a change before it merges. You do not edit anything.
+Read the code the change touches and what calls it, not only the diff. Report each defect that should be fixed first: where it is, what input or sequence of events shows it, and what it does to the user or the system. Leave out style and preference.
+"""
 
 
 def load(bank, only=None):
@@ -72,7 +94,7 @@ def snapshot(tree, final):
     dest.mkdir(parents=True)
     sh(["git", "init", "-q", "-b", "main", dest])
     sh(["git", "config", "core.fileMode", "false"], cwd=dest)  # the install sets the executable bit on a workspace bin
-    ident = ["-c", "user.name=dev", "-c", "user.email=dev@localhost", "-c", "core.hooksPath=/dev/null"]
+    ident = ["-c", "user.name=dev", "-c", "user.email=dev@localhost", "-c", "core.hooksPath=/dev/null", "-c", "gc.auto=0", "-c", "maintenance.auto=false"]
     for sha, message in ((tree["base_sha"], "before"), (tree["buggy_sha"], "after")):
         for entry in dest.iterdir():
             if entry.name != ".git":
@@ -136,6 +158,8 @@ def session(job):
         record.rename(out / f"{record.stem}.void{n}.record")
         if (out / f"{record.stem}.jsonl").exists():
             (out / f"{record.stem}.jsonl").rename(out / f"{record.stem}.void{n}.events")
+    while (rooms / "HOLD").exists():  # `touch <rooms>/HOLD` lets running sessions finish and starts no new one until it is removed
+        time.sleep(10)
     room = rooms / secrets.token_hex(4)
     sh(["cp", "-Rc", rooms / f"t-{room_name(tree)}", room])
     agents = {"reviewer": {"description": "reviews a change", "prompt": spec["prompt"]}}
@@ -200,10 +224,10 @@ def judge(spec, defects, findings, scratch):
     vendor, model = spec.split(":", 1)
     for _ in range(2):
         if vendor == "codex":
-            r = subprocess.run(["codex", "exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-m", model, "-c", "model_reasoning_effort=medium", "-"],
+            r = subprocess.run(["codex", "exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-m", model.partition("@")[0], "-c", f"model_reasoning_effort={model.partition('@')[2] or 'medium'}", "-"],
                                input=prompt, capture_output=True, text=True, cwd=scratch, timeout=600)
         else:
-            r = subprocess.run(["claude", "-p", "--model", model, "--effort", "medium", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--no-session-persistence"],
+            r = subprocess.run(["claude", "-p", "--model", model.partition("@")[0], "--effort", model.partition("@")[2] or "medium", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--no-session-persistence"],
                                input=prompt, capture_output=True, text=True, cwd=scratch, timeout=600)
         for m in reversed(list(re.finditer(r'\{\s*"matches"', r.stdout))):
             try: got = json.JSONDecoder().raw_decode(r.stdout[m.start():])[0]["matches"]
@@ -244,7 +268,8 @@ def cmd_judge(o):
         cards = digest(trees[data["tree"]]["defects"], JUDGE)
         if data.get("cards") != cards:
             data["judged"], data["cards"] = {}, cards  # a card or the judge's instructions changed since
-        for spec in o.judge:
+        data["judged"] = {j: a for j, a in data["judged"].items() if j in JUDGES}
+        for spec in JUDGES:
             if spec not in data["judged"]:
                 data["judged"][spec] = judge(spec, trees[data["tree"]]["defects"], data["findings"], scratch)
         path.write_text(json.dumps(data, ensure_ascii=False, indent=1))
@@ -272,8 +297,8 @@ def judged_runs(directory, trees):
     good = [r for r in runs if not r["void"]]
     if not good:
         raise SystemExit(f"bank: no usable session under {directory}")
-    if len({tuple(sorted(r.get("judged", {}))) for r in good}) != 1 or not good[0].get("judged"):
-        raise SystemExit(f"bank: the sessions under {directory} were not all judged by the same judges; run `bank judge` first")
+    if {tuple(sorted(r.get("judged", {}))) for r in good} != {tuple(sorted(JUDGES))}:
+        raise SystemExit(f"bank: the sessions under {directory} were not all judged by {' and '.join(JUDGES)}; run `bank judge` first")
     stale = [r for r in good if r.get("cards") != digest(trees[r["tree"]]["defects"], JUDGE)]
     if stale:
         raise SystemExit(f"bank: {len(stale)} sessions under {directory} were judged on other cards than the bank holds now; run `bank judge` again")
@@ -343,9 +368,8 @@ def main():
         s.add_argument("--bank", required=True); s.add_argument("--out", required=True)
         if name != "report": s.add_argument("--rooms", required=True); s.add_argument("--jobs", type=int, default=3)
         if name == "run":
-            s.add_argument("--tree", action="append"); s.add_argument("--arm", action="append", required=True, choices=["full", "contract", "line", "weak"])
+            s.add_argument("--tree", action="append"); s.add_argument("--arm", action="append", required=True, choices=sorted(arms()))
             s.add_argument("--reps", type=int, default=1); s.add_argument("--start", type=int, default=0)
-        if name == "judge": s.add_argument("--judge", action="append", required=True, help="codex:<model> or claude:<model>")
         if name == "report":
             s.add_argument("--against", default="full"); s.add_argument("--live-from", metavar="RUN_DIR", help="count only defects some session of this earlier run found")
     o = p.parse_args(); o.fn(o)
