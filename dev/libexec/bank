@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+#: Score review arms on a bank of real defects kept outside this repository.
+set -eu
+exec python3 "$KEIN_DEV_ROOT/eval/bank.py" "$@"
