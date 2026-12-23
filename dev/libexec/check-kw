@@ -189,13 +189,13 @@ def record_outlives_its_worktree(r):
     r.kw("start", "wt-work", "--goal", "g", cwd=tree); r.kw("check", "--", "true", cwd=tree)
     assert "wt-work" in r.kw("status", cwd=tree) and "main-work" in r.kw("status")
     assert "주의" not in r.kw("status", cwd=tree) and "주의" in r.kw("check", "--run", "wt-work", "--", "true") and str(tree) in r.kw("status", "--run", "wt-work")
-    lost = r.path.parent / "wt2"; r.sh(f"git worktree add -q {lost} -b lost"); assert f"wt-work: cd {tree}" in r.kw("status", cwd=lost, fails=True)
+    lost = r.path.parent / "wt2"; r.sh(f"git worktree add -q {lost} -b lost"); assert f"wt-work: cd {tree}" in r.kw("status", cwd=lost)
     assert r.sh("git status --porcelain", cwd=tree) == ""; r.sh(f"git worktree remove {tree}")
     assert "통과: true" in r.kw("status", "--run", "wt-work")
 
 
 def misuse_is_explained(r):
-    assert "kw start" in r.kw("status", fails=True) and "없다" in r.kw("status", "--run", "오타", fails=True); r.start(); r.start_again = r.kw("start", "w", "--goal", "g", fails=True)
+    assert "kw start" in r.kw("status") and "없다" in r.kw("status", "--run", "오타", fails=True); r.start(); r.start_again = r.kw("start", "w", "--goal", "g", fails=True)
     r.kw("start", "../x", "--goal", "g", fails=True); r.kw("check", fails=True); r.kw("start", "y", "--goal", "g", "--base", "없는브랜치", fails=True)
     (r.path / "src/deep").mkdir(); r.kw("check", "--", "test", "-f", "../a.txt", cwd=r.path / "src/deep"); assert "(src/deep)" in r.kw("status")
 
@@ -360,12 +360,11 @@ def a_session_without_a_role_keeps_the_users_setup(r):
 def an_empty_or_moving_base_is_not_reviewed(r):
     r.kw("start", "w", "--goal", "g", "--base", "main"); assert "달라진 것이 없어" in r.kw("review", fails=True)
     r.sh("echo 2 > src/a.txt && git commit -qam change"); assert "kw file 1" in r.kw("review")   # 지금 브랜치에 바로 커밋해도 시작한 곳과 비교한다
-    plain = r.path.parent / "plain"; plain.mkdir(); assert "git 저장소가 아니다" in r.kw("status", cwd=plain, fails=True)
+    plain = r.path.parent / "plain"; plain.mkdir(); assert "git 저장소가 아니다" in r.kw("status", cwd=plain)
 
 
-def an_isolated_worktree_and_the_switch_open_the_guard(r):
-    r.sh("mkdir -p .claude/worktrees && git worktree add -q .claude/worktrees/x -b x"); own = r.path / ".claude/worktrees/x"
-    assert not r.guard("git commit -qm x", cwd=own) and r.guard("git stash", cwd=own) and r.guard("git commit -qm x")
+def the_switch_opens_the_guard(r):
+    r.sh("mkdir -p .claude/worktrees && git worktree add -q .claude/worktrees/x -b x"); assert r.guard("git reset --hard", cwd=r.path / ".claude/worktrees/x")  # lead의 세션도 이 폴더에서 일할 수 있다
     ENV["KEIN2_GIT_GUARD"] = "off"
     try: assert not r.guard("git commit -qm x")
     finally: del ENV["KEIN2_GIT_GUARD"]
@@ -375,6 +374,31 @@ def another_program_named_orca_is_not_used(r):
     r.team(); (r.fake / "orca").write_text("#!/bin/sh\necho Screen reader\n"); r.sh("git switch -qc side && echo 9 > src/side.txt && git add -A && git commit -qm side && git worktree add -q ../main main")
     assert "새 터미널" in r.kw("open", "general", "x", "--worktree", "feat/1", "--issue", "3", "--name", "a") and (Path(r.member("a")["root"]) / "src/side.txt").exists()  # 원격이 없으면 주 체크아웃의 브랜치에서 시작한다
     assert "# Lead" in r.hook("lead", entry="claude-vscode") and r.hook("lead", entry="sdk-ts") is None
+
+
+def commands_run_by_skills_do_not_fail(r):
+    ran = [(skill.parent.name, line) for skill in ROOT.glob("skills/*/SKILL.md") for block in re.findall(r"(?ms)^```!\n(.*?)^```", skill.read_text()) for line in block.splitlines()]
+    assert {name for name, _ in ran} == {"work", "open", "setup"}
+    empty = r.path.parent / "empty"; empty.mkdir(); r.team()
+    for name, line in ran:
+        line = line.split(" || ")[0]; assert f"Bash({line})" in (ROOT / f"skills/{name}/SKILL.md").read_text().split("---")[1]   # 허용되지 않은 명령은 auto mode가 아니면 스킬을 중단시킨다
+        for cwd in (r.path, empty): r.kw(*line.split()[1:], cwd=cwd)
+    (r.path / ".agents/kein/roles/design.md").write_text("---\ntools: x\n---\n"); out = r.kw("open"); assert "읽을 수 없다" in out and "develop: 구현" in out
+    r.start(); r.sh("mkdir inner && git -C inner init -q"); r.kw("status")   # 커밋이 없는 저장소가 안에 있으면 `git add`가 실패한다
+
+
+def an_edited_role_applies_on_resume(r):
+    r.team(); r.kw("open", "design", "--name", "a", "--mcp", "supabase", "--model", "haiku"); role = r.path / ".agents/kein/roles/design.md"
+    role.write_text("---\ncwd: docs\nwrite: docs, src\nmodel: opus\n---\n새 본문"); r.kw("open", "--resume", "a"); m = r.member("a")
+    assert m["write"] == ["docs", "src"] and m["model"] == "haiku" and m["cwd"].endswith("apps/web") and set(r.launched("a", "mcp")["mcpServers"]) == {"supabase"} and r.launched("a", "settings")["skillOverrides"] == {}
+    r.kw("open", "general", "x", "--no-lead", "--name", "b"); assert r.member("b")["lead"] is None; r.kw("open", "--resume", "b")
+
+
+def new_worktrees_start_from_the_right_branch(r):
+    origin = r.path.parent / "origin.git"; r.team(); (r.fake / "orca").unlink(); r.env["PATH"] = f"{r.fake}:/usr/bin:/bin"
+    r.sh(f"git init -q --bare -b main {origin} && git remote add origin {origin} && git switch -qc feat/12 && echo 1 > src/done.txt && git add -A && git commit -qm done && git push -q origin main feat/12 && git switch -q main && git branch -qD feat/12 && git remote set-head origin main")
+    out = r.kw("open", "general", "x", "--worktree", "feat/12", "--name", "a"); made = Path(r.member("a")["root"]); assert (made / "src/done.txt").exists() and "origin/feat/12에서 시작" in out
+    r.kw("open", "general", "x", "--worktree", "feat/13", "--name", "b"); assert subprocess.run(["git", "rev-parse", "@{u}"], cwd=r.member("b")["root"], capture_output=True).returncode
 
 
 def size_is_printed(_):

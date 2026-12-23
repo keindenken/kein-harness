@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """서브에이전트가 이 저장소의 상태를 바꾸는 git 명령을 실행하지 못하게 한다. lead의 명령은 확인하지 않는다.
 
-실수를 막는 장치이고 우회를 막는 장치가 아니다. 다른 저장소를 대상으로 한 명령, 따옴표나 heredoc 안의 글자, 대상 폴더를 알 수 없는 명령은 통과시킨다. Claude Code가 에이전트 하나를 위해 만든 `.claude/worktrees/`의 작업 트리에서는 저장소 전체가 공유하는 것만 막는다. `KEIN2_GIT_GUARD=off`이면 확인하지 않는다.
+실수를 막는 장치이고 우회를 막는 장치가 아니다. 다른 저장소를 대상으로 한 명령, 따옴표나 heredoc 안의 글자, 대상 폴더를 알 수 없는 명령은 통과시킨다. `KEIN2_GIT_GUARD=off`이면 확인하지 않는다.
 """
 import json
 import os
@@ -14,7 +14,6 @@ import time
 from pathlib import Path
 
 DENY = {"stash", "checkout", "switch", "restore", "reset", "clean", "commit", "push", "rebase", "merge", "worktree"}
-SHARED = {"stash", "worktree"}
 READ = {("stash", "list"), ("stash", "show"), ("worktree", "list"), ("clean", "-n"), ("clean", "-nd"), ("clean", "--dry-run")}
 WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 WRAPPERS = {"sudo", "env", "command", "time", "nohup", "exec", "then", "do", "else", "if", "!", "{"}
@@ -79,8 +78,7 @@ def refused(text, cwd, ours):
                 rest = rest[2:] if rest[0] in WITH_VALUE else rest[1:]
             if rest and rest[0] in DENY and tuple(rest[:2]) not in READ and target:
                 store = common(target)
-                alone = ".claude/worktrees/" in f"{target.resolve()}/" and rest[0] not in SHARED
-                if store and ours(store) and not alone:
+                if store and ours(store):
                     return rest[0], store
     return None
 
@@ -110,7 +108,7 @@ def main():
             log.write(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "rule": "git", "detail": text[:300]}, ensure_ascii=False) + "\n")
     except OSError:
         pass
-    print(f"`git {name}`은 다른 작업을 지우거나 섞을 수 있어 lead만 실행한다. 필요하면 실행할 명령을 최종 보고에 적는다.", file=sys.stderr)
+    print(f"kein2의 훅이 막았다. `git {name}`은 다른 작업을 지우거나 섞을 수 있어 lead만 실행한다. 필요하면 실행할 명령을 최종 보고에 적는다.", file=sys.stderr)
     return 2
 
 

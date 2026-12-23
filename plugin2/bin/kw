@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+import doctor as checkup
 import opening
 
 SEVERITY = {"blocking": "차단", "major": "주요", "minor": "경미"}
@@ -268,7 +269,15 @@ def outcome(check):
 
 
 def status(o):
-    run = Run(o.run)
+    if not o.run:  # 스킬이 열릴 때 미리 실행하는 명령이라, 볼 것이 없는 것을 실패로 끝내면 스킬이 열리지 않는다
+        try:
+            return summary(Run())
+        except SystemExit as reason:
+            return print(reason)
+    summary(Run(o.run))
+
+
+def summary(run):
     first, tree = run.events("start")[0], run.tree()
     out = [f"# {first['name']}", first["goal"]] + ([run.note] if run.note else [])
     out += [f"{title}\n" + "\n".join(f"- {x}" for x in first[key]) for title, key in (("완료 기준", "done"), ("건드리면 안 되는 것", "keep"), ("요구사항과 계획", "spec")) if first[key]]
@@ -289,6 +298,10 @@ def status(o):
     if still:
         out.append("## 진행 중인 작업\n" + "\n".join(still))
     print("\n\n".join(out))
+
+
+def doctor(o):
+    checkup.doctor()
 
 
 def open_(o):
@@ -331,6 +344,7 @@ def main():
     s.add_argument("how", choices=list(SETTLED))
     s.add_argument("reason", nargs="?", default="")
     command(status, "지금까지의 기록을 요약한다. PR 본문에 사용할 수 있다")
+    command(doctor, "kein2가 사용하는 것이 갖춰졌는지 보여 준다", run=False)
     s = command(open_, "역할을 가진 새 세션을 띄운다. 인자 없이 실행하면 역할과 띄운 세션의 목록을 출력한다", run=False)
     s.add_argument("role", nargs="?", help="`.agents/kein/roles/`에 있는 역할")
     s.add_argument("task", nargs="?", default="", help="할 일. `-`를 적으면 표준 입력에서 읽는다")
@@ -342,6 +356,7 @@ def main():
     s.add_argument("--in", dest="folder", metavar="폴더", help="역할의 `cwd` 대신 시작할 폴더. 저장소 루트 기준")
     s.add_argument("--mcp", type=names, default=[], metavar="이름,이름", help="이번만 추가할 MCP")
     s.add_argument("--skills", type=names, default=[], metavar="이름,이름", help="이번만 켤 스킬")
+    s.add_argument("--no-lead", action="store_true", help="이 세션에 보고하지 않게 한다. 하던 일을 넘기고 이 세션을 끝낼 때 사용한다")
     s.add_argument("--model")
     s.add_argument("--effort")
     s.add_argument("--print", action="store_true", help="띄우지 않고 적용할 설정을 출력한다")

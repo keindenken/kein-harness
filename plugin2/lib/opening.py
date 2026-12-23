@@ -37,10 +37,10 @@ def has_orca():
     if not shutil.which("orca"):
         return False
     try:
-        json.loads(subprocess.run(["orca", "status", "--json"], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL).stdout)
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+        answer = json.loads(subprocess.run(["orca", "status", "--json"], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL).stdout)
+        return answer.get("ok") is True
+    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
         return False
-    return True
 
 
 def default_branch(root):
@@ -121,11 +121,18 @@ def worktree(root, branch, base, issue, pretend, orca_here):
     if not orca_here:
         main = Path(members.git(root, "worktree", "list", "--porcelain").splitlines()[0][len("worktree "):])
         path = main.parent / f"{main.name}-{branch.replace('/', '-')}"
-        known = members.git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
-        done = subprocess.run(["git", "-C", str(root), "worktree", "add", str(path), *([branch] if known else ["-b", branch, base or default_branch(root)])], capture_output=True, text=True)
+        exists = lambda ref: members.git(root, "rev-parse", "--verify", "--quiet", ref)
+        if exists(f"refs/heads/{branch}"):
+            start, how = branch, [branch]
+        elif exists(f"refs/remotes/origin/{branch}"):  # 원격에만 있는 브랜치를 새로 만들면 이미 한 일이 빠진다
+            start, how = f"origin/{branch}", ["--track", "-b", branch, f"origin/{branch}"]
+        else:  # 추적하면 `git push`가 시작한 브랜치로 갈 수 있다
+            start = base or default_branch(root)
+            how = ["--no-track", "-b", branch, start]
+        done = subprocess.run(["git", "-C", str(root), "worktree", "add", str(path), *how], capture_output=True, text=True)
         if done.returncode:
             stop(f"작업 트리를 만들지 못했다: {done.stderr.strip()}")
-        print(f"작업 트리를 만들었다: {path}" + (f"\n이슈 {issue}는 연결하지 않았다. 할 일에 주소를 적는다." if issue else ""))
+        print(f"작업 트리를 만들었다: {path} ({start}에서 시작)" + (f"\n이슈 {issue}는 연결하지 않았다. 할 일에 주소를 적는다." if issue else ""))
         return path
     args = ["worktree", "create", "--name", branch.replace("/", "-"), "--branch", branch]
     args += ["--base-branch", base] if base else []
@@ -163,9 +170,16 @@ def launch(member, folder, orca_here, again=False):
     print(f"{member['name']} ({member['role']}) 세션을 {'다시 ' if again else ''}띄웠다: {member['cwd']}")
 
 
+def described(path):
+    try:
+        return members.read_role(path).get("description", "")
+    except ValueError as error:
+        return f"읽을 수 없다. {error}"
+
+
 def show(root, folder):
     found = members.roles(root)
-    print("역할:\n" + ("\n".join(f"  {name}: {members.read_role(path).get('description', '')}" for name, path in found.items()) or f"  정한 역할 없음. {root}/.agents/kein/roles/<역할>.md에 작성한다. 형식: {ROLE_FORMAT}") + ("" if GENERAL in found else f"\n  {GENERAL}: 역할 없이 지금 설정을 그대로 가진 세션"))
+    print("역할:\n" + ("\n".join(f"  {name}: {described(path)}" for name, path in found.items()) or f"  정한 역할 없음. {root}/.agents/kein/roles/<역할>.md에 작성한다. 형식: {ROLE_FORMAT}") + ("" if GENERAL in found else f"\n  {GENERAL}: 역할 없이 지금 설정을 그대로 가진 세션"))
     live = live_sessions()
     state = lambda m: "상태를 확인하지 못함" if live is None else "실행 중" if set(m["sessions"]) & set(live) else "멈춤"
     rows = [f"  {m['name']} ({m['role']}): {state(m)}" for m in members.load(folder)]
@@ -184,6 +198,13 @@ def resume(name, folder):
     running = [a for s, a in live.items() if s in member["sessions"]]
     if any(a.get("status") == "busy" for a in running):
         stop(f"`{name}`이 일하고 있다. 끝난 뒤 다시 실행한다.")
+    source = Path(member["role_file"]) if member["role_file"] else None
+    if member.get("asked") and (member["plain"] or source.is_file()):  # 띄운 뒤에 고친 역할을 적용한다. 시작 폴더는 대화가 그 폴더에 저장되므로 바꾸지 않는다
+        role, asked, target = members.read_role(source) if source else members.EMPTY, member["asked"], Path(member["root"])
+        mcp, skills = tools(source.parents[3] if source else target, role, asked["mcp"], asked["skills"])
+        settled, settings = settle(role, asked, name, target, Path(member["cwd"]), skills)
+        member = members.update(folder, name, **settled)
+        write_settings(folder, name, settings, mcp)
     # 같은 대화를 두 프로세스가 이어 쓰면 기록이 섞이므로, 원래 탭을 닫지 못하면 띄우지 않는다.
     # 잠든 탭도 누르면 되살아나므로 닫는다. 팀원은 멈췄는데 탭이 살아 있으면 다른 일에 쓰는 것이므로 두고 새 탭을 연다.
     tab = member.get("terminal")
@@ -207,9 +228,32 @@ def moved(pattern, old, new):
     return pattern if old == "." or inside.startswith("..") else os.path.normpath(os.path.join(new, inside))
 
 
+def settle(role, asked, name, target, cwd, skills):
+    """역할과 이번만의 옵션으로 정한 팀원의 기록과 Claude Code 설정."""
+    write = [moved(p, role.get("cwd"), asked["folder"]) for p in role["write"]] if asked["folder"] else role["write"]
+    settings = {"env": {"KW_MEMBER": name}, "skillOverrides": {s: "on" for s in skills}}
+    inherited = target / ".claude" / "settings.json"
+    if cwd != target and inherited.exists():  # 하위 폴더에서 시작하면 루트의 설정은 읽히지 않는다
+        # 하위 폴더의 세션에서 이 변수는 하위 폴더를 가리키므로 루트의 경로로 바꾼다
+        text = re.sub(r"\$\{CLAUDE_PROJECT_DIR(?::-[^}]*)?\}|\$CLAUDE_PROJECT_DIR\b", lambda _: json.dumps(str(target))[1:-1], inherited.read_text(encoding="utf-8"))
+        try:
+            settings = merged(json.loads(text), settings)
+        except ValueError as error:
+            stop(f"{inherited}를 읽을 수 없다: {error}")
+    return {"body": role["body"], "write": write, "model": asked["model"] or role.get("model"), "effort": asked["effort"] or role.get("effort"), "asked": asked}, settings
+
+
+def write_settings(folder, name, settings, mcp):
+    (folder / "launch").mkdir(exist_ok=True)
+    (folder / "launch" / f"{name}.settings.json").write_text(json.dumps(settings, ensure_ascii=False, indent=1), encoding="utf-8")
+    (folder / "launch" / f"{name}.mcp.json").write_text(json.dumps(mcp, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
 def open_member(o, task):
     here = Path.cwd()
     folder = members.store(here)
+    if not folder and not (o.role or o.resume):
+        return print("git 저장소가 아니어서 세션을 띄울 수 없다.")
     if not folder:
         stop("git 저장소 안에서 실행한다.")
     root = members.top(here)
@@ -246,23 +290,14 @@ def open_member(o, task):
     if not cwd.is_dir():
         stop(f"시작할 폴더가 없다: {cwd}")
     cwd = Path(os.path.normpath(cwd))
-    write = [moved(p, role.get("cwd"), o.folder) for p in role["write"]] if o.folder else role["write"]
-    settings = {"env": {"KW_MEMBER": name}, "skillOverrides": {s: "on" for s in skills}}
-    inherited = target / ".claude" / "settings.json"
-    if cwd != target and inherited.exists():  # 하위 폴더에서 시작하면 루트의 설정은 읽히지 않는다
-        # 하위 폴더의 세션에서 이 변수는 하위 폴더를 가리키므로 루트의 경로로 바꾼다
-        text = re.sub(r"\$\{CLAUDE_PROJECT_DIR(?::-[^}]*)?\}|\$CLAUDE_PROJECT_DIR\b", lambda _: json.dumps(str(target))[1:-1], inherited.read_text(encoding="utf-8"))
-        try:
-            settings = merged(json.loads(text), settings)
-        except ValueError as error:
-            stop(f"{inherited}를 읽을 수 없다: {error}")
+    asked = {"folder": o.folder, "mcp": o.mcp, "skills": o.skills, "model": o.model, "effort": o.effort}
+    settled, settings = settle(role, asked, name, target, cwd, skills)
     session = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    lead = (live_sessions() or {}).get(session) if session else None
-    if session and not (lead and lead.get("name")):
+    lead = (live_sessions() or {}).get(session) if session and not o.no_lead else None
+    if session and not o.no_lead and not (lead and lead.get("name")):
         lead = None
         print("주의: 이 세션의 이름을 확인하지 못해 팀원이 여기로 보고하지 않는다. 결과는 그 탭에서 확인한다.")
-    member = {"name": name, "role": o.role, "plain": plain, "role_file": "" if plain else str(found[o.role]), "body": role["body"], "sessions": [str(uuid.uuid4())], "root": str(target), "cwd": str(cwd), "write": write, "task": task,
-              "model": o.model or role.get("model"), "effort": o.effort or role.get("effort"), "terminal": None,
+    member = {"name": name, "role": o.role, "plain": plain, "role_file": "" if plain else str(found[o.role]), "sessions": [str(uuid.uuid4())], "root": str(target), "cwd": str(cwd), "task": task, **settled, "terminal": None,
               "lead": {"name": lead["name"], "session": session, "terminal": os.environ.get("ORCA_TERMINAL_HANDLE")} if lead else None}
     blocked = blocking_import(target, cwd) if cwd != target else None
     if blocked:
@@ -271,10 +306,8 @@ def open_member(o, task):
         if fresh:
             member["root"] = f"<{o.worktree} 작업 트리>"
             member["cwd"] = str(Path(member["root"]) / cwd.relative_to(target))
-        print(f"역할: {o.role}\n폴더: {member['cwd']}" + (f"\n작업 트리: `{o.worktree}` 브랜치로 새로 만든다" if fresh else "") + f"\n수정할 곳: {', '.join(write) or '제한 없음'}\nMCP: {', '.join(mcp['mcpServers']) or ('지금 설정 그대로' if plain else '없음')}\n켜는 스킬: {', '.join(skills) or '없음'}\n명령(설정 파일은 띄울 때 만든다): {command(member, folder)}")
+        print(f"역할: {o.role}\n폴더: {member['cwd']}" + (f"\n작업 트리: `{o.worktree}` 브랜치로 새로 만든다" if fresh else "") + f"\n수정할 곳: {', '.join(member['write']) or '제한 없음'}\nMCP: {', '.join(mcp['mcpServers']) or ('지금 설정 그대로' if plain else '없음')}\n켜는 스킬: {', '.join(skills) or '없음'}\n명령(설정 파일은 띄울 때 만든다): {command(member, folder)}")
         return
     members.save(folder, member)
-    (folder / "launch").mkdir(exist_ok=True)
-    (folder / "launch" / f"{name}.settings.json").write_text(json.dumps(settings, ensure_ascii=False, indent=1), encoding="utf-8")
-    (folder / "launch" / f"{name}.mcp.json").write_text(json.dumps(mcp, ensure_ascii=False, indent=1), encoding="utf-8")
+    write_settings(folder, name, settings, mcp)
     launch(member, folder, orca_here)
