@@ -1,8 +1,8 @@
 # What changes a review's recall: role text, criteria, effort and review mode, measured on the defect bank
 
-Date: 2026-12-23. Instrument and rules: `261222-defect-bank.md`. Tools: `dev/kein-dev bank`, `dev/kein-dev criteria`. Runs, checks and their outputs are in `~/Documents/workspace/data/defect-bank-261222/` (`runs/`, `checks/`). Reviewer sessions ran on `claude-opus-5-6`. The cleanroom audit flagged 30 of 195, 30 of 255, 4 of 84 and 19 of 170 sessions (6 of the 19 are reused and already among the 30 of 255); the texts are stock Tailwind and tsconfig lines and fragments that also stand in the code before the fix or in an installed dependency, and no answer leaked. Findings were matched to cards by `gpt-6.2-sol` and `claude-opus-5-6`, both at high, and a hit needs both. No session was void in any run below.
+Date: 2026-12-23. Instrument and rules: `261222-defect-bank.md`. Tools: `dev/kein-dev bank`, `dev/kein-dev criteria`. Runs, checks and their outputs are in `~/Documents/workspace/data/defect-bank-261222/` (`runs/`, `checks/`). Reviewer sessions ran on `claude-opus-5-6`, except in the section on another vendor. The cleanroom audit flagged 30 of 195, 30 of 255, 4 of 84 and 19 of 170 sessions (6 of the 19 are reused and already among the 30 of 255), and 3 of the 51 on another vendor; the texts are stock Tailwind and tsconfig lines and fragments that also stand in the code before the fix or in an installed dependency, and no answer leaked. Findings were matched to cards by `gpt-6.2-sol` and `claude-opus-5-6`, both at high, and a hit needs both. No session was void in any run below.
 
-The short answer: a reviewer with a 60-word prompt at medium effort stays within the margin of the 442-word one at high effort, for less money and time. Telling that reviewer to choose breaking inputs and run them was not confirmed to raise recall when measured again, so it stays out of the default. Twelve more checks written by one planner before the code exists fully cover about a tenth of the defects a plan had missed.
+The short answer: a reviewer with a 60-word prompt at medium effort stays within the margin of the 442-word one at high effort, for less money and time. Telling that reviewer to choose breaking inputs and run them was not confirmed to raise recall when measured again, so it stays out of the default. A second reviewer from another vendor finds more of the listed defects than a second reading by the same model, but no gain was shown on those both raters would hold a merge for, so by the rule set beforehand it stays out as well. Twelve more checks written by one planner before the code exists fully cover about a tenth of the defects a plan had missed.
 
 ## Role text does not carry the reviewer
 
@@ -76,6 +76,23 @@ The other five defects neither rater would hold; `lens` finds 0.40 of them and `
 Neither condition holds. The instruction is an option for risky changes and is not measured again on this bank. The earlier +0.07 did not repeat; that arm used the longer prompt at high effort, so chance and the changed base cannot be told apart. The sessions did follow the instruction: at least 76 of 85 wrote a file, against 50 of 85 for `brief` (`checks/prove-confirm-wrote-files.py`).
 
 The instruction does return more findings that match no card. These were not checked; by the reviewers' own labels, counting all findings, minor ones rose from 126 to 184, major from 204 to 227 and blocking from 40 to 45. It may also shift which defects are found, which these data do not establish: `dv-batch-edit-2` was found in 4 of 5 sessions here and in none of `brief`'s, but `prove` found it in 0 of 3, and `full` and `line` once in 5 each without the instruction.
+
+## Another vendor as the second reviewer: more of the listed defects, no gain shown on the ones that hold a merge
+
+`brief-sol` is the same 60 words at medium effort on `gpt-6.2-sol`, seventeen trees, three sessions each (51, none void), set against the five `brief` sessions per tree of the section above. The question was whether a second seat should go to another vendor, so the comparison is one `brief` plus one `brief-sol` session against two `brief` sessions, over every pair. The rules were written before the 51 sessions ran (`checks/vendor-rules.md`, computed by `checks/vendor.py`): the seat goes in only if recall over all 45 is better with the 90% interval above zero, and the estimate on the 20 defects both raters would hold is not below zero.
+
+| Recall | with sol | without | Difference (90% interval) |
+|---|---|---|---|
+| second seat, all 45 (primary) | 0.47 | 0.37 | +0.100 (+0.003 to +0.175), better |
+| second seat, both would hold, 20 (secondary) | 0.71 | 0.71 | -0.003 (-0.088 to +0.106) |
+| sol alone, all 45 | 0.30 | 0.33 | -0.03 (-0.20 to +0.10) |
+| sol alone, both would hold, 20 | 0.33 | 0.65 | -0.32 (-0.49 to -0.11) |
+
+The first condition holds, barely, and the second fails, barely, so the seat stays out of the first version. Neither is by a wide margin, and the secondary interval leaves room for a difference either way.
+
+What the numbers do say plainly is that sol does not replace the single reviewer: alone it finds half as many of the defects both raters would hold. It finds other ones than `brief` does. Five defects no `brief` session found turned up in at least two of its three: `sr-admin-members-1`, which both raters would hold, `sr-auth-hardening-4` and three in `sr-gate-speed`. They are not out of reach for the same vendor: other arms found each of them at least once, and `prove` found the first two in 3 of 3. Looking after the fact, the whole gain is in showroom (+0.20; descvi -0.04), and without `sr-gate-speed` it is +0.06 (-0.02 to +0.14), so the primary result rests on that one tree. The three held defects no arm had found stay unfound.
+
+A sol session took the same 2.1 minutes and reported 7.5 findings off the list against 3.5; these were not checked. Its mean output was 4,641 tokens against 11,778, and its input, cache included, about 858,000 against 637,000. The codex judge ran with its memories feature off for these 51 and without that flag for the `brief` sessions. The comparison is of model and runtime together, since the prompt sits on top of each CLI's own instructions.
 
 ## The reviewers' other findings are true
 

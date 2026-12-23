@@ -107,8 +107,8 @@ def label(spec, defects, checks, scratch):
     prompt = LABEL.format(defects=cards, checks=json.dumps([{"index": i, "check": c} for i, c in enumerate(checks)], ensure_ascii=False, indent=1))
     vendor, model = spec.split(":", 1)
     for _ in range(2):
-        command = (["codex", "exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-m", model.partition("@")[0], "-c", f"model_reasoning_effort={model.partition('@')[2] or 'medium'}", "-"] if vendor == "codex" else
-                   ["claude", "-p", "--model", model.partition("@")[0], "--effort", model.partition("@")[2] or "medium", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--no-session-persistence"])
+        command = (["codex", "exec", "--disable", "memories", "--skip-git-repo-check", "-s", "read-only", "-m", model.partition("@")[0], "-c", f"model_reasoning_effort={model.partition('@')[2] or 'medium'}", "-"] if vendor == "codex" else
+                   ["claude", "-p", "--model", model.partition("@")[0], "--effort", model.partition("@")[2] or "medium", "--setting-sources", "", "--strict-mcp-config", "--tools", ""])
         r = subprocess.run(command, input=prompt, capture_output=True, text=True, cwd=scratch, timeout=600)
         for i in reversed([m.start() for m in bank.re.finditer(r'\{\s*"labels"', r.stdout)]):
             try: got = {e["defect"]: e for e in json.JSONDecoder().raw_decode(r.stdout[i:])[0]["labels"]}

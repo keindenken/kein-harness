@@ -19,7 +19,7 @@ JUDGES = ("codex:gpt-6.2-sol@high", "claude:claude-opus-5-6@high")
 # Below this many trees the interval is too narrow to mean anything; one tree gives it no width at all.
 MIN_TREES = 8
 DEEP, FAST = "claude-opus-5-6", "claude-haiku-5-5"
-# An allow-list: every arm is one reviewer reading one tree, with no file writes, web, skills or agents of its own.
+# An allow-list: every arm is one reviewer reading one tree, with no file writes, web, skills or agents of its own. Codex takes no such list; there the clean room sets the limits, and a room is writable.
 TOOLS = "Bash,Read,Grep,Glob"
 FINDINGS = {"type": "object", "required": ["findings"], "properties": {"findings": {"type": "array", "items": {
     "type": "object", "required": ["file", "lines", "claim", "impact", "severity", "confidence"], "properties": {
@@ -50,6 +50,7 @@ def arms():
     return {
         "brief": dict(prompt=BRIEF, model=DEEP, effort="medium"),
         "brief-prove": dict(prompt=BRIEF + PROVE, model=DEEP, effort="medium"),
+        "brief-sol": dict(prompt=BRIEF, model="gpt-6.2-sol", effort="medium", vendor="codex"),
         "medium": dict(prompt=contract, model=DEEP, effort="medium"),
         "prove": dict(prompt=contract + PROVE, model=DEEP, effort="high"),
         "lens": dict(prompt=contract + LENS, model=DEEP, effort="high"),
@@ -147,6 +148,44 @@ def room_name(tree):
     return f"{tree['id']}-{digest(tree['base_sha'], tree['buggy_sha'], [d['fix_sha'] for d in tree['defects']])[:8]}"
 
 
+def strict(schema):
+    """The same answer format as Codex takes it: every object closed."""
+    if isinstance(schema, dict):
+        return {**{k: strict(v) for k, v in schema.items()}, **({"additionalProperties": False} if schema.get("type") == "object" else {})}
+    return schema
+
+
+def codex_home(rooms):
+    """Made once before the sessions start. A Codex home without the owner's AGENTS.md, which the clean room refuses. Sessions land in the real one, so usage trackers count them."""
+    home, real = rooms / "codex-home", Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    home.mkdir(exist_ok=True)
+    for name in ("auth.json", "sessions"):
+        if not (home / name).exists():
+            (home / name).symlink_to(real / name)
+    (home / "schema.json").write_text(json.dumps(strict(FINDINGS)))
+    return home
+
+
+def codex_answer(events, home, last):
+    """Model, usage, shell commands and findings of one `codex exec --json` stream. The stream does not name the model; the session file does."""
+    thread = next((e["thread_id"] for e in events if e.get("type") == "thread.started"), None)
+    # Another model may have answered after a reroute, so the record becomes void.
+    models = {"rerouted"} if any("reroute" in str(e.get("type")) + str((e.get("item") or {}).get("type")) for e in events) else set()
+    for path in (home / "sessions").rglob(f"*{thread}.jsonl") if thread else ():
+        for line in path.read_text().splitlines():
+            try: entry = json.loads(line)
+            except ValueError: continue  # a killed session leaves half a line
+            if entry.get("type") == "turn_context":
+                models.add(entry["payload"]["model"])
+            if "reroute" in str((entry.get("payload") or {}).get("type")):
+                models.add("rerouted")
+    done = [e for e in events if e.get("type") == "turn.completed"]
+    commands = [e["item"].get("command", "") for e in events if e.get("type") == "item.completed" and e["item"].get("type") == "command_execution"]
+    try: findings = json.loads(last.read_text())["findings"] if done else None
+    except (OSError, ValueError, KeyError, TypeError): findings = None
+    return dict(models=sorted(models), usage=done[-1].get("usage") if done else None, turns=len(done), commands=commands, findings=findings)
+
+
 def session(job):
     tree, arm, spec, rep, rooms, out = job
     record = out / f"{tree['id']}--{arm}--{rep}.json"
@@ -167,9 +206,16 @@ def session(job):
     command = [CLEANROOM, "claude", str(room), "--", "-p", package(tree), "--agents", json.dumps(agents), "--agent", "reviewer",
                "--model", spec["model"], "--effort", spec["effort"], "--permission-mode", "bypassPermissions", "--max-budget-usd", "12",
                "--output-format", "stream-json", "--verbose", "--json-schema", json.dumps(FINDINGS), "--tools", TOOLS]
+    env = None
+    if spec.get("vendor") == "codex":
+        home, last = rooms / "codex-home", out / f"{record.stem}.last"
+        last.unlink(missing_ok=True)
+        env = {**os.environ, "CODEX_HOME": str(home)}
+        command = [CLEANROOM, "codex", str(room), "--no-web", "--", "-m", spec["model"], "-c", f"model_reasoning_effort={spec['effort']}", "-c", f"developer_instructions={json.dumps(spec['prompt'])}",
+                   "--json", "--output-schema", str(home / "schema.json"), "-o", str(last), package(tree)]
     started = time.time()
     # Its own process group, because killing the clean room's wrapper alone would leave the session running and spending.
-    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True, env=env)
     try:
         stdout, err = process.communicate(timeout=2400)
         code = process.returncode
@@ -186,11 +232,17 @@ def session(job):
     calls = [b for e in events if e.get("type") == "assistant" for b in e["message"]["content"] if b.get("type") == "tool_use"]
     audit = sh([CLEANROOM, "audit", room, "--watch", rooms / f"answers-{room_name(tree)}"], check=False)
     findings = (result.get("structured_output") or {}).get("findings")
-    if init.get("model") != spec["model"]:
+    model, cost, turns, usage, models = init.get("model"), result.get("total_cost_usd"), result.get("num_turns"), result.get("usage"), list(result.get("modelUsage") or {})
+    if spec.get("vendor") == "codex":
+        got = codex_answer(events, home, last)
+        findings, turns, usage, models = got["findings"], got["turns"], got["usage"], got["models"]
+        model, cost = models[0] if len(models) == 1 else None, None
+        calls = [{"name": "Bash", "input": {"command": c}} for c in got["commands"]]
+    if model != spec["model"]:
         findings = None  # another model answered, so this is not the arm
     data = dict(tree=tree["id"], arm=arm, rep=rep, asked=identity(spec, tree), arm_asked=identity(spec), exit=code, stderr=(err or "")[-1500:], seconds=round(time.time() - started, 1),
-                cost=result.get("total_cost_usd"), turns=result.get("num_turns"), usage=result.get("usage"), models=list((result.get("modelUsage") or {})),
-                init_model=init.get("model"), tools=sorted({c["name"] for c in calls}), tool_calls=len(calls),
+                cost=cost, turns=turns, usage=usage, models=models,
+                init_model=model, tools=sorted({c["name"] for c in calls}), tool_calls=len(calls),
                 bash=[c["input"].get("command", "")[:300] for c in calls if c["name"] == "Bash"],
                 audit=(audit.stdout + audit.stderr)[-1500:], clean="CLEAN" in audit.stdout and audit.returncode == 0,
                 findings=findings, void=findings is None, text=None if findings is not None else str(result.get("result"))[:2000])
@@ -225,10 +277,10 @@ def judge(spec, defects, findings, scratch):
     vendor, model = spec.split(":", 1)
     for _ in range(2):
         if vendor == "codex":
-            r = subprocess.run(["codex", "exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "-m", model.partition("@")[0], "-c", f"model_reasoning_effort={model.partition('@')[2] or 'medium'}", "-"],
+            r = subprocess.run(["codex", "exec", "--disable", "memories", "--skip-git-repo-check", "-s", "read-only", "-m", model.partition("@")[0], "-c", f"model_reasoning_effort={model.partition('@')[2] or 'medium'}", "-"],
                                input=prompt, capture_output=True, text=True, cwd=scratch, timeout=600)
         else:
-            r = subprocess.run(["claude", "-p", "--model", model.partition("@")[0], "--effort", model.partition("@")[2] or "medium", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--no-session-persistence"],
+            r = subprocess.run(["claude", "-p", "--model", model.partition("@")[0], "--effort", model.partition("@")[2] or "medium", "--setting-sources", "", "--strict-mcp-config", "--tools", ""],
                                input=prompt, capture_output=True, text=True, cwd=scratch, timeout=600)
         for m in reversed(list(re.finditer(r'\{\s*"matches"', r.stdout))):
             try: got = json.JSONDecoder().raw_decode(r.stdout[m.start():])[0]["matches"]
@@ -253,6 +305,8 @@ def cmd_run(o):
         if not (rooms / f"t-{room_name(tree)}").exists():
             snapshot(tree, rooms / f"t-{room_name(tree)}")
         answers(tree, rooms / f"answers-{room_name(tree)}")
+    if any(specs[a].get("vendor") == "codex" for a in o.arm):
+        codex_home(rooms)
     jobs = [(t, a, specs[a], r, rooms, out) for r in range(o.start, o.start + o.reps) for t in trees for a in o.arm]
     random.Random(1).shuffle(jobs)
     print(f"{len(jobs)} sessions, {o.jobs} at a time", flush=True)
@@ -335,7 +389,7 @@ def cmd_report(o):
         mine = [r for r in good if r["arm"] == a]
         recall = statistics.mean(statistics.mean(h[a]) for h in hit.values() if a in h)
         extra = statistics.mean(len(r["findings"]) - len({v for answer in r["judged"].values() for v in answer.values() if v is not None}) for r in mine)
-        print(f"{a:9} recall {recall:.2f}  off-list findings {extra:.1f}  ${statistics.mean(r['cost'] or 0 for r in mine):.2f}  {statistics.mean(r['seconds'] for r in mine)/60:.1f} min  ({len(mine)} sessions)")
+        print(f"{a:9} recall {recall:.2f}  off-list findings {extra:.1f}  {'$%.2f' % statistics.mean(r['cost'] for r in mine) if all(r['cost'] is not None for r in mine) else 'no cost given'}  {statistics.mean(r['seconds'] for r in mine)/60:.1f} min  ({len(mine)} sessions)")
     print()
     for (tree, d), h in sorted(hit.items()):
         print(f"{d:34} " + "  ".join(f"{a} {sum(h[a])}/{len(h[a])}" for a in names if a in h))
