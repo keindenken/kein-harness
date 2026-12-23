@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+#: Compare a kein2 skill with no skill on seeded interviews and planted bugs.
+set -eu
+exec python3 "$KEIN_DEV_ROOT/eval/skill_trial.py" "$@"

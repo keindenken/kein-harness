@@ -305,6 +305,7 @@ def a_session_never_changes_its_role_silently(r):
     assert "# Lead" in r.hook("lead", session="s3", env=tab)
     assert "`a` (design)" in r.hook("lead", session="lead-2", env={"ORCA_TERMINAL_HANDLE": "term_lead"}, source="clear") and r.member("a")["lead"]["session"] == "lead-2"
     env = {"KW_MEMBER": "a"}; assert "# Lead" in r.hook("lead", session="남의 대화", env=env, source="resume") and "# Lead" in r.hook("lead", session="남의 대화", env=env, source="compact") and "남의 대화" not in r.member("a")["sessions"]
+    assert "# Lead" in r.hook("lead", entry="sdk-cli", session="시험", env={**env, **tab, "KEIN2_PROMPTS": "1"}) and "시험" not in r.member("a")["sessions"]
     r.hook("lead", session=sid, env=tab, source="resume"); assert "# 팀원" in r.hook("lead", session="갈래", env=tab, source="fork")
     r.hook("lead", session=sid, source="resume"); assert r.member("a")["terminal"] is None; r.hook("lead", session=sid, env=tab, source="resume")   # Orca 밖에서 이어 쓰면 옛 탭을 잊는다
     assert "# Lead" in r.hook("lead", session="s4", env=tab) and r.member("a")["terminal"] is None and "# Lead" in r.hook("lead", session="s5", env=tab, source="clear")  # 팀원이 떠난 탭

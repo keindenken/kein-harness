@@ -84,16 +84,17 @@ def recent_work(root, folder):
 
 def main():
     kind = sys.argv[1]
-    if os.environ.get("CLAUDE_CODE_ENTRYPOINT") != "cli" and os.environ.get("KEIN2_PROMPTS") != "1":
+    interactive = os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "cli"  # 팀원이 시험으로 실행한 `claude -p`는 팀원의 기록을 바꾸지 않는다
+    if not interactive and os.environ.get("KEIN2_PROMPTS") != "1":
         return
     event = json.load(sys.stdin)
     here = event.get("cwd") or "."
     project = os.environ.get("CLAUDE_PROJECT_DIR") or here
     root, folder = members.top(project), members.store(here) or members.store(project)
     session, source = event.get("session_id"), event.get("source") or "startup"
-    member = members.current(folder, session, source) if kind == "lead" else None
+    member = members.current(folder, session, source if interactive else "recorded") if kind == "lead" else None
     tab = os.environ.get("ORCA_TERMINAL_HANDLE")
-    for other in members.load(folder) if kind == "lead" and tab else ():
+    for other in members.load(folder) if kind == "lead" and tab and interactive else ():
         if other.get("terminal") == tab and (not member or other["name"] != member["name"]):
             members.update(folder, other["name"], terminal=None)  # 이 탭은 이제 다른 세션이 사용한다
     again = bool(member) and (source != "startup" or bool(member.get("started")))

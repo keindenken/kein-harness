@@ -230,7 +230,7 @@ def open_member(o, task):
               "lead": {"name": lead["name"], "session": session, "terminal": os.environ.get("ORCA_TERMINAL_HANDLE")} if lead else None}
     blocked = blocking_import(target, cwd) if cwd != target else None
     if blocked:
-        print(f"주의: {blocked}가 다른 파일을 가져오므로 새 탭이 승인 창에서 멈춘다. 그 탭에서 한 번 승인한다. `@AGENTS.md` 한 줄뿐이면 파일을 지워도 Claude Code가 AGENTS.md를 직접 읽는다.")
+        print(f"주의: {blocked}가 다른 파일을 가져오므로 새 탭이 승인 창에서 멈춘다. 그 탭에서 한 번 승인한다. `@AGENTS.md` 한 줄뿐이고 그 위의 폴더에도 CLAUDE.md가 없으면, 파일을 지워도 Claude Code가 AGENTS.md를 직접 읽는다.")
     if o.print:
         if fresh:
             member["root"] = f"<{o.worktree} 작업 트리>"
