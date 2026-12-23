@@ -132,8 +132,8 @@ def findings_are_normalised_and_settled(r):
     r.kw("file", "1", stdin='```json\n{"findings": [{"title": "가", "severity": "CRITICAL", "file": "src/a.txt"}, "나", {"claim": "다", "severity": "nit"}]}\n```\n')
     out = r.kw("status")
     for line in ("1.1 [차단] 가 (src/a.txt) → 처리하지 않음", "1.2 [주요] 나", "1.3 [경미] 다"): assert line in out, out
-    r.kw("settle", "1.1", "fixed", "막음"); r.kw("settle", "1.2", "dismissed"); r.kw("settle", "1.9", "fixed", fails=True)
-    out = r.kw("status"); assert "수정: 막음" in out and "기각: 이유 없음" in out
+    r.kw("settle", "1.1", "fixed", "막음"); assert "이유" in r.kw("settle", "1.2", "dismissed", fails=True); r.kw("settle", "1.2", "dismissed", "사실이 아님"); r.kw("settle", "1.9", "fixed", fails=True)
+    out = r.kw("status"); assert "수정: 막음" in out and "기각: 사실이 아님" in out
     r.kw("file", "1", stdin="괜찮아 보입니다", fails=True); assert r.refusals() == ["format"]
 
 
@@ -202,7 +202,7 @@ def misuse_is_explained(r):
 
 def guard_refuses_a_worker(r):
     for c in ("git stash", "git status && git stash pop", "cd src; git checkout -- .", "git -C src reset --hard", "FOO=1 git commit -qam x", "git push\n", "bash -c 'git clean -fd'",
-              "ls\ngit restore .", "(git switch main)", "git -c a=b rebase main", "if true; then git merge x; fi", "# don't\ngit stash", "git worktree add ../x"):
+              "ls\ngit restore .", "(git switch main)", "git -c a=b rebase main", "if true; then git merge x; fi", "# don't\ngit stash", "git worktree add ../x", "git pull", "git cherry-pick abc", "git revert HEAD", "git am < p.patch", "git branch -D x", "git branch --delete x", "git tag -d v1", "git tag -a v1 -m x", "git update-ref refs/heads/x HEAD"):
         assert r.guard(c), f"통과됨: {c}"
     assert set(r.refusals()) == {"git"}
 
@@ -211,7 +211,7 @@ def guard_lets_honest_work_through(r):
     other = r.path.parent / "other"; other.mkdir(); r.sh("git init -q", cwd=other)
     for c in ("git status", "git diff HEAD~1", "git log --grep 'git stash'", "git stash list", "git worktree list", f"cd {other} && git commit -qm x", f"git -C {other} checkout -b y",
               f"git init {r.path.parent}/fresh && cd {r.path.parent}/fresh && git commit --allow-empty -m x", "D=$(mktemp -d); cd $D; git init; git commit -m x", "git clone https://x/y vendor && cd vendor && git checkout v2", "mkdir -p tmp/fx && cd tmp/fx && git init -q && git commit -qm x", "git clean -nd",
-              "cat > t.py <<'EOS'\ngit stash\nEOS", "echo 'run git reset --hard'", "node -e \"spawnSync('git', ['stash'])\"", "grep -rn 'git checkout' src", "git config --get user.name", "git show HEAD:src/a.txt"):
+              "cat > t.py <<'EOS'\ngit stash\nEOS", "echo 'run git reset --hard'", "node -e \"spawnSync('git', ['stash'])\"", "grep -rn 'git checkout' src", "git config --get user.name", "git show HEAD:src/a.txt", "git branch", "git branch --show-current", "git branch -a", "git tag", "git tag -l 'v*'", "git add src", "git rm -q src/a.txt", "git mv a b", "git apply p.patch", "git merge-base main HEAD"):
         assert not r.guard(c), f"막힘: {c}"
     assert not r.guard("git commit -am x", agent=None) and r.refusals() == []
 
@@ -361,6 +361,12 @@ def an_empty_or_moving_base_is_not_reviewed(r):
     r.kw("start", "w", "--goal", "g", "--base", "main"); assert "달라진 것이 없어" in r.kw("review", fails=True)
     r.sh("echo 2 > src/a.txt && git commit -qam change"); assert "kw file 1" in r.kw("review")   # 지금 브랜치에 바로 커밋해도 시작한 곳과 비교한다
     plain = r.path.parent / "plain"; plain.mkdir(); assert "git 저장소가 아니다" in r.kw("status", cwd=plain)
+
+
+def a_stopped_member_can_be_forgotten(r):
+    r.team(); r.kw("open", "design", "--name", "a"); r.kw("open", "design", "--name", "a.b"); sid = r.member("a")["sessions"][0]; agents = r.fake / "agents.json"; agents.write_text(json.dumps([{"sessionId": sid, "name": "a"}]))
+    assert "실행 중" in r.kw("open", "--forget", "a", fails=True); agents.write_text("[]"); assert sid in r.kw("open", "--forget", "a")
+    left = r.kw("open"); assert "a (design)" not in left and "a-b (design)" in left and not list((r.path / ".git/kein2/members/launch").glob("a.*")); r.kw("open", "--forget", "a", fails=True)
 
 
 def the_switch_opens_the_guard(r):

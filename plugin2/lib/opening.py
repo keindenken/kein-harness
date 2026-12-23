@@ -2,6 +2,7 @@
 """`kw open`: 역할을 가진 새 Claude Code 세션을 Orca 탭에 띄운다. Orca가 없으면 터미널에서 실행할 명령을 출력한다."""
 import copy
 import fnmatch
+import glob
 import json
 import os
 import re
@@ -221,6 +222,18 @@ def resume(name, folder):
     launch(member, folder, has_orca(), again=True)
 
 
+def forget(name, folder):
+    member = next((m for m in members.load(folder) if m["name"] == name), None)
+    if not member:
+        stop(f"`{name}`이라는 팀원이 없다. `kw open`으로 목록을 본다.")
+    live = live_sessions()
+    if live is None or set(live) & set(member["sessions"]):
+        stop(f"`{name}`이 실행 중이거나 상태를 확인하지 못했다. 세션을 닫고 다시 실행한다.")
+    for path in (folder / f"{name}.json", *(folder / "launch").glob(f"{glob.escape(name)}.*")):
+        path.unlink(missing_ok=True)
+    print(f"{name}의 기록을 지웠다. 대화를 다시 열려면 `claude --resume {member['sessions'][-1]}`을 {member['cwd']}에서 실행한다.")
+
+
 def moved(pattern, old, new):
     """`--in`으로 시작 폴더를 바꾸면, 원래 폴더 안을 가리키던 수정 범위도 함께 옮긴다."""
     old = os.path.normpath(old or ".")
@@ -252,12 +265,14 @@ def write_settings(folder, name, settings, mcp):
 def open_member(o, task):
     here = Path.cwd()
     folder = members.store(here)
-    if not folder and not (o.role or o.resume):
+    if not folder and not (o.role or o.resume or o.forget):
         return print("git 저장소가 아니어서 세션을 띄울 수 없다.")
     if not folder:
         stop("git 저장소 안에서 실행한다.")
     root = members.top(here)
     try:
+        if o.forget:
+            return forget(o.forget, folder)
         if o.resume:
             return resume(o.resume, folder)
         if not o.role or o.resume == "":

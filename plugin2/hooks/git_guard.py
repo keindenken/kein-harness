@@ -13,7 +13,9 @@ import sys
 import time
 from pathlib import Path
 
-DENY = {"stash", "checkout", "switch", "restore", "reset", "clean", "commit", "push", "rebase", "merge", "worktree"}
+# 커밋과 참조를 만들거나 옮기는 것, 변경을 버리는 것, 저장소 전체가 공유하는 것. 파일과 인덱스만 바꾸는 `add`, `rm`, `mv`, `apply`는 맡은 파일을 고치는 일과 같아 막지 않는다.
+DENY = {"commit", "merge", "rebase", "cherry-pick", "revert", "am", "pull", "push", "checkout", "switch", "restore", "reset", "clean", "stash", "worktree", "update-ref", "filter-branch"}
+REFS = {"branch": re.compile(r"-[dDmMcCf]\w*|--(delete|move|copy|force)"), "tag": re.compile(r"-[adsfmF]\w*|--(annotate|delete|sign|force)")}  # 목록을 보는 것은 막지 않는다
 READ = {("stash", "list"), ("stash", "show"), ("worktree", "list"), ("clean", "-n"), ("clean", "-nd"), ("clean", "--dry-run")}
 WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 WRAPPERS = {"sudo", "env", "command", "time", "nohup", "exec", "then", "do", "else", "if", "!", "{"}
@@ -76,7 +78,8 @@ def refused(text, cwd, ours):
                 if rest[0] == "-C" and len(rest) > 1:
                     target = moved(target, rest[1])
                 rest = rest[2:] if rest[0] in WITH_VALUE else rest[1:]
-            if rest and rest[0] in DENY and tuple(rest[:2]) not in READ and target:
+            denied = rest and (rest[0] in DENY and tuple(rest[:2]) not in READ or rest[0] in REFS and any(REFS[rest[0]].fullmatch(w) for w in rest[1:]))
+            if denied and target:
                 store = common(target)
                 if store and ours(store):
                     return rest[0], store

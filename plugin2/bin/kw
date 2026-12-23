@@ -257,6 +257,8 @@ def settle(o):
     known = run.findings()
     if o.finding not in known:
         raise SystemExit(f"kw: 지적 `{o.finding}`이 없다. 있는 번호: {', '.join(known) or '없음'}")
+    if o.how != "fixed" and not o.reason:
+        raise SystemExit(f"kw: {SETTLED[o.how]}한 이유를 적는다. 예: kw settle {o.finding} {o.how} \"<이유>\"")
     run.add("settle", finding=o.finding, how=o.how, reason=o.reason)
 
 
@@ -356,6 +358,7 @@ def main():
     s.add_argument("--in", dest="folder", metavar="폴더", help="역할의 `cwd` 대신 시작할 폴더. 저장소 루트 기준")
     s.add_argument("--mcp", type=names, default=[], metavar="이름,이름", help="이번만 추가할 MCP")
     s.add_argument("--skills", type=names, default=[], metavar="이름,이름", help="이번만 켤 스킬")
+    s.add_argument("--forget", metavar="이름", help="멈춘 세션의 기록을 목록에서 지운다. 대화는 Claude Code에 남는다")
     s.add_argument("--no-lead", action="store_true", help="이 세션에 보고하지 않게 한다. 하던 일을 넘기고 이 세션을 끝낼 때 사용한다")
     s.add_argument("--model")
     s.add_argument("--effort")
