@@ -1,6 +1,6 @@
 ---
 name: setup
-description: kein2를 설치한 뒤 필요한 것을 갖춘다. 셸에서 kw 실행하기, 모든 저장소에 적용할 개인 지침, 저장소의 역할과 MCP를 설정하거나, 상태를 확인하거나, 지운다.
+description: kein2를 설치한 뒤 필요한 것을 갖춘다. 셸에서 kw 실행하기, 문서 조회와 웹 검색 MCP, 모든 저장소에 적용할 개인 지침, 저장소의 역할을 설정하거나, 상태를 확인하거나, 지운다.
 argument-hint: "[status | remove]"
 disable-model-invocation: true
 allowed-tools: Bash(kw doctor), Bash(echo *)
@@ -25,6 +25,22 @@ Claude Code 안에서는 이미 실행된다. 사용자가 터미널에서 직�
 [scripts/kw-launcher](scripts/kw-launcher)를 PATH에 있는 개인 폴더(`~/.local/bin` 등)에 `kw`로 복사한다. 플러그인 안의 `kw`를 직접 링크하지 않는다. 업데이트하면 폴더가 바뀌어 끊어진다. marketplace로 설치하지 않았으면 복사한 파일의 `SOURCE`에 플러그인 폴더의 실제 경로를 적는다.
 
 PATH에 개인 폴더가 없으면 하나를 추가하는 안을 보여 준다. `kw`라는 다른 명령이 이미 있으면 덮어쓰지 않고 알린다.
+
+## 문서 조회와 웹 검색 MCP
+
+플러그인은 MCP 서버를 넣지 않는다. 다음 두 서버는 코드 작업에서 자주 쓰이므로, 무엇인지 설명하고 설치할지 묻는다. `claude mcp list`에 이미 있거나 같은 일을 하는 서버가 있으면 묻지 않는다.
+
+- **context7:** 라이브러리와 프레임워크의 최신 문서를 찾는다. 모델이 배운 뒤에 바뀐 API를 다룰 때 쓸모 있다.
+- **exa:** 웹을 검색하고 페이지의 본문을 읽는다. Claude Code의 기본 웹 검색으로 충분하면 필요 없다.
+
+둘 다 외부 서비스라 검색어가 그 회사로 전송되고, 많이 쓰면 계정이나 요금이 필요할 수 있다고 알린다. 사용자가 고른 것만 등록한다.
+
+```sh
+claude mcp add --scope user --transport http context7 https://mcp.context7.com/mcp
+claude mcp add --scope user --transport http exa "https://mcp.exa.ai/mcp?tools=web_search_exa,web_fetch_exa"
+```
+
+역할 세션에는 개인 설정의 서버가 연결되지 않는다. 필요한 역할이 있으면 아래의 `mcp.json`에도 등록한다.
 
 ## 개인 지침
 
@@ -58,6 +74,7 @@ PATH에 개인 폴더가 없으면 하나를 추가하는 안을 보여 준다. 
 `remove`이면 이 스킬로 만들 수 있는 것을 찾아 보여 주고, 사용자가 고른 것만 지운다.
 
 - **`kw`:** 파일에 `kein2 kw launcher`라고 적힌 것만 지운다.
+- **context7, exa:** `claude mcp remove --scope user <이름>`으로 지운다. 이 스킬이 아니라 사용자가 등록했을 수 있으므로 확인받는다.
 - **개인 지침, 역할, `mcp.json`:** 사용자가 작성한 내용이므로 내용을 보여 주고 따로 확인받는다.
 - **`KEIN2_GIT_GUARD`:** 설정의 `env`에 넣었으면 그 줄만 지운다.
 - **작업 기록:** 저장소마다 `$(git rev-parse --git-common-dir)/kein2/`에 있다. 띄운 세션의 할 일과 검증 기록이 들어 있다.
