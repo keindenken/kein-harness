@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# kein2 kw launcher
+"""설치된 kein2의 kw를 찾아 실행한다. 플러그인을 업데이트하면 폴더가 바뀌므로 실행할 때마다 찾는다."""
+import json
+import os
+import sys
+from pathlib import Path
+
+HOME = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+SOURCE = ""  # marketplace로 설치하지 않았을 때 사용할 플러그인 폴더
+
+
+def roots():
+    try:
+        plugins = json.loads((HOME / "plugins" / "installed_plugins.json").read_text(encoding="utf-8"))["plugins"]
+    except (OSError, ValueError, KeyError):
+        plugins = {}
+    found = [entry for name, entries in plugins.items() if name.split("@")[0] == "kein2" for entry in entries]
+    for entry in sorted(found, key=lambda e: e.get("lastUpdated", ""), reverse=True):
+        yield Path(entry["installPath"])
+    if SOURCE:
+        yield Path(SOURCE)
+
+
+for root in roots():
+    if (root / "bin" / "kw").is_file():
+        os.execv(sys.executable, [sys.executable, str(root / "bin" / "kw"), *sys.argv[1:]])
+sys.exit("kw: 설치된 kein2를 찾을 수 없다. 플러그인을 지웠으면 이 파일도 지운다: " + os.path.abspath(__file__))

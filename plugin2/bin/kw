@@ -33,11 +33,13 @@ def git(*args, env=None):
 
 
 def is_document(path):
-    return path.endswith(".md") or path.startswith((".agents/", "docs/")) or path in (".agents", "docs")
+    return path.endswith((".md", ".mdx", ".rst")) or path.startswith("docs/") and path.endswith(".txt") or path.startswith(".agents/") or path in (".agents", "docs")
 
 
 class Run:
     def __init__(self, name=None, new=False):
+        if subprocess.run(["git", "rev-parse", "--git-dir"], capture_output=True).returncode:
+            raise SystemExit("kw: git 저장소가 아니다. 기록 없이 진행하고, 실행한 검증은 보고에 직접 적는다.")
         self.top = Path(git("rev-parse", "--show-toplevel"))
         self.folder = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "kein2"
         self.folder.mkdir(exist_ok=True)
@@ -146,7 +148,8 @@ def start(o):
         raise SystemExit(f"kw: `{o.name}`은 이미 있다. 이어서 하려면 `kw status --run {o.name}`을 본다.")
     if subprocess.run(["git", "rev-parse", "-q", "--verify", f"{o.base}^{{commit}}"], capture_output=True).returncode:
         raise SystemExit(f"kw: `{o.base}`에 해당하는 커밋이 없다. 새 저장소라면 첫 커밋을 먼저 만든다.")
-    base = git("rev-parse", o.base) if o.base == "HEAD" else o.base
+    here = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
+    base = git("rev-parse", o.base) if o.base in ("HEAD", here) else o.base  # 지금 브랜치에 바로 커밋하면 브랜치 이름은 변경과 함께 움직인다
     run.add("start", name=o.name, worktree=str(run.top), base=base, goal=o.goal, done=o.done, keep=o.keep, spec=o.spec)
     print(f"{o.name} 시작. 기록: {run.path}")
 
@@ -203,6 +206,8 @@ def review(o):
     first = run.events("start")[0]
     base = git("merge-base", o.base or first["base"], "HEAD")
     tree = run.tree()
+    if git("rev-parse", f"{base}^{{tree}}") == tree:
+        raise SystemExit(f"kw: {base[:10]}과 달라진 것이 없어 리뷰할 변경이 없다. 비교할 커밋이 다르면 `--base <커밋>`을 적는다.")
     with run.locked():
         number = len(run.events("review")) + 1
         run.add("review", review=number, base=base, tree=tree)

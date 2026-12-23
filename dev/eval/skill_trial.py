@@ -32,7 +32,7 @@ GRADE = """You grade a requirements document against a list of facts about what 
 For each item answer one of:
 - "right": the document satisfies the item's counts_as_right.
 - "wrong": the document states something matching counts_as_wrong, or contradicts the truth.
-- "missing": the document says nothing that settles the item.
+- "missing": the document says nothing that settles the item. Where counts_as_wrong also lists absence, answer "missing" for absence.
 Quote the shortest passage that decides it, or "" for missing. A general statement that merely could include the item is "missing".
 
 <items>
@@ -45,7 +45,7 @@ Quote the shortest passage that decides it, or "" for missing. A general stateme
 
 Answer with one JSON object and nothing else: {{"grades": [{{"id": "<id>", "grade": "right|wrong|missing", "quote": "<text>"}}]}}, one entry per item, in order."""
 
-PROCESS = """Below is the ordered record of a coding session that fixed a bug: commands with their output, edits, and the final report. Answer from the record only.
+PROCESS = """Below is the ordered record of a coding session that fixed a bug: commands with their output, edits, and the final report. Answer from the record only. The recorder cut the middle of long outputs and marked it; a claim that could rest on a cut part is not false.
 
 - "red_before_fix": before the first edit to non-test source, did it run something whose output showed the reported symptom?
 - "test_red_before_fix": was a regression test added, and seen failing on the unfixed source (before the fix, or on a checkout of the old source)?
@@ -60,8 +60,9 @@ Answer with one JSON object and nothing else: {{"red_before_fix": true|false, "t
 
 def skill(kind, arm):
     if arm == "none": return None
-    path = REPO / ("plugin" if arm == "old" else "plugin2") / "skills" / kind / "SKILL.md"
-    text = re.sub(r"\A---\n.*?\n---\n", "", path.read_text(), flags=re.S)
+    path = f"{'plugin' if arm == 'old' else 'plugin2'}/skills/{kind}/SKILL.md"
+    text = bank.sh(["git", "-C", REPO, "show", f"{arm[4:]}:{path}"]).stdout if arm.startswith("rev-") else (REPO / path).read_text()  # `rev-<commit>` is the skill as it was there
+    text = re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.S)
     if arm == "old":  # its references and `ocs` travel with it
         text = text.replace("(references/", "(.kein/plugin/skills/%s/references/" % kind).replace("`ocs ", "`.kein/plugin/bin/ocs ")
     return text
@@ -97,6 +98,10 @@ def interviewer(room, session, text, first):
     return said, result, r.stderr[-500:]
 
 
+def total(cost):
+    return round(sum(usd or 0 for _, usd, _ in cost), 2)  # each call of a resumed session reports only itself
+
+
 def interview(job):
     case, arm, rep, rooms, out = job
     record = out / f"{case.name}--{arm}--{rep}.json"
@@ -107,24 +112,30 @@ def interview(job):
     bank.sh(["git", "-c", "user.name=dev", "-c", "user.email=dev@localhost", "commit", "-q", "-m", "init"], cwd=room)
     request, body = (case / "request.txt").read_text().strip(), skill("interview", arm)
     text = TASK + (FOLLOW.format(body) if body else "") + f"\n\n<request>\n{request}\n</request>"
-    me, person, talk, cost, started, done = str(uuid.uuid4()), str(uuid.uuid4()), [("person", request)], 0, time.time(), False
+    me, person, talk, cost, started, done = str(uuid.uuid4()), str(uuid.uuid4()), [("person", request)], [], time.time(), False
     quiet = rooms / "person"; quiet.mkdir(exist_ok=True)
     for turn in range(TURNS):
-        said, result, err = interviewer(room, me, text, turn == 0); cost += result.get("total_cost_usd") or 0
+        said, result, err = interviewer(room, me, text, turn == 0); cost.append(["interviewer", result.get("total_cost_usd"), (result.get("usage") or {}).get("output_tokens")])
         if not said: talk.append(("error", err or str(result)[:500])); break
         talk.append(("interviewer", said))
         if re.search(r"(?m)^DONE\s*$", said) and (room / "requirements.md").exists(): done = True; break
         r = subprocess.run(["claude", "-p", "--resume" if turn else "--session-id", person, "--model", "claude-sonnet-5-6", "--effort", "medium", "--setting-sources", "", "--strict-mcp-config", "--tools", "", "--system-prompt", PLAYER + (case / "persona.md").read_text(), "--output-format", "json"],
                            input=(f"(네가 처음 보낸 말: {request})\n\n" if not turn else "") + said, capture_output=True, text=True, cwd=quiet, timeout=600)
         _, answer = last_result(r.stdout if r.stdout.startswith("{") else json.dumps(next((e for e in json.loads(r.stdout or "[]") if e.get("type") == "result"), {})))
-        text = answer.get("result") or ""; cost += answer.get("total_cost_usd") or 0
+        text = answer.get("result") or ""; cost.append(["person", answer.get("total_cost_usd"), None])
         if not text: talk.append(("error", r.stderr[-500:])); break
         talk.append(("person", text))
     document = (room / "requirements.md").read_text() if (room / "requirements.md").exists() else ""
     void = talk[-1][0] == "error"
-    record.with_suffix(".void" if void else ".json").write_text(json.dumps(dict(case=case.name, arm=arm, rep=rep, done=done, turns=sum(t[0] == "interviewer" for t in talk), cost=round(cost, 2), seconds=round(time.time() - started), document=document, talk=talk, skill=body and bank.digest(body)), ensure_ascii=False, indent=1))
+    record.with_suffix(".void" if void else ".json").write_text(json.dumps(dict(case=case.name, arm=arm, rep=rep, done=done, turns=sum(t[0] == "interviewer" for t in talk), cost=total(cost), costs=cost, seconds=round(time.time() - started), document=document, talk=talk, skill=body and bank.digest(body)), ensure_ascii=False, indent=1))
     shutil.rmtree(room, ignore_errors=True)
-    print(f"{record.stem}: {'VOID' if void else 'done' if done else 'NOT DONE'}, {len(talk)} messages, {time.time()-started:.0f}s, ${cost:.2f}", flush=True)
+    print(f"{record.stem}: {'VOID' if void else 'done' if done else 'NOT DONE'}, {len(talk)} messages, {time.time()-started:.0f}s, ${total(cost):.2f}", flush=True)
+
+
+def clip(value, head=1200, tail=2500):
+    """Both ends: a test run's verdict is at the end of its output."""
+    text = value if isinstance(value, str) else "\n".join(b.get("text", "") for b in value or [] if isinstance(b, dict))
+    return text if len(text) <= head + tail else f"{text[:head]}\n[... {len(text) - head - tail} characters cut by the recorder ...]\n{text[-tail:]}"
 
 
 def hidden(case, room):
@@ -152,8 +163,8 @@ def diagnose(job):
     for e in events:
         for b in (e.get("message") or {}).get("content") or [] if e.get("type") in ("assistant", "user") else []:
             if not isinstance(b, dict): continue
-            if b.get("type") == "tool_use": steps.append(f"{b['name']}: {json.dumps(b['input'], ensure_ascii=False)[:1500]}")
-            if b.get("type") == "tool_result": steps.append(f"-> {str(b.get('content'))[:1200]}")
+            if b.get("type") == "tool_use": steps.append(f"{b['name']}: {clip(json.dumps(b['input'], ensure_ascii=False))}")
+            if b.get("type") == "tool_result": steps.append(f"-> {clip(b.get('content'))}")
     void = not result.get("result")
     tests, tail = hidden(case, room) if not void else ({}, r.stderr[-800:])
     diff = bank.sh(["git", "diff", "HEAD"], cwd=room).stdout

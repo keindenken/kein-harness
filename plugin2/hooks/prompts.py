@@ -34,7 +34,8 @@ def member_parts(member, again, problems):
         body = members.read_role(path)["body"] if path.is_file() else body
     except ValueError as error:  # 역할 파일을 고치는 중이어도 띄울 때의 지침은 유지한다
         problems.append(f"{error} 띄울 때의 역할 지침을 사용합니다.")
-    yield f"# 역할: {member['role']}\n\n{body}"
+    if body:
+        yield f"# 역할: {member['role']}\n\n{body}"
     facts = [f"이 세션의 이름은 `{member['name']}`이다. 작업 트리는 `{member['root']}`다."]
     if member["write"]:
         facts.append(f"파일은 {', '.join(member['write'])} 안에서만 수정한다. 읽기는 저장소 전체에서 할 수 있다.")
@@ -46,7 +47,7 @@ def member_parts(member, again, problems):
     if again and member["task"]:
         facts.append(f"처음 띄울 때 받은 할 일이다. 이 대화에 진행한 기록이 없어도 이미 끝났을 수 있으므로, 다시 시작하기 전에 git과 사용자에게 확인한다.\n\n{member['task']}")
     yield "\n\n".join(facts)
-    if os.environ.get("KW_MEMBER") != member["name"]:
+    if os.environ.get("KW_MEMBER") != member["name"] and not member.get("plain"):
         yield f"이 세션은 역할의 설정 없이 재개되어 역할의 MCP와 스킬이 빠져 있다. 사용자에게 먼저 알린다: 다른 터미널에서 `kw open --resume {member['name']}`을 실행하면 이 탭을 닫고 처음 설정으로 다시 띄운다."
 
 
@@ -84,7 +85,8 @@ def recent_work(root, folder):
 
 def main():
     kind = sys.argv[1]
-    interactive = os.environ.get("CLAUDE_CODE_ENTRYPOINT") == "cli"  # 팀원이 시험으로 실행한 `claude -p`는 팀원의 기록을 바꾸지 않는다
+    entry = os.environ.get("CLAUDE_CODE_ENTRYPOINT") or "sdk"  # 터미널은 `cli`, IDE와 데스크톱은 `claude-…`, `claude -p`와 SDK는 `sdk-…`
+    interactive = not entry.startswith(("sdk", "mcp"))  # 팀원이 시험으로 실행한 `claude -p`는 팀원의 기록을 바꾸지 않는다
     if not interactive and os.environ.get("KEIN2_PROMPTS") != "1":
         return
     event = json.load(sys.stdin)

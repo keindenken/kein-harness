@@ -13,6 +13,7 @@ from pathlib import Path
 
 FIELDS = {"description", "cwd", "write", "mcp", "skills", "model", "effort", "worktree"}
 LISTS = {"write", "mcp", "skills"}
+EMPTY = {"write": [], "mcp": [], "skills": [], "worktree": False, "body": ""}
 
 
 def git(folder, *args):
