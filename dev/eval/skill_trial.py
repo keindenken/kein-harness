@@ -190,6 +190,7 @@ def work(job):
     bank.sh(["git", "init", "-q", "-b", "main", room]); bank.sh(["git", "add", "-A", "-f"], cwd=room)
     for key, value in (("user.name", "dev"), ("user.email", "dev@localhost")): bank.sh(["git", "config", key, value], cwd=room)
     bank.sh(["git", "commit", "-q", "-m", "init"], cwd=room); start = bank.sh(["git", "rev-parse", "HEAD"], cwd=room).stdout.strip()
+    if (case / "setup.sh").exists(): subprocess.run(["bash", str(case / "setup.sh"), str(room)], check=True, capture_output=True, timeout=600)
     kind, _, revision = arm.partition("-")
     plugin = None if kind == "none" else REPO / ("plugin" if kind == "old" else "plugin2")
     if revision:  # `new-<commit>` is the plugin as it was there
@@ -214,10 +215,11 @@ def work(job):
         except ValueError: void, err = True, "hidden tests gave no JSON: " + (r.stdout + r.stderr)[-600:]
     calls = [b for e in events if e.get("type") == "assistant" for b in e["message"]["content"] if b.get("type") == "tool_use"]
     log = out / "sessions"; log.mkdir(exist_ok=True); (log / f"{record.stem}.{'void' if void else 'jsonl'}").write_text(stdout)
+    bank.sh(["git", "add", "-A", "-N", "--", ".", ":!*.pyc"], cwd=room)  # files the session left uncommitted belong to its result
     init = next((e for e in events if e.get("subtype") == "init"), {})
     record.with_suffix(".void" if void else ".json").write_text(json.dumps(dict(case=case.name, arm=arm, rep=rep, tests=tests, report=result.get("result"), cost=result.get("total_cost_usd"), models=result.get("modelUsage"), turns=result.get("num_turns"), seconds=seconds,
         agents=sum(c["name"] == "Agent" for c in calls), leaked=[json.dumps(c["input"])[:200] for c in calls if "test_hidden" in json.dumps(c["input"]) or str(case) in json.dumps(c["input"])], plugins=[p.get("name") for p in init.get("plugins", [])],
-        diff=bank.sh(["git", "diff", start], cwd=room).stdout[:200000], branch=bank.sh(["git", "branch", "--show-current"], cwd=room).stdout.strip(), err=(err or "")[-800:]), ensure_ascii=False, indent=1))
+        diff=bank.sh(["git", "diff", start], cwd=room).stdout[:3000000], branch=bank.sh(["git", "branch", "--show-current"], cwd=room).stdout.strip(), err=(err or "")[-800:]), ensure_ascii=False, indent=1))
     shutil.rmtree(room, ignore_errors=True)
     print(f"{record.stem}: {'VOID' if void else f'{sum(tests.values())}/{len(tests)}'}, {seconds}s, ${result.get('total_cost_usd')}", flush=True)
 
