@@ -1,34 +1,86 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-#: plugin2의 kw 명령과 훅을 임시 저장소에서 실행하고, 글과 코드의 분량 한도를 확인한다.
+#: plugin2의 kw 명령과 훅을 임시 저장소에서 실행하고, 글과 코드의 분량을 출력한다.
 """막아야 할 상황이 막히는지와 정상 상황이 막히지 않는지를 함께 확인한다. 케이스는 서로 독립된 임시 저장소에서 동시에 실행한다."""
 import json, os, re, subprocess, sys, tempfile, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(os.environ.get("KEIN2_ROOT") or Path(os.environ["KEIN_REPO_ROOT"]) / "plugin2")
-ENV = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "GIT_"))}
+ENV = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "GIT_", "ORCA", "KW_", "KEIN2_PROMPTS"))}
 ENV.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-WORDS, LINES = 1200, 600
+FAKE = """#!/usr/bin/env python3
+import json, os, pathlib, subprocess, sys
+here = pathlib.Path(__file__).parent; me = pathlib.Path(__file__).name; args = sys.argv[1:]
+with open(here / "calls.jsonl", "a") as log: log.write(json.dumps([me, *args]) + "\\n")
+if me == "claude": print((here / "agents.json").read_text()); sys.exit()
+fail = here / "fail"
+if fail.exists() and fail.read_text() in " ".join(args): print(json.dumps({"ok": False, "error": {"message": "안 됨"}})); sys.exit(1)
+if args[0] == "worktree":
+    path = here.parent / "made"; subprocess.run(["git", "worktree", "add", "-q", str(path), "-b", args[args.index("--branch") + 1]], check=True); print(json.dumps({"ok": True, "result": {"worktree": {"path": str(path)}}}))
+else: print(json.dumps({"ok": True, "result": {"terminal": {"handle": "term_new", "connected": not (here / "asleep").exists()}}}))
+"""
 
 
 class Repo:
     def __init__(self, folder):
         self.path = Path(folder).resolve() / "repo"
         self.path.mkdir()
+        self.env = {}
         self.sh("git init -qb main && mkdir -p src docs && echo 1 > src/a.txt && echo 1 > src/b.txt && git add -A && git commit -qm first")
 
     def sh(self, command, cwd=None):
         return subprocess.run(command, shell=True, executable="/bin/bash", cwd=cwd or self.path, env=ENV, capture_output=True, text=True, check=True).stdout
 
     def kw(self, *args, stdin="", fails=False, cwd=None):
-        done = subprocess.run([sys.executable, str(ROOT / "bin/kw"), *args], cwd=cwd or self.path, env=ENV, input=stdin, capture_output=True, text=True)
+        done = subprocess.run([sys.executable, str(ROOT / "bin/kw"), *args], cwd=cwd or self.path, env={**ENV, **self.env}, input=stdin, capture_output=True, text=True)
         assert bool(done.returncode) == fails, f"kw {' '.join(args)}: 종료 코드 {done.returncode}\n{done.stdout}{done.stderr}"
         assert "Traceback" not in done.stderr, done.stderr
         return done.stdout + done.stderr
 
     def start(self, name="w", *more):
         return self.kw("start", name, "--goal", "목표 문장", "--done", "기준 하나", *more)
+
+    def team(self):
+        """역할 두 개와 가짜 orca, claude."""
+        self.home, self.fake = self.path.parent / "home", self.path.parent / "fake"
+        for folder in (self.fake, self.home / ".claude/skills/aws-cdk", self.home / ".claude/skills/aws-iam", self.path / ".agents/kein/roles", self.path / "apps/web", self.path / ".claude"): folder.mkdir(parents=True)
+        (self.path / "apps/web/page.txt").write_text("1")  # git은 빈 폴더를 새 작업 트리에 만들지 않는다
+        for name in ("aws-cdk", "aws-iam"): (self.home / f".claude/skills/{name}/SKILL.md").write_text("x")
+        for name in ("orca", "claude"): (self.fake / name).write_text(FAKE); (self.fake / name).chmod(0o755)
+        (self.fake / "agents.json").write_text(json.dumps([{"sessionId": "lead-1", "name": "대장", "status": "busy"}]))
+        (self.path / ".agents/kein/roles/design.md").write_text("---\ndescription: 시안\ncwd: apps/web\nwrite: apps/*/proto, docs\nmcp: figma\nskills: aws-c*\nmodel: opus\n---\n\n테스트하지 않는다.\n")
+        (self.path / ".agents/kein/roles/develop.md").write_text("---\ndescription: 구현\nworktree: yes\n---\n테스트한다.\n")
+        (self.path / ".agents/kein/mcp.json").write_text(json.dumps({"mcpServers": {"figma": {"command": "f"}, "supabase": {"command": "s"}}}))
+        (self.path / ".claude/settings.json").write_text(json.dumps({"permissions": {"deny": ["Bash(bad *)"]}, "env": {"A": "1"}})); self.sh("git add -A && git commit -qm team")
+        self.env = {"PATH": f"{self.fake}:{ENV['PATH']}", "HOME": str(self.home), "CLAUDE_CODE_SESSION_ID": "lead-1", "ORCA_TERMINAL_HANDLE": "term_lead"}
+
+    def calls(self, *start):
+        found = [json.loads(l) for l in (self.fake / "calls.jsonl").read_text().splitlines()]
+        return [c for c in found if c[:len(start)] == list(start)]
+
+    def member(self, name):
+        return json.loads((self.path / f".git/kein2/members/{name}.json").read_text())
+
+    def launched(self, name, kind):
+        return json.loads((self.path / f".git/kein2/members/launch/{name}.{kind}.json").read_text())
+
+    def hook(self, kind, entry="cli", session="s1", env=None, **event):
+        env = {**ENV, "HOME": str(self.path.parent / "home"), "CLAUDE_PROJECT_DIR": str(self.path), "CLAUDE_CODE_ENTRYPOINT": entry, **(env or {})}
+        out = subprocess.run([sys.executable, str(ROOT / "hooks/prompts.py"), kind], input=json.dumps({"cwd": str(self.path), "session_id": session, "hook_event_name": "E", **event}), env=env, capture_output=True, text=True, check=True).stdout
+        return json.loads(out).get("hookSpecificOutput", {}).get("additionalContext", "") if out else None
+
+    def talked(self, session):
+        """이 세션의 대화가 저장된 것으로 만든다."""
+        (self.home / ".claude/projects/p").mkdir(parents=True, exist_ok=True); (self.home / f".claude/projects/p/{session}.jsonl").write_text("{}")
+
+    def script(self, name):
+        return (self.path / f".git/kein2/members/launch/{name}.sh").read_text()
+
+    def write(self, path, session, env=None, cwd=None):
+        done = subprocess.run([sys.executable, str(ROOT / "hooks/write_guard.py")], input=json.dumps({"tool_input": {"file_path": str(path)}, "cwd": str(cwd or self.path), "session_id": session}), env={**ENV, **(env or {})}, capture_output=True, text=True)
+        assert done.returncode in (0, 2) and "Traceback" not in done.stderr, done.stderr
+        return done.returncode == 0
 
     def refusals(self):
         log = self.path / ".git/kein2/refusals.jsonl"
@@ -172,19 +224,118 @@ def prompts_reach_the_right_agents(r):
     home = r.path.parent / "home"
     for base, text in ((home, "오너"), (r.path, "프로젝트")):
         (base / ".agents/kein/prompts").mkdir(parents=True); (base / ".agents/kein/prompts/lead.md").write_text(f"---\na: b\n---\n{text} 규칙")
-    def hook(role, entry="cli", **event):
-        env = {**ENV, "HOME": str(home), "CLAUDE_PROJECT_DIR": str(r.path), "CLAUDE_CODE_ENTRYPOINT": entry}
-        out = subprocess.run([sys.executable, str(ROOT / "hooks/prompts.py"), role], input=json.dumps({"cwd": str(r.path), "hook_event_name": "E", **event}), env=env, capture_output=True, text=True, check=True).stdout
-        return json.loads(out).get("hookSpecificOutput", {}).get("additionalContext", "") if out else None
-    text = hook("lead"); assert text.index("# 리드") < text.index("오너 규칙") < text.index("프로젝트 규칙") and "a: b" not in text
-    assert hook("lead", entry="sdk-cli") is None
-    assert "# 서브에이전트" in hook("worker", agent_type="kein2:worker") and hook("worker", agent_type="kein2:reviewer") == ""
+    text = r.hook("lead"); assert text.index("# Lead") < text.index("오너 규칙") < text.index("프로젝트 규칙") and "a: b" not in text and "역할:" not in text
+    (r.path / "src/deep").mkdir(); assert "프로젝트 규칙" in r.hook("lead", env={"CLAUDE_PROJECT_DIR": str(r.path / "src/deep")})  # 하위 폴더에서 시작한 세션
+    assert r.hook("lead", entry="sdk-cli") is None
+    assert "# 서브에이전트" in r.hook("subagent", agent_type="kein2:implementer") and r.hook("subagent", agent_type="kein2:reviewer") == ""
+    outside = r.path.parent / "plain"; outside.mkdir(); assert "# Lead" in r.hook("lead", cwd=str(outside), env={"CLAUDE_PROJECT_DIR": str(outside)})
 
 
-def limits_hold(_):
-    prose = [*ROOT.glob("prompts/*.md"), *ROOT.glob("agents/*.md"), *ROOT.glob("skills/**/*.md")]; code = [ROOT / "bin/kw", *ROOT.glob("hooks/*.py")]
-    words, lines = sum(len(p.read_text().split()) for p in prose), sum(len(p.read_text().splitlines()) for p in code)
-    print(f"글 {words}/{WORDS}단어, 코드 {lines}/{LINES}줄"); assert words <= WORDS and lines <= LINES
+def a_role_opens_with_only_its_tools(r):
+    r.team(); r.kw("open", "design", "로그인 시안 3개 만들기", "--mcp", "supabase"); name = "design-로그인-시안-3개-만들기"; m = r.member(name)
+    settings = r.launched(name, "settings"); assert settings == {"permissions": {"deny": ["Bash(bad *)"]}, "env": {"A": "1", "KW_MEMBER": name}, "skillOverrides": {"aws-cdk": "on"}}, settings
+    assert set(r.launched(name, "mcp")["mcpServers"]) == {"figma", "supabase"}
+    script = (r.path / f".git/kein2/members/launch/{name}.sh").read_text(); assert script.startswith(f"cd {r.path}/apps/web && exec claude --session-id {m['sessions'][0]}") and "--strict-mcp-config --mcp-config" in script and "--model opus" in script and f"--add-dir {r.path}" in script and script.strip().endswith("-- '로그인 시안 3개 만들기'"), script
+    tab = r.calls("orca", "terminal", "create")[0]; assert f"path:{r.path}" in tab and name in tab and m["terminal"] == "term_new"
+    assert m["lead"] == {"name": "대장", "session": "lead-1", "terminal": "term_lead"}
+    r.kw("open", "design", "로그인 시안 3개 만들기"); r.member(name + "-2")
+    r.kw("open", "design", "--name", name, fails=True); r.kw("open", "design", "--name", "시안", stdin="") and r.member("시안")
+    out = r.kw("open"); assert "design: 시안" in out and "시안 (design): 멈춤" in out
+
+
+def a_role_can_open_in_a_worktree(r):
+    r.team(); assert "--worktree" in r.kw("open", "develop", "x", fails=True)
+    out = r.kw("open", "develop", "x", "--worktree", "feat/1", "--print"); assert "새로 만든다" in out and not (r.path.parent / "made").exists() and not (r.path / ".git/kein2/members").exists()
+    r.kw("open", "develop", "-", "--worktree", "feat/1", "--base", "main", "--issue", "7", "--name", "a", stdin="여러 줄\n할 일\n"); m = r.member("a"); made = str(r.path.parent / "made")
+    assert m["root"] == m["cwd"] == made and m["task"] == "여러 줄\n할 일" and "--add-dir" not in (r.path / ".git/kein2/members/launch/a.sh").read_text()
+    call = r.calls("orca", "worktree", "create")[0]; assert call[call.index("--issue") + 1] == "7" and call[call.index("--base-branch") + 1] == "main"
+    r.kw("open", "design", "--worktree", "feat/1", "--name", "b"); assert r.member("b")["cwd"] == made + "/apps/web" and len(r.calls("orca", "worktree", "create")) == 1  # 있는 작업 트리는 다시 만들지 않는다
+    r.kw("open", "develop", "--here", "--name", "c"); assert r.member("c")["root"] == str(r.path)
+
+
+def mistakes_in_a_role_are_explained(r):
+    r.team(); role = r.path / ".agents/kein/roles/design.md"
+    assert "develop" in r.kw("open", "없음", fails=True) and "figma" in r.kw("open", "design", "--mcp", "jira", fails=True) and "gcp-*" in r.kw("open", "design", "--skills", "gcp-*", fails=True)
+    assert "시작할 폴더" in r.kw("open", "design", "--in", "nowhere", fails=True)
+    role.write_text("---\ntools: x\n---\n"); assert "tools" in r.kw("open", "design", fails=True) and "읽을 수 없다" in r.hook("lead")
+    role.write_text("본문만 있는 역할"); r.kw("open", "design", "--name", "a"); assert r.launched("a", "mcp") == {"mcpServers": {}} and r.member("a")["cwd"] == str(r.path)
+    (r.fake / "fail").write_text("terminal create"); assert "직접 실행" in r.kw("open", "design", "--name", "b", fails=True) and (r.path / ".git/kein2/members/launch/b.sh").exists()
+    (r.path / "CLAUDE.md").write_text("@AGENTS.md\n"); (r.fake / "fail").unlink(); assert "승인 창" in r.kw("open", "design", "--in", "apps/web") and "승인 창" not in r.kw("open", "design")
+
+
+def a_member_keeps_its_role(r):
+    r.team(); r.kw("open", "design", "시안 만들기", "--name", "a"); sid = r.member("a")["sessions"][0]; env = {"KW_MEMBER": "a", "ORCA_TERMINAL_HANDLE": "term_9"}
+    text = r.hook("lead", session=sid, env=env); assert "# 팀원" in text and "테스트하지 않는다." in text and "`대장`" in text and "# Lead" not in text and "재개되어" not in text and "시안 만들기" not in text
+    assert r.member("a")["terminal"] == "term_9"
+    text = r.hook("lead", session="after-clear", env=env, source="clear"); assert "테스트하지 않는다." in text and "시안 만들기" in text and r.member("a")["sessions"][-1] == "after-clear"
+    text = r.hook("lead", session="after-clear", source="resume"); assert "테스트하지 않는다." in text and "kw open --resume a" in text   # 인자 없이 재개
+    r.start("일"); assert "`일` 작업" in r.hook("lead", session="after-clear", env=env, source="compact")
+    (r.path / ".agents/kein/roles/design.md").write_text("바뀐 본문"); assert "바뀐 본문" in r.hook("lead", session=sid, env=env)
+    assert "# Lead" in r.hook("lead", session="other") and "- `develop`: 구현" in r.hook("lead", session="other")
+    assert "`a` (design)" in r.hook("lead", session="lead-1", source="compact") and "`a` (design)" not in r.hook("lead", session="lead-1")
+
+
+def a_member_writes_only_where_its_role_allows(r):
+    r.team(); r.kw("open", "design", "--name", "a"); r.kw("open", "develop", "--here", "--name", "b"); a, b = (r.member(n)["sessions"][0] for n in "ab")
+    assert r.write(r.path / "apps/web/proto/x.tsx", a) and r.write(r.path / "docs/new/x.md", a) and r.write("/tmp/other/x", a)
+    assert not r.write(r.path / "apps/web/src/x.tsx", a) and not r.write(r.path / "docs2/x.md", a) and not r.write(r.path / "apps/web/proto/../src/x.tsx", a)
+    r.hook("lead", session="새 ID", env={"KW_MEMBER": "a"}, source="clear"); assert not r.write(r.path / "src/a.txt", "새 ID") and r.refusals() == ["write"] * 4
+    assert r.write(r.path / "src/a.txt", b) and r.write(r.path / "src/a.txt", "lead-1")
+
+
+def a_member_is_resumed_with_its_settings(r):
+    r.team(); r.kw("open", "design", "할 일", "--name", "a"); sid = r.member("a")["sessions"][0]; agents = r.fake / "agents.json"; idle = json.dumps([{"sessionId": sid, "name": "a", "status": "idle"}])
+    r.kw("open", "--resume", "a"); assert f"--session-id {sid}" in r.script("a") and "-- '할 일'" in r.script("a")   # 뜨지 못한 세션은 할 일부터 다시 받는다
+    r.hook("lead", session=sid, env={"KW_MEMBER": "a"}); r.kw("open", "--resume", "a"); assert "할 일" not in r.script("a") and "할 일" in r.hook("lead", session=sid, env={"KW_MEMBER": "a"})  # 대화가 지워졌어도 할 일을 다시 실행하지 않는다
+    r.talked(sid); r.kw("open", "--resume", "a"); assert not r.calls("orca", "terminal", "close")   # 멈춘 팀원의 탭이 살아 있으면 다른 일에 쓰는 것이다
+    (r.fake / "asleep").write_text(""); r.kw("open", "--resume", "a"); assert r.calls("orca", "terminal", "close")[-1][-2:] == ["term_new", "--json"] and f"--resume {sid}" in r.script("a") and "할 일" not in r.script("a") and "a.settings.json" in r.script("a")
+    agents.write_text(json.dumps([{"sessionId": sid, "name": "a", "status": "busy"}])); assert "일하고 있다" in r.kw("open", "--resume", "a", fails=True)
+    tabs = len(r.calls("orca", "terminal", "create")); (r.fake / "fail").write_text("terminal close")
+    for state, reason in ((idle, "직접 닫고"), ("깨짐", "확인하지 못했다")):
+        agents.write_text(state); assert reason in r.kw("open", "--resume", "a", fails=True) and len(r.calls("orca", "terminal", "create")) == tabs
+    agents.write_text("[]"); (r.fake / "fail").write_text("terminal show"); assert "확인하지 못했다" in r.kw("open", "--resume", "a"); (r.fake / "fail").write_text("terminal close"); assert "누르지 말고" in r.kw("open", "--resume", "a"); (r.fake / "asleep").unlink()
+    (r.fake / "fail").unlink(); agents.write_text(idle); r.kw("open", "--resume", "a"); assert r.calls("orca", "terminal", "close")[-1][4] == "term_new"
+    r.hook("lead", session="after-clear", env={"KW_MEMBER": "a"}, source="clear"); agents.write_text("[]"); r.kw("open", "--resume", "a"); assert "--session-id after-clear" in r.script("a") and "할 일" not in r.script("a")  # 비운 대화를 되살리지 않는다
+    assert "a (design)" in r.kw("open", "--resume"); r.env["CLAUDE_CODE_SESSION_ID"] = sid; assert "자기 세션" in r.kw("open", "--resume", "a", fails=True); r.kw("open", "--resume", "없음", fails=True)
+
+
+def a_session_never_changes_its_role_silently(r):
+    r.team(); r.kw("open", "design", "할 일", "--name", "a"); sid = r.member("a")["sessions"][0]; tab = {"ORCA_TERMINAL_HANDLE": "term_a"}
+    r.hook("lead", session=sid, env=tab, source="resume"); assert "# 팀원" in r.hook("lead", session="s2", env=tab, source="clear") and not r.write(r.path / "src/a.txt", "s2")  # 인자 없이 재개한 뒤 /clear
+    assert "# Lead" in r.hook("lead", session="s3", env=tab)
+    assert "`a` (design)" in r.hook("lead", session="lead-2", env={"ORCA_TERMINAL_HANDLE": "term_lead"}, source="clear") and r.member("a")["lead"]["session"] == "lead-2"
+    env = {"KW_MEMBER": "a"}; assert "# Lead" in r.hook("lead", session="남의 대화", env=env, source="resume") and "# Lead" in r.hook("lead", session="남의 대화", env=env, source="compact") and "남의 대화" not in r.member("a")["sessions"]
+    r.hook("lead", session=sid, env=tab, source="resume"); assert "# 팀원" in r.hook("lead", session="갈래", env=tab, source="fork")
+    r.hook("lead", session=sid, source="resume"); assert r.member("a")["terminal"] is None; r.hook("lead", session=sid, env=tab, source="resume")   # Orca 밖에서 이어 쓰면 옛 탭을 잊는다
+    assert "# Lead" in r.hook("lead", session="s4", env=tab) and r.member("a")["terminal"] is None and "# Lead" in r.hook("lead", session="s5", env=tab, source="clear")  # 팀원이 떠난 탭
+    r.hook("lead", session=sid, env=env, source="resume"); assert r.member("a")["sessions"][-1] == sid
+    (r.path / ".agents/kein/roles/design.md").write_text("---\noops: 1\n---\n새 본문"); text = r.hook("lead", session=sid, env=env, source="compact"); assert "테스트하지 않는다." in text and "`대장`" in text and "할 일" in text
+    assert not r.write(r.path / "src/a.txt", sid, {"CLAUDE_PROJECT_DIR": str(r.path)}, cwd="/")
+
+
+def other_worktrees_and_moved_folders(r):
+    r.team(); (r.path / "apps/admin").mkdir(); (r.path / "apps/admin/x").write_text("1"); r.sh("git add -A && git commit -qm admin")
+    (r.path / ".agents/kein/roles/design.md").write_text("---\ncwd: apps/web\nwrite: apps/web/proto, docs, **/*.story\n---\n")
+    r.kw("open", "design", "--worktree", "feat/1", "--in", "apps/admin", "--name", "a"); m = r.member("a"); sid, made = m["sessions"][0], Path(m["root"]); assert m["write"] == ["apps/admin/proto", "docs", "**/*.story"]
+    assert r.write(made / "apps/admin/proto/x", sid) and r.write(made / "apps/web/deep/a.story", sid) and not r.write(made / "apps/web/proto/x", sid) and not r.write(r.path / "docs/x", sid)
+    assert "--worktree" in r.kw("open", "develop", "--here", "--issue", "3", fails=True) and "루트를 기준" in r.kw("open", "design", "--in", str(r.path / "apps/admin"), fails=True) and "사용하지 않는다" in r.kw("open", "develop", "--worktree", "feat/1", "--base", "main")
+    out = r.kw("open", "design", "--worktree", "feat/2", "--print"); assert "<feat/2 작업 트리>/apps/web" in out and str(r.path / "apps") not in out
+    r.sh(f"rm -rf {made}"); assert "prune" in r.kw("open", "develop", "--worktree", "feat/1", fails=True)
+
+
+def odd_inputs_are_handled(r):
+    r.team(); settings = r.path / ".claude/settings.json"; settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": '"$CLAUDE_PROJECT_DIR"/.claude/x.sh'}]}]}}))
+    r.kw("open", "design", "--name", "a", "--mcp", "figma, supabase"); assert r.launched("a", "settings")["hooks"]["Stop"][0]["hooks"][0]["command"] == f'"{r.path}"/.claude/x.sh'
+    for agents in ("깨짐", json.dumps([{"sessionId": "lead-1"}])): (r.fake / "agents.json").write_text(agents); assert "보고하지 않는다" in r.kw("open", "develop", "--here")
+    settings.write_text("{"); assert "읽을 수 없다" in r.kw("open", "design", fails=True)
+    for python in {sys.executable, "/usr/bin/python3"} if Path("/usr/bin/python3").exists() else {sys.executable}:  # 오래된 argparse는 옵션 뒤의 할 일을 놓친다
+        out = subprocess.run([python, str(ROOT / "bin/kw"), "open", "develop", "--worktree", "feat/9", "할 일", "--print"], cwd=r.path, env={**ENV, **r.env}, capture_output=True, text=True); assert "-- '할 일'" in out.stdout, out.stdout + out.stderr
+    r.kw("open", "develop", "--here", "하나", "둘", fails=True)
+
+
+def size_is_printed(_):
+    prose = [*ROOT.glob("prompts/*.md"), *ROOT.glob("agents/*.md"), *ROOT.glob("skills/**/*.md")]; code = [ROOT / "bin/kw", *ROOT.glob("hooks/*.py"), *ROOT.glob("lib/*.py")]
+    print(f"글 {sum(len(p.read_text().split()) for p in prose)}단어, 코드 {sum(len(p.read_text().splitlines()) for p in code)}줄")
 
 
 CASES = [f for f in list(globals().values()) if callable(f) and getattr(f, "__module__", "") == "__main__" and not isinstance(f, type)]

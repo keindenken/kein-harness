@@ -1,41 +1,122 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""리드 세션과 서브에이전트에 프롬프트를 주입한다.
+"""세션이 시작된 방법에 맞는 프롬프트를 주입한다.
 
-플러그인의 `prompts/<역할>.md` 뒤에 오너의 `~/.agents/kein/prompts/`와 프로젝트의 `.agents/kein/prompts/`를 이어 붙인다. 두 폴더는 1.x와 공유한다.
+`kw open`으로 띄운 세션은 member, 나머지 세션은 lead, 서브에이전트는 subagent의 프롬프트를 받는다. 플러그인의 `prompts/<종류>.md` 뒤에 오너의 `~/.agents/kein/prompts/`와 프로젝트의 `.agents/kein/prompts/`를 이어 붙인다. 팀원은 그 뒤에 역할 파일의 본문을 받는다.
+`SessionStart`는 재개, `/clear`, compaction 뒤에도 실행되므로 지침은 요약에 의존하지 않는다. 요약에서 빠질 수 있는 하던 일은 기록에서 찾아 함께 알린다.
 출력을 스크립트가 읽는 `claude -p` 세션에는 주입하지 않는다. 시험할 때는 `KEIN2_PROMPTS=1`로 주입한다.
 """
 import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
+PLUGIN = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PLUGIN / "lib"))
+import members
 
-def layers(role, cwd):
-    for base in (Path.home(), Path(os.environ.get("CLAUDE_PROJECT_DIR") or cwd)):
+
+def layers(kind, root):
+    for base in (Path.home(), root):
         folder = base / ".agents" / "kein" / "prompts"
-        for path in [folder / f"{role}.md", *sorted(folder.glob(f"{role}.*.md"))]:
+        for path in [folder / f"{kind}.md", *sorted(folder.glob(f"{kind}.*.md"))]:
             if path.is_file():
                 text = re.sub(r"\A---\n.*?\n---\n", "", path.read_text(encoding="utf-8"), count=1, flags=re.S).strip()
                 if text:
-                    yield f"<!-- {role} 프롬프트: {path} -->\n{text}"
+                    yield f"<!-- {kind} 프롬프트: {path} -->\n{text}"
+
+
+def member_parts(member, again, problems):
+    path, body = Path(member["role_file"]), member["body"]
+    try:
+        body = members.read_role(path)["body"] if path.is_file() else body
+    except ValueError as error:  # 역할 파일을 고치는 중이어도 띄울 때의 지침은 유지한다
+        problems.append(f"{error} 띄울 때의 역할 지침을 사용합니다.")
+    yield f"# 역할: {member['role']}\n\n{body}"
+    facts = [f"이 세션의 이름은 `{member['name']}`이다. 작업 트리는 `{member['root']}`다."]
+    if member["write"]:
+        facts.append(f"파일은 {', '.join(member['write'])} 안에서만 수정한다. 읽기는 저장소 전체에서 할 수 있다.")
+    lead = member.get("lead")
+    if lead:
+        facts.append(f"이 세션을 띄운 lead는 `{lead['name']}`이다." + (f" `SendMessage`가 실패하면 `orca orchestration send --to {lead['terminal']} --subject <한 줄> --body <내용>`으로 남긴다." if lead.get("terminal") else ""))
+    else:
+        facts.append("보고할 lead가 없다. 결과는 이 대화에서 사용자에게 보고한다.")
+    if again and member["task"]:
+        facts.append(f"처음 띄울 때 받은 할 일이다. 이 대화에 진행한 기록이 없어도 이미 끝났을 수 있으므로, 다시 시작하기 전에 git과 사용자에게 확인한다.\n\n{member['task']}")
+    yield "\n\n".join(facts)
+    if os.environ.get("KW_MEMBER") != member["name"]:
+        yield f"이 세션은 역할의 설정 없이 재개되어 역할의 MCP와 스킬이 빠져 있다. 사용자에게 먼저 알린다: 다른 터미널에서 `kw open --resume {member['name']}`을 실행하면 이 탭을 닫고 처음 설정으로 다시 띄운다."
+
+
+def lead_parts(root, folder, session, source):
+    found = []
+    for name, path in members.roles(root).items():
+        try:
+            found.append(f"- `{name}`: {members.read_role(path).get('description', '')}")
+        except ValueError as error:
+            found.append(f"- `{name}`: 읽을 수 없다. {error}")
+    if found:
+        yield "이 저장소의 역할:\n" + "\n".join(found)
+    tab, mine = os.environ.get("ORCA_TERMINAL_HANDLE"), []
+    for m in members.load(folder):
+        lead = m.get("lead") or {}
+        # `/clear`는 lead의 세션 ID를, 재개는 탭을 바꾼다. 남은 하나로 찾아 둘 다 최신으로 기록한다.
+        if lead.get("session") == session or (source in ("clear", "fork") and tab and lead.get("terminal") == tab):
+            now = {**lead, "session": session, "terminal": tab or lead.get("terminal")}
+            if now != lead:
+                m = members.update(folder, m["name"], lead=now)
+            mine.append(m)
+    if source != "startup" and mine:
+        yield "이 세션이 띄운 팀원:\n" + "\n".join(f"- `{m['name']}` ({m['role']}): {m['task'].splitlines()[0][:120] if m['task'] else '할 일 없이 띄움'}" for m in mine)
+
+
+def recent_work(root, folder):
+    """이 작업 트리에서 하루 안에 기록한 작업의 이름."""
+    for path in sorted(folder.parent.glob("*.jsonl"), key=lambda p: -p.stat().st_mtime) if folder else ():
+        with open(path, encoding="utf-8") as lines:
+            first = json.loads(lines.readline() or "{}")
+        if first.get("kind") == "start" and first["worktree"] == str(root) and time.time() - path.stat().st_mtime < 86400:
+            return first["name"]
+    return None
 
 
 def main():
-    role = sys.argv[1]
+    kind = sys.argv[1]
     if os.environ.get("CLAUDE_CODE_ENTRYPOINT") != "cli" and os.environ.get("KEIN2_PROMPTS") != "1":
         return
     event = json.load(sys.stdin)
-    parts = []
-    # 리뷰어는 측정한 프롬프트만으로 성적을 확인했으므로 플러그인의 워커 프롬프트를 더하지 않는다.
-    if not (role == "worker" and event.get("agent_type") == "kein2:reviewer"):
-        parts.append((Path(__file__).resolve().parent.parent / "prompts" / f"{role}.md").read_text(encoding="utf-8").strip())
-    out = {}
+    here = event.get("cwd") or "."
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or here
+    root, folder = members.top(project), members.store(here) or members.store(project)
+    session, source = event.get("session_id"), event.get("source") or "startup"
+    member = members.current(folder, session, source) if kind == "lead" else None
+    tab = os.environ.get("ORCA_TERMINAL_HANDLE")
+    for other in members.load(folder) if kind == "lead" and tab else ():
+        if other.get("terminal") == tab and (not member or other["name"] != member["name"]):
+            members.update(folder, other["name"], terminal=None)  # 이 탭은 이제 다른 세션이 사용한다
+    again = bool(member) and (source != "startup" or bool(member.get("started")))
+    if member:
+        kind, root = "member", Path(member["root"])
+        member = members.update(folder, member["name"], sessions=[s for s in member["sessions"] if s != session] + [session], terminal=tab, started=True)
+    parts, out, problems = [], {}, []
+    # 리뷰어는 측정한 프롬프트만으로 성적을 확인했으므로 플러그인의 서브에이전트 프롬프트를 더하지 않는다.
+    if not (kind == "subagent" and event.get("agent_type") == "kein2:reviewer"):
+        parts.append((PLUGIN / "prompts" / f"{kind}.md").read_text(encoding="utf-8").strip())
     try:
-        parts += layers(role, event.get("cwd") or ".")
-    except (OSError, ValueError) as error:
-        out["systemMessage"] = f"kein2: {role} 프롬프트 일부를 읽지 못했습니다: {error}"
+        parts += layers(kind, root)
+        if member:
+            parts += member_parts(member, again, problems)
+        elif kind == "lead":
+            parts += lead_parts(root, folder, session, source)
+        work = recent_work(root, folder) if kind != "subagent" and source != "startup" else None
+        if work:
+            parts.append(f"이 작업 트리에 `{work}` 작업의 기록이 있다. 그 일을 이어서 하면 먼저 `kw status --run {work}`를 읽는다.")
+    except (OSError, ValueError, KeyError) as error:
+        problems.append(str(error))
+    if problems:
+        out["systemMessage"] = f"kein2: {kind} 프롬프트 일부를 읽지 못했습니다: {' '.join(problems)}"
     if parts:
         out["hookSpecificOutput"] = {"hookEventName": event["hook_event_name"], "additionalContext": "\n\n".join(parts)}
     print(json.dumps(out, ensure_ascii=False))

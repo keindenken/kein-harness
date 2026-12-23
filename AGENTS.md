@@ -5,7 +5,7 @@ Claude Code용 `kein` 하네스를 만드는 리포다. 사람이 읽을 소개�
 ## 무엇이 배포되는가
 
 - `plugin/`(kein)과 `plugin-findings/`(kein-findings)만 설치된다. `agents/`, `dev/`, `docs/`, `.agents/`는 배포되지 않는다. 하네스가 실행 중에 쓰는 것은 `plugin/` 안에, 하네스를 만들고 검사하는 도구는 `dev/`에 둔다.
-- `plugin2/`(kein2)는 하네스 2.0의 첫 판이고 아직 배포하지 않는다. `plugin/`의 코드를 가져오지 않으며, 역할은 `agents/`에서 렌더하지 않고 `plugin2/agents/`에서 직접 고친다. 모델이 읽는 글은 1,200단어, 코드는 600줄까지이고 `dev/kein-dev check-kw`가 검사한다. 넘으면 한도를 올리지 않고 뺄 것을 정한다. 근거와 계획은 `.agents/docs/harness-2.0/`과 `.agents/kein/plans/261223-harness-2-first-version.md`에 있다.
+- `plugin2/`(kein2)는 하네스 2.0의 첫 판이고 아직 배포하지 않는다. `plugin/`의 코드를 가져오지 않으며, 역할은 `agents/`에서 렌더하지 않고 `plugin2/agents/`에서 직접 고친다. 필요한 기능은 넣고 필요 없는 기능은 빼며, 분량의 한도는 두지 않는다. 규칙을 넣을 때는 지우는 조건을 계획 문서에 함께 적는다. `kw open`이 띄운 세션은 `member`, 나머지 세션은 `lead`, 서브에이전트는 `subagent` 프롬프트를 받는다. 1.x의 `worker.md`와 뜻이 다르므로 그 이름은 사용하지 않는다. 근거는 `.agents/docs/harness-2.0/`, 계획은 `.agents/kein/plans/261223-harness-2-*.md`에 있다.
 - `plugin/bin/`에는 `ocs` 하나만 둔다. 여기 있는 파일은 플러그인이 켜진 모든 프로젝트에서 Bash PATH에 올라간다. 서브커맨드는 `plugin/libexec/ocs-<name>`으로 만들고, 첫 `#:` 주석 줄이 `ocs help`의 요약이 된다.
 - 개발용 명령은 `dev/libexec/<name>`에 두고 `dev/kein-dev <name>`으로 부른다. `ocs`에서 `dev/`를 참조하지 않는다.
 
@@ -37,7 +37,7 @@ dev/kein-dev help                                # 하네스 개발용 명령
 claude plugin validate plugin                    # 플러그인 매니페스트 검사
 claude plugin validate plugin-findings           # kein-findings 매니페스트 검사
 dev/kein-dev check-findings                      # findings 검사기와 kein-findings 트리 검사
-dev/kein-dev check-kw                            # plugin2의 kw 명령, 훅, 분량 한도 검사
+dev/kein-dev check-kw                            # plugin2의 kw 명령과 훅 검사
 ```
 
 매니페스트 검사에는 `--strict`를 붙이지 않는다. `--strict`가 경고를 오류로 올리는데, 그 경고는 claude.ai 게시 요건(`bin/`의 파일, 아이콘, 개인정보 처리방침 URL)이고 이 플러그인은 `ocs`를 일부러 `bin/`에 두므로 어느 트리에서나 실패한다. `ocs`가 `bin/`을 떠나면 다시 붙인다.

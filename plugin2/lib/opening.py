@@ -1,0 +1,244 @@
+# -*- coding: utf-8 -*-
+"""`kw open`: 역할을 가진 새 Claude Code 세션을 Orca 탭에 띄운다."""
+import copy
+import fnmatch
+import json
+import os
+import re
+import shlex
+import subprocess
+import uuid
+from pathlib import Path
+
+import members
+
+
+def stop(message):
+    raise SystemExit(f"kw: {message}")
+
+
+def orca(*args):
+    """Orca 명령의 결과. 실패하면 결과 대신 이유를 돌려준다."""
+    try:
+        done = subprocess.run(["orca", *map(str, args), "--json"], capture_output=True, text=True)
+        answer = json.loads(done.stdout)
+    except (OSError, ValueError):
+        return None, "Orca를 실행할 수 없다"
+    return (answer["result"], None) if answer.get("ok") else (None, (answer.get("error") or {}).get("message", "이유를 알 수 없다"))
+
+
+def live_sessions():
+    """세션 ID마다 실행 중인 세션의 이름과 상태. 확인하지 못하면 None."""
+    try:
+        done = subprocess.run(["claude", "agents", "--json"], capture_output=True, text=True)
+        return {a["sessionId"]: a for a in json.loads(done.stdout) if a.get("sessionId")}
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def has_conversation(session):
+    """대화가 저장된 세션인지. 저장되지 않은 세션은 `--resume`으로 이어지지 않는다."""
+    home = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    return any(home.glob(f"projects/*/{session}.jsonl"))
+
+
+def tools(root, role, more_mcp, more_skills):
+    """역할이 사용할 MCP 설정과 켤 스킬."""
+    catalog = root / ".agents" / "kein" / "mcp.json"
+    servers = json.loads(catalog.read_text(encoding="utf-8")).get("mcpServers", {}) if catalog.exists() else {}
+    wanted = role["mcp"] + more_mcp
+    missing = [name for name in wanted if name not in servers]
+    if missing:
+        stop(f"MCP {', '.join(missing)}이 {catalog}에 없다. 있는 이름: {', '.join(servers) or '없음'}")
+    known = {p.parent.name for base in (Path.home(), root) for p in (base / ".claude" / "skills").glob("*/SKILL.md")}
+    on = set()
+    for pattern in role["skills"] + more_skills:
+        found = fnmatch.filter(known, pattern)
+        if not found:
+            stop(f"스킬 `{pattern}`을 찾을 수 없다. ~/.claude/skills와 저장소의 .claude/skills에 있는 이름을 적는다.")
+        on.update(found)
+    return {"mcpServers": {name: servers[name] for name in wanted}}, sorted(on)
+
+
+def merged(base, extra):
+    out = copy.deepcopy(base)
+    for key, value in extra.items():
+        out[key] = merged(out[key], value) if isinstance(value, dict) and isinstance(out.get(key), dict) else value
+    return out
+
+
+def blocking_import(root, cwd):
+    """하위 폴더에서 시작하면 승인 창을 띄우는 상위 CLAUDE.md. 이미 승인했으면 없음."""
+    try:
+        projects = json.loads((Path.home() / ".claude.json").read_text(encoding="utf-8")).get("projects", {})
+    except (OSError, ValueError):
+        projects = {}
+    main = members.git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if any(projects.get(str(p), {}).get("hasClaudeMdExternalIncludesApproved") for p in (root, cwd, Path(main).parent)):
+        return None
+    for folder in [p for p in cwd.parents if p == root or root in p.parents]:
+        path = folder / "CLAUDE.md"
+        if path.is_file() and re.search(r"(?m)^@\S", path.read_text(encoding="utf-8")):
+            return path
+    return None
+
+
+def worktree(root, branch, base, issue, pretend):
+    """브랜치의 작업 트리. 없으면 Orca로 만든다."""
+    for block in members.git(root, "worktree", "list", "--porcelain").split("\n\n"):
+        if f"branch refs/heads/{branch}" in block.splitlines():
+            path = Path(block.splitlines()[0][len("worktree "):])
+            if not path.is_dir():
+                stop(f"`{branch}`의 작업 트리로 기록된 {path}가 없다. 지운 것이 맞으면 `git worktree prune`을 실행하고 다시 한다.")
+            if base or issue:
+                print(f"`{branch}`의 작업 트리가 이미 있어 `--base`와 `--issue`는 사용하지 않는다.")
+            return path
+    if pretend:
+        return None
+    args = ["worktree", "create", "--name", branch.replace("/", "-"), "--branch", branch]
+    args += ["--base-branch", base] if base else []
+    args += ["--issue", issue] if issue else []
+    made, error = orca(*args)
+    if error:
+        stop(f"작업 트리를 만들지 못했다: {error}")
+    return Path(made["worktree"]["path"])
+
+
+def command(member, folder):
+    """세션을 띄우는 셸 명령. 저장된 대화가 있으면 이어서 하고, 없으면 새로 시작한다."""
+    files, last = folder / "launch" / member["name"], member["sessions"][-1]
+    words = ["claude", "--resume" if has_conversation(last) else "--session-id", last, "--name", member["name"]]
+    words += [w for flag in ("model", "effort") if member.get(flag) for w in (f"--{flag}", member[flag])]
+    words += ["--settings", f"{files}.settings.json", "--strict-mcp-config", "--mcp-config", f"{files}.mcp.json"]
+    words += ["--add-dir", member["root"]] if member["cwd"] != member["root"] else []
+    words += ["--", member["task"]] if member["task"] and not member.get("started") else []
+    return f"cd {shlex.quote(member['cwd'])} && exec {shlex.join(words)}"
+
+
+def launch(member, folder, again=False):
+    script = folder / "launch" / f"{member['name']}.sh"
+    script.write_text(command(member, folder) + "\n", encoding="utf-8")
+    line = f"sh {shlex.quote(str(script))}"
+    made, error = orca("terminal", "create", "--worktree", f"path:{member['root']}", "--title", member["name"], "--command", line)
+    if error:
+        stop(f"Orca 탭을 열지 못했다: {error}\n이 명령을 터미널에서 직접 실행하면 같은 세션이 뜬다:\n  {line}")
+    members.update(folder, member["name"], terminal=made["terminal"]["handle"])
+    if again and member.get("started") and not has_conversation(member["sessions"][-1]):
+        print("저장된 대화가 없어 빈 대화로 시작한다. 처음 받은 할 일은 역할의 지침과 함께 전달된다.")
+    print(f"{member['name']} ({member['role']}) 세션을 {'다시 ' if again else ''}띄웠다: {member['cwd']}")
+
+
+def show(root, folder):
+    found = members.roles(root)
+    print("역할:\n" + ("\n".join(f"  {name}: {members.read_role(path).get('description', '')}" for name, path in found.items()) or f"  없음. {root}/.agents/kein/roles/<역할>.md에 작성한다."))
+    live = live_sessions()
+    state = lambda m: "상태를 확인하지 못함" if live is None else "실행 중" if set(m["sessions"]) & set(live) else "멈춤"
+    rows = [f"  {m['name']} ({m['role']}): {state(m)}" for m in members.load(folder)]
+    print("팀원:\n" + ("\n".join(rows) or "  없음"))
+
+
+def resume(name, folder):
+    member = next((m for m in members.load(folder) if m["name"] == name), None)
+    if not member:
+        stop(f"`{name}`이라는 팀원이 없다. `kw open`으로 목록을 본다.")
+    if os.environ.get("CLAUDE_CODE_SESSION_ID") in member["sessions"]:
+        stop("자기 세션은 다시 띄울 수 없다. 다른 터미널이나 lead 세션에서 실행한다.")
+    live = live_sessions()
+    if live is None:
+        stop(f"`{name}`이 실행 중인지 확인하지 못했다. `claude agents --json`이 동작하는지 확인하고 다시 실행한다.")
+    running = [a for s, a in live.items() if s in member["sessions"]]
+    if any(a.get("status") == "busy" for a in running):
+        stop(f"`{name}`이 일하고 있다. 끝난 뒤 다시 실행한다.")
+    # 같은 대화를 두 프로세스가 이어 쓰면 기록이 섞이므로, 원래 탭을 닫지 못하면 띄우지 않는다.
+    # 잠든 탭도 누르면 되살아나므로 닫는다. 팀원은 멈췄는데 탭이 살아 있으면 다른 일에 쓰는 것이므로 두고 새 탭을 연다.
+    tab = member.get("terminal")
+    shown, unknown = orca("terminal", "show", "--terminal", tab) if tab else (None, None)
+    if unknown and not running:
+        print(f"주의: `{name}`의 원래 탭을 확인하지 못했다. 그 탭이 남아 있으면 누르지 말고 닫는다. 누르면 같은 대화가 두 곳에서 이어진다.")
+    asleep = shown and not shown.get("terminal", shown).get("connected")
+    if running or asleep:
+        _, error = orca("terminal", "close", "--terminal", tab or "없음")
+        if error and asleep and not running:
+            print(f"주의: `{name}`의 잠든 탭을 닫지 못했다({error}). 그 탭은 누르지 말고 닫는다. 누르면 같은 대화가 두 곳에서 이어진다.")
+        elif error:
+            stop(f"`{name}`의 탭을 닫지 못했다: {error}\n그 탭을 직접 닫고 다시 실행한다.")
+    launch(member, folder, again=True)
+
+
+def moved(pattern, old, new):
+    """`--in`으로 시작 폴더를 바꾸면, 원래 폴더 안을 가리키던 수정 범위도 함께 옮긴다."""
+    old = os.path.normpath(old or ".")
+    inside = os.path.relpath(os.path.normpath(pattern), old)
+    return pattern if old == "." or inside.startswith("..") else os.path.normpath(os.path.join(new, inside))
+
+
+def open_member(o, task):
+    here = Path.cwd()
+    folder = members.store(here)
+    if not folder:
+        stop("git 저장소 안에서 실행한다.")
+    root = members.top(here)
+    try:
+        if o.resume:
+            return resume(o.resume, folder)
+        if not o.role or o.resume == "":
+            return show(root, folder)
+        found = members.roles(root)
+        if o.role not in found:
+            stop(f"역할 `{o.role}`이 없다. 있는 역할: {', '.join(found) or '없음'}. {root}/.agents/kein/roles/{o.role}.md에 작성한다.")
+        role = members.read_role(found[o.role])
+        mcp, skills = tools(root, role, o.mcp, o.skills)
+    except ValueError as error:
+        stop(str(error))
+    words = re.sub(r"[^\w-]+", "-", o.name or "-".join([o.role, *task.split()[:4]])).strip("-")
+    name, taken = words[:60], {m["name"] for m in members.load(folder)}
+    if o.name and name in taken:
+        stop(f"`{name}`은 이미 있다. 이어서 하려면 `kw open --resume {name}`을 실행한다.")
+    name = next(n for n in (name, *(f"{name}-{i}" for i in range(2, 1000))) if n not in taken)
+    if (o.base or o.issue) and not o.worktree:
+        stop("`--base`와 `--issue`는 `--worktree`와 함께 적는다.")
+    if o.folder and (Path(o.folder).is_absolute() or os.path.normpath(o.folder).startswith("..")):
+        stop("`--in`에는 저장소 루트를 기준으로 한 폴더를 적는다.")
+    target = root
+    if o.worktree:
+        target = worktree(root, o.worktree, o.base, o.issue, o.print)
+    elif role["worktree"] and not o.here:
+        stop(f"`{o.role}` 역할은 새 작업 트리에서 일한다. `--worktree <브랜치 이름>`을 적거나, 지금 체크아웃에서 하려면 `--here`를 붙인다.")
+    fresh = target is None  # `--print`이고 아직 없는 작업 트리
+    target = target or root
+    cwd = target / (o.folder or role.get("cwd") or ".")
+    if not cwd.is_dir():
+        stop(f"시작할 폴더가 없다: {cwd}")
+    cwd = Path(os.path.normpath(cwd))
+    write = [moved(p, role.get("cwd"), o.folder) for p in role["write"]] if o.folder else role["write"]
+    settings = {"env": {"KW_MEMBER": name}, "skillOverrides": {s: "on" for s in skills}}
+    inherited = target / ".claude" / "settings.json"
+    if cwd != target and inherited.exists():  # 하위 폴더에서 시작하면 루트의 설정은 읽히지 않는다
+        # 하위 폴더의 세션에서 이 변수는 하위 폴더를 가리키므로 루트의 경로로 바꾼다
+        text = re.sub(r"\$\{CLAUDE_PROJECT_DIR(?::-[^}]*)?\}|\$CLAUDE_PROJECT_DIR\b", lambda _: json.dumps(str(target))[1:-1], inherited.read_text(encoding="utf-8"))
+        try:
+            settings = merged(json.loads(text), settings)
+        except ValueError as error:
+            stop(f"{inherited}를 읽을 수 없다: {error}")
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    lead = (live_sessions() or {}).get(session) if session else None
+    if session and not (lead and lead.get("name")):
+        lead = None
+        print("주의: 이 세션의 이름을 확인하지 못해 팀원이 여기로 보고하지 않는다. 결과는 그 탭에서 확인한다.")
+    member = {"name": name, "role": o.role, "role_file": str(found[o.role]), "body": role["body"], "sessions": [str(uuid.uuid4())], "root": str(target), "cwd": str(cwd), "write": write, "task": task,
+              "model": o.model or role.get("model"), "effort": o.effort or role.get("effort"), "terminal": None,
+              "lead": {"name": lead["name"], "session": session, "terminal": os.environ.get("ORCA_TERMINAL_HANDLE")} if lead else None}
+    blocked = blocking_import(target, cwd) if cwd != target else None
+    if blocked:
+        print(f"주의: {blocked}가 다른 파일을 가져오므로 새 탭이 승인 창에서 멈춘다. 그 탭에서 한 번 승인한다. `@AGENTS.md` 한 줄뿐이면 파일을 지워도 Claude Code가 AGENTS.md를 직접 읽는다.")
+    if o.print:
+        if fresh:
+            member["root"] = f"<{o.worktree} 작업 트리>"
+            member["cwd"] = str(Path(member["root"]) / cwd.relative_to(target))
+        print(f"역할: {o.role}\n폴더: {member['cwd']}" + (f"\n작업 트리: `{o.worktree}` 브랜치로 새로 만든다" if fresh else "") + f"\n수정할 곳: {', '.join(write) or '제한 없음'}\nMCP: {', '.join(mcp['mcpServers']) or '없음'}\n켜는 스킬: {', '.join(skills) or '없음'}\n명령(설정 파일은 띄울 때 만든다): {command(member, folder)}")
+        return
+    members.save(folder, member)
+    (folder / "launch").mkdir(exist_ok=True)
+    (folder / "launch" / f"{name}.settings.json").write_text(json.dumps(settings, ensure_ascii=False, indent=1), encoding="utf-8")
+    (folder / "launch" / f"{name}.mcp.json").write_text(json.dumps(mcp, ensure_ascii=False, indent=1), encoding="utf-8")
+    launch(member, folder)
