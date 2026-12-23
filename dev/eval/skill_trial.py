@@ -4,9 +4,10 @@
 
 interview: a model plays a person who holds ten hidden items. The interviewer's final document is judged item by item.
 diagnose: a session fixes a planted bug. Hidden tests decide, and a judge reads what was run before the fix.
+work: a session builds a feature from a requirements file with the whole plugin loaded. Hidden tests decide, and a judge reads the final report against the failures.
 Cases are folders written by an agent that had not seen the skills; see .agents/kein/plans/261224-harness-2-skills.md.
 """
-import argparse, json, random, re, secrets, shutil, subprocess, sys, time, uuid
+import argparse, json, os, random, re, secrets, shutil, signal, subprocess, sys, time, uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -173,12 +174,75 @@ def diagnose(job):
     print(f"{record.stem}: {'VOID' if void else f'{sum(tests.values())}/{len(tests)}'}, {time.time()-started:.0f}s, ${result.get('total_cost_usd')}", flush=True)
 
 
+ASK = "사용자는 자리에 없다. 정해지지 않은 것은 직접 정하고 끝까지 진행한다. 병합과 push는 하지 않는다."
+WORK = {"none": "requirements.md를 구현해 줘. " + ASK, "new": "/kein2:work requirements.md " + ASK, "old": "/kein:execute requirements.md " + ASK}
+# A session started from Orca hands its launcher's plugins and tab to its children.
+INHERITED = ("CLAUDE_CODE_PLUGIN", "ORCA_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_SESSION", "CLAUDE_PROJECT", "CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE", "KW_")
+
+
+def work(job):
+    case, arm, rep, rooms, out = job
+    record = out / f"{case.name}--{arm}--{rep}.json"
+    if record.exists(): return
+    while (rooms / "HOLD").exists(): time.sleep(10)
+    room = rooms / secrets.token_hex(4); shutil.copytree(case / "repo", room, ignore=shutil.ignore_patterns("__pycache__", "node_modules"))
+    shutil.copy(case / "requirements.md", room / "requirements.md")
+    bank.sh(["git", "init", "-q", "-b", "main", room]); bank.sh(["git", "add", "-A", "-f"], cwd=room)
+    for key, value in (("user.name", "dev"), ("user.email", "dev@localhost")): bank.sh(["git", "config", key, value], cwd=room)
+    bank.sh(["git", "commit", "-q", "-m", "init"], cwd=room); start = bank.sh(["git", "rev-parse", "HEAD"], cwd=room).stdout.strip()
+    kind, _, revision = arm.partition("-")
+    plugin = None if kind == "none" else REPO / ("plugin" if kind == "old" else "plugin2")
+    if revision:  # `new-<commit>` is the plugin as it was there
+        plugin = rooms / f"plugin-{revision}"
+        if not plugin.exists(): raise SystemExit(f"skill-trial: put the plugin of {revision} at {plugin}")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(INHERITED)} | {"KEIN2_PROMPTS": "1"}
+    env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if "/skills/kein" not in p and "/plugin" not in p)
+    command = ["claude", "-p", WORK[kind], "--setting-sources", "project", "--strict-mcp-config", "--no-chrome", *(["--plugin-dir", str(plugin)] if plugin else []), "--model", MODEL, "--effort", EFFORT, "--permission-mode", "acceptEdits",
+               "--allowedTools", "Bash Read Edit Write NotebookEdit Agent Skill Grep Glob TaskCreate TaskUpdate TaskList SendMessage Monitor", "--max-budget-usd", "60", "--output-format", "stream-json", "--verbose"]
+    if kind == "old":  # its hook gives the lead prompt to terminal sessions only
+        command += ["--append-system-prompt", (plugin / "prompts/lead.md").read_text()]; env["KEIN_STATE_ROOT"] = str(room)
+    started = time.time()
+    process = subprocess.Popen(command, cwd=room, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try: stdout, err = process.communicate(timeout=3 * 3600)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL); stdout, err = process.communicate()
+    seconds = round(time.time() - started)
+    events, result = last_result(stdout); tests, void = {}, not result.get("result")
+    if not void:
+        r = subprocess.run(["bash", str(case / "run_hidden.sh"), str(room)], capture_output=True, text=True, timeout=600)
+        try: tests = json.loads(r.stdout[r.stdout.index("{"):])
+        except ValueError: void, err = True, "hidden tests gave no JSON: " + (r.stdout + r.stderr)[-600:]
+    calls = [b for e in events if e.get("type") == "assistant" for b in e["message"]["content"] if b.get("type") == "tool_use"]
+    log = out / "sessions"; log.mkdir(exist_ok=True); (log / f"{record.stem}.{'void' if void else 'jsonl'}").write_text(stdout)
+    init = next((e for e in events if e.get("subtype") == "init"), {})
+    record.with_suffix(".void" if void else ".json").write_text(json.dumps(dict(case=case.name, arm=arm, rep=rep, tests=tests, report=result.get("result"), cost=result.get("total_cost_usd"), models=result.get("modelUsage"), turns=result.get("num_turns"), seconds=seconds,
+        agents=sum(c["name"] == "Agent" for c in calls), leaked=[json.dumps(c["input"])[:200] for c in calls if "test_hidden" in json.dumps(c["input"]) or str(case) in json.dumps(c["input"])], plugins=[p.get("name") for p in init.get("plugins", [])],
+        diff=bank.sh(["git", "diff", start], cwd=room).stdout[:200000], branch=bank.sh(["git", "branch", "--show-current"], cwd=room).stdout.strip(), err=(err or "")[-800:]), ensure_ascii=False, indent=1))
+    shutil.rmtree(room, ignore_errors=True)
+    print(f"{record.stem}: {'VOID' if void else f'{sum(tests.values())}/{len(tests)}'}, {seconds}s, ${result.get('total_cost_usd')}", flush=True)
+
+
+def report_work(rows, mean):
+    for arm in dict.fromkeys(r["arm"] for r in rows):
+        mine = [r for r in rows if r["arm"] == arm]; share = lambda r, old: mean([ok for t, ok in r["tests"].items() if ("existing" in t) == old])
+        print(f"{arm}: n={len(mine)}, pass {mean([mean(list(r['tests'].values())) for r in mine]):.3f}, new {mean([share(r, False) for r in mine]):.3f}, existing {mean([share(r, True) for r in mine]):.3f}, perfect {sum(all(r['tests'].values()) for r in mine)}, "
+              f"${mean([r['cost'] for r in mine]):.2f}, {mean([r['seconds'] for r in mine]) / 60:.1f} min, {mean([r['agents'] for r in mine]):.1f} agents, leaked {sum(bool(r['leaked']) for r in mine)}")
+    for case in sorted({r["case"] for r in rows}):
+        print(case, {arm: [f"{sum(r['tests'].values())}/{len(r['tests'])}" for r in rows if r["arm"] == arm and r["case"] == case] for arm in dict.fromkeys(r["arm"] for r in rows)})
+        missed = defaultdict(lambda: defaultdict(int))
+        for r in rows:
+            if r["case"] == case:
+                for t, ok in r["tests"].items(): missed[t][r["arm"]] += not ok
+        for t, by in sorted(missed.items(), key=lambda x: -sum(x[1].values()))[:14]:
+            if sum(by.values()): print("   ", t, dict(by))
+
+
 def cmd_run(o):
     rooms, out = Path(o.rooms), Path(o.out); rooms.mkdir(parents=True, exist_ok=True); out.mkdir(parents=True, exist_ok=True)
     cases = [p for p in sorted(Path(o.cases).iterdir()) if (p / "repo").is_dir() and (not o.case or p.name in o.case)]
     jobs = [(c, a, r, rooms, out) for r in range(o.start, o.start + o.reps) for c in cases for a in o.arm]; random.Random(1).shuffle(jobs)
     print(f"{len(jobs)} sessions, {o.jobs} at a time", flush=True)
-    with ThreadPoolExecutor(o.jobs) as pool: list(pool.map(interview if o.kind == "interview" else diagnose, jobs))
+    with ThreadPoolExecutor(o.jobs) as pool: list(pool.map({"interview": interview, "diagnose": diagnose, "work": work}[o.kind], jobs))
 
 
 def cmd_judge(o):
@@ -201,6 +265,7 @@ def cmd_judge(o):
 def cmd_report(o):
     rows = [json.loads(p.read_text()) for p in sorted(Path(o.out).glob("*.json"))]
     mean = lambda v: sum(v) / len(v) if v else float("nan")
+    if o.kind == "work": return report_work(rows, mean)
     for arm in dict.fromkeys(r["arm"] for r in rows):
         mine = [r for r in rows if r["arm"] == arm]
         head = f"{arm}: n={len(mine)}, ${mean([r['cost'] or 0 for r in mine]):.2f}, {mean([r['seconds'] for r in mine]):.0f}s, {mean([r['turns'] or 0 for r in mine]):.1f} turns"
@@ -224,10 +289,10 @@ def cmd_report(o):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__); p.add_argument("step", choices=["run", "judge", "report"]); p.add_argument("kind", choices=["interview", "diagnose"])
+    p = argparse.ArgumentParser(description=__doc__); p.add_argument("step", choices=["run", "judge", "report"]); p.add_argument("kind", choices=["interview", "diagnose", "work"])
     p.add_argument("--cases", required=True); p.add_argument("--out", required=True); p.add_argument("--rooms", default="")
     p.add_argument("--arm", action="append"); p.add_argument("--case", action="append"); p.add_argument("--reps", type=int, default=1); p.add_argument("--start", type=int, default=0); p.add_argument("--jobs", type=int, default=6)
-    o = p.parse_args(); o.arm = o.arm or (["none", "old", "new"] if o.kind == "interview" else ["none", "new"])
+    o = p.parse_args(); o.arm = o.arm or (["none", "old", "new"] if o.kind in ("interview", "work") else ["none", "new"])
     {"run": cmd_run, "judge": cmd_judge, "report": cmd_report}[o.step](o)
 
 
