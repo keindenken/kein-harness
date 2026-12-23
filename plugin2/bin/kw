@@ -172,7 +172,7 @@ def task(o):
                 continue
             shared = [p for p in mine for q in other["paths"] if "." in (p, q) or p == q or p.startswith(q + "/") or q.startswith(p + "/")]
             if shared:
-                run.refuse("overlap", f"`{other['name']}`이 같은 경로를 수정하고 있다: {', '.join(shared)}. 그 작업이 끝난 뒤 시작하거나 경로를 나눈다.")
+                run.refuse("overlap", f"`{other['name']}`이 같은 경로를 수정하고 있다: {', '.join(shared)}." + (" 경로를 적지 않고 등록한 작업은 저장소 전체를 맡은 것으로 본다." if "." in shared else "") + f" 그 작업이 끝난 뒤 시작하거나 경로를 나눈다.")
         run.add("task", name=o.name, action="open", by=o.by, paths=mine)
 
 
@@ -292,7 +292,7 @@ def summary(run):
         rows = ["- 리뷰하지 않음" + (" (요청했지만 제출되지 않음)" if run.events("review") else "")]
     for number, f in run.findings().items():
         s = f["settled"]
-        how = f"{SETTLED[s['how']]}: {s['reason'] or '이유 없음'}" if s else "처리하지 않음"
+        how = SETTLED[s["how"]] + (f": {s['reason']}" if s["reason"] else "") if s else "처리하지 않음"
         rows.append(f"- {number} [{SEVERITY[f['severity']]}] {f['claim']}" + (f" ({f['file']})" if f.get("file") else "") + f" → {how}")
     out.append("## 리뷰\n" + "\n".join(rows))
     tasks = {e["name"]: e for e in run.events("task")}

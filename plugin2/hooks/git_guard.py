@@ -13,10 +13,10 @@ import sys
 import time
 from pathlib import Path
 
-# 커밋과 참조를 만들거나 옮기는 것, 변경을 버리는 것, 저장소 전체가 공유하는 것. 파일과 인덱스만 바꾸는 `add`, `rm`, `mv`, `apply`는 맡은 파일을 고치는 일과 같아 막지 않는다.
+# 커밋을 만드는 것, 이미 있는 브랜치와 태그를 옮기거나 지우는 것, 변경을 버리는 것, 다른 작업 트리와 원격에 영향을 주는 것. 새 브랜치나 태그를 만드는 것은 잃을 것이 없어 막지 않는다. 파일과 인덱스만 바꾸는 `add`, `rm`, `mv`, `apply`는 맡은 파일을 고치는 일과 같아 막지 않는다.
 DENY = {"commit", "merge", "rebase", "cherry-pick", "revert", "am", "pull", "push", "checkout", "switch", "restore", "reset", "clean", "stash", "worktree", "update-ref", "filter-branch"}
-REFS = {"branch": re.compile(r"-[dDmMcCf]\w*|--(delete|move|copy|force)"), "tag": re.compile(r"-[adsfmF]\w*|--(annotate|delete|sign|force)")}  # 목록을 보는 것은 막지 않는다
-READ = {("stash", "list"), ("stash", "show"), ("worktree", "list"), ("clean", "-n"), ("clean", "-nd"), ("clean", "--dry-run")}
+REFS = {"branch": re.compile(r"-[dDmMcCf]\w*|--(delete|move|copy|force)"), "tag": re.compile(r"-[df]\w*|--(delete|force)")}  # 목록을 보는 것은 막지 않는다
+READ = {("stash", "list"), ("stash", "show"), ("worktree", "list")}
 WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 WRAPPERS = {"sudo", "env", "command", "time", "nohup", "exec", "then", "do", "else", "if", "!", "{"}
 
@@ -78,7 +78,8 @@ def refused(text, cwd, ours):
                 if rest[0] == "-C" and len(rest) > 1:
                     target = moved(target, rest[1])
                 rest = rest[2:] if rest[0] in WITH_VALUE else rest[1:]
-            denied = rest and (rest[0] in DENY and tuple(rest[:2]) not in READ or rest[0] in REFS and any(REFS[rest[0]].fullmatch(w) for w in rest[1:]))
+            dry = rest and rest[0] == "clean" and any(re.fullmatch(r"-\w*n\w*|--dry-run", w) for w in rest[1:])
+            denied = rest and not dry and (rest[0] in DENY and tuple(rest[:2]) not in READ or rest[0] in REFS and any(REFS[rest[0]].fullmatch(w) for w in rest[1:]))
             if denied and target:
                 store = common(target)
                 if store and ours(store):

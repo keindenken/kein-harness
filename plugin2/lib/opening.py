@@ -231,7 +231,7 @@ def forget(name, folder):
         stop(f"`{name}`이 실행 중이거나 상태를 확인하지 못했다. 세션을 닫고 다시 실행한다.")
     for path in (folder / f"{name}.json", *(folder / "launch").glob(f"{glob.escape(name)}.*")):
         path.unlink(missing_ok=True)
-    print(f"{name}의 기록을 지웠다. 대화를 다시 열려면 `claude --resume {member['sessions'][-1]}`을 {member['cwd']}에서 실행한다.")
+    print(f"{name}의 기록을 지웠다." + (f" 대화를 다시 열려면 {member['cwd']}에서 `claude --resume {member['sessions'][-1]}`을 실행한다." if has_conversation(member["sessions"][-1]) else ""))
 
 
 def moved(pattern, old, new):
@@ -271,6 +271,8 @@ def open_member(o, task):
         stop("git 저장소 안에서 실행한다.")
     root = members.top(here)
     try:
+        if o.forget and (o.role or o.resume is not None):
+            stop("`--forget`은 다른 역할이나 `--resume`과 함께 쓰지 않는다.")
         if o.forget:
             return forget(o.forget, folder)
         if o.resume:

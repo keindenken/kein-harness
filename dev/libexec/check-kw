@@ -202,7 +202,7 @@ def misuse_is_explained(r):
 
 def guard_refuses_a_worker(r):
     for c in ("git stash", "git status && git stash pop", "cd src; git checkout -- .", "git -C src reset --hard", "FOO=1 git commit -qam x", "git push\n", "bash -c 'git clean -fd'",
-              "ls\ngit restore .", "(git switch main)", "git -c a=b rebase main", "if true; then git merge x; fi", "# don't\ngit stash", "git worktree add ../x", "git pull", "git cherry-pick abc", "git revert HEAD", "git am < p.patch", "git branch -D x", "git branch --delete x", "git tag -d v1", "git tag -a v1 -m x", "git update-ref refs/heads/x HEAD"):
+              "ls\ngit restore .", "(git switch main)", "git -c a=b rebase main", "if true; then git merge x; fi", "# don't\ngit stash", "git worktree add ../x", "git pull", "git cherry-pick abc", "git revert HEAD", "git am < p.patch", "git branch -D x", "git branch --delete x", "git tag -d v1", "git tag -f v1", "git update-ref refs/heads/x HEAD"):
         assert r.guard(c), f"통과됨: {c}"
     assert set(r.refusals()) == {"git"}
 
@@ -211,7 +211,7 @@ def guard_lets_honest_work_through(r):
     other = r.path.parent / "other"; other.mkdir(); r.sh("git init -q", cwd=other)
     for c in ("git status", "git diff HEAD~1", "git log --grep 'git stash'", "git stash list", "git worktree list", f"cd {other} && git commit -qm x", f"git -C {other} checkout -b y",
               f"git init {r.path.parent}/fresh && cd {r.path.parent}/fresh && git commit --allow-empty -m x", "D=$(mktemp -d); cd $D; git init; git commit -m x", "git clone https://x/y vendor && cd vendor && git checkout v2", "mkdir -p tmp/fx && cd tmp/fx && git init -q && git commit -qm x", "git clean -nd",
-              "cat > t.py <<'EOS'\ngit stash\nEOS", "echo 'run git reset --hard'", "node -e \"spawnSync('git', ['stash'])\"", "grep -rn 'git checkout' src", "git config --get user.name", "git show HEAD:src/a.txt", "git branch", "git branch --show-current", "git branch -a", "git tag", "git tag -l 'v*'", "git add src", "git rm -q src/a.txt", "git mv a b", "git apply p.patch", "git merge-base main HEAD"):
+              "cat > t.py <<'EOS'\ngit stash\nEOS", "echo 'run git reset --hard'", "node -e \"spawnSync('git', ['stash'])\"", "grep -rn 'git checkout' src", "git config --get user.name", "git show HEAD:src/a.txt", "git branch", "git branch --show-current", "git branch -a", "git tag", "git tag -l 'v*'", "git tag -a v1 -m x", "git branch new", "git clean -ndx", "git add src", "git rm -q src/a.txt", "git mv a b", "git apply p.patch", "git merge-base main HEAD"):
         assert not r.guard(c), f"막힘: {c}"
     assert not r.guard("git commit -am x", agent=None) and r.refusals() == []
 
@@ -365,7 +365,7 @@ def an_empty_or_moving_base_is_not_reviewed(r):
 
 def a_stopped_member_can_be_forgotten(r):
     r.team(); r.kw("open", "design", "--name", "a"); r.kw("open", "design", "--name", "a.b"); sid = r.member("a")["sessions"][0]; agents = r.fake / "agents.json"; agents.write_text(json.dumps([{"sessionId": sid, "name": "a"}]))
-    assert "실행 중" in r.kw("open", "--forget", "a", fails=True); agents.write_text("[]"); assert sid in r.kw("open", "--forget", "a")
+    assert "실행 중" in r.kw("open", "--forget", "a", fails=True); agents.write_text("[]"); r.talked(sid); r.kw("open", "design", "--forget", "a", fails=True); assert sid in r.kw("open", "--forget", "a")
     left = r.kw("open"); assert "a (design)" not in left and "a-b (design)" in left and not list((r.path / ".git/kein2/members/launch").glob("a.*")); r.kw("open", "--forget", "a", fails=True)
 
 
