@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+#: plugin2의 kw 명령과 훅을 임시 저장소에서 실행하고, 글과 코드의 분량 한도를 확인한다.
+"""막아야 할 상황이 막히는지와 정상 상황이 막히지 않는지를 함께 확인한다. 케이스는 서로 독립된 임시 저장소에서 동시에 실행한다."""
+import json, os, re, subprocess, sys, tempfile, time, traceback
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(os.environ.get("KEIN2_ROOT") or Path(os.environ["KEIN_REPO_ROOT"]) / "plugin2")
+ENV = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "GIT_"))}
+ENV.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+WORDS, LINES = 1200, 600
+
+
+class Repo:
+    def __init__(self, folder):
+        self.path = Path(folder).resolve() / "repo"
+        self.path.mkdir()
+        self.sh("git init -qb main && mkdir -p src docs && echo 1 > src/a.txt && echo 1 > src/b.txt && git add -A && git commit -qm first")
+
+    def sh(self, command, cwd=None):
+        return subprocess.run(command, shell=True, executable="/bin/bash", cwd=cwd or self.path, env=ENV, capture_output=True, text=True, check=True).stdout
+
+    def kw(self, *args, stdin="", fails=False, cwd=None):
+        done = subprocess.run([sys.executable, str(ROOT / "bin/kw"), *args], cwd=cwd or self.path, env=ENV, input=stdin, capture_output=True, text=True)
+        assert bool(done.returncode) == fails, f"kw {' '.join(args)}: 종료 코드 {done.returncode}\n{done.stdout}{done.stderr}"
+        assert "Traceback" not in done.stderr, done.stderr
+        return done.stdout + done.stderr
+
+    def start(self, name="w", *more):
+        return self.kw("start", name, "--goal", "목표 문장", "--done", "기준 하나", *more)
+
+    def refusals(self):
+        log = self.path / ".git/kein2/refusals.jsonl"
+        return [json.loads(l)["rule"] for l in log.read_text().splitlines()] if log.exists() else []
+
+    def guard(self, command, agent="a1", cwd=None, project=None):
+        event = {"tool_input": {"command": command}, "cwd": str(cwd or self.path), **({"agent_id": agent} if agent else {})}
+        done = subprocess.run([sys.executable, str(ROOT / "hooks/git_guard.py")], input=json.dumps(event), env={**ENV, "CLAUDE_PROJECT_DIR": str(project or self.path)}, capture_output=True, text=True)
+        assert done.returncode in (0, 2) and "Traceback" not in done.stderr, done.stderr
+        return done.returncode == 2
+
+
+def red_check_blocks_review(r):
+    r.start(); r.kw("check", "--", "test -f src/new.txt", fails=True)
+    assert "test -f src/new.txt" in r.kw("review", fails=True) and r.refusals() == ["red"]
+    r.kw("check", "--", "true")                      # 다른 명령의 통과는 실패를 지우지 않는다
+    r.kw("review", fails=True)
+    (r.path / "src/new.txt").write_text("x"); r.kw("check", "--", "test -f src/new.txt")
+    assert "kw file 1" in r.kw("review")
+
+
+def red_check_can_be_set_aside(r):
+    r.start(); r.kw("check", "--", "false", fails=True); r.kw("check", "--set-aside", "원래 실패함", "--", "false")
+    r.kw("review"); assert "제외: false — 원래 실패함" in r.kw("status")
+    r.kw("check", "--", "false", fails=True); r.kw("review", fails=True)  # 다시 실행해 실패하면 다시 막는다
+
+
+def unfiled_reviewer_is_not_a_pass(r):
+    r.start(); assert "리뷰하지 않음" in r.kw("status")
+    r.kw("review"); assert "제출되지 않음" in r.kw("status")
+    r.kw("review"); r.kw("file", "2", stdin="[]")     # 죽은 리뷰어를 새 리뷰로 대체
+    out = r.kw("status"); assert "1회 제출됨" in out and "리뷰하지 않음" not in out
+    r.kw("file", "9", stdin="[]", fails=True)
+
+
+def overlapping_tasks(r):
+    r.start(); r.kw("task", "open", "one", "--paths", "src/a", "README.md")
+    r.kw("task", "open", "two", "--paths", "src/ab", "README.md")            # 이름만 비슷한 경로와 문서는 겹치지 않는다
+    r.kw("task", "open", "three", "--paths", "src/a/deep.ts", fails=True)
+    r.kw("task", "open", "four", "--by", "lead", "--paths", "./src/", fails=True); assert r.refusals() == ["overlap"] * 2
+    r.kw("task", "done", "one"); r.kw("task", "open", "three", "--paths", "src/a/deep.ts")
+    out = r.kw("status"); assert "three" in out and "one (" not in out
+    r.kw("task", "done", "one", fails=True); r.kw("task", "open", "five", "--paths", str(r.path / "src/a/deep.ts"), fails=True)
+
+
+def findings_are_normalised_and_settled(r):
+    r.start(); r.kw("review")
+    r.kw("file", "1", stdin='```json\n{"findings": [{"title": "가", "severity": "CRITICAL", "file": "src/a.txt"}, "나", {"claim": "다", "severity": "nit"}]}\n```\n')
+    out = r.kw("status")
+    for line in ("1.1 [차단] 가 (src/a.txt) → 처리하지 않음", "1.2 [주요] 나", "1.3 [경미] 다"): assert line in out, out
+    r.kw("settle", "1.1", "fixed", "막음"); r.kw("settle", "1.2", "dismissed"); r.kw("settle", "1.9", "fixed", fails=True)
+    out = r.kw("status"); assert "수정: 막음" in out and "기각: 이유 없음" in out
+    r.kw("file", "1", stdin="괜찮아 보입니다", fails=True); assert r.refusals() == ["format"]
+
+
+def changes_after_check_and_review_show(r):
+    r.start(); r.kw("check", "--", "true"); r.kw("review"); r.kw("file", "1", stdin="[]")
+    (r.path / "docs/x.txt").write_text("x"); (r.path / "NOTE.md").write_text("x"); r.sh("git add -A && git commit -qm docs")
+    (r.path / "docs/설명.txt").write_text("x"); out = r.kw("status"); assert out.count("이후 문서 파일 3개가 바뀜") == 2 and "코드 파일" not in out, out
+    (r.path / "src/a.txt").write_text("2"); assert r.kw("status").count("코드 파일 1개, 문서 파일 3개가 바뀜") == 2
+    assert "통과: true" in (out := r.kw("review")) and "코드 파일 1개" in out  # 리뷰어에게도 알린다
+
+
+def a_pipe_does_not_hide_a_failure(r):
+    r.start(); r.kw("check", "--", "sh -c 'echo 3 failed; exit 1' 2>&1 | tail -1", fails=True); r.kw("review", fails=True)
+
+
+def an_unfinished_check_replaces_an_older_pass(r):
+    r.start(); r.kw("check", "--", "test ! -f /dev/null/x"); log = r.path / ".git/kein2/w.jsonl"
+    r.kw("check", "--", "kill -9 $PPID", fails=True)    # kw가 도중에 죽는다
+    assert "끝나지 않음: kill" in r.kw("status"), log.read_text()
+    r.kw("review", fails=True)
+
+
+def an_edit_in_the_same_second_is_seen(r):
+    for n in range(2):
+        (r.path / "src/a.txt").write_text(f"{n}x"); r.sh("git add -A && git commit -qm x"); (r.path / "src/a.txt").write_text(f"{n}y")
+        if n == 0: r.start()
+        time.sleep(1.1)                                 # 같은 초에 확인하면 git이 스스로 다시 읽어 문제가 드러나지 않는다
+        tree = re.search(r"git diff \w+ (\w+)", r.kw("review")).group(1); assert r.sh(f"git show {tree}:src/a.txt") == f"{n}y"
+
+
+def pruned_trees_do_not_break_status(r):
+    r.start(); (r.path / "src/a.txt").write_text("gone"); r.kw("check", "--", "true"); (r.path / "src/a.txt").write_text("2"); r.sh("git prune --expire=now")
+    assert "비교할 수 없음" in r.kw("status")
+
+
+def packet_covers_uncommitted_and_new_files(r):
+    r.start("w", "--keep", "로그인 동작", "--spec", "#7"); (r.path / "src/a.txt").write_text("2"); (r.path / "src/n.txt").write_text("n")
+    before = r.sh("git status --porcelain"); out = r.kw("review")
+    base, tree = re.search(r"git diff (\w+) (\w+)", out).groups(); names = r.sh(f"git diff --name-only {base} {tree}")
+    assert names.split() == ["src/a.txt", "src/n.txt"] and "로그인 동작" in out and "#7" in out
+    assert r.sh("git status --porcelain") == before     # 실제 인덱스는 바뀌지 않는다
+
+
+def base_follows_the_target_branch(r):
+    r.sh("git switch -qc feat"); r.start("w", "--base", "main"); (r.path / "src/b.txt").write_text("feat"); r.sh("git commit -qam feat")
+    r.sh("git switch -q main && echo up > src/up.txt && git add -A && git commit -qm up && git switch -q feat && git rebase -q main")
+    base, tree = re.search(r"git diff (\w+) (\w+)", r.kw("review")).groups()
+    assert r.sh(f"git diff --name-only {base} {tree}").split() == ["src/b.txt"]
+
+
+def record_outlives_its_worktree(r):
+    tree = r.path.parent / "wt"; r.sh(f"git worktree add -q {tree} -b feat"); r.start("main-work")
+    r.kw("start", "wt-work", "--goal", "g", cwd=tree); r.kw("check", "--", "true", cwd=tree)
+    assert "wt-work" in r.kw("status", cwd=tree) and "main-work" in r.kw("status")
+    assert "주의" not in r.kw("status", cwd=tree) and "주의" in r.kw("check", "--run", "wt-work", "--", "true") and str(tree) in r.kw("status", "--run", "wt-work")
+    lost = r.path.parent / "wt2"; r.sh(f"git worktree add -q {lost} -b lost"); assert f"wt-work: cd {tree}" in r.kw("status", cwd=lost, fails=True)
+    assert r.sh("git status --porcelain", cwd=tree) == ""; r.sh(f"git worktree remove {tree}")
+    assert "통과: true" in r.kw("status", "--run", "wt-work")
+
+
+def misuse_is_explained(r):
+    assert "kw start" in r.kw("status", fails=True) and "없다" in r.kw("status", "--run", "오타", fails=True); r.start(); r.start_again = r.kw("start", "w", "--goal", "g", fails=True)
+    r.kw("start", "../x", "--goal", "g", fails=True); r.kw("check", fails=True); r.kw("start", "y", "--goal", "g", "--base", "없는브랜치", fails=True)
+    (r.path / "src/deep").mkdir(); r.kw("check", "--", "test", "-f", "../a.txt", cwd=r.path / "src/deep"); assert "(src/deep)" in r.kw("status")
+
+
+def guard_refuses_a_worker(r):
+    for c in ("git stash", "git status && git stash pop", "cd src; git checkout -- .", "git -C src reset --hard", "FOO=1 git commit -qam x", "git push\n", "bash -c 'git clean -fd'",
+              "ls\ngit restore .", "(git switch main)", "git -c a=b rebase main", "if true; then git merge x; fi", "# don't\ngit stash", "git worktree add ../x"):
+        assert r.guard(c), f"통과됨: {c}"
+    assert set(r.refusals()) == {"git"}
+
+
+def guard_lets_honest_work_through(r):
+    other = r.path.parent / "other"; other.mkdir(); r.sh("git init -q", cwd=other)
+    for c in ("git status", "git diff HEAD~1", "git log --grep 'git stash'", "git stash list", "git worktree list", f"cd {other} && git commit -qm x", f"git -C {other} checkout -b y",
+              f"git init {r.path.parent}/fresh && cd {r.path.parent}/fresh && git commit --allow-empty -m x", "D=$(mktemp -d); cd $D; git init; git commit -m x", "git clone https://x/y vendor && cd vendor && git checkout v2", "mkdir -p tmp/fx && cd tmp/fx && git init -q && git commit -qm x", "git clean -nd",
+              "cat > t.py <<'EOS'\ngit stash\nEOS", "echo 'run git reset --hard'", "node -e \"spawnSync('git', ['stash'])\"", "grep -rn 'git checkout' src", "git config --get user.name", "git show HEAD:src/a.txt"):
+        assert not r.guard(c), f"막힘: {c}"
+    assert not r.guard("git commit -am x", agent=None) and r.refusals() == []
+
+
+def guard_works_when_the_session_starts_above_the_repository(r):
+    hub = r.path.parent; assert r.guard("git stash", project=hub) and r.guard("cd repo && git stash", project=hub, cwd=hub) and r.guard("git -C repo commit -qm x", project=hub, cwd=hub)
+    assert not r.guard("ls", project=hub, cwd=hub)
+
+
+def prompts_reach_the_right_agents(r):
+    home = r.path.parent / "home"
+    for base, text in ((home, "오너"), (r.path, "프로젝트")):
+        (base / ".agents/kein/prompts").mkdir(parents=True); (base / ".agents/kein/prompts/lead.md").write_text(f"---\na: b\n---\n{text} 규칙")
+    def hook(role, entry="cli", **event):
+        env = {**ENV, "HOME": str(home), "CLAUDE_PROJECT_DIR": str(r.path), "CLAUDE_CODE_ENTRYPOINT": entry}
+        out = subprocess.run([sys.executable, str(ROOT / "hooks/prompts.py"), role], input=json.dumps({"cwd": str(r.path), "hook_event_name": "E", **event}), env=env, capture_output=True, text=True, check=True).stdout
+        return json.loads(out).get("hookSpecificOutput", {}).get("additionalContext", "") if out else None
+    text = hook("lead"); assert text.index("# 리드") < text.index("오너 규칙") < text.index("프로젝트 규칙") and "a: b" not in text
+    assert hook("lead", entry="sdk-cli") is None
+    assert "# 서브에이전트" in hook("worker", agent_type="kein2:worker") and hook("worker", agent_type="kein2:reviewer") == ""
+
+
+def limits_hold(_):
+    prose = [*ROOT.glob("prompts/*.md"), *ROOT.glob("agents/*.md"), *ROOT.glob("skills/**/*.md")]; code = [ROOT / "bin/kw", *ROOT.glob("hooks/*.py")]
+    words, lines = sum(len(p.read_text().split()) for p in prose), sum(len(p.read_text().splitlines()) for p in code)
+    print(f"글 {words}/{WORDS}단어, 코드 {lines}/{LINES}줄"); assert words <= WORDS and lines <= LINES
+
+
+CASES = [f for f in list(globals().values()) if callable(f) and getattr(f, "__module__", "") == "__main__" and not isinstance(f, type)]
+
+
+def one(case):
+    with tempfile.TemporaryDirectory() as folder:
+        try: case(Repo(folder)); return None
+        except Exception: return f"실패 {case.__name__}\n{traceback.format_exc(limit=-2)}"
+
+
+wanted = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else ""
+chosen = [c for c in CASES if wanted in c.__name__]
+with ThreadPoolExecutor(6) as pool: failed = [x for x in pool.map(one, chosen) if x]
+print("\n".join(failed + [f"check-kw: {len(chosen) - len(failed)}/{len(chosen)} 통과"])); sys.exit(bool(failed) or not chosen)

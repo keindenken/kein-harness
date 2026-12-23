@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "kein2",
+  "displayName": "Kein 2",
+  "version": "2.0.0-alpha.1",
+  "description": "이슈 하나를 받아 구현, 검증, 리뷰, 병합까지 진행하는 가벼운 하네스",
+  "author": { "name": "kein" },
+  "license": "MIT"
+}
