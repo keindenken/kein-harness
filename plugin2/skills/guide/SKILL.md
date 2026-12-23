@@ -1,7 +1,8 @@
 ---
 name: guide
-description: kein2 플러그인 자체의 사용법, 설정, 동작에 답한다. 어떤 스킬을 쓸지, 지침이나 역할을 어디에 둘지, kw가 무엇을 하는지, 이 플러그인의 훅이 왜 막았는지 물을 때 사용한다.
+description: kein2의 사용법, 설정, 동작에 답한다.
 argument-hint: "[질문]"
+disable-model-invocation: true
 ---
 
 # kein2 사용법
