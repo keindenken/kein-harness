@@ -196,7 +196,7 @@ def work(job):
     if revision:  # `new-<commit>` is the plugin as it was there
         plugin = rooms / f"plugin-{revision}"
         if not plugin.exists(): raise SystemExit(f"skill-trial: put the plugin of {revision} at {plugin}")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(INHERITED)} | {"KEIN2_PROMPTS": "1"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(INHERITED)} | {"KEIN2_PROMPTS": "1", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0"}  # without it -p stops background agents ten minutes after the last turn
     env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if "/skills/kein" not in p and "/plugin" not in p)
     command = ["claude", "-p", WORK[kind], "--setting-sources", "project", "--strict-mcp-config", "--no-chrome", *(["--plugin-dir", str(plugin)] if plugin else []), "--model", MODEL, "--effort", EFFORT, "--permission-mode", "acceptEdits",
                "--allowedTools", "Bash Read Edit Write NotebookEdit Agent Skill Grep Glob TaskCreate TaskUpdate TaskList SendMessage Monitor", "--max-budget-usd", "60", "--output-format", "stream-json", "--verbose"]
@@ -208,7 +208,7 @@ def work(job):
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL); stdout, err = process.communicate()
     seconds = round(time.time() - started)
-    events, result = last_result(stdout); tests, void = {}, not result.get("result")
+    events, result = last_result(stdout); tests, void = {}, not result.get("result") or "Background tasks still running" in err
     if not void:
         r = subprocess.run(["bash", str(case / "run_hidden.sh"), str(room)], capture_output=True, text=True, timeout=600)
         try: tests = json.loads(r.stdout[r.stdout.index("{"):])
