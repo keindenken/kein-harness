@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-# kein2 kw launcher
-"""설치된 kein2의 kw를 찾아 실행한다. 플러그인을 업데이트하면 폴더가 바뀌므로 실행할 때마다 찾는다."""
+# kein-beta kein launcher
+"""설치된 kein-beta의 kein을 찾아 실행한다. 플러그인을 업데이트하면 폴더가 바뀌므로 실행할 때마다 찾는다."""
 import json
 import os
 import sys
@@ -16,7 +16,7 @@ def roots():
         plugins = json.loads((HOME / "plugins" / "installed_plugins.json").read_text(encoding="utf-8"))["plugins"]
     except (OSError, ValueError, KeyError):
         plugins = {}
-    found = [entry for name, entries in plugins.items() if name.split("@")[0] == "kein2" for entry in entries]
+    found = [entry for name, entries in plugins.items() if name.split("@")[0] == "kein-beta" for entry in entries]
     for entry in sorted(found, key=lambda e: e.get("lastUpdated", ""), reverse=True):
         yield Path(entry["installPath"])
     if SOURCE:
@@ -24,6 +24,6 @@ def roots():
 
 
 for root in roots():
-    if (root / "bin" / "kw").is_file():
-        os.execv(sys.executable, [sys.executable, str(root / "bin" / "kw"), *sys.argv[1:]])
-sys.exit("kw: 설치된 kein2를 찾을 수 없다. 플러그인을 지웠으면 이 파일도 지운다: " + os.path.abspath(__file__))
+    if (root / "bin" / "kein").is_file():
+        os.execv(sys.executable, [sys.executable, str(root / "bin" / "kein"), *sys.argv[1:]])
+sys.exit("kein: 설치된 kein-beta를 찾을 수 없다. 플러그인을 지웠으면 이 파일도 지운다: " + os.path.abspath(__file__))

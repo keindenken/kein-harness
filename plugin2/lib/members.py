@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """역할 파일과, 역할을 갖고 띄운 세션(팀원)의 기록.
 
-역할은 프로젝트의 `.agents/kein/roles/<역할>.md`에 있다. 팀원의 기록은 공용 git 폴더의 `kein2/members/<이름>.json`에 있고, `kw open`이 만들고 훅이 세션 ID로 찾는다.
+역할은 프로젝트의 `.agents/kein/roles/<역할>.md`에 있다. 팀원의 기록은 공용 git 폴더의 `kein/members/<이름>.json`에 있고, `kein open`이 만들고 훅이 세션 ID로 찾는다.
 """
 import fcntl
 import fnmatch
@@ -28,7 +28,7 @@ def top(folder):
 
 def store(folder):
     shared = git(folder, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return Path(shared) / "kein2" / "members" if shared else None
+    return Path(shared) / "kein" / "members" if shared else None
 
 
 def read_role(path):
@@ -87,7 +87,7 @@ def current(folder, session, source="recorded"):
     `/clear`와 `/branch`는 세션 ID를 바꾸므로 환경변수에 적힌 이름으로도 찾는다. 인자 없이 재개한 세션에는 환경변수도 없으므로 탭으로 찾는다.
     팀원의 탭에서 `/resume`으로 다른 대화를 열 수 있으므로, 그 밖의 경우에는 기록에 있는 세션만 팀원이다.
     """
-    found, name, tab = load(folder), os.environ.get("KW_MEMBER"), os.environ.get("ORCA_TERMINAL_HANDLE")
+    found, name, tab = load(folder), os.environ.get("KEIN_MEMBER"), os.environ.get("ORCA_TERMINAL_HANDLE")
     known = next((m for m in found if session in m["sessions"]), None)
     if known or source not in ("startup", "clear", "fork"):
         return known

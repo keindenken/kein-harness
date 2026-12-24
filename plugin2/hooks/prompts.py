@@ -2,9 +2,9 @@
 # -*- coding: utf-8 -*-
 """세션이 시작된 방법에 맞는 프롬프트를 주입한다.
 
-`kw open`으로 띄운 세션은 member, 나머지 세션은 lead, 서브에이전트는 subagent의 프롬프트를 받는다. 플러그인의 `prompts/<종류>.md` 뒤에 오너의 `~/.agents/kein/prompts/`와 프로젝트의 `.agents/kein/prompts/`를 이어 붙인다. 팀원은 그 뒤에 역할 파일의 본문을 받는다.
+`kein open`으로 띄운 세션은 member, 나머지 세션은 lead, 서브에이전트는 subagent의 프롬프트를 받는다. 플러그인의 `prompts/<종류>.md` 뒤에 오너의 `~/.agents/kein/prompts/`와 프로젝트의 `.agents/kein/prompts/`를 이어 붙인다. 팀원은 그 뒤에 역할 파일의 본문을 받는다.
 `SessionStart`는 재개, `/clear`, compaction 뒤에도 실행되므로 지침은 요약에 의존하지 않는다. 요약에서 빠질 수 있는 하던 일은 기록에서 찾아 함께 알린다.
-출력을 스크립트가 읽는 `claude -p` 세션에는 주입하지 않는다. 시험할 때는 `KEIN2_PROMPTS=1`로 주입한다.
+출력을 스크립트가 읽는 `claude -p` 세션에는 주입하지 않는다. 시험할 때는 `KEIN_PROMPTS=1`로 주입한다.
 """
 import json
 import os
@@ -47,8 +47,8 @@ def member_parts(member, again, problems):
     if again and member["task"]:
         facts.append(f"처음 띄울 때 받은 할 일이다. 이 대화에 진행한 기록이 없어도 이미 끝났을 수 있으므로, 다시 시작하기 전에 git과 사용자에게 확인한다.\n\n{member['task']}")
     yield "\n\n".join(facts)
-    if os.environ.get("KW_MEMBER") != member["name"] and not member.get("plain"):
-        yield f"이 세션은 역할의 설정 없이 재개되어 역할의 MCP와 스킬이 빠져 있다. 사용자에게 먼저 알린다: 다른 터미널에서 `kw open --resume {member['name']}`을 실행하면 이 탭을 닫고 처음 설정으로 다시 띄운다."
+    if os.environ.get("KEIN_MEMBER") != member["name"] and not member.get("plain"):
+        yield f"이 세션은 역할의 설정 없이 재개되어 역할의 MCP와 스킬이 빠져 있다. 사용자에게 먼저 알린다: 다른 터미널에서 `kein open --resume {member['name']}`을 실행하면 이 탭을 닫고 처음 설정으로 다시 띄운다."
 
 
 def lead_parts(root, folder, session, source):
@@ -87,7 +87,7 @@ def main():
     kind = sys.argv[1]
     entry = os.environ.get("CLAUDE_CODE_ENTRYPOINT") or "sdk"  # 터미널은 `cli`, IDE와 데스크톱은 `claude-…`, `claude -p`와 SDK는 `sdk-…`
     interactive = not entry.startswith(("sdk", "mcp"))  # 팀원이 시험으로 실행한 `claude -p`는 팀원의 기록을 바꾸지 않는다
-    if not interactive and os.environ.get("KEIN2_PROMPTS") != "1":
+    if not interactive and os.environ.get("KEIN_PROMPTS") != "1":
         return
     event = json.load(sys.stdin)
     here = event.get("cwd") or "."
@@ -105,7 +105,7 @@ def main():
         member = members.update(folder, member["name"], sessions=[s for s in member["sessions"] if s != session] + [session], terminal=tab, started=True)
     parts, out, problems = [], {}, []
     # 리뷰어는 측정한 프롬프트만으로 성적을 확인했으므로 플러그인의 서브에이전트 프롬프트를 더하지 않는다.
-    if not (kind == "subagent" and event.get("agent_type") == "kein2:reviewer"):
+    if not (kind == "subagent" and event.get("agent_type") == "kein-beta:reviewer"):
         parts.append((PLUGIN / "prompts" / f"{kind}.md").read_text(encoding="utf-8").strip())
     try:
         parts += layers(kind, root)
@@ -115,11 +115,11 @@ def main():
             parts += lead_parts(root, folder, session, source)
         work = recent_work(root, folder) if kind != "subagent" and source != "startup" else None
         if work:
-            parts.append(f"이 작업 트리에 `{work}` 작업의 기록이 있다. 그 일을 이어서 하면 먼저 `kw status --run {work}`를 읽는다.")
+            parts.append(f"이 작업 트리에 `{work}` 작업의 기록이 있다. 그 일을 이어서 하면 먼저 `kein status --run {work}`를 읽는다.")
     except (OSError, ValueError, KeyError) as error:
         problems.append(str(error))
     if problems:
-        out["systemMessage"] = f"kein2: {kind} 프롬프트 일부를 읽지 못했습니다: {' '.join(problems)}"
+        out["systemMessage"] = f"kein-beta: {kind} 프롬프트 일부를 읽지 못했습니다: {' '.join(problems)}"
     if parts:
         out["hookSpecificOutput"] = {"hookEventName": event["hook_event_name"], "additionalContext": "\n\n".join(parts)}
     print(json.dumps(out, ensure_ascii=False))

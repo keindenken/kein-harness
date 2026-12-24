@@ -1,8 +1,8 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
-  "name": "kein2",
-  "displayName": "Kein 2",
-  "version": "2.0.0-alpha.1",
+  "name": "kein-beta",
+  "displayName": "Kein Beta",
+  "version": "2.0.0-beta.1",
   "description": "인터뷰, 계획, 구현, 검증, 리뷰를 돕고 역할별 세션을 띄우는 가벼운 하네스",
   "author": { "name": "kein" },
   "license": "MIT"

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""`kw doctor`: kein2가 사용하는 것이 갖춰졌는지 보여 준다. 아무것도 바꾸지 않는다."""
+"""`kein doctor`: kein-beta가 사용하는 것이 갖춰졌는지 보여 준다. 아무것도 바꾸지 않는다."""
 import json
 import os
 import shutil
@@ -14,10 +14,10 @@ PLUGIN = Path(__file__).resolve().parent.parent
 
 
 def shell_kw():
-    """플러그인이 세션에 넣어 준 것을 뺀, 사용자의 셸에서 실행될 kw."""
+    """플러그인이 세션에 넣어 준 것을 뺀, 사용자의 셸에서 실행될 kein."""
     own = str(PLUGIN / "bin")
     path = os.pathsep.join(p for p in os.environ.get("PATH", "").split(os.pathsep) if os.path.realpath(p) != own)
-    return shutil.which("kw", path=path)
+    return shutil.which("kein", path=path)
 
 
 def other_harness():
@@ -40,8 +40,8 @@ def doctor():
     found = shell_kw()
     print(f"플러그인: {PLUGIN}")
     print(f"python3: {sys.version.split()[0]}" + ("" if sys.version_info >= (3, 9) else " (3.9 이상이 필요하다)"))
-    print("Orca: " + ("있음" if opening.has_orca() else "없음. `kw open`은 탭을 여는 대신 실행할 명령을 출력한다"))
-    print(f"셸의 kw: {found or '없음. Claude Code 안에서만 실행된다'}")
+    print("Orca: " + ("있음" if opening.has_orca() else "없음. `kein open`은 탭을 여는 대신 실행할 명령을 출력한다"))
+    print(f"셸의 kein: {found or '없음. Claude Code 안에서만 실행된다'}")
     print(f"개인 지침 ({kein / 'prompts'}): {listed(kein / 'prompts', '*.md')}")
     if members.store(here):
         print(f"저장소 지침 ({repo / 'prompts'}): {listed(repo / 'prompts', '*.md')}")

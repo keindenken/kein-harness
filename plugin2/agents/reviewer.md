@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: 병합하기 전의 변경 전체를 읽고 결함을 제출한다. 코드를 수정하지 않는다. 호출하는 쪽은 `kw review`의 출력을 그대로 프롬프트로 전달한다.
+description: 병합하기 전의 변경 전체를 읽고 결함을 제출한다. 코드를 수정하지 않는다. 호출하는 쪽은 `kein review`의 출력을 그대로 프롬프트로 전달한다.
 model: opus
 effort: medium
 disallowedTools: Agent, Write, Edit, NotebookEdit

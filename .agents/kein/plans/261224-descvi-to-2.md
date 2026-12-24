@@ -13,7 +13,7 @@ Status: 제안. 오너가 정하기 전에는 descvi의 파일을 바꾸지 않�
 
 | 파일 | 바꾸는 내용 |
 |---|---|
-| `.claude/settings.json` | `kein@skills-dir`를 `false`로, `kein2@skills-dir`를 `true`로. 저장소에 커밋되는 파일이라 모든 워크트리에 적용된다 |
+| `.claude/settings.json` | `kein@skills-dir`를 `false`로, `kein-beta@skills-dir`를 `true`로. 저장소에 커밋되는 파일이라 모든 워크트리에 적용된다 |
 | `.agents/kein/prompts/worker.md` | `subagent.md`로 옮기고 줄인다. 2.0은 `worker.md`를 읽지 않는다 |
 | `.agents/kein/prompts/lead.md` | 그대로 둔다. 1.x에만 있는 명령을 부르지 않는다 |
 | `.agents/kein/README.md` | `prompts/`, `plans/`, `retros/`, `runs/`를 설명하는 줄에서 1.x 이름을 고친다 |
@@ -26,13 +26,13 @@ Status: 제안. 오너가 정하기 전에는 descvi의 파일을 바꾸지 않�
 
 - **없어지는 것:** `ralplan`의 여러 차례 합의, `fsd`, `paralplan`, 다른 회사 모델을 부르는 `ocs ask`, 실행 뒤의 회고 문서. 계획 검토는 최대 두 번, 리뷰는 기본 한 번이다.
 - **그대로인 것:** 커밋 게이트(`pnpm commit-gate:record`)와 영수증, `main`은 오너만 push하는 규칙, 세션끼리 `main`을 양보하는 규칙, Playwright 잠금. 모두 descvi의 규칙이고, `work`는 저장소의 규칙을 우선한다.
-- **기록의 위치:** 실행 기록이 `.agents/kein/runs/`에서 `.git/kein2/`로 바뀐다. 1.x의 옛 기록은 지우지 않는다.
+- **기록의 위치:** 실행 기록이 `.agents/kein/runs/`에서 `.git/kein/`로 바뀐다. 1.x의 옛 기록은 지우지 않는다.
 
 ## 순서
 
 1. 열려 있는 descvi 세션 두 개를 닫는다. 새 설정은 새 세션부터 확실히 적용된다.
 2. 위의 파일을 한 커밋으로 바꾼다. 새 세션에서 2.0의 스킬만 보이고 지침이 들어가는지 확인한다.
-3. 백로그에서 하루 안에 끝날 일 하나를 `/kein2:work`로 진행한다. 화면이 바뀌는 일이 좋다.
+3. 백로그에서 하루 안에 끝날 일 하나를 `/kein-beta:work`로 진행한다. 화면이 바뀌는 일이 좋다.
 4. 확인할 것은 셋이다. 커밋 게이트를 규칙대로 한 번만 실행하는지, 화면을 실제로 띄워 보는지, 리뷰 지적을 처리한 뒤 필요한 검증만 다시 하는지.
 5. 문제가 없으면 1.x를 descvi에서 완전히 뺀다. 문제가 있으면 2번의 커밋을 되돌린다. 그것으로 1.x로 돌아간다.
 

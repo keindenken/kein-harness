@@ -2,7 +2,7 @@
 
 Claude Code용 하네스를 만드는 저장소다. 두 버전이 함께 있다.
 
-- **2.0 (`plugin2/`, 이름은 `kein2`, 명령은 `kw`):** 개발은 여기에 한다. 아직 배포하지 않았다. 백지에서 쓴 것이라 1.x의 코드를 가져오지 않는다. 1.x에 있었다는 것은 넣을 이유가 되지 않는다.
+- **2.0 (`plugin2/`, 이름은 `kein-beta`, 명령은 `kein`):** 개발은 여기에 한다. 아직 배포하지 않았다. 실제로 써 본 뒤 1.x(`kein`)를 deprecated로 돌리고 이름을 물려받는다. `.agents/kein/plans/`의 옛 문서에는 옛 이름 `kein2`와 `kw`로 나온다. 백지에서 쓴 것이라 1.x의 코드를 가져오지 않는다. 1.x에 있었다는 것은 넣을 이유가 되지 않는다.
 - **1.x (`plugin/`, `plugin-findings/`, `agents/`):** 배포된 버전이고 다른 저장소가 사용하고 있다. 쓰는 데 막히는 문제만 고친다. 고치기 전에 `.agents/docs/harness-1.x/maintaining.md`를 읽는다. 역할 파일은 렌더 결과라 직접 고치면 사라진다.
 
 2.0이 왜 이렇게 생겼는지는 `.agents/docs/harness-2.0/261223-design-draft.md`에, 정한 것과 실험 결과, 남은 일은 `.agents/kein/plans/`의 `261223-harness-2-*.md`와 `261224-*.md`에 있다. 이 파일의 규칙도 의심할 대상이다. 맞지 않으면 따르지 말고 고칠 것을 제안한다.
@@ -27,17 +27,17 @@ Claude Code용 하네스를 만드는 저장소다. 두 버전이 함께 있다.
 
 ## 함정
 
-- **`plugin2/`는 이미 켜져 있는 저장소의 열린 세션에 바로 적용된다.** `~/.claude/skills/kein2`가 `dev` 체크아웃의 `plugin2/`를 가리킨다. 훅이나 `kw`가 잠깐이라도 깨지면 그 세션들의 Bash와 파일 수정이 막힌다. 훅, `lib/`, `bin/`은 별도 작업 트리에서 고치고 `check-kw`를 통과한 뒤 `dev`에 병합한다. 켜고 끄는 절차는 `.agents/docs/harness-2.0/261224-dev-link.md`에 있다.
-- **스킬이 열릴 때 실행되는 ```` ```! ```` 명령은 하나라도 실패하면 스킬이 열리지 않는다.** 볼 것이 없을 때도 0으로 끝나야 하고, `allowed-tools`에 그 명령만 정확히 적는다. `Bash(kw *)`로 넓히면 `kw check -- <아무 명령>`까지 허용된다.
-- **`claude -p`에는 지침이 들어가지 않는다.** 시험할 때는 `KEIN2_PROMPTS=1`을 준다. 세션의 임시 폴더에서는 `CLAUDE.md`가 읽히지 않으므로 허브의 `../eval/`에서 시험한다. 허브와 그 위에 `CLAUDE.md`를 만들지 않는다.
-- **`check-kw`의 가짜 `orca`와 `claude`는 옵션을 검사하지 않는다.** 이 둘을 부르는 코드를 바꿨으면 임시 저장소와 실제 Orca 탭에서 한 번 확인하고, 만든 탭과 등록을 지운다.
+- **`plugin2/`는 이미 켜져 있는 저장소의 열린 세션에 바로 적용된다.** `~/.claude/skills/kein-beta`가 `dev` 체크아웃의 `plugin2/`를 가리킨다. 훅이나 `kein`이 잠깐이라도 깨지면 그 세션들의 Bash와 파일 수정이 막힌다. 훅, `lib/`, `bin/`은 별도 작업 트리에서 고치고 `check-kein`을 통과한 뒤 `dev`에 병합한다. 켜고 끄는 절차는 `.agents/docs/harness-2.0/261224-dev-link.md`에 있다.
+- **스킬이 열릴 때 실행되는 ```` ```! ```` 명령은 하나라도 실패하면 스킬이 열리지 않는다.** 볼 것이 없을 때도 0으로 끝나야 하고, `allowed-tools`에 그 명령만 정확히 적는다. `Bash(kein *)`로 넓히면 `kein check -- <아무 명령>`까지 허용된다.
+- **`claude -p`에는 지침이 들어가지 않는다.** 시험할 때는 `KEIN_PROMPTS=1`을 준다. 세션의 임시 폴더에서는 `CLAUDE.md`가 읽히지 않으므로 허브의 `../eval/`에서 시험한다. 허브와 그 위에 `CLAUDE.md`를 만들지 않는다.
+- **`check-kein`의 가짜 `orca`와 `claude`는 옵션을 검사하지 않는다.** 이 둘을 부르는 코드를 바꿨으면 임시 저장소와 실제 Orca 탭에서 한 번 확인하고, 만든 탭과 등록을 지운다.
 
 ## 검사
 
-`dev/kein-dev check-kw`는 5초 안에 끝난다. macOS의 `/usr/bin/python3`(3.9)로도 돌린다. 훅은 사용자의 `python3`로 실행된다. `claude plugin validate plugin2`에는 `--strict`를 붙이지 않는다. `bin/`에 파일이 있다는 게시용 경고가 오류가 된다.
+`dev/kein-dev check-kein`은 5초 안에 끝난다. macOS의 `/usr/bin/python3`(3.9)로도 돌린다. 훅은 사용자의 `python3`로 실행된다. `claude plugin validate plugin2`에는 `--strict`를 붙이지 않는다. `bin/`에 파일이 있다는 게시용 경고가 오류가 된다.
 
 ## 문서와 커밋
 
 - 에이전트가 읽는 문서는 `.agents/docs/`에, 사람이 읽는 문서는 루트의 README와 `docs/`에 둔다. `docs/en/`이 원문이고 `docs/ko/`는 같은 경로의 번역이라 같은 커밋에서 함께 고친다. 지금은 1.x만 설명한다.
-- 커밋은 `feat(kein2): ...`처럼 접두어 뒤에 무엇이 달라졌는지 영어 문장으로 쓴다.
+- 커밋은 `feat(kein-beta): ...`처럼 접두어 뒤에 무엇이 달라졌는지 영어 문장으로 쓴다.
 - 작업 단위가 검증까지 끝나면 요청을 기다리지 않고 `dev`에 커밋하고 push한다. `main`은 사용자가 설치하는 브랜치라 `bump-version` 스킬로 릴리스할 때만 움직인다.

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """서브에이전트가 이 저장소의 상태를 바꾸는 git 명령을 실행하지 못하게 한다. lead의 명령은 확인하지 않는다.
 
-실수를 막는 장치이고 우회를 막는 장치가 아니다. 다른 저장소를 대상으로 한 명령, 따옴표나 heredoc 안의 글자, 대상 폴더를 알 수 없는 명령은 통과시킨다. `KEIN2_GIT_GUARD=off`이면 확인하지 않는다.
+실수를 막는 장치이고 우회를 막는 장치가 아니다. 다른 저장소를 대상으로 한 명령, 따옴표나 heredoc 안의 글자, 대상 폴더를 알 수 없는 명령은 통과시킨다. `KEIN_GIT_GUARD=off`이면 확인하지 않는다.
 """
 import json
 import os
@@ -97,7 +97,7 @@ def moved(where, path):
 def main():
     event = json.load(sys.stdin)
     text = (event.get("tool_input") or {}).get("command") or ""
-    if not event.get("agent_id") or "git" not in text or os.environ.get("KEIN2_GIT_GUARD") == "off":
+    if not event.get("agent_id") or "git" not in text or os.environ.get("KEIN_GIT_GUARD") == "off":
         return 0
     root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or event["cwd"]).resolve()
     project = common(root)
@@ -107,12 +107,12 @@ def main():
         return 0
     name, store = found
     try:
-        (store / "kein2").mkdir(exist_ok=True)
-        with open(store / "kein2" / "refusals.jsonl", "a", encoding="utf-8") as log:
+        (store / "kein").mkdir(exist_ok=True)
+        with open(store / "kein" / "refusals.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "rule": "git", "detail": text[:300]}, ensure_ascii=False) + "\n")
     except OSError:
         pass
-    print(f"kein2의 훅이 막았다. `git {name}`은 다른 작업을 지우거나 섞을 수 있어 lead만 실행한다. 필요하면 실행할 명령을 최종 보고에 적는다.", file=sys.stderr)
+    print(f"kein-beta의 훅이 막았다. `git {name}`은 다른 작업을 지우거나 섞을 수 있어 lead만 실행한다. 필요하면 실행할 명령을 최종 보고에 적는다.", file=sys.stderr)
     return 2
 
 

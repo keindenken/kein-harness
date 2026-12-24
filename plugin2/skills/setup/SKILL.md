@@ -1,30 +1,30 @@
 ---
 name: setup
-description: kein2를 설치한 뒤 필요한 것을 갖춘다. 셸에서 kw 실행하기, 문서 조회와 웹 검색 MCP, 모든 저장소에 적용할 개인 지침, 저장소의 역할을 설정하거나, 상태를 확인하거나, 지운다.
+description: kein-beta를 설치한 뒤 필요한 것을 갖춘다. 셸에서 kein 실행하기, 문서 조회와 웹 검색 MCP, 모든 저장소에 적용할 개인 지침, 저장소의 역할을 설정하거나, 상태를 확인하거나, 지운다.
 argument-hint: "[status | remove]"
 disable-model-invocation: true
-allowed-tools: Bash(kw doctor), Bash(echo *)
+allowed-tools: Bash(kein doctor), Bash(echo *)
 ---
 
-# kein2 설정하기
+# kein-beta 설정하기
 
 모두 선택 사항이다. 플러그인은 설치하면 바로 동작한다. 아래 상태를 사용자에게 보여 주고, 없는 것 가운데 무엇을 할지 한 번에 묻는다. `status`이면 확인만 한다.
 
 홈 폴더와 저장소의 파일은 바꿀 내용을 보여 주고 승인받은 뒤에 수정한다. 이미 있는 파일은 덮어쓰지 않는다.
 
 ```!
-kw doctor || echo "kw를 실행하지 못했다. python3 3.9 이상이 필요하다."
+kein doctor || echo "kein을 실행하지 못했다. python3 3.9 이상이 필요하다."
 ```
 
-`python3`이 3.9보다 낮으면 훅과 `kw`가 동작하지 않으므로 먼저 해결할 방법을 알린다.
+`python3`이 3.9보다 낮으면 훅과 `kein`이 동작하지 않으므로 먼저 해결할 방법을 알린다.
 
-## 셸에서 kw 실행하기
+## 셸에서 kein 실행하기
 
-Claude Code 안에서는 이미 실행된다. 사용자가 터미널에서 직접 `kw open`을 입력하고 싶을 때만 필요하다.
+Claude Code 안에서는 이미 실행된다. 사용자가 터미널에서 직접 `kein open`을 입력하고 싶을 때만 필요하다.
 
-[scripts/kw-launcher](scripts/kw-launcher)를 PATH에 있는 개인 폴더(`~/.local/bin` 등)에 `kw`로 복사한다. 플러그인 안의 `kw`를 직접 링크하지 않는다. 업데이트하면 폴더가 바뀌어 끊어진다. marketplace로 설치하지 않았으면 복사한 파일의 `SOURCE`에 플러그인 폴더의 실제 경로를 적는다.
+[scripts/kein-launcher](scripts/kein-launcher)를 PATH에 있는 개인 폴더(`~/.local/bin` 등)에 `kein`으로 복사한다. 플러그인 안의 `kein`을 직접 링크하지 않는다. 업데이트하면 폴더가 바뀌어 끊어진다. marketplace로 설치하지 않았으면 복사한 파일의 `SOURCE`에 플러그인 폴더의 실제 경로를 적는다.
 
-PATH에 개인 폴더가 없으면 하나를 추가하는 안을 보여 준다. `kw`라는 다른 명령이 이미 있으면 덮어쓰지 않고 알린다.
+PATH에 개인 폴더가 없으면 하나를 추가하는 안을 보여 준다. `kein`이라는 다른 명령이 이미 있으면 덮어쓰지 않고 알린다.
 
 ## 문서 조회와 웹 검색 MCP
 
@@ -49,7 +49,7 @@ claude mcp add --scope user --transport http exa "https://mcp.exa.ai/mcp?tools=w
 | 파일 | 읽는 세션 |
 |---|---|
 | `lead.md` | 사용자가 직접 연 세션 |
-| `member.md` | `kw open`으로 띄운 세션 |
+| `member.md` | `kein open`으로 띄운 세션 |
 | `subagent.md` | 서브에이전트 |
 
 대화할 언어, 보고 방식, 커밋 습관처럼 어느 저장소에서나 같은 것을 사용자에게 묻고, 답한 것만 적는다. 사용자와 대화하는 세션은 `lead.md`와 `member.md` 두 가지이므로, 대화 방식은 두 파일에 모두 적는다. 넣을 것이 없으면 만들지 않는다.
@@ -61,22 +61,22 @@ claude mcp add --scope user --transport http exa "https://mcp.exa.ai/mcp?tools=w
 1. `.agents/kein/roles/<역할>.md`를 만든다. 두 개 정도로 시작한다. 형식은 [role.md](role.md)에 있다.
 2. 역할에 나눠 줄 MCP 서버를 `.agents/kein/mcp.json`에 등록한다. `.mcp.json`과 같은 형식이고, 비밀 값은 `${환경변수}`로 적는다. 역할 세션에는 여기에 등록하고 역할에 적은 서버만 연결된다. 루트 `.mcp.json`, 개인 설정, 플러그인의 서버는 연결되지 않는다.
 3. 루트 `CLAUDE.md`가 `@`로 다른 파일을 가져오면, 하위 폴더에서 시작한 역할 세션이 처음 한 번 승인 창에서 멈춘다고 알린다.
-4. `kw open <역할> --here --print`로 의도한 폴더, MCP, 스킬이 나오는지 확인한다.
+4. `kein open <역할> --here --print`로 의도한 폴더, MCP, 스킬이 나오는지 확인한다.
 
-루트 지침의 규칙을 역할로 나눠 옮기는 일은 `kein2:rules`로 한다.
+루트 지침의 규칙을 역할로 나눠 옮기는 일은 `kein-beta:rules`로 한다.
 
 ## 서브에이전트의 git
 
-서브에이전트가 공유하는 작업 트리에서 커밋, 되돌리기 같은 git 명령을 실행하면 훅이 막는다. 커밋까지 맡는 에이전트를 사용하는 저장소면 `.claude/settings.json`의 `env`에 `"KEIN2_GIT_GUARD": "off"`를 넣어 끌 수 있다고 알린다. 이 파일은 저장소를 쓰는 모두에게 적용되고, 되돌리기 같은 명령도 함께 풀린다.
+서브에이전트가 공유하는 작업 트리에서 커밋, 되돌리기 같은 git 명령을 실행하면 훅이 막는다. 커밋까지 맡는 에이전트를 사용하는 저장소면 `.claude/settings.json`의 `env`에 `"KEIN_GIT_GUARD": "off"`를 넣어 끌 수 있다고 알린다. 이 파일은 저장소를 쓰는 모두에게 적용되고, 되돌리기 같은 명령도 함께 풀린다.
 
 ## 지우기
 
 `remove`이면 이 스킬로 만들 수 있는 것을 찾아 보여 주고, 사용자가 고른 것만 지운다.
 
-- **`kw`:** 파일에 `kein2 kw launcher`라고 적힌 것만 지운다.
+- **`kein`:** 파일에 `kein-beta kein launcher`라고 적힌 것만 지운다.
 - **context7, exa:** `claude mcp remove --scope user <이름>`으로 지운다. 이 스킬이 아니라 사용자가 등록했을 수 있으므로 확인받는다.
 - **개인 지침, 역할, `mcp.json`:** 사용자가 작성한 내용이므로 내용을 보여 주고 따로 확인받는다.
-- **`KEIN2_GIT_GUARD`:** 설정의 `env`에 넣었으면 그 줄만 지운다.
-- **작업 기록:** 저장소마다 `$(git rev-parse --git-common-dir)/kein2/`에 있다. 띄운 세션의 할 일과 검증 기록이 들어 있다.
+- **`KEIN_GIT_GUARD`:** 설정의 `env`에 넣었으면 그 줄만 지운다.
+- **작업 기록:** 저장소마다 `$(git rev-parse --git-common-dir)/kein/`에 있다. 띄운 세션의 할 일과 검증 기록이 들어 있다.
 
 플러그인 자체는 사용자가 `/plugin`에서 지운다. 열린 세션에서는 훅이 실패할 수 있으므로, 지운 뒤 세션을 새로 열라고 알린다.

@@ -24,7 +24,7 @@ def main():
         return 0
     with open(folder.parent / "refusals.jsonl", "a", encoding="utf-8") as log:
         log.write(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "rule": "write", "run": member["name"], "detail": target}, ensure_ascii=False) + "\n")
-    print(f"kein2의 훅이 막았다. `{member['role']}` 역할이 수정할 수 있는 곳은 {member['root']}의 {', '.join(member['write'])}이다. 이 파일도 수정해야 하면 다른 방법으로 쓰지 말고, 이유와 함께 사용자나 lead에게 알린다.", file=sys.stderr)
+    print(f"kein-beta의 훅이 막았다. `{member['role']}` 역할이 수정할 수 있는 곳은 {member['root']}의 {', '.join(member['write'])}이다. 이 파일도 수정해야 하면 다른 방법으로 쓰지 말고, 이유와 함께 사용자나 lead에게 알린다.", file=sys.stderr)
     return 2
 
 

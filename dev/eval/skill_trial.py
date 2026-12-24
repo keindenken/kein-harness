@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Does a kein2 skill change the result, compared with no skill and with the 1.x skill?
+"""Does a 2.0 skill change the result, compared with no skill and with the 1.x skill?
 
 interview: a model plays a person who holds ten hidden items. The interviewer's final document is judged item by item.
 diagnose: a session fixes a planted bug. Hidden tests decide, and a judge reads what was run before the fix.
@@ -157,7 +157,7 @@ def diagnose(job):
     bank.sh(["git", "init", "-q", "-b", "main", room]); bank.sh(["git", "add", "-A", "-f"], cwd=room)
     bank.sh(["git", "-c", "user.name=dev", "-c", "user.email=dev@localhost", "commit", "-q", "-m", "init"], cwd=room)
     body, started = skill("diagnose", arm), time.time()
-    text = (case / "report.txt").read_text().strip() + "\n\n원인을 찾아서 고쳐 줘. 커밋은 하지 마." + (f"\n\n다음 스킬이 호출되었다. `kein2:work`와 `kw`는 여기에 없으므로 수정까지 직접 한다.\n\n<skill>\n{body}\n</skill>" if body else "")
+    text = (case / "report.txt").read_text().strip() + "\n\n원인을 찾아서 고쳐 줘. 커밋은 하지 마." + (f"\n\n다음 스킬이 호출되었다. `kein-beta:work`와 `kein`은 여기에 없으므로 수정까지 직접 한다.\n\n<skill>\n{body}\n</skill>" if body else "")
     r = subprocess.run([bank.CLEANROOM, "claude", str(room), "--", "-p", text, "--model", MODEL, "--effort", EFFORT, "--permission-mode", "bypassPermissions", "--max-budget-usd", "8", "--output-format", "stream-json", "--verbose",
                         "--tools", bank.TOOLS + ",Write,Edit"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=2400)
     events, result = last_result(r.stdout); steps = []
@@ -175,7 +175,7 @@ def diagnose(job):
 
 
 ASK = "사용자는 자리에 없다. 정해지지 않은 것은 직접 정하고 끝까지 진행한다. 병합과 push는 하지 않는다."
-WORK = {"none": "requirements.md를 구현해 줘. " + ASK, "new": "/kein2:work requirements.md " + ASK, "old": "/kein:execute requirements.md " + ASK}
+WORK = {"none": "requirements.md를 구현해 줘. " + ASK, "new": "/{name}:work requirements.md " + ASK, "old": "/kein:execute requirements.md " + ASK}
 # A session started from Orca hands its launcher's plugins and tab to its children.
 INHERITED = ("CLAUDE_CODE_PLUGIN", "ORCA_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_SESSION", "CLAUDE_PROJECT", "CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE", "KW_")
 
@@ -196,9 +196,9 @@ def work(job):
     if revision:  # `new-<commit>` is the plugin as it was there
         plugin = rooms / f"plugin-{revision}"
         if not plugin.exists(): raise SystemExit(f"skill-trial: put the plugin of {revision} at {plugin}")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(INHERITED)} | {"KEIN2_PROMPTS": "1", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0"}  # without it -p stops background agents ten minutes after the last turn
+    env = {k: v for k, v in os.environ.items() if not k.startswith(INHERITED)} | {"KEIN2_PROMPTS": "1", "KEIN_PROMPTS": "1", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "0"}  # without it -p stops background agents ten minutes after the last turn
     env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if "/skills/kein" not in p and "/plugin" not in p)
-    command = ["claude", "-p", WORK[kind], "--setting-sources", "project", "--strict-mcp-config", "--no-chrome", *(["--plugin-dir", str(plugin)] if plugin else []), "--model", MODEL, "--effort", EFFORT, "--permission-mode", "acceptEdits",
+    command = ["claude", "-p", WORK[kind].replace("{name}", json.loads((plugin / ".claude-plugin/plugin.json").read_text())["name"] if plugin else ""), "--setting-sources", "project", "--strict-mcp-config", "--no-chrome", *(["--plugin-dir", str(plugin)] if plugin else []), "--model", MODEL, "--effort", EFFORT, "--permission-mode", "acceptEdits",
                "--allowedTools", "Bash Read Edit Write NotebookEdit Agent Skill Grep Glob TaskCreate TaskUpdate TaskList SendMessage Monitor", "--max-budget-usd", "60", "--output-format", "stream-json", "--verbose"]
     if kind == "old":  # its hook gives the lead prompt to terminal sessions only
         command += ["--append-system-prompt", (plugin / "prompts/lead.md").read_text()]; env["KEIN_STATE_ROOT"] = str(room)

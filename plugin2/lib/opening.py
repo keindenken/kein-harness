@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""`kw open`: 역할을 가진 새 Claude Code 세션을 Orca 탭에 띄운다. Orca가 없으면 터미널에서 실행할 명령을 출력한다."""
+"""`kein open`: 역할을 가진 새 Claude Code 세션을 Orca 탭에 띄운다. Orca가 없으면 터미널에서 실행할 명령을 출력한다."""
 import copy
 import fnmatch
 import glob
@@ -20,7 +20,7 @@ ROLE_FORMAT = Path(__file__).resolve().parent.parent / "skills" / "setup" / "rol
 
 
 def stop(message):
-    raise SystemExit(f"kw: {message}")
+    raise SystemExit(f"kein: {message}")
 
 
 def orca(*args):
@@ -190,7 +190,7 @@ def show(root, folder):
 def resume(name, folder):
     member = next((m for m in members.load(folder) if m["name"] == name), None)
     if not member:
-        stop(f"`{name}`이라는 팀원이 없다. `kw open`으로 목록을 본다.")
+        stop(f"`{name}`이라는 팀원이 없다. `kein open`으로 목록을 본다.")
     if os.environ.get("CLAUDE_CODE_SESSION_ID") in member["sessions"]:
         stop("자기 세션은 다시 띄울 수 없다. 다른 터미널이나 lead 세션에서 실행한다.")
     live = live_sessions()
@@ -225,7 +225,7 @@ def resume(name, folder):
 def forget(name, folder):
     member = next((m for m in members.load(folder) if m["name"] == name), None)
     if not member:
-        stop(f"`{name}`이라는 팀원이 없다. `kw open`으로 목록을 본다.")
+        stop(f"`{name}`이라는 팀원이 없다. `kein open`으로 목록을 본다.")
     live = live_sessions()
     if live is None or set(live) & set(member["sessions"]):
         stop(f"`{name}`이 실행 중이거나 상태를 확인하지 못했다. 세션을 닫고 다시 실행한다.")
@@ -244,7 +244,7 @@ def moved(pattern, old, new):
 def settle(role, asked, name, target, cwd, skills):
     """역할과 이번만의 옵션으로 정한 팀원의 기록과 Claude Code 설정."""
     write = [moved(p, role.get("cwd"), asked["folder"]) for p in role["write"]] if asked["folder"] else role["write"]
-    settings = {"env": {"KW_MEMBER": name}, "skillOverrides": {s: "on" for s in skills}}
+    settings = {"env": {"KEIN_MEMBER": name}, "skillOverrides": {s: "on" for s in skills}}
     inherited = target / ".claude" / "settings.json"
     if cwd != target and inherited.exists():  # 하위 폴더에서 시작하면 루트의 설정은 읽히지 않는다
         # 하위 폴더의 세션에서 이 변수는 하위 폴더를 가리키므로 루트의 경로로 바꾼다
@@ -290,7 +290,7 @@ def open_member(o, task):
     words = re.sub(r"[^\w-]+", "-", o.name or "-".join([o.role, *task.split()[:4]])).strip("-")
     name, taken = words[:60], {m["name"] for m in members.load(folder)}
     if o.name and name in taken:
-        stop(f"`{name}`은 이미 있다. 이어서 하려면 `kw open --resume {name}`을 실행한다.")
+        stop(f"`{name}`은 이미 있다. 이어서 하려면 `kein open --resume {name}`을 실행한다.")
     name = next(n for n in (name, *(f"{name}-{i}" for i in range(2, 1000))) if n not in taken)
     if (o.base or o.issue) and not o.worktree:
         stop("`--base`와 `--issue`는 `--worktree`와 함께 적는다.")
