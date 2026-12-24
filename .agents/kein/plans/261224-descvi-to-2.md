@@ -1,6 +1,6 @@
 # descvi를 2.0으로 옮기는 안
 
-Status: 진행 중. 2026-12-24에 오너가 승인했다. 설정과 지침을 바꿨고, 첫 작업으로 확인하는 일이 남았다.
+Status: 진행 중. 2026-12-24에 오너가 승인했다. descvi의 로컬 `main`에 `5b2688b8`로 커밋했고 새 세션에서 2.0만 보이는 것을 확인했다. 첫 작업으로 확인하는 일이 남았다.
 
 ## 왜 지금 옮길 만한가
 
@@ -13,7 +13,7 @@ Status: 진행 중. 2026-12-24에 오너가 승인했다. 설정과 지침을 �
 
 | 파일 | 바꾸는 내용 |
 |---|---|
-| `.claude/settings.json` | `kein@skills-dir`를 `false`로, `kein-beta@skills-dir`를 `true`로. 저장소에 커밋되는 파일이라 모든 워크트리에 적용된다 |
+| `.claude/settings.json` | `kein@skills-dir`를 `false`로, `kein-beta@skills-dir`를 `true`로. 저장소에 커밋되는 파일이라 이 커밋을 가진 브랜치에만 적용된다. 전에 만든 워크트리는 `main`을 합칠 때까지 1.x로 열린다 |
 | `.agents/kein/prompts/worker.md` | `subagent.md`로 옮기고 줄인다. 2.0은 `worker.md`를 읽지 않는다 |
 | `.agents/kein/prompts/lead.md` | 그대로 둔다. 1.x에만 있는 명령을 부르지 않는다 |
 | `.agents/kein/README.md` | `prompts/`, `plans/`, `retros/`, `runs/`를 설명하는 줄에서 1.x 이름을 고친다 |
