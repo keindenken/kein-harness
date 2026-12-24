@@ -294,8 +294,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__); p.add_argument("step", choices=["run", "judge", "report"]); p.add_argument("kind", choices=["interview", "diagnose", "work"])
     p.add_argument("--cases", required=True); p.add_argument("--out", required=True); p.add_argument("--rooms", default="")
     p.add_argument("--arm", action="append"); p.add_argument("--case", action="append"); p.add_argument("--reps", type=int, default=1); p.add_argument("--start", type=int, default=0); p.add_argument("--jobs", type=int, default=6)
-    p.add_argument("--model", default=MODEL, help="the model of the main session; give each its own --out")
-    o = p.parse_args(); globals()["MODEL"] = o.model; o.arm = o.arm or (["none", "old", "new"] if o.kind in ("interview", "work") else ["none", "new"])
+    p.add_argument("--model", default=MODEL, help="the model of the main session; give each its own --out"); p.add_argument("--effort", default=EFFORT)
+    o = p.parse_args(); globals().update(MODEL=o.model, EFFORT=o.effort); o.arm = o.arm or (["none", "old", "new"] if o.kind in ("interview", "work") else ["none", "new"])
     {"run": cmd_run, "judge": cmd_judge, "report": cmd_report}[o.step](o)
 
 
