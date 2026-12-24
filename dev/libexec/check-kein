@@ -424,6 +424,13 @@ def new_worktrees_start_from_the_right_branch(r):
     r.kein("open", "general", "x", "--worktree", "feat/13", "--name", "b"); assert subprocess.run(["git", "rev-parse", "@{u}"], cwd=r.member("b")["root"], capture_output=True).returncode
 
 
+def every_agent_names_its_model(_):
+    """모델을 적지 않으면 lead의 모델을 따라가, 같은 일이 세션마다 다른 모델로 돈다. 스킬이 부르는 에이전트는 이름으로 부른다."""
+    for path in ROOT.glob("agents/*.md"):
+        head = path.read_text().split("---")[1]; assert re.search(r"(?m)^model: \w", head) and re.search(r"(?m)^effort: \w", head), path
+    called = "".join(p.read_text() for p in ROOT.glob("skills/*/SKILL.md")); assert "kein-beta:plan-reviewer" in called and "kein-beta:reviewer" in called
+
+
 def names_agree_everywhere(_):
     """플러그인의 이름을 바꿨을 때 옛 이름이 남거나, 가이드에서 스킬이 빠지는 것을 잡는다."""
     name, skills = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["name"], {p.parent.name for p in ROOT.glob("skills/*/SKILL.md")}

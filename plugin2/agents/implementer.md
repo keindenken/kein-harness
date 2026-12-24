@@ -1,8 +1,8 @@
 ---
 name: implementer
 description: lead가 다른 일을 하는 동안 정해진 경로의 구현을 맡는다. 동시에 진행할 일이 있을 때만 사용한다.
-model: opus
-effort: medium
+model: sonnet
+effort: high
 disallowedTools: Agent
 ---
 
