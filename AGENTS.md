@@ -34,7 +34,7 @@ Claude Code용 하네스를 만드는 저장소다. 두 버전이 함께 있다.
 
 ## 검사
 
-`dev/kein-dev check-kein`은 5초 안에 끝난다. macOS의 `/usr/bin/python3`(3.9)로도 돌린다. 훅은 사용자의 `python3`로 실행된다. `claude plugin validate plugin2`에는 `--strict`를 붙이지 않는다. `bin/`에 파일이 있다는 게시용 경고가 오류가 된다.
+`dev/kein-dev check-kein`은 5초 안에 끝난다. 상태줄(`hooks/hud.ts`)은 `claude plugin test plugin2`로 확인한다. macOS의 `/usr/bin/python3`(3.9)로도 돌린다. 훅은 사용자의 `python3`로 실행된다. `claude plugin validate plugin2`에는 `--strict`를 붙이지 않는다. `bin/`에 파일이 있다는 게시용 경고가 오류가 된다.
 
 ## 문서와 커밋
 

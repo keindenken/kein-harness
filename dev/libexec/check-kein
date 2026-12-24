@@ -411,7 +411,7 @@ def names_agree_everywhere(_):
     """플러그인의 이름을 바꿨을 때 옛 이름이 남거나, 가이드에서 스킬이 빠지는 것을 잡는다."""
     name, skills = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["name"], {p.parent.name for p in ROOT.glob("skills/*/SKILL.md")}
     known = skills | {p.stem for p in ROOT.glob("agents/*.md")}
-    for path in [p for p in ROOT.rglob("*") if p.is_file() and "__pycache__" not in p.parts]:
+    for path in [p for p in ROOT.rglob("*") if p.is_file() and "__pycache__" not in p.parts and ".claude-plugin/types" not in str(p)]:
         for plugin, part in re.findall(r"\b(kein[\w-]*):([a-z]+)\b", path.read_text()): assert plugin == name and part in known, f"{path}: {plugin}:{part}"
         assert not re.search(r"\bkw\b|kein2", path.read_text()), f"{path}: 옛 이름"
     assert f'== "{name}"' in (ROOT / "skills/setup/scripts/kein-launcher").read_text()

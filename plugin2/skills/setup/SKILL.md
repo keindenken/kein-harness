@@ -1,6 +1,6 @@
 ---
 name: setup
-description: kein-beta를 설치한 뒤 필요한 것을 갖춘다. 셸에서 kein 실행하기, 문서 조회와 웹 검색 MCP, 모든 저장소에 적용할 개인 지침, 저장소의 역할을 설정하거나, 상태를 확인하거나, 지운다.
+description: kein-beta를 설치한 뒤 필요한 것을 갖춘다. 셸에서 kein 실행하기, 상태줄, 문서 조회와 웹 검색 MCP, 모든 저장소에 적용할 개인 지침, 저장소의 역할을 설정하거나, 상태를 확인하거나, 지운다.
 argument-hint: "[status | remove]"
 disable-model-invocation: true
 allowed-tools: Bash(kein doctor), Bash(echo *)
@@ -25,6 +25,18 @@ Claude Code 안에서는 이미 실행된다. 사용자가 터미널에서 직�
 [scripts/kein-launcher](scripts/kein-launcher)를 PATH에 있는 개인 폴더(`~/.local/bin` 등)에 `kein`으로 복사한다. 플러그인 안의 `kein`을 직접 링크하지 않는다. 업데이트하면 폴더가 바뀌어 끊어진다. marketplace로 설치하지 않았으면 복사한 파일의 `SOURCE`에 플러그인 폴더의 실제 경로를 적는다.
 
 PATH에 개인 폴더가 없으면 하나를 추가하는 안을 보여 준다. `kein`이라는 다른 명령이 이미 있으면 덮어쓰지 않고 알린다.
+
+## 상태줄
+
+모델과 effort, 폴더와 브랜치, 컨텍스트, 5시간과 주간 사용량을 터미널의 상태줄에 보여 줄 수 있다. 기본은 꺼져 있다. 이미 쓰는 상태줄이 있으면 지우지 않고 그 위에 한 줄을 더한다. 터미널 앱이 `statusLine` 설정을 가져가는 환경에서도 보인다.
+
+켜려면 `/config`에서 kein-beta의 "상태줄"을 켜라고 알리거나, 승인받고 `~/.claude/settings.json`의 `pluginConfigs`에 넣는다. 열쇠는 `claude plugin list`에 나온 플러그인의 전체 이름이다.
+
+```json
+{ "pluginConfigs": { "kein-beta@<marketplace>": { "options": { "hud": true } } } }
+```
+
+사용량의 변화를 남기고 싶어 하면 `usage_log`에 파일 경로를 적는다. 오를 때마다 JSON 한 줄이 추가된다. Claude Code가 플러그인의 모듈을 지원하지 않는 버전이면 둘 다 아무 일도 하지 않는다.
 
 ## 문서 조회와 웹 검색 MCP
 
@@ -74,6 +86,7 @@ claude mcp add --scope user --transport http exa "https://mcp.exa.ai/mcp?tools=w
 `remove`이면 이 스킬로 만들 수 있는 것을 찾아 보여 주고, 사용자가 고른 것만 지운다.
 
 - **`kein`:** 파일에 `kein-beta kein launcher`라고 적힌 것만 지운다.
+- **상태줄:** `pluginConfigs`에서 이 플러그인의 항목을 지운다. `usage_log`로 남긴 파일은 사용자의 기록이므로 따로 확인받는다.
 - **context7, exa:** `claude mcp remove --scope user <이름>`으로 지운다. 이 스킬이 아니라 사용자가 등록했을 수 있으므로 확인받는다.
 - **개인 지침, 역할, `mcp.json`:** 사용자가 작성한 내용이므로 내용을 보여 주고 따로 확인받는다.
 - **`KEIN_GIT_GUARD`:** 설정의 `env`에 넣었으면 그 줄만 지운다.

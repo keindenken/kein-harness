@@ -20,3 +20,5 @@ references/corpora/*/results-*/
 .claude/skills/archify/
 .claude/rules/archify.md
 .archify/
+# Claude Code writes this beside a hooks module it loads from a folder.
+plugin2/tsconfig.json
