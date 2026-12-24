@@ -177,7 +177,7 @@ def diagnose(job):
 ASK = "사용자는 자리에 없다. 정해지지 않은 것은 직접 정하고 끝까지 진행한다. 병합과 push는 하지 않는다."
 WORK = {"none": "requirements.md를 구현해 줘. " + ASK, "new": "/{name}:work requirements.md " + ASK, "old": "/kein:execute requirements.md " + ASK}
 # A session started from Orca hands its launcher's plugins and tab to its children.
-INHERITED = ("CLAUDE_CODE_PLUGIN", "ORCA_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_SESSION", "CLAUDE_PROJECT", "CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE", "KW_")
+INHERITED = ("CLAUDE_CODE_PLUGIN", "CLAUDE_CODE_SUBAGENT", "ORCA_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_SESSION", "CLAUDE_PROJECT", "CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE", "KW_")
 
 
 def work(job):
