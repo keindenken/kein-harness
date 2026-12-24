@@ -48,7 +48,7 @@ def member_parts(member, again, problems):
         facts.append(f"처음 띄울 때 받은 할 일이다. 이 대화에 진행한 기록이 없어도 이미 끝났을 수 있으므로, 다시 시작하기 전에 git과 사용자에게 확인한다.\n\n{member['task']}")
     yield "\n\n".join(facts)
     if os.environ.get("KEIN_MEMBER") != member["name"] and not member.get("plain"):
-        yield f"이 세션은 역할의 설정 없이 재개되어 역할의 MCP와 스킬이 빠져 있다. 사용자에게 먼저 알린다: 다른 터미널에서 `kein open --resume {member['name']}`을 실행하면 이 탭을 닫고 처음 설정으로 다시 띄운다."
+        yield f"이 세션은 역할의 설정 없이 재개되어 역할의 MCP와 스킬이 빠져 있다. 사용자에게 먼저 알린다: 다른 터미널에서 `kein open --resume {member['name']}`을 실행하면 이 탭을 닫고 역할의 설정으로 다시 띄운다."
 
 
 def lead_parts(root, folder, session, source):

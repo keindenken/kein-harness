@@ -37,7 +37,7 @@ Claude Code는 그대로 두고 세 가지를 더한다.
 
 ## 역할
 
-역할은 **"이 종류의 일을 하는 세션은 이렇게 시작한다"를 적은 파일**이다. 저장소의 `.agents/kein/roles/<이름>.md` 하나가 역할 하나다.
+역할은 **"이 종류의 일을 하는 세션은 이렇게 시작한다"를 적은 파일**이다. 저장소의 `.agents/kein/roles/<이름>.md` 하나가 역할 하나다. 커밋하면 플러그인을 쓰는 팀이 같은 역할을 쓴다.
 
 모든 규칙을 루트 `AGENTS.md`에 두면 디자인 세션도 백엔드의 테스트 규칙을 읽고, 모든 세션이 모든 MCP를 들고 있게 된다. 역할로 나누면 그 일을 하는 세션만 그 규칙과 도구를 가진다.
 
@@ -63,7 +63,7 @@ mcp: figma, chrome-devtools
 
 ## 지침이 들어가는 순서
 
-세션이 시작될 때 플러그인의 지침, 개인 지침(`~/.agents/kein/prompts/`), 저장소의 지침(`.agents/kein/prompts/`), 팀원이면 역할의 본문이 차례로 들어간다. 파일 이름이 받는 세션이다. `lead.md`, `member.md`(팀원), `subagent.md`. 서로 다르면 사용자와 저장소의 것이 플러그인보다 우선한다. `/clear`와 대화 요약 뒤에도 다시 들어간다. 고친 지침은 새 세션이나 `/clear` 뒤에 적용된다.
+세션이 시작될 때 플러그인의 지침, 개인 지침(`~/.agents/kein/prompts/`), 저장소의 지침(`.agents/kein/prompts/`), 팀원이면 역할의 본문이 차례로 들어간다. 파일 이름이 받는 세션이다. `lead.md`, `member.md`(팀원), `subagent.md`. 길어지면 `lead.git.md`처럼 나눠 둘 수 있다. 서로 다르면 사용자와 저장소의 것이 플러그인보다 우선한다. `/clear`와 대화 요약 뒤에도 다시 들어간다. 고친 지침은 새 세션이나 `/clear` 뒤에 적용된다. 스크립트에서 쓰는 `claude -p`에는 들어가지 않는다.
 
 `AGENTS.md`와 `CLAUDE.md`는 Claude Code가 따로 읽는다. 누구에게나 해당하는 규칙은 그쪽에, 세션의 종류나 역할에 따라 다른 규칙은 이쪽에 둔다.
 
@@ -92,13 +92,13 @@ mcp: figma, chrome-devtools
 
 Claude Code의 Bash에서 실행된다. 사용자의 터미널에서 쓰려면 `setup`이 필요하다. 사용자가 직접 쓸 일이 있는 것은 셋이다.
 
-- `kein open`: 역할과 팀원의 목록. 역할과 할 일을 붙이면 새 세션을 띄운다. 멈춘 팀원은 `kein open --resume <이름>`으로 잇는다. `claude --resume`으로 열면 역할의 MCP와 스킬이 빠진다.
+- `kein open`: 역할과 팀원의 목록. 역할과 할 일을 붙이면 새 세션을 띄운다. 멈춘 팀원은 `kein open --resume <이름>`으로 잇는다. 그 사이 고친 역할의 설정도 함께 적용된다(시작 폴더는 제외). `claude --resume`으로 열면 역할의 MCP와 스킬이 빠진다.
 - `kein status`: `work`로 진행하는 일의 목표, 검증, 리뷰, 남은 일.
 - `kein doctor`: 위에 나온 설정 상태.
 
 나머지(`start`, `check`, `review`, `settle` 등)는 `work`가 기록하는 데 쓴다. 기록은 `$(git rev-parse --git-common-dir)/kein/`에 있고 커밋되지 않는다. 검증이 실패한 채로는 리뷰를 열 수 없다.
 
-Orca가 있으면 새 탭이 열리고, 없으면 터미널에서 실행할 명령이 출력된다. macOS와 Linux에서 동작하고 `python3` 3.9 이상이 필요하다. Windows에서는 WSL 안에서만 된다.
+Orca(여러 에이전트의 탭과 작업 트리를 관리하는 별도의 앱)가 있으면 새 탭이 열리고, 없으면 터미널에서 실행할 명령이 출력된다. macOS와 Linux에서 동작하고 `python3` 3.9 이상이 필요하다. Windows에서는 WSL 안에서만 된다.
 
 ## 훅이 막는 것
 

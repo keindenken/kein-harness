@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-# 커밋을 만드는 것, 이미 있는 브랜치와 태그를 옮기거나 지우는 것, 변경을 버리는 것, 다른 작업 트리와 원격에 영향을 주는 것. 새 브랜치나 태그를 만드는 것은 잃을 것이 없어 막지 않는다. 파일과 인덱스만 바꾸는 `add`, `rm`, `mv`, `apply`는 맡은 파일을 고치는 일과 같아 막지 않는다.
+# 커밋을 만드는 것, 이미 있는 브랜치와 태그를 옮기거나 지우는 것, 변경을 버리는 것, 다른 작업 트리와 원격에 영향을 주는 것. `branch`와 `tag`로 새 이름을 만드는 것은 잃을 것이 없어 막지 않는다. `checkout -b`와 `switch -c`는 함께 쓰는 작업 트리의 브랜치를 바꾸므로 막는다. 파일과 인덱스만 바꾸는 `add`, `rm`, `mv`, `apply`는 맡은 파일을 고치는 일과 같아 막지 않는다.
 DENY = {"commit", "merge", "rebase", "cherry-pick", "revert", "am", "pull", "push", "checkout", "switch", "restore", "reset", "clean", "stash", "worktree", "update-ref", "filter-branch"}
 REFS = {"branch": re.compile(r"-[dDmMcCf]\w*|--(delete|move|copy|force)"), "tag": re.compile(r"-[df]\w*|--(delete|force)")}  # 목록을 보는 것은 막지 않는다
 READ = {("stash", "list"), ("stash", "show"), ("worktree", "list")}
@@ -112,7 +112,7 @@ def main():
             log.write(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "rule": "git", "detail": text[:300]}, ensure_ascii=False) + "\n")
     except OSError:
         pass
-    print(f"kein-beta의 훅이 막았다. `git {name}`은 다른 작업을 지우거나 섞을 수 있어 lead만 실행한다. 필요하면 실행할 명령을 최종 보고에 적는다.", file=sys.stderr)
+    print(f"kein-beta의 훅이 막았다. `git {name}`은 다른 작업을 지우거나 섞을 수 있어 서브에이전트는 실행하지 않는다. 필요하면 실행할 명령을 최종 보고에 적는다. 이 저장소에서 서브에이전트가 커밋까지 해야 하면 사용자가 `KEIN_GIT_GUARD=off`로 끌 수 있다.", file=sys.stderr)
     return 2
 
 

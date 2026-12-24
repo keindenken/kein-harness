@@ -44,7 +44,7 @@ claude mcp add --scope user --transport http exa "https://mcp.exa.ai/mcp?tools=w
 
 ## 개인 지침
 
-`~/.agents/kein/prompts/`의 파일은 모든 저장소에서 플러그인의 지침 뒤에 추가된다. 저장소의 `.agents/kein/prompts/`에 같은 이름으로 두면 그 저장소에만 적용된다.
+`~/.agents/kein/prompts/`의 파일은 모든 저장소에서 플러그인의 지침 뒤에 추가된다. `claude -p`처럼 스크립트가 읽는 세션에는 들어가지 않는다. 저장소의 `.agents/kein/prompts/`에 같은 이름으로 두면 그 저장소에만 적용된다.
 
 | 파일 | 읽는 세션 |
 |---|---|
