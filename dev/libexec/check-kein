@@ -232,6 +232,10 @@ def prompts_reach_the_right_agents(r):
     outside = r.path.parent / "plain"; outside.mkdir(); assert "# Lead" in r.hook("lead", cwd=str(outside), env={"CLAUDE_PROJECT_DIR": str(outside)})
 
 
+def the_model_is_never_a_surprise(r):
+    r.team(); assert "모델: opus, effort: 그 모델의 기본값" in r.kein("open", "design", "x") and "모델: Claude Code의 기본값" in r.kein("open", "general", "x") and "모델: sonnet, effort: high" in r.kein("open", "general", "x", "--model", "sonnet", "--effort", "high")
+
+
 def a_prompt_reaches_only_those_it_names(r):
     r.team(); folder = r.path / ".agents/kein/prompts"; folder.mkdir()
     for name, head, body in (("git", "for: lead, develop", "G규칙"), ("rule", "", "R규칙"), ("anything", "for: subagent", "S규칙"), ("team", "for: member", "M규칙"), ("typo", "for: lead, devlop", "T규칙")):

@@ -168,7 +168,7 @@ def launch(member, folder, orca_here, again=False):
     members.update(folder, member["name"], terminal=made["terminal"]["handle"])
     if again and member.get("started") and not has_conversation(member["sessions"][-1]):
         print("저장된 대화가 없어 빈 대화로 시작한다. 처음 받은 할 일은 역할의 지침과 함께 전달된다.")
-    print(f"{member['name']} ({member['role']}) 세션을 {'다시 ' if again else ''}띄웠다: {member['cwd']}")
+    print(f"{member['name']} ({member['role']}) 세션을 {'다시 ' if again else ''}띄웠다: {member['cwd']}\n모델: {member.get('model') or 'Claude Code의 기본값'}, effort: {member.get('effort') or '그 모델의 기본값'}")
 
 
 def described(path):
