@@ -13,6 +13,7 @@ from pathlib import Path
 
 FIELDS = {"description", "cwd", "write", "mcp", "skills", "model", "effort", "worktree"}
 LISTS = {"write", "mcp", "skills"}
+KINDS = ("lead", "member", "subagent")  # 역할과 상관없이 정해진 세션의 종류. 역할 이름으로 쓰지 않는다
 EMPTY = {"write": [], "mcp": [], "skills": [], "worktree": False, "body": ""}
 
 
@@ -31,27 +32,44 @@ def store(folder):
     return Path(shared) / "kein" / "members" if shared else None
 
 
-def read_role(path):
-    """역할 파일을 설정과 본문으로 나눈다."""
+def split(path, fields, lists):
+    """파일을 머리말의 항목과 본문으로 나눈다."""
     text = path.read_text(encoding="utf-8")
     found = re.match(r"\A---\n(.*?)\n---\n?(.*)\Z", text, re.S)
     head, body = found.groups() if found else ("", text)
-    role = {name: [] for name in LISTS}
+    out = {}
     for line in head.splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         name, colon, value = line.partition(":")
         name, value = name.strip(), value.strip()
-        if not colon or name not in FIELDS:
-            raise ValueError(f"{path}: `{line.strip()}`을 알 수 없다. 사용할 수 있는 항목: {', '.join(sorted(FIELDS))}")
-        role[name] = [v.strip() for v in value.split(",") if v.strip()] if name in LISTS else value
+        if not colon or name not in fields:
+            raise ValueError(f"{path}: `{line.strip()}`을 알 수 없다. 사용할 수 있는 항목: {', '.join(sorted(fields))}")
+        out[name] = [v.strip() for v in value.split(",") if v.strip()] if name in lists else value
+    return out, body
+
+
+def prompts(base):
+    """`.agents/kein/prompts/`의 지침마다 (경로, 받는 세션, 본문이나 읽지 못한 이유). 파일 이름에는 뜻이 없다. `for`가 없으면 lead와 모든 팀원이 받는다."""
+    for path in sorted((Path(base) / ".agents" / "kein" / "prompts").glob("*.md")):
+        try:
+            head, body = split(path, {"for"}, {"for"})
+            yield path, head.get("for", ["lead", "member"]), body.strip()
+        except (OSError, ValueError) as error:
+            yield path, [], error if isinstance(error, ValueError) else ValueError(f"{path}: {error}")
+
+
+def read_role(path):
+    """역할 파일을 설정과 본문으로 나눈다."""
+    head, body = split(path, FIELDS, LISTS)
+    role = {**{name: [] for name in LISTS}, **head}
     if role.get("worktree", "no") not in ("yes", "no"):
         raise ValueError(f"{path}: `worktree`는 yes 또는 no로 적는다.")
     return {**role, "worktree": role.get("worktree") == "yes", "body": body.strip()}
 
 
 def roles(root):
-    return {path.stem: path for path in sorted((Path(root) / ".agents" / "kein" / "roles").glob("*.md"))}
+    return {path.stem: path for path in sorted((Path(root) / ".agents" / "kein" / "roles").glob("*.md")) if path.stem not in KINDS}
 
 
 def save(folder, member):

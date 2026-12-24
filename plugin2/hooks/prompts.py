@@ -2,13 +2,12 @@
 # -*- coding: utf-8 -*-
 """세션이 시작된 방법에 맞는 프롬프트를 주입한다.
 
-`kein open`으로 띄운 세션은 member, 나머지 세션은 lead, 서브에이전트는 subagent의 프롬프트를 받는다. 플러그인의 `prompts/<종류>.md` 뒤에 오너의 `~/.agents/kein/prompts/`와 프로젝트의 `.agents/kein/prompts/`를 이어 붙인다. 팀원은 그 뒤에 역할 파일의 본문을 받는다.
+`kein open`으로 띄운 세션은 member, 나머지 세션은 lead, 서브에이전트는 subagent의 프롬프트를 받는다. 플러그인의 `prompts/<종류>.md` 뒤에, 오너의 `~/.agents/kein/prompts/`와 프로젝트의 `.agents/kein/prompts/`에서 머리말의 `for`가 이 세션을 가리키는 파일을 이어 붙인다. 팀원은 그 뒤에 역할 파일의 본문을 받는다.
 `SessionStart`는 재개, `/clear`, compaction 뒤에도 실행되므로 지침은 요약에 의존하지 않는다. 요약에서 빠질 수 있는 하던 일은 기록에서 찾아 함께 알린다.
 출력을 스크립트가 읽는 `claude -p` 세션에는 주입하지 않는다. 시험할 때는 `KEIN_PROMPTS=1`로 주입한다.
 """
 import json
 import os
-import re
 import sys
 import time
 from pathlib import Path
@@ -18,14 +17,13 @@ sys.path.insert(0, str(PLUGIN / "lib"))
 import members
 
 
-def layers(kind, root):
+def layers(targets, root, problems):
     for base in (Path.home(), root):
-        folder = base / ".agents" / "kein" / "prompts"
-        for path in [folder / f"{kind}.md", *sorted(folder.glob(f"{kind}.*.md"))]:
-            if path.is_file():
-                text = re.sub(r"\A---\n.*?\n---\n", "", path.read_text(encoding="utf-8"), count=1, flags=re.S).strip()
-                if text:
-                    yield f"<!-- {kind} 프롬프트: {path} -->\n{text}"
+        for path, audience, body in members.prompts(base):
+            if isinstance(body, ValueError):
+                problems.append(str(body))
+            elif body and targets & set(audience):
+                yield f"<!-- 지침: {path} -->\n{body}"
 
 
 def member_parts(member, again, problems):
@@ -108,7 +106,7 @@ def main():
     if not (kind == "subagent" and event.get("agent_type") == "kein-beta:reviewer"):
         parts.append((PLUGIN / "prompts" / f"{kind}.md").read_text(encoding="utf-8").strip())
     try:
-        parts += layers(kind, root)
+        parts += layers({kind, member["role"]} if member else {kind}, root, problems)
         if member:
             parts += member_parts(member, again, problems)
         elif kind == "lead":

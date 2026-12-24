@@ -18,7 +18,7 @@ argument-hint: "[파일이나 규칙] [추가할 내용 | 줄이기]"
 | 누구도 하면 안 되는 것과 저장소의 개요 | 루트 `AGENTS.md` |
 | 어떤 폴더의 코드에 대한 사실 | 그 폴더의 `AGENTS.md` |
 | 도구, 폴더, 테스트와 git 방법이 다른 일의 규칙 | `.agents/kein/roles/<역할>.md` |
-| 세션의 종류에 따른 규칙 | `.agents/kein/prompts/`의 `lead.md`, `member.md`, `subagent.md` |
+| 세션의 종류나 여러 역할이 함께 지키는 규칙 | `.agents/kein/prompts/`의 파일. 받을 세션을 머리말의 `for`에 적는다. 예: `for: lead, develop` |
 | 가끔 하는 일의 절차 | 스킬 |
 
 같은 내용은 한 곳에만 둔다. 개인의 취향은 저장소가 아니라 `~/.agents/kein/prompts/`에 둔다.

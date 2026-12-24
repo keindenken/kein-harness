@@ -280,6 +280,8 @@ def open_member(o, task):
         if not o.role or o.resume == "":
             return show(root, folder)
         found = members.roles(root)
+        if o.role in members.KINDS:
+            stop(f"`{o.role}`은 역할 이름으로 쓰지 않는다. 그 세션에 줄 지침은 {root}/.agents/kein/prompts/의 파일에 `for: {o.role}`로 적는다.")
         plain = o.role == GENERAL and GENERAL not in found
         if o.role not in found and not plain:
             stop(f"역할 `{o.role}`이 없다. 있는 역할: {', '.join([*found, GENERAL])}. 새 역할은 {root}/.agents/kein/roles/{o.role}.md에 작성한다. 형식: {ROLE_FORMAT}")

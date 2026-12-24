@@ -1,3 +1,6 @@
+---
+for: lead
+---
 ## Rulings
 
 - **A premise the owner states is checked before a ruling or a file rests on it, and the check, not the premise, sets your answer.** A premise is a claim about how something behaves; a decision or a preference is not one, and stands on the owner's word. When the check holds, say so in a clause and go on. Object only with the evidence or the counter-case you found; when you found neither, say it is unchecked and what would settle it. Agreement and objection then cost the same check, so neither is the free answer.

@@ -224,12 +224,25 @@ def guard_works_when_the_session_starts_above_the_repository(r):
 def prompts_reach_the_right_agents(r):
     home = r.path.parent / "home"
     for base, text in ((home, "오너"), (r.path, "프로젝트")):
-        (base / ".agents/kein/prompts").mkdir(parents=True); (base / ".agents/kein/prompts/lead.md").write_text(f"---\na: b\n---\n{text} 규칙")
-    text = r.hook("lead"); assert text.index("# Lead") < text.index("오너 규칙") < text.index("프로젝트 규칙") and "a: b" not in text and "역할:" not in text
+        (base / ".agents/kein/prompts").mkdir(parents=True); (base / ".agents/kein/prompts/lead.md").write_text(f"---\nfor: lead\n---\n{text} 규칙")
+    text = r.hook("lead"); assert text.index("# Lead") < text.index("오너 규칙") < text.index("프로젝트 규칙") and "for:" not in text and "역할:" not in text
     (r.path / "src/deep").mkdir(); assert "프로젝트 규칙" in r.hook("lead", env={"CLAUDE_PROJECT_DIR": str(r.path / "src/deep")})  # 하위 폴더에서 시작한 세션
     assert r.hook("lead", entry="sdk-cli") is None
     assert "# 서브에이전트" in r.hook("subagent", agent_type="kein-beta:implementer") and r.hook("subagent", agent_type="kein-beta:reviewer") == ""
     outside = r.path.parent / "plain"; outside.mkdir(); assert "# Lead" in r.hook("lead", cwd=str(outside), env={"CLAUDE_PROJECT_DIR": str(outside)})
+
+
+def a_prompt_reaches_only_those_it_names(r):
+    r.team(); folder = r.path / ".agents/kein/prompts"; folder.mkdir()
+    for name, head, body in (("git", "for: lead, develop", "G규칙"), ("rule", "", "R규칙"), ("anything", "for: subagent", "S규칙"), ("team", "for: member", "M규칙"), ("typo", "for: lead, devlop", "T규칙")):
+        (folder / f"{name}.md").write_text((f"---\n{head}\n---\n" if head else "") + body)
+    r.kein("open", "design", "x", "--name", "a"); r.kein("open", "develop", "x", "--here", "--name", "b"); r.kein("open", "general", "x", "--name", "c")
+    got = lambda text: "".join(x for x in "GRSMT" if f"{x}규칙" in text)
+    of = lambda name: got(r.hook("lead", session=r.member(name)["sessions"][-1], env={"KEIN_MEMBER": name}))
+    assert got(r.hook("lead")) == "GRT" and of("a") == "RM" and of("b") == "GRM" and of("c") == "RM" and got(r.hook("subagent", agent_type="Explore")) == "S"
+    (folder / "broken.md").write_text("---\nfro: lead\n---\nB규칙"); assert "B규칙" not in r.hook("lead") and "G규칙" in r.hook("lead")
+    out = r.kein("doctor"); assert "git.md → lead, develop\n" in out and "devlop 역할이 없다" in out and "`fro: lead`을 알 수 없다" in out
+    (r.path / ".agents/kein/roles/lead.md").write_text("x"); assert "역할 이름으로 쓰지 않는다" in r.kein("open", "lead", "x", fails=True) and "for: lead" in r.kein("doctor")
 
 
 def a_role_opens_with_only_its_tools(r):

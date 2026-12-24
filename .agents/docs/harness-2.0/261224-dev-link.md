@@ -14,7 +14,7 @@
 
 셸에서 `kein`을 사용하려면 `setup` 스킬의 `kein-launcher`를 복사하고 `SOURCE`에 `plugin2/`의 경로를 적는다.
 
-1.x의 `lead.md`는 2.0도 읽으므로 `ocs`를 가리키는 줄을 확인한다. `worker.md`는 읽지 않으므로 필요한 내용을 `subagent.md`로 복사한다.
+1.x의 `prompts/`를 그대로 두면 2.0에서는 모든 파일이 lead와 팀원에게 들어간다. `lead.md`에는 `for: lead`, `worker.md`에는 `for: subagent`를 적고, `ocs`를 가리키는 줄을 확인한다. 1.x는 `for`가 있는 파일을 건너뛴다.
 
 ## 끄기
 
