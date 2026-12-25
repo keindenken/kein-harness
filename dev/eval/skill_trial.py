@@ -217,7 +217,7 @@ def work(job):
         command += ["--append-system-prompt", (plugin / "prompts/lead.md").read_text()]; env["KEIN_STATE_ROOT"] = str(room)
     started = time.time()
     process = subprocess.Popen(command, cwd=room, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-    try: stdout, err = process.communicate(timeout=3 * 3600)
+    try: stdout, err = process.communicate(timeout=6 * 3600)
     except subprocess.TimeoutExpired:
         os.killpg(process.pid, signal.SIGKILL); stdout, err = process.communicate()
     seconds = round(time.time() - started)
