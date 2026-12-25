@@ -175,7 +175,8 @@ def diagnose(job):
 
 
 ASK = "사용자는 자리에 없다. 정해지지 않은 것은 직접 정하고 끝까지 진행한다. 병합과 push는 하지 않는다."
-WORK = {"none": "requirements.md를 구현해 줘. " + ASK, "new": "/{name}:work requirements.md " + ASK, "old": "/kein:execute requirements.md " + ASK}
+LINE = "구현이 끝나면 구현한 이유를 모르는 Opus 서브에이전트에게 변경 전체의 리뷰를 맡기고, 지적을 코드에서 확인해 처리한 뒤 마친다. "
+WORK = {"none": "requirements.md를 구현해 줘. " + ASK, "line": "requirements.md를 구현해 줘. " + LINE + ASK, "new": "/{name}:work requirements.md " + ASK, "old": "/kein:execute requirements.md " + ASK}
 # A session started from Orca hands its launcher's plugins and tab to its children.
 INHERITED = ("CLAUDE_CODE_PLUGIN", "CLAUDE_CODE_SUBAGENT", "ORCA_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_SESSION", "CLAUDE_PROJECT", "CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE", "KW_")
 
@@ -204,7 +205,7 @@ def work(job):
     bank.sh(["git", "commit", "-q", "-m", "init"], cwd=room); start = bank.sh(["git", "rev-parse", "HEAD"], cwd=room).stdout.strip()
     if (case / "setup.sh").exists(): subprocess.run(["bash", str(case / "setup.sh"), str(room)], check=True, capture_output=True, timeout=600)
     kind, _, revision = arm.partition("-")
-    plugin = None if kind == "none" else REPO / ("plugin" if kind == "old" else "plugin2")
+    plugin = None if kind in ("none", "line") else REPO / ("plugin" if kind == "old" else "plugin2")
     if revision:  # `new-<commit>` is the plugin as it was there
         plugin = rooms / f"plugin-{revision}"
         if not plugin.exists(): raise SystemExit(f"skill-trial: put the plugin of {revision} at {plugin}")
