@@ -187,7 +187,7 @@ def result_of(room, start):
     found = []
     for tree in filter(Path.is_dir, trees):
         paths = ["--", ".", ":!*.pyc", *(f":!{t.relative_to(tree)}" for t in trees if t != tree and t.is_relative_to(tree))]
-        bank.sh(["git", "add", "-A", "-N", *paths], cwd=tree)  # files the session left uncommitted belong to its result
+        bank.sh(["git", "add", "-A", "-N", "--", ".", ":!*.pyc"], cwd=tree)  # git refuses to exclude a path that .gitignore names, so the diff does it; files the session left uncommitted belong to its result
         found.append((bank.sh(["git", "diff", start, *paths], cwd=tree).stdout, tree))
     return max(found, key=lambda x: len(x[0]))
 
