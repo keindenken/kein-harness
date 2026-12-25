@@ -180,6 +180,18 @@ WORK = {"none": "requirements.md를 구현해 줘. " + ASK, "new": "/{name}:work
 INHERITED = ("CLAUDE_CODE_PLUGIN", "CLAUDE_CODE_SUBAGENT", "ORCA_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_SESSION", "CLAUDE_PROJECT", "CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE", "KW_")
 
 
+def result_of(room, start):
+    """The diff of the session's work and the worktree that holds it: a repository's rules may send the work to a worktree inside or beside the room."""
+    room = room.resolve()
+    trees = [Path(l[9:]) for l in bank.sh(["git", "worktree", "list", "--porcelain"], cwd=room).stdout.splitlines() if l.startswith("worktree ")]
+    found = []
+    for tree in filter(Path.is_dir, trees):
+        paths = ["--", ".", ":!*.pyc", *(f":!{t.relative_to(tree)}" for t in trees if t != tree and t.is_relative_to(tree))]
+        bank.sh(["git", "add", "-A", "-N", *paths], cwd=tree)  # files the session left uncommitted belong to its result
+        found.append((bank.sh(["git", "diff", start, *paths], cwd=tree).stdout, tree))
+    return max(found, key=lambda x: len(x[0]))
+
+
 def work(job):
     case, arm, rep, rooms, out = job
     record = out / f"{case.name}--{arm}--{rep}.json"
@@ -209,18 +221,19 @@ def work(job):
         os.killpg(process.pid, signal.SIGKILL); stdout, err = process.communicate()
     seconds = round(time.time() - started)
     events, result = last_result(stdout); tests, void = {}, not result.get("result") or "Background tasks still running" in err
+    diff, tree = result_of(room, start)
+    if not void and not diff: void, err = True, f"no change found in any worktree; the room is kept at {room}"
     if not void:
-        r = subprocess.run(["bash", str(case / "run_hidden.sh"), str(room)], capture_output=True, text=True, timeout=600)
+        r = subprocess.run(["bash", str(case / "run_hidden.sh"), str(tree)], capture_output=True, text=True, timeout=600)
         try: tests = json.loads(r.stdout[r.stdout.index("{"):])
         except ValueError: void, err = True, "hidden tests gave no JSON: " + (r.stdout + r.stderr)[-600:]
     calls = [b for e in events if e.get("type") == "assistant" for b in e["message"]["content"] if b.get("type") == "tool_use"]
     log = out / "sessions"; log.mkdir(exist_ok=True); (log / f"{record.stem}.{'void' if void else 'jsonl'}").write_text(stdout)
-    bank.sh(["git", "add", "-A", "-N", "--", ".", ":!*.pyc"], cwd=room)  # files the session left uncommitted belong to its result
     init = next((e for e in events if e.get("subtype") == "init"), {})
     record.with_suffix(".void" if void else ".json").write_text(json.dumps(dict(case=case.name, arm=arm, rep=rep, tests=tests, report=result.get("result"), cost=result.get("total_cost_usd"), models=result.get("modelUsage"), turns=result.get("num_turns"), seconds=seconds,
         agents=sum(c["name"] == "Agent" for c in calls), leaked=[json.dumps(c["input"])[:200] for c in calls if "test_hidden" in json.dumps(c["input"]) or str(case) in json.dumps(c["input"])], plugins=[p.get("name") for p in init.get("plugins", [])],
-        diff=bank.sh(["git", "diff", start], cwd=room).stdout[:3000000], branch=bank.sh(["git", "branch", "--show-current"], cwd=room).stdout.strip(), err=(err or "")[-800:]), ensure_ascii=False, indent=1))
-    shutil.rmtree(room, ignore_errors=True)
+        diff=diff[:3000000], tree=str(tree), branch=bank.sh(["git", "branch", "--show-current"], cwd=tree).stdout.strip(), err=(err or "")[-800:]), ensure_ascii=False, indent=1))
+    for folder in (tree, room) if diff else (): shutil.rmtree(folder, ignore_errors=True)
     print(f"{record.stem}: {'VOID' if void else f'{sum(tests.values())}/{len(tests)}'}, {seconds}s, ${result.get('total_cost_usd')}", flush=True)
 
 
