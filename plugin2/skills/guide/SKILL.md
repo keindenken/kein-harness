@@ -63,7 +63,7 @@ mcp: figma, chrome-devtools
 
 ## 지침이 들어가는 순서
 
-세션이 시작될 때 플러그인의 지침, 개인 지침(`~/.agents/kein/prompts/`), 저장소의 지침(`.agents/kein/prompts/`), 팀원이면 역할의 본문이 차례로 들어간다.
+세션이 시작될 때 플러그인의 지침, 개인 지침(`~/.agents/kein/prompts/`), 저장소의 지침(`.agents/kein/prompts/`), 팀원이면 역할의 본문이 차례로 들어간다. 적용한 지침은 화면에 한 줄로 나온다.
 
 지침 파일의 이름은 자유롭게 정한다. 누가 받을지는 머리말의 `for`가 정한다. 그래서 여러 세션이 함께 지키는 규칙을 한 파일에 둘 수 있다.
 
@@ -105,13 +105,13 @@ for: lead, develop
 
 Claude Code의 Bash에서 실행된다. 사용자의 터미널에서 쓰려면 `setup`이 필요하다. 사용자가 직접 쓸 일이 있는 것은 셋이다.
 
-- `kein open`: 역할과 팀원의 목록. 역할과 할 일을 붙이면 새 세션을 띄운다. 멈춘 팀원은 `kein open --resume <이름>`으로 잇는다. 그 사이 고친 역할의 설정도 함께 적용된다(시작 폴더는 제외). `claude --resume`으로 열면 역할의 MCP와 스킬이 빠진다.
+- `kein open`: 역할과 팀원의 목록. 역할과 할 일을 붙이면 새 세션을 띄운다. 멈춘 팀원은 `kein open --resume <이름>`으로 잇는다. 그 사이 고친 역할의 설정도 함께 적용된다(시작 폴더는 제외). `claude --resume`으로 열거나 Orca가 재시작하면서 다시 열면 역할의 MCP와 스킬이 빠진다. 그러면 그 세션이 알리고 다시 열지 묻는다. 동의하면 답을 마친 뒤 탭이 닫히고 새 탭에서 같은 대화가 이어진다. Orca가 없으면 세션을 끝낸 뒤 실행할 명령을 알려 준다.
 - `kein status`: `work`로 진행하는 일의 목표, 검증, 리뷰, 남은 일.
 - `kein doctor`: 위에 나온 설정 상태.
 
 나머지(`start`, `check`, `review`, `settle` 등)는 `work`가 기록하는 데 쓴다. 기록은 `$(git rev-parse --git-common-dir)/kein/`에 있고 커밋되지 않는다. 검증이 실패한 채로는 리뷰를 열 수 없다.
 
-Orca(여러 에이전트의 탭과 작업 트리를 관리하는 별도의 앱)가 있으면 새 탭이 열리고, 없으면 터미널에서 실행할 명령이 출력된다. macOS와 Linux에서 동작하고 `python3` 3.9 이상이 필요하다. Windows에서는 WSL 안에서만 된다.
+Orca(여러 에이전트의 탭과 작업 트리를 관리하는 별도의 앱)가 있으면 새 탭이 열리고, 없으면 터미널에서 실행할 명령이 출력된다. 새 작업 트리에서 Orca의 설정 훅(`pnpm install` 등)이 돈 탭은 실패한 출력이 남도록 닫지 않는다. 성공했을 때 닫으려면 훅의 마지막 줄을 `<명령> && orca terminal close --terminal "$ORCA_TERMINAL_HANDLE" --tab`으로 적는다. macOS와 Linux에서 동작하고 `python3` 3.9 이상이 필요하다. Windows에서는 WSL 안에서만 된다.
 
 ## 훅이 막는 것
 

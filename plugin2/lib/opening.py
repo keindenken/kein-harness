@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """`kein open`: 역할을 가진 새 Claude Code 세션을 Orca 탭에 띄운다. Orca가 없으면 터미널에서 실행할 명령을 출력한다."""
 import copy
+import fcntl
 import fnmatch
 import glob
 import json
@@ -9,12 +10,15 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
+import time
 import uuid
 from pathlib import Path
 
 import members
 
 
+KEIN = Path(__file__).resolve().parent.parent / "bin" / "kein"
 GENERAL = "general"  # 역할 파일 없이, 사용자의 지금 설정을 그대로 가진 세션
 ROLE_FORMAT = Path(__file__).resolve().parent.parent / "skills" / "setup" / "role.md"
 
@@ -108,7 +112,7 @@ def blocking_import(root, cwd):
 
 
 def worktree(root, branch, base, issue, pretend, orca_here):
-    """브랜치의 작업 트리. 없으면 만든다."""
+    """브랜치의 작업 트리와, Orca로 새로 만들었는지. 없으면 만든다."""
     for block in members.git(root, "worktree", "list", "--porcelain").split("\n\n"):
         if f"branch refs/heads/{branch}" in block.splitlines():
             path = Path(block.splitlines()[0][len("worktree "):])
@@ -116,9 +120,9 @@ def worktree(root, branch, base, issue, pretend, orca_here):
                 stop(f"`{branch}`의 작업 트리로 기록된 {path}가 없다. 지운 것이 맞으면 `git worktree prune`을 실행하고 다시 한다.")
             if base or issue:
                 print(f"`{branch}`의 작업 트리가 이미 있어 `--base`와 `--issue`는 사용하지 않는다.")
-            return path
+            return path, False
     if pretend:
-        return None
+        return None, False
     if not orca_here:
         main = Path(members.git(root, "worktree", "list", "--porcelain").splitlines()[0][len("worktree "):])
         path = main.parent / f"{main.name}-{branch.replace('/', '-')}"
@@ -134,14 +138,29 @@ def worktree(root, branch, base, issue, pretend, orca_here):
         if done.returncode:
             stop(f"작업 트리를 만들지 못했다: {done.stderr.strip()}")
         print(f"작업 트리를 만들었다: {path} ({start}에서 시작)" + (f"\n이슈 {issue}는 연결하지 않았다. 할 일에 주소를 적는다." if issue else ""))
-        return path
+        return path, False
     args = ["worktree", "create", "--name", branch.replace("/", "-"), "--branch", branch]
     args += ["--base-branch", base] if base else []
     args += ["--issue", issue] if issue else []
     made, error = orca(*args)
     if error:
         stop(f"작업 트리를 만들지 못했다: {error}")
-    return Path(made["worktree"]["path"])
+    return Path(made["worktree"]["path"]), True
+
+
+def close_blank(path, mine):
+    """`orca worktree create`가 함께 연 빈 셸 탭을 닫는다. 새 세션이 자기 탭을 가지면 아무도 쓰지 않는다.
+
+    Orca는 이 탭에 `Terminal <숫자>`나 작업 트리의 이름을 붙인다. 다른 이름의 탭은 아직 도는 설치 훅일 수 있으므로 두고, 실패해도 세션을 여는 일에는 영향이 없다.
+    """
+    config = path / "orca.yaml"
+    if config.is_file() and "defaultTabs" in config.read_text(encoding="utf-8", errors="replace"):
+        return  # 저장소가 정한 탭은 명령을 실행하고 있어도 빈 탭과 이름이 같을 수 있다
+    found, _ = orca("terminal", "list", "--worktree", f"path:{path}")
+    for tab in (found or {}).get("terminals") or []:
+        title = tab.get("title") or ""
+        if tab.get("handle") != mine and not tab.get("agentIdentity") and (re.fullmatch(r"Terminal \d+", title) or title == path.name):
+            orca("terminal", "close", "--terminal", tab.get("handle"), "--tab")
 
 
 def command(member, folder):
@@ -155,10 +174,19 @@ def command(member, folder):
     return f"cd {shlex.quote(member['cwd'])} && exec {shlex.join(words)}"
 
 
+def write_script(member, folder, again=False):
+    """세션을 띄우는 스크립트를 쓰고, `kein`이 PATH에 없는 터미널에서도 실행되는 명령을 돌려준다."""
+    script, guard = folder / "launch" / f"{member['name']}.sh", ""
+    if again:  # 원래 세션을 끝내지 않고 실행하면 같은 대화를 두 프로세스가 이어 쓴다
+        notice = f"kein: {member['name']}의 대화가 다른 곳에 열려 있다. 그 세션을 /exit으로 끝내고 다시 실행한다."
+        unsure = "kein: 대화가 다른 곳에 열려 있는지 확인하지 못해 띄우지 않았다. `claude agents --json`이 동작하는지 확인한다."
+        guard = f"open=$(claude agents --json) || {{ echo {shlex.quote(unsure)}; exit 1; }}\ncase $open in *{member['sessions'][-1]}*) echo {shlex.quote(notice)}; exit 1;; esac\n"
+    script.write_text(guard + command(member, folder) + "\n", encoding="utf-8")
+    return f"sh {shlex.quote(str(script))}"
+
+
 def launch(member, folder, orca_here, again=False):
-    script = folder / "launch" / f"{member['name']}.sh"
-    script.write_text(command(member, folder) + "\n", encoding="utf-8")
-    line = f"sh {shlex.quote(str(script))}"
+    line = write_script(member, folder, again)
     if not orca_here:
         print(f"Orca가 없어 탭을 열지 않았다. 새 터미널에서 실행하면 {member['name']} ({member['role']}) 세션이 뜬다:\n  {line}")
         return
@@ -169,6 +197,7 @@ def launch(member, folder, orca_here, again=False):
     if again and member.get("started") and not has_conversation(member["sessions"][-1]):
         print("저장된 대화가 없어 빈 대화로 시작한다. 처음 받은 할 일은 역할의 지침과 함께 전달된다.")
     print(f"{member['name']} ({member['role']}) 세션을 {'다시 ' if again else ''}띄웠다: {member['cwd']}\n모델: {member.get('model') or 'Claude Code의 기본값'}, effort: {member.get('effort') or '그 모델의 기본값'}")
+    return made["terminal"]["handle"]
 
 
 def described(path):
@@ -187,17 +216,65 @@ def show(root, folder):
     print("팀원:\n" + ("\n".join(rows) or "  없음"))
 
 
+def alive(pid):
+    """프로세스가 남아 있는지. pid를 모르면 끝난 것을 확인할 수 없으므로 남은 것으로 본다."""
+    try:
+        os.kill(pid, 0) if pid else None
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def close_and_wait(tab, running):
+    """원래 세션의 탭을 닫고 프로세스가 끝날 때까지 기다린다. 끝난 것을 확인하지 못하면 이유를 돌려준다."""
+    _, error = orca("terminal", "close", "--terminal", tab or "없음")
+    if error:
+        return f"탭을 닫지 못했다: {error}"
+    for _ in range(100):
+        if not any(alive(a.get("pid")) for a in running):
+            return None
+        time.sleep(0.1)
+    return "탭을 닫았지만 프로세스가 끝나지 않았다"
+
+
+def watching(tab, root):
+    """사용자가 지금 이 탭을 보고 있는지. 확인하지 못하면 아니라고 본다."""
+    trees, shown = orca("worktree", "ps")[0] or {}, orca("terminal", "show", "--terminal", tab)[0] or {}
+    if not any(w.get("isActive") and w.get("path") == root for w in trees.get("worktrees") or []):
+        return False
+    layout = (orca("terminal", "list", "--worktree", f"path:{root}", "--include-visual-layouts")[0] or {}).get("visualLayouts")
+    tab_id = shown.get("terminal", {}).get("tabId")
+    return bool(tab_id) and f'"activeTabId": "{tab_id}"' in json.dumps(layout)
+
+
+def alone(name, folder):
+    """같은 팀원을 두 곳에서 동시에 다시 띄우지 않게 하는 잠금. 프로세스가 끝나거나 claude로 바뀌면 풀린다."""
+    (folder / "launch").mkdir(exist_ok=True)
+    lock = open(folder / "launch" / f"{name}.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        stop(f"다른 곳에서 `{name}`을 다시 띄우고 있다.")
+    return lock
+
+
+def by_hand(name, line):
+    return f"`{name}`의 세션을 `/exit`으로 끝낸 뒤 터미널에서 이 명령을 실행하면 같은 대화가 역할의 설정으로 이어진다:\n  {line}"
+
+
 def resume(name, folder):
     member = next((m for m in members.load(folder) if m["name"] == name), None)
     if not member:
         stop(f"`{name}`이라는 팀원이 없다. `kein open`으로 목록을 본다.")
-    if os.environ.get("CLAUDE_CODE_SESSION_ID") in member["sessions"]:
-        stop("자기 세션은 다시 띄울 수 없다. 다른 터미널이나 lead 세션에서 실행한다.")
+    lock = alone(name, folder)
+    mine = os.environ.get("CLAUDE_CODE_SESSION_ID") in member["sessions"]
     live = live_sessions()
     if live is None:
         stop(f"`{name}`이 실행 중인지 확인하지 못했다. `claude agents --json`이 동작하는지 확인하고 다시 실행한다.")
     running = [a for s, a in live.items() if s in member["sessions"]]
-    if any(a.get("status") == "busy" for a in running):
+    if not mine and any(a.get("status") == "busy" for a in running):
         stop(f"`{name}`이 일하고 있다. 끝난 뒤 다시 실행한다.")
     source = Path(member["role_file"]) if member["role_file"] else None
     if member.get("asked") and (member["plain"] or source.is_file()):  # 띄운 뒤에 고친 역할을 적용한다. 시작 폴더는 대화가 그 폴더에 저장되므로 바꾸지 않는다
@@ -206,7 +283,9 @@ def resume(name, folder):
         settled, settings = settle(role, asked, name, target, Path(member["cwd"]), skills)
         member = members.update(folder, name, **settled)
         write_settings(folder, name, settings, mcp)
-    # 같은 대화를 두 프로세스가 이어 쓰면 기록이 섞이므로, 원래 탭을 닫지 못하면 띄우지 않는다.
+    if mine:
+        return hand_over(member, folder, running, lock)
+    # 같은 대화를 두 프로세스가 이어 쓰면 기록이 섞이므로, 원래 세션이 끝난 것을 확인하지 못하면 띄우지 않는다.
     # 잠든 탭도 누르면 되살아나므로 닫는다. 팀원은 멈췄는데 탭이 살아 있으면 다른 일에 쓰는 것이므로 두고 새 탭을 연다.
     tab = member.get("terminal")
     shown, unknown = orca("terminal", "show", "--terminal", tab) if tab else (None, None)
@@ -214,12 +293,63 @@ def resume(name, folder):
         print(f"주의: `{name}`의 원래 탭을 확인하지 못했다. 그 탭이 남아 있으면 누르지 말고 닫는다. 누르면 같은 대화가 두 곳에서 이어진다.")
     asleep = shown and not shown.get("terminal", shown).get("connected")
     if running or asleep:
-        _, error = orca("terminal", "close", "--terminal", tab or "없음")
+        error = close_and_wait(tab, running)
         if error and asleep and not running:
             print(f"주의: `{name}`의 잠든 탭을 닫지 못했다({error}). 그 탭은 누르지 말고 닫는다. 누르면 같은 대화가 두 곳에서 이어진다.")
         elif error:
-            stop(f"`{name}`의 탭을 닫지 못했다: {error}\n그 탭을 직접 닫고 다시 실행한다.")
+            stop(f"`{name}`의 {error}\n{by_hand(name, write_script(member, folder, again=True))}")
     launch(member, folder, has_orca(), again=True)
+
+
+def hand_over(member, folder, running, lock):
+    """자기 세션을 다시 연다. 명령을 실행하는 동안 자기 프로세스를 끝낼 수 없으므로, 새 탭을 열어 이어받게 한다."""
+    name, line = member["name"], write_script(member, folder, again=True)
+    tab = member.get("terminal")
+    shown, error = orca("terminal", "show", "--terminal", tab) if tab and has_orca() else (None, "이 세션이 Orca 탭에 있지 않다")
+    if not error and (len(running) != 1 or not running[0].get("pid")):
+        error = "이 대화를 쓰는 프로세스를 하나로 정하지 못했다"
+    if not error:
+        take = shlex.join([sys.executable, str(KEIN), "open", "--resume", name, "--take-over", str(running[0]["pid"])])
+        lock.close()  # 새 탭이 이어서 잡는다
+        _, error = orca("terminal", "create", "--worktree", f"path:{member['root']}", "--title", name, "--command", take)
+    if error:
+        return print(f"자동으로 다시 열 수 없다: {error}\n사용자에게 다음을 그대로 전한다. {by_hand(name, line)}")
+    print("새 탭을 열었다. 이 턴이 끝나면 새 탭이 이 탭을 닫고 같은 대화를 역할의 설정으로 이어 간다.\n"
+          "돌고 있는 백그라운드 작업이 있으면 새 탭이 계속 기다리므로 먼저 끝낸다. "
+          "사용자에게 곧 탭이 바뀐다는 것과 입력하던 글은 옮겨지지 않는다는 것을 알리고, 다른 일을 시작하지 않고 턴을 끝낸다.")
+
+
+def take_over(name, pid, folder):
+    """`hand_over`가 연 탭에서 실행된다. 원래 세션의 턴이 끝나기를 기다려 닫고, 이 탭에서 같은 대화를 잇는다."""
+    member = next((m for m in members.load(folder) if m["name"] == name), None)
+    if not member:
+        stop(f"`{name}`이라는 팀원이 없다.")
+    lock = alone(name, folder)  # 변수가 사라지면 잠금도 풀린다
+    status = lambda: next((a.get("status") for a in (live_sessions() or {}).values() if a.get("pid") == pid), None)  # `/clear`는 세션 ID를 바꾼다
+    if not status():
+        stop(f"`{name}`의 원래 세션을 찾지 못해 아무것도 닫지 않았다. {by_hand(name, write_script(member, folder, again=True))}")
+    print(f"`{name}`이 답을 마치면 그 탭을 닫고 이 탭에서 대화를 이어 간다. 그만두려면 Ctrl+C를 누른다.", flush=True)
+    try:
+        quiet, until = 0, time.time() + 300
+        while quiet < 2 and alive(pid):  # 턴이 끝나고 다음 메시지가 바로 시작될 수 있어 두 번 확인한다
+            if time.time() > until:
+                stop(f"`{name}`이 5분이 지나도 일하고 있어 그만두었다. 원래 탭은 그대로다. 하던 일이나 백그라운드 작업이 끝난 뒤 그 대화에서 다시 요청한다.")
+            time.sleep(1)
+            quiet = quiet + 1 if status() == "idle" else 0
+    except KeyboardInterrupt:
+        stop("그만두었다. 원래 탭은 그대로다.")
+    member = next(m for m in members.load(folder) if m["name"] == name)  # 기다리는 동안 `/clear`했으면 대화가 바뀌었다
+    line, here = write_script(member, folder, again=True), os.environ.get("ORCA_TERMINAL_HANDLE")
+    follow = here and member.get("terminal") and watching(member["terminal"], member["root"])  # 다른 탭을 보고 있으면 화면을 옮기지 않는다
+    if alive(pid):
+        error = close_and_wait(member.get("terminal"), [{"pid": pid}])
+        if error:
+            stop(f"`{name}`의 {error}\n{by_hand(name, line)}")
+    members.update(folder, name, terminal=here)
+    if follow:
+        orca("terminal", "switch", "--terminal", here)
+    print(f"대화가 열리지 않으면 이 명령으로 다시 연다:\n  {line}", flush=True)
+    os.execvp("sh", shlex.split(line))
 
 
 def forget(name, folder):
@@ -275,8 +405,10 @@ def open_member(o, task):
             stop("`--forget`은 다른 역할이나 `--resume`과 함께 쓰지 않는다.")
         if o.forget:
             return forget(o.forget, folder)
+        if o.resume and o.print:
+            stop("`--print`는 `--resume`과 함께 쓰지 않는다. 다시 띄우지 않았다.")
         if o.resume:
-            return resume(o.resume, folder)
+            return take_over(o.resume, o.take_over, folder) if o.take_over else resume(o.resume, folder)
         if not o.role or o.resume == "":
             return show(root, folder)
         found = members.roles(root)
@@ -298,9 +430,9 @@ def open_member(o, task):
         stop("`--base`와 `--issue`는 `--worktree`와 함께 적는다.")
     if o.folder and (Path(o.folder).is_absolute() or os.path.normpath(o.folder).startswith("..")):
         stop("`--in`에는 저장소 루트를 기준으로 한 폴더를 적는다.")
-    target, orca_here = root, has_orca()
+    target, orca_here, made = root, has_orca(), False
     if o.worktree:
-        target = worktree(root, o.worktree, o.base, o.issue, o.print, orca_here)
+        target, made = worktree(root, o.worktree, o.base, o.issue, o.print, orca_here)
     elif role["worktree"] and not o.here:
         stop(f"`{o.role}` 역할은 새 작업 트리에서 일한다. `--worktree <브랜치 이름>`을 적거나, 지금 체크아웃에서 하려면 `--here`를 붙인다.")
     fresh = target is None  # `--print`이고 아직 없는 작업 트리
@@ -329,4 +461,6 @@ def open_member(o, task):
         return
     members.save(folder, member)
     write_settings(folder, name, settings, mcp)
-    launch(member, folder, orca_here)
+    tab = launch(member, folder, orca_here)
+    if made:
+        close_blank(target, tab)

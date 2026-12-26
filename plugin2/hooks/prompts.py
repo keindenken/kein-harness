@@ -23,7 +23,12 @@ def layers(targets, root, problems):
             if isinstance(body, ValueError):
                 problems.append(str(body))
             elif body and targets & set(audience):
-                yield f"<!-- 지침: {path} -->\n{body}"
+                yield path, f"<!-- 지침: {path} -->\n{body}"
+
+
+def bare(member):
+    """역할의 설정 없이 재개된 세션인지."""
+    return os.environ.get("KEIN_MEMBER") != member["name"] and not member.get("plain")
 
 
 def member_parts(member, again, problems):
@@ -45,8 +50,8 @@ def member_parts(member, again, problems):
     if again and member["task"]:
         facts.append(f"처음 띄울 때 받은 할 일이다. 이 대화에 진행한 기록이 없어도 이미 끝났을 수 있으므로, 다시 시작하기 전에 git과 사용자에게 확인한다.\n\n{member['task']}")
     yield "\n\n".join(facts)
-    if os.environ.get("KEIN_MEMBER") != member["name"] and not member.get("plain"):
-        yield f"이 세션은 역할의 설정 없이 재개되어 역할의 MCP와 스킬이 빠져 있다. 사용자에게 먼저 알린다: 다른 터미널에서 `kein open --resume {member['name']}`을 실행하면 이 탭을 닫고 역할의 설정으로 다시 띄운다."
+    if bare(member):
+        yield f"이 세션은 방금 역할의 설정 없이 재개되어 역할의 MCP와 스킬이 빠져 있다. 사용자에게 먼저 알리고, 설정을 갖춰 다시 열지 묻는다. 다시 열면 이 탭이 닫히고 새 탭에서 같은 대화가 이어진다. 동의하면 이 세션에서 `kein open --resume {member['name']}`을 실행하고 출력된 대로 한다. 동의하기 전에는 실행하지 않는다."
 
 
 def lead_parts(root, folder, session, source):
@@ -101,12 +106,13 @@ def main():
     if member:
         kind, root = "member", Path(member["root"])
         member = members.update(folder, member["name"], sessions=[s for s in member["sessions"] if s != session] + [session], terminal=tab, started=True)
-    parts, out, problems = [], {}, []
+    parts, out, problems, notes = [], {}, [], []
     # 리뷰어는 측정한 프롬프트만으로 성적을 확인했으므로 플러그인의 서브에이전트 프롬프트를 더하지 않는다.
     if not (kind == "subagent" and event.get("agent_type") == "kein-beta:reviewer"):
         parts.append((PLUGIN / "prompts" / f"{kind}.md").read_text(encoding="utf-8").strip())
     try:
-        parts += layers({kind, member["role"]} if member else {kind}, root, problems)
+        extra = list(layers({kind, member["role"]} if member else {kind}, root, problems))
+        parts += (text for _, text in extra)
         if member:
             parts += member_parts(member, again, problems)
         elif kind == "lead":
@@ -117,7 +123,14 @@ def main():
     except (OSError, ValueError, KeyError) as error:
         problems.append(str(error))
     if problems:
-        out["systemMessage"] = f"kein-beta: {kind} 프롬프트 일부를 읽지 못했습니다: {' '.join(problems)}"
+        notes.append(f"{kind} 프롬프트 일부를 읽지 못했습니다: {' '.join(problems)}")
+    elif kind != "subagent":  # 지침은 화면에 나오지 않으므로 적용된 것을 사용자에게 알린다
+        names = ([f"역할 {member['role']}"] if member else []) + [path.name for path, _ in extra]
+        notes.append(f"{'팀원' if member else 'lead'} 지침을 적용했습니다" + (f" ({', '.join(names)})" if names else "") + ".")
+    if member and bare(member):
+        notes.append("Orca나 Claude Code가 세션을 다시 열면서 역할의 MCP와 스킬이 빠졌습니다. 갖추려면 이 대화에 \"다시 열어 줘\"라고 답해 주세요.")
+    if notes:
+        out["systemMessage"] = f"kein-beta: {' '.join(notes)}"
     if parts:
         out["hookSpecificOutput"] = {"hookEventName": event["hook_event_name"], "additionalContext": "\n\n".join(parts)}
     print(json.dumps(out, ensure_ascii=False))

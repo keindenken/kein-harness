@@ -10,15 +10,23 @@ ROOT = Path(os.environ.get("KEIN_BETA_ROOT") or Path(os.environ["KEIN_REPO_ROOT"
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "GIT_", "ORCA", "KEIN_"))}
 ENV.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 FAKE = """#!/usr/bin/env python3
-import json, os, pathlib, subprocess, sys
+import json, os, pathlib, signal, subprocess, sys
 here = pathlib.Path(__file__).parent; me = pathlib.Path(__file__).name; args = sys.argv[1:]
 with open(here / "calls.jsonl", "a") as log: log.write(json.dumps([me, *args]) + "\\n")
 if me == "claude": print((here / "agents.json").read_text()); sys.exit()
 fail = here / "fail"
 if fail.exists() and fail.read_text() in " ".join(args): print(json.dumps({"ok": False, "error": {"message": "안 됨"}})); sys.exit(1)
-if args[0] == "worktree":
+if args[:2] == ["worktree", "ps"]: print(json.dumps({"ok": True, "result": {"worktrees": [{"path": (here / "seen").read_text() if (here / "seen").exists() else "/x", "isActive": True}]}}))
+elif args[0] == "worktree":
     path = here.parent / "made"; subprocess.run(["git", "worktree", "add", "-q", str(path), "-b", args[args.index("--branch") + 1]], check=True); print(json.dumps({"ok": True, "result": {"worktree": {"path": str(path)}}}))
-else: print(json.dumps({"ok": True, "result": {"terminal": {"handle": "term_new", "connected": not (here / "asleep").exists()}}}))
+elif args[:2] == ["terminal", "list"] and "--include-visual-layouts" in args: print(json.dumps({"ok": True, "result": {"visualLayouts": [{"root": {"activeTabId": "tab-1"}}]}}))
+elif args[:2] == ["terminal", "list"]: print((here / "tabs.json").read_text())
+else:
+    if args[:2] == ["terminal", "close"] and (here / "agents.json").read_text().startswith("[{") and "--tab" not in args:  # 탭을 닫으면 그 안의 세션이 끝난다
+        for a in json.loads((here / "agents.json").read_text()):
+            if "pid" in a: os.kill(a["pid"], signal.SIGKILL)
+        (here / "agents.json").write_text("[]")
+    print(json.dumps({"ok": True, "result": {"terminal": {"handle": "term_new", "tabId": "tab-1", "connected": not (here / "asleep").exists()}}}))
 """
 
 
@@ -69,11 +77,17 @@ class Repo:
     def hook(self, kind, entry="cli", session="s1", env=None, **event):
         env = {**ENV, "HOME": str(self.path.parent / "home"), "CLAUDE_PROJECT_DIR": str(self.path), "CLAUDE_CODE_ENTRYPOINT": entry, **(env or {})}
         out = subprocess.run([sys.executable, str(ROOT / "hooks/prompts.py"), kind], input=json.dumps({"cwd": str(self.path), "session_id": session, "hook_event_name": "E", **event}), env=env, capture_output=True, text=True, check=True).stdout
+        self.notice = json.loads(out).get("systemMessage", "") if out else ""
         return json.loads(out).get("hookSpecificOutput", {}).get("additionalContext", "") if out else None
 
     def talked(self, session):
         """이 세션의 대화가 저장된 것으로 만든다."""
         (self.home / ".claude/projects/p").mkdir(parents=True, exist_ok=True); (self.home / f".claude/projects/p/{session}.jsonl").write_text("{}")
+
+    def running(self, session, status):
+        """실제 프로세스를 가진 세션. 좀비가 남지 않게 손자로 만든다."""
+        pid = int(subprocess.run("sleep 60 >/dev/null 2>&1 & echo $!", shell=True, capture_output=True, text=True).stdout)
+        (self.fake / "agents.json").write_text(json.dumps([{"sessionId": session, "name": "a", "status": status, "pid": pid}])); return pid
 
     def script(self, name):
         return (self.path / f".git/kein/members/launch/{name}.sh").read_text()
@@ -309,12 +323,67 @@ def a_member_is_resumed_with_its_settings(r):
     (r.fake / "asleep").write_text(""); r.kein("open", "--resume", "a"); assert r.calls("orca", "terminal", "close")[-1][-2:] == ["term_new", "--json"] and f"--resume {sid}" in r.script("a") and "할 일" not in r.script("a") and "a.settings.json" in r.script("a")
     agents.write_text(json.dumps([{"sessionId": sid, "name": "a", "status": "busy"}])); assert "일하고 있다" in r.kein("open", "--resume", "a", fails=True)
     tabs = len(r.calls("orca", "terminal", "create")); (r.fake / "fail").write_text("terminal close")
-    for state, reason in ((idle, "직접 닫고"), ("깨짐", "확인하지 못했다")):
+    for state, reason in ((idle, "/exit"), ("깨짐", "확인하지 못했다")):
         agents.write_text(state); assert reason in r.kein("open", "--resume", "a", fails=True) and len(r.calls("orca", "terminal", "create")) == tabs
     agents.write_text("[]"); (r.fake / "fail").write_text("terminal show"); assert "확인하지 못했다" in r.kein("open", "--resume", "a"); (r.fake / "fail").write_text("terminal close"); assert "누르지 말고" in r.kein("open", "--resume", "a"); (r.fake / "asleep").unlink()
-    (r.fake / "fail").unlink(); agents.write_text(idle); r.kein("open", "--resume", "a"); assert r.calls("orca", "terminal", "close")[-1][4] == "term_new"
+    (r.fake / "fail").unlink(); r.running(sid, "idle"); r.kein("open", "--resume", "a"); assert r.calls("orca", "terminal", "close")[-1][4] == "term_new"
     r.hook("lead", session="after-clear", env={"KEIN_MEMBER": "a"}, source="clear"); agents.write_text("[]"); r.kein("open", "--resume", "a"); assert "--session-id after-clear" in r.script("a") and "할 일" not in r.script("a")  # 비운 대화를 되살리지 않는다
-    assert "a (design)" in r.kein("open", "--resume"); r.env["CLAUDE_CODE_SESSION_ID"] = sid; assert "자기 세션" in r.kein("open", "--resume", "a", fails=True); r.kein("open", "--resume", "없음", fails=True)
+    assert "a (design)" in r.kein("open", "--resume"); r.kein("open", "--resume", "없음", fails=True)
+
+
+def asked_to_reopen(r):
+    """역할의 설정 없이 재개된 세션이 자기 자신을 다시 열라고 한 상태. (세션 ID, pid)"""
+    r.team(); r.kein("open", "design", "할 일", "--name", "a"); sid = r.member("a")["sessions"][0]; r.talked(sid)
+    text = r.hook("lead", session=sid, env={"ORCA_TERMINAL_HANDLE": "term_old"}, source="resume"); assert "동의하기 전에는 실행하지 않는다" in text and "kein open --resume a" in text
+    pid = r.running(sid, "busy"); r.env["CLAUDE_CODE_SESSION_ID"] = sid; return sid, pid
+
+
+def a_session_reopens_itself_through_a_new_tab(r):
+    sid, pid = asked_to_reopen(r); tabs = len(r.calls("orca", "terminal", "create")); assert "--print" in r.kein("open", "--resume", "a", "--print", fails=True) and len(r.calls("orca", "terminal", "create")) == tabs   # 보려고만 한 것
+    out = r.kein("open", "--resume", "a"); assert "새 탭을 열었다" in out
+    line = r.calls("orca", "terminal", "create")[-1]; line = line[line.index("--command") + 1]; assert line.endswith(f"--take-over {pid}") and str(ROOT / "bin/kein") in line and not r.calls("orca", "terminal", "close") and r.member("a")["terminal"] == "term_old"
+    r.running(sid, "idle"); pid = json.loads((r.fake / "agents.json").read_text())[0]["pid"]; del r.env["CLAUDE_CODE_SESSION_ID"]; r.env["ORCA_TERMINAL_HANDLE"] = "term_next"
+    r.kein("open", "--resume", "a", "--take-over", str(pid)); calls = r.calls(); closed = next(i for i, c in enumerate(calls) if c[1:3] == ["terminal", "close"]); again = [i for i, c in enumerate(calls) if c[:3] == ["claude", "--resume", sid]]
+    assert calls[closed][4] == "term_old" and len(again) == 1 and again[0] > closed and "--strict-mcp-config" in calls[again[0]] and r.member("a")["terminal"] == "term_next" and not r.calls("orca", "terminal", "switch")   # 다른 곳을 보는 사용자의 화면은 옮기지 않는다
+    assert "찾지 못해" in r.kein("open", "--resume", "a", "--take-over", str(pid), fails=True) and len(r.calls("claude", "--resume")) == 1   # 두 번 연 탭
+
+
+def the_view_follows_only_the_watched_tab(r):
+    sid, _ = asked_to_reopen(r); pid = r.running(sid, "idle"); (r.fake / "seen").write_text(str(r.path)); r.env["ORCA_TERMINAL_HANDLE"] = "term_next"
+    r.kein("open", "--resume", "a", "--take-over", str(pid)); assert r.calls("orca", "terminal", "switch")[0][4] == "term_next"
+
+
+def the_user_sees_which_prompts_apply(r):
+    r.team(); (r.home / ".agents/kein/prompts").mkdir(parents=True); mine = r.home / ".agents/kein/prompts/말투.md"; mine.write_text("짧게"); r.hook("lead"); assert "lead 지침을 적용했습니다 (말투.md)." in r.notice
+    r.kein("open", "design", "--name", "a"); sid = r.member("a")["sessions"][0]; r.hook("lead", session=sid, env={"KEIN_MEMBER": "a"}); assert "팀원 지침을 적용했습니다 (역할 design, 말투.md)." in r.notice and "빠져" not in r.notice
+    r.hook("lead", session=sid, source="resume"); assert "다시 열어 줘" in r.notice; r.hook("subagent"); assert not r.notice
+    mine.write_text("---\noops: 1\n---\n"); r.hook("lead"); assert "읽지 못했습니다" in r.notice and "적용했습니다" not in r.notice
+
+
+def a_conversation_is_never_opened_twice(r):
+    sid, _ = asked_to_reopen(r); pid = r.running(sid, "idle"); (r.fake / "fail").write_text("terminal close"); out = r.kein("open", "--resume", "a", "--take-over", str(pid), fails=True); os.kill(pid, 0)
+    assert "/exit" in out and "launch/a.sh" in out and not r.calls("claude", "--resume")
+    script = lambda: subprocess.run(["sh", str(r.path / ".git/kein/members/launch/a.sh")], env={**ENV, **r.env}, capture_output=True, text=True); done = script(); assert done.returncode == 1 and "열려 있다" in done.stdout and not r.calls("claude", "--resume")
+    os.kill(pid, 9); (r.fake / "agents.json").write_text("[]"); script(); assert len(r.calls("claude", "--resume", sid)) == 1
+    (r.fake / "agents.json").unlink(); done = script(); assert done.returncode == 1 and "확인하지 못해" in done.stdout and len(r.calls("claude", "--resume")) == 1
+    code = "import os, opening; opening.time.sleep = lambda s: None; opening.orca = lambda *a: (None, None); print(opening.close_and_wait('t', [{'pid': os.getpid()}]), opening.close_and_wait('t', [{}]))"
+    assert subprocess.run([sys.executable, "-c", code], env={**ENV, "PYTHONPATH": str(ROOT / "lib")}, capture_output=True, text=True).stdout.count("끝나지 않았다") == 2
+    import fcntl
+    with open(r.path / ".git/kein/members/launch/a.lock", "w") as lock: fcntl.flock(lock, fcntl.LOCK_EX); assert "다른 곳에서" in r.kein("open", "--resume", "a", fails=True)
+
+
+def reopening_by_hand_needs_no_kein(r):
+    asked_to_reopen(r); (r.fake / "fail").write_text("terminal create"); out = r.kein("open", "--resume", "a"); assert "/exit" in out and "launch/a.sh" in out and not r.calls("orca", "terminal", "close")
+    (r.fake / "orca").unlink(); r.env["PATH"] = f"{r.fake}:/usr/bin:/bin"; out = r.kein("open", "--resume", "a"); assert "Orca 탭에 있지 않다" in out and "/exit" in out and f"sh {r.path}/.git/kein/members/launch/a.sh" in out
+
+
+def only_the_blank_tab_is_closed(r):
+    r.team(); tabs = [("term_new", "made", None), ("t1", "made", None), ("t2", "Terminal 3", None), ("t3", "초기 설정", None), ("t4", "Setup", None), ("t5", "made", "claude"), ("t6", None, None)]
+    (r.fake / "tabs.json").write_text(json.dumps({"ok": True, "result": {"terminals": [{"handle": h, "title": n, **({"agentIdentity": a} if a else {})} for h, n, a in tabs]}}))
+    r.kein("open", "develop", "--worktree", "feat/1", "--name", "a"); assert [c[4] for c in r.calls("orca", "terminal", "close")] == ["t1", "t2"]
+    r.kein("open", "develop", "--worktree", "feat/1", "--name", "b"); assert len(r.calls("orca", "terminal", "close")) == 2   # 원래 있던 작업 트리의 탭
+    r.sh("git worktree remove --force ../made && echo 'defaultTabs: [{command: pnpm dev}]' > orca.yaml && git add orca.yaml && git commit -qm tabs"); r.kein("open", "develop", "--worktree", "feat/3", "--name", "d"); assert len(r.calls("orca", "terminal", "close")) == 2   # 저장소가 정한 탭
+    r.sh("git rm -q orca.yaml && git commit -qm none"); (r.fake / "tabs.json").write_text("깨짐"); r.sh("git worktree remove --force ../made"); r.kein("open", "develop", "--worktree", "feat/2", "--name", "c"); assert r.member("c")["terminal"] == "term_new"
 
 
 def a_session_never_changes_its_role_silently(r):
