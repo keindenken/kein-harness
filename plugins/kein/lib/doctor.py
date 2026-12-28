@@ -24,7 +24,7 @@ def other_harness():
     """함께 켜져 있으면 지침과 훅이 겹치는 이전 버전."""
     try:
         done = subprocess.run(["claude", "plugin", "list", "--json"], capture_output=True, text=True, timeout=20)
-        return [p["id"] for p in json.loads(done.stdout) if p.get("enabled") and p["id"].split("@")[0] == "kein"]
+        return [p["id"] for p in json.loads(done.stdout) if p.get("enabled") and p["id"].split("@")[0] == "kein-legacy"]
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
         return []
 

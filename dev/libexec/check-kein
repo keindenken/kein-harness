@@ -261,6 +261,7 @@ def a_prompt_reaches_only_those_it_names(r):
     (folder / "broken.md").write_text("---\nfro: lead\n---\nB규칙"); assert "B규칙" not in r.hook("lead") and "G규칙" in r.hook("lead")
     out = r.kein("doctor"); assert "git.md → lead, develop\n" in out and "devlop 역할이 없다" in out and "`fro: lead`을 알 수 없다" in out
     (r.path / ".agents/kein/roles/lead.md").write_text("x"); assert "역할 이름으로 쓰지 않는다" in r.kein("open", "lead", "x", fails=True) and "for: lead" in r.kein("doctor")
+    (r.fake / "agents.json").write_text(json.dumps([{"id": "kein@any", "enabled": True}, {"id": "kein-legacy@any", "enabled": True}])); out = r.kein("doctor"); assert "주의: kein-legacy@any이 함께" in out and "주의: kein@any" not in out
 
 
 def a_role_opens_with_only_its_tools(r):
