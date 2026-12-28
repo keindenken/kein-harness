@@ -75,7 +75,7 @@ claude plugin install kein-legacy@kein --scope user
 
 스킬은 `/kein-legacy:<이름>`으로 부릅니다. [docs/](docs/README.md)의 문서는 1.x를 설명합니다.
 
-2.0으로 옮긴다면 `.agents/kein/prompts/`와 `~/.agents/kein/prompts/`의 파일에 `for:`를 적습니다. 2.0은 `for:`가 없는 파일을 이름과 상관없이 lead와 모든 역할 세션에 줍니다. `lead.md`에는 `for: lead`, `worker.md`에는 `for: subagent`를 적으면 됩니다.
+2.0으로 옮기면 첫 세션이 1.x에서 남은 설정을 알려 주고, `/kein:setup`이 정리를 돕습니다. 동작이 달라지는 것은 지침 파일입니다. `.agents/kein/prompts/`와 `~/.agents/kein/prompts/`의 파일에 `for:`를 적습니다. 2.0은 `for:`가 없는 파일을 이름과 상관없이 lead와 모든 역할 세션에 줍니다. `lead.md`에는 `for: lead`, `worker.md`에는 `for: subagent`를 적으면 됩니다.
 
 ## 라이선스
 

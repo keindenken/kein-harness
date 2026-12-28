@@ -1,6 +1,6 @@
 ---
 name: setup
-description: kein을 설치한 뒤 필요한 것을 갖춘다. 셸에서 kein 실행하기, 상태줄, 문서 조회와 웹 검색 MCP, 모든 저장소에 적용할 개인 지침, 저장소의 역할을 설정하거나, 상태를 확인하거나, 지운다.
+description: kein을 설치한 뒤 필요한 것을 갖춘다. 셸에서 kein 실행하기, 상태줄, 문서 조회와 웹 검색 MCP, 모든 저장소에 적용할 개인 지침, 저장소의 역할을 설정하거나, 1.x에서 남은 설정을 정리하거나, 상태를 확인하거나, 지운다.
 argument-hint: "[status | remove]"
 disable-model-invocation: true
 allowed-tools: Bash(kein doctor), Bash(echo *)
@@ -17,6 +17,18 @@ kein doctor || echo "kein을 실행하지 못했다. python3 3.9 이상이 필�
 ```
 
 `python3`이 3.9보다 낮으면 훅과 `kein`이 동작하지 않으므로 먼저 해결할 방법을 알린다.
+
+## 1.x에서 옮기기
+
+위 상태에 `1.x에서 남은 것`이 있으면 다른 설정보다 먼저 정리할지 묻는다. 찾은 것과 할 일을 한 번에 보여 주고 승인받는다. 다른 저장소에서 1.x(`kein-legacy`)를 계속 쓴다고 하면 저장소의 파일만 정리한다.
+
+- **개인 지침과 저장소 지침의 `lead.md`, `worker.md`:** 맨 위에 머리말을 넣는다. `lead.md`는 `for: lead`, `worker.md`는 `for: subagent`다. 1.x에서 worker는 서브에이전트였다. 내용에서 `ocs`나 1.x의 스킬(`execute`, `ralplan` 등)을 가리키는 줄은 2.0에 없으므로, 지우거나 바꿀 안을 보여 준다. 1.x는 `for`가 있는 파일을 읽지 않는다.
+- **상태줄:** `~/.claude/kein/onboard/`를 먼저 지우고 `~/.claude/kein/hud.json`을 지운다. Orca의 `claude-statusline.sh`에 블록이 있으면 `# >>> kein hud wrapper`부터 `# <<< kein hud wrapper end`까지의 줄만 뺀다. 나머지는 Orca의 것이다. 상태줄을 계속 쓰고 싶으면 아래 "상태줄"로 켠다.
+- **규칙 링크:** 링크만 지운다. 가리키는 파일은 건드리지 않는다.
+
+`~/.claude/kein/`의 다른 파일은 1.x가 남긴 작업 기록일 수 있다. 무엇이 있는지 보여 주고 따로 확인받는다. 저장소의 `AGENTS.md`와 역할 파일에 `ocs`나 1.x의 스킬 이름이 있는지도 찾아 알린다.
+
+끝나면 `kein doctor`를 다시 실행해 남은 것이 없는지 확인한다.
 
 ## 셸에서 kein 실행하기
 

@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import legacy
 import members
 import opening
 
@@ -56,5 +57,7 @@ def doctor():
             if path.exists():
                 print(f"  주의: {path.name}은 역할로 쓰지 않는다. 내용을 `prompts/`로 옮기고 `for: {path.stem}`을 적는다")
         print(f"역할용 MCP ({repo / 'mcp.json'}): {'있음' if (repo / 'mcp.json').exists() else '없음'}")
+    for path, why in legacy.leftovers(root):
+        print(f"1.x에서 남은 것: {path} ({why})")
     for name in other_harness():
         print(f"주의: {name}이 함께 켜져 있어 지침과 훅이 겹친다. 하나를 끈다.")

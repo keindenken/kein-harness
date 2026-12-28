@@ -14,6 +14,7 @@ from pathlib import Path
 
 PLUGIN = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PLUGIN / "lib"))
+import legacy
 import members
 
 
@@ -129,6 +130,9 @@ def main():
         notes.append(f"{'팀원' if member else 'lead'} 지침을 적용했습니다" + (f" ({', '.join(names)})" if names else "") + ".")
     if member and bare(member):
         notes.append("Orca나 Claude Code가 세션을 다시 열면서 역할의 MCP와 스킬이 빠졌습니다. 갖추려면 이 대화에 \"다시 열어 줘\"라고 답해 주세요.")
+    old = legacy.news(root) if kind == "lead" and interactive and source == "startup" else []
+    if old:
+        notes.append(f"1.x에서 설정한 것이 남아 있습니다: {', '.join(old)}. `/kein:setup`을 입력하면 정리를 돕습니다.")
     if notes:
         out["systemMessage"] = f"kein: {' '.join(notes)}"
     if parts:

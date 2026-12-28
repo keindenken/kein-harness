@@ -75,7 +75,7 @@ claude plugin install kein-legacy@kein --scope user
 
 Its skills are then called `/kein-legacy:<name>`. The pages under [docs/](docs/README.md) describe 1.x.
 
-If you move to 2.0, add a `for:` line to the files you keep in `.agents/kein/prompts/` and `~/.agents/kein/prompts/`. 2.0 gives a file without one to the lead and every role session, whatever its name: use `for: lead` in `lead.md` and `for: subagent` in `worker.md`.
+If you move to 2.0, the first session names what 1.x left behind, and `/kein:setup` cleans it up with you. The part that changes behaviour is prompt files: add a `for:` line to the files you keep in `.agents/kein/prompts/` and `~/.agents/kein/prompts/`. 2.0 gives a file without one to the lead and every role session, whatever its name: use `for: lead` in `lead.md` and `for: subagent` in `worker.md`.
 
 ## License
 

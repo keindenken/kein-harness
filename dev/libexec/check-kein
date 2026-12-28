@@ -501,6 +501,20 @@ def every_agent_names_its_model(_):
     called = "".join(p.read_text() for p in ROOT.glob("skills/*/SKILL.md")); assert "kein:plan-reviewer" in called and "kein:reviewer" in called
 
 
+def leftovers_of_1x_are_told_once(r):
+    r.team(); home, data = r.home, r.path.parent / "data"; config = home / ".claude"; say = lambda **e: (r.hook("lead", env={"CLAUDE_PLUGIN_DATA": str(data)}, **e), "1.x에서" in r.notice)[1]
+    assert not say() and "1.x" not in r.kein("doctor")
+    mine, repo = home / ".agents/kein/prompts", r.path / ".agents/kein/prompts"; mine.mkdir(parents=True); repo.mkdir()
+    (mine / "worker.md").write_text(""); (mine / "lead.md").write_text("---\nfor: lead\n---\nx"); (mine / "talking.md").write_text("x"); assert not say()  # 빈 파일, `for`가 있는 파일, 이름이 다른 파일은 1.x의 것이 아니다
+    (config / "rules").mkdir(); (config / "rules/kein-standing-prompt.md").symlink_to("/gone/prompts/standing-prompt.md"); (config / "rules/kein").symlink_to("/mine/other"); (config / "kein/onboard").mkdir(parents=True)
+    assert not say(source="resume") and not (r.hook("lead", entry="sdk-cli", env={"KEIN_PROMPTS": "1"}), "1.x에서" in r.notice)[1]
+    assert say() and "kein-standing-prompt.md" in r.notice and "rules/kein," not in r.notice and "/kein:setup" in r.notice and not say()
+    (repo / "worker.md").write_text("W규칙"); assert say() and str(repo / "worker.md") in r.notice and not say()
+    orca = home / ".orca/agent-hooks"; orca.mkdir(parents=True); (orca / "claude-statusline.sh").write_text("#!/bin/sh\n# >>> kein hud wrapper >>>\n"); out = r.kein("doctor"); assert out.count("1.x에서 남은 것") == 4, out
+    (config / "skills/kein-legacy").mkdir(); out = r.kein("doctor"); assert out.count("1.x에서 남은 것") == 1 and "worker.md" in out  # 1.x를 쓰는 컴퓨터의 상태줄과 링크는 남은 것이 아니다
+    r.kein("open", "design", "x", "--name", "a"); (repo / "lead.md").write_text("L규칙"); assert not (r.hook("lead", session=r.member("a")["sessions"][-1], env={"KEIN_MEMBER": "a"}), "1.x에서" in r.notice)[1]
+
+
 def names_agree_everywhere(_):
     """플러그인의 이름을 바꿨을 때 옛 이름이 남거나, 가이드에서 스킬이 빠지는 것을 잡는다."""
     name, skills = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["name"], {p.parent.name for p in ROOT.glob("skills/*/SKILL.md")}
