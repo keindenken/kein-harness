@@ -112,8 +112,8 @@ for path in PLUGIN.rglob("*"):
             if re.search(word, text):
                 failures.append(f"{path.relative_to(REPO)} mentions {word}; the plugin must stand alone and carry nothing personal")
 marketplace = (REPO / ".claude-plugin" / "marketplace.json").read_text()
-if len(re.findall(r'"version"', marketplace)) != 2:
-    failures.append("marketplace.json must carry exactly two version fields (top level and kein) or bump-version misreads it")
+if '"version"' in marketplace:
+    failures.append("marketplace.json must carry no version: plugin.json's wins, and bump-version moves only that one")
 
 if failures:
     for failure in failures:

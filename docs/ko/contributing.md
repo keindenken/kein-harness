@@ -59,7 +59,7 @@ eval 런 디렉터리는 허브의 `../eval/`에 만들어지며 리포지토리
 
 | 명령 | 목적 |
 | :--- | :--- |
-| `bump-version` | `plugin.json`과 `marketplace.json`을 새 버전으로 함께 옮깁니다. 세 버전 필드가 이미 일치하지 않으면 거부하며, `check-spawn-guard`가 실패할 때와 `dev`가 아닌 브랜치에서 실행할 때도 거부합니다. |
+| `bump-version` | 플러그인 하나의 `plugin.json` 버전을 옮깁니다. 1.x 버전은 `plugin/`, 2.x 버전은 `plugin2/`에 적용합니다. 그 플러그인의 검사(`check-spawn-guard` 또는 `check-kein`)가 실패할 때와 `dev`가 아닌 브랜치에서 실행할 때는 거부합니다. |
 | `check-agents` | 렌더된 에이전트가 역할 라이브러리에서 드리프트했으면 실패합니다. |
 | `check-bg-shell-watch` | 백그라운드 셸 감시기에 합성 시작 및 Stop 페이로드를 주고, 그 알림이 움직이면 실패합니다. |
 | `check-cleanroom` | `ocs cleanroom`과 `ocs ask --confine`이 자신을 넓히는 것을 거부하고 프로파일로 시작하는지 검사합니다. macOS 전용이며 모델을 호출하지 않습니다. |
@@ -68,7 +68,7 @@ eval 런 디렉터리는 허브의 `../eval/`에 만들어지며 리포지토리
 | `check-eval-launch` | arm의 명령줄이 실행이 요청한 것만 정확히 담고 기본으로는 아무것도 담지 않음을 증명합니다. |
 | `check-eval-retire` | 끝난 eval 런이 비계를 버리고 모든 트랜스크립트를 남기는지 증명합니다. |
 | `check-execute-state` | execute 상태 머신이 도출할 수 있는 것을 도출하면서도 오래된 후보를 여전히 거부함을 증명합니다. |
-| `check-findings` | findings 검사기에 깨끗한 저장소와 위반별 저장소를 하나씩 주고, `kein-findings` 트리가 규칙을 지키지 않게 되면 실패합니다. 규칙은 `bin/`에 `findings`만 있고, 플러그인의 어느 파일도 `ocs`, `CLAUDE_PLUGIN_ROOT`, 개인 경로를 언급하지 않으며, `marketplace.json`에 `version` 필드가 정확히 둘 있다는 것입니다. |
+| `check-findings` | findings 검사기에 깨끗한 저장소와 위반별 저장소를 하나씩 주고, `kein-findings` 트리가 규칙을 지키지 않게 되면 실패합니다. 규칙은 `bin/`에 `findings`만 있고, 플러그인의 어느 파일도 `ocs`, `CLAUDE_PLUGIN_ROOT`, 개인 경로를 언급하지 않으며, `marketplace.json`에 `version` 필드가 없다는 것입니다. |
 | `check-flow` | ralplan이나 execute 런이 fsd 런에 합류하는 데 쓰는 flow-pointer 도우미가 명세대로 동작함을 증명합니다. |
 | `check-fsd-flow` | 자신의 포인터로 흐름에 합류했거나 손으로 고정된 ralplan 및 execute 런에 대해 fsd의 close, halt, resume, guard, attach, enter를 구동합니다. |
 | `check-fsd-hooks` | fsd의 단계 전환 훅에 픽스처 상태에 대한 합성 Stop, PreToolUse, PostToolUse JSON을 주고, 나열된 케이스가 더 이상 성립하지 않으면 실패합니다. |
@@ -125,6 +125,6 @@ dev/kein-dev check-findings                       # findings checker and kein-fi
 
 ## 릴리스
 
-버전은 `bump-version` 스킬로 올립니다. 스킬의 스크립트 `.claude/skills/bump-version/scripts/release.sh`가 릴리스 노트를 사이에 두고 두 단계로 실행됩니다. `prepare <new-version>`은 `dev/kein-dev bump-version <new-version>`을 실행하며, 그것이 `plugin/.claude-plugin/plugin.json`과 `.claude-plugin/marketplace.json`의 두 버전 필드를 함께 갱신합니다. 이 명령은 `dev`가 아닌 브랜치에서는 실행을 거부합니다. 이어서 `prepare`가 매니페스트를 `dev`에 `chore: <new-version>`으로 커밋하고, `publish <new-version>`이 `dev`를 push한 뒤 `origin/main`을 그 커밋으로 fast-forward하고, bump 커밋에 `v<new-version>` 태그를 달아 GitHub release를 만듭니다. `main`에 `dev`에 없는 커밋이 있으면 fast-forward가 거부되고, 스킬은 force-push하지 않고 멈춥니다. `kein-findings` 플러그인은 `plugin-findings/.claude-plugin/plugin.json`에 자체 버전을 가지며, `bump-version`은 이것을 건드리지 않습니다.
+버전은 `bump-version` 스킬로 올립니다. 스킬의 스크립트 `.claude/skills/bump-version/scripts/release.sh`가 릴리스 노트를 사이에 두고 두 단계로 실행됩니다. `prepare <new-version>`은 `dev/kein-dev bump-version <new-version>`을 실행하며, 그것이 1.x 버전이면 `plugin/`, 2.x 버전이면 `plugin2/`의 `plugin.json`을 갱신합니다. 버전은 이곳에만 적습니다. `.claude-plugin/marketplace.json`에 없는 플러그인이면 `prepare`가 거부합니다. 이 명령은 `dev`가 아닌 브랜치에서는 실행을 거부합니다. 이어서 `prepare`가 매니페스트를 `dev`에 `chore: <new-version>`으로 커밋하고, `publish <new-version>`이 `dev`를 push한 뒤 `origin/main`을 그 커밋으로 fast-forward하고, bump 커밋에 `v<new-version>` 태그를 달아 GitHub release를 만듭니다. `2.0.0-beta.2` 같은 버전은 prerelease로 표시합니다. `main`에 `dev`에 없는 커밋이 있으면 fast-forward가 거부되고, 스킬은 force-push하지 않고 멈춥니다. `kein-findings` 플러그인은 `plugin-findings/.claude-plugin/plugin.json`에 자체 버전을 가지며, `bump-version`은 이것을 건드리지 않습니다.
 
 마켓플레이스 설치는 버전 문자열이 움직인 뒤에만 새 커밋을 받습니다. [버전 함정](architecture.md#버전-함정)을 참고하십시오.

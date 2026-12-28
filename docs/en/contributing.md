@@ -59,7 +59,7 @@ Eval run directories are created in the hub's `../eval/`, which is outside the r
 
 | Command | Purpose |
 | :--- | :--- |
-| `bump-version` | Move `plugin.json` and `marketplace.json` to a new version together. Refuses unless the three version fields already agree, refuses when `check-spawn-guard` fails, and refuses on any branch but `dev`. |
+| `bump-version` | Move the version in one plugin's `plugin.json`: a 1.x version goes to `plugin/`, a 2.x version to `plugin2/`. Refuses when that plugin's check (`check-spawn-guard` or `check-kein`) fails, and on any branch but `dev`. |
 | `check-agents` | Fail when the rendered agents have drifted from the role library. |
 | `check-bg-shell-watch` | Feed the background-shell watcher synthetic start and Stop payloads and fail if its notices move. |
 | `check-cleanroom` | Check that `ocs cleanroom` and `ocs ask --confine` refuse what would widen them and launch with the profile. macOS only; no model is called. |
@@ -68,7 +68,7 @@ Eval run directories are created in the hub's `../eval/`, which is outside the r
 | `check-eval-launch` | Prove an arm's command line carries exactly what the run asked for and nothing by default. |
 | `check-eval-retire` | Prove a finished eval run drops its scaffolding and keeps every transcript. |
 | `check-execute-state` | Prove the execute state machine derives what it can and still refuses a stale candidate. |
-| `check-findings` | Feed the findings checker a clean store and one store per violation, and fail if the `kein-findings` tree stops holding to its rules: `bin/` holds only `findings`, no file in the plugin mentions `ocs`, `CLAUDE_PLUGIN_ROOT` or a personal path, and `marketplace.json` carries exactly two `version` fields. |
+| `check-findings` | Feed the findings checker a clean store and one store per violation, and fail if the `kein-findings` tree stops holding to its rules: `bin/` holds only `findings`, no file in the plugin mentions `ocs`, `CLAUDE_PLUGIN_ROOT` or a personal path, and `marketplace.json` carries no `version` field. |
 | `check-flow` | Prove the flow-pointer helper that a ralplan or execute run uses to join its fsd run behaves as specified. |
 | `check-fsd-flow` | Drive fsd's close, halt, resume, guard, attach and enter over ralplan and execute runs that joined the flow by their own pointer or were pinned by hand. |
 | `check-fsd-hooks` | Feed fsd's stage-transition hook synthetic Stop, PreToolUse and PostToolUse JSON against fixture states, and fail if a listed case stops holding. |
@@ -125,6 +125,6 @@ In this repository, an agent commits once a unit of work has been verified and d
 
 ## Releasing
 
-Raise the version with the `bump-version` skill. Its script `.claude/skills/bump-version/scripts/release.sh` runs in two steps around the release notes: `prepare <new-version>` runs `dev/kein-dev bump-version <new-version>`, which updates `plugin/.claude-plugin/plugin.json` and both version fields in `.claude-plugin/marketplace.json` together. The command refuses to run on any branch but `dev`. `prepare` then commits the manifests on `dev` as `chore: <new-version>`, and `publish <new-version>` pushes `dev`, fast-forwards `origin/main` to it, tags `v<new-version>` on the bump commit, and publishes a GitHub release. If `main` holds a commit `dev` lacks, the fast-forward is refused and the skill stops rather than force-pushing. The `kein-findings` plugin carries its own version in `plugin-findings/.claude-plugin/plugin.json`, which `bump-version` does not touch.
+Raise the version with the `bump-version` skill. Its script `.claude/skills/bump-version/scripts/release.sh` runs in two steps around the release notes: `prepare <new-version>` runs `dev/kein-dev bump-version <new-version>`, which updates the `plugin.json` of `plugin/` for a 1.x version or `plugin2/` for a 2.x version, the only place a version is written. `prepare` refuses a plugin that `.claude-plugin/marketplace.json` does not list. The command refuses to run on any branch but `dev`. `prepare` then commits the manifest on `dev` as `chore: <new-version>`, and `publish <new-version>` pushes `dev`, fast-forwards `origin/main` to it, tags `v<new-version>` on the bump commit, and publishes a GitHub release, marked as a prerelease for a version such as `2.0.0-beta.2`. If `main` holds a commit `dev` lacks, the fast-forward is refused and the skill stops rather than force-pushing. The `kein-findings` plugin carries its own version in `plugin-findings/.claude-plugin/plugin.json`, which `bump-version` does not touch.
 
 Marketplace installs only receive new commits once the version string has moved. See [The version trap](architecture.md#the-version-trap).

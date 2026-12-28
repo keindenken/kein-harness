@@ -1,23 +1,20 @@
 #!/usr/bin/env sh
 # The mechanical half of a release, in two steps around the release notes the agent writes:
-#   release.sh prepare <version>  fetch, refuse unless dev holds origin/main and origin/dev, move the manifests (dev/kein-dev bump-version), commit `chore: <version>`, and print the notes path and the range to read
+#   release.sh prepare <version>  fetch, refuse unless dev holds origin/main and origin/dev and the marketplace lists the plugin, move its version (dev/kein-dev bump-version), commit `chore: <version>`, and print the notes path and the range to read
 #   release.sh publish <version>  refuse unless HEAD is that bump commit, the notes file is non-empty, gh is signed in and dev still holds both remote refs; then push dev, main and the tag in one atomic push, publish the GitHub release, and fast-forward every local main checkout
 # `publish` can be run again after a failure: each step it already did is skipped. Nothing here forces a push.
 set -eu
 
 die() { printf 'release: %s\n' "$*" >&2; exit 1; }
 
-[ $# -eq 2 ] || die "usage: release.sh prepare|publish <X.Y.Z>"
+[ $# -eq 2 ] || die "usage: release.sh prepare|publish <X.Y.Z[-beta.N]>"
 step=$1
 version=$2
-# Three numeric fields and nothing else: the version becomes a tag name and a sed pattern, and a bad one would fail only after the pushes.
-case "$version" in
-  *[!0-9.]* | .* | *. | *..*) die "$version is not X.Y.Z" ;;
-esac
-[ "$(printf '%s' "$version" | tr -cd . | wc -c | tr -d ' ')" = 2 ] || die "$version is not X.Y.Z"
-
 root=$(git rev-parse --show-toplevel)
 cd "$root"
+# Refuses a version that is malformed or belongs to no plugin.
+plugin=$(./dev/kein-dev bump-version --plugin "$version")
+manifest="$plugin/.claude-plugin/plugin.json"
 notes="$root/.agents/kein/runs/release-notes-$version.md"
 subject="chore: $version"
 tag="v$version"
@@ -31,18 +28,20 @@ ancestry() {
 case "$step" in
   prepare)
     ancestry
-    [ -z "$(git status --porcelain -- plugin/.claude-plugin/plugin.json .claude-plugin/marketplace.json)" ] || die "the manifests have uncommitted changes; if an earlier prepare stopped after moving them, commit them as '$subject' or restore them with git checkout -- plugin/.claude-plugin/plugin.json .claude-plugin/marketplace.json"
-    previous=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || git log --grep '^chore: [0-9]' -1 --format=%H)
-    [ -n "$previous" ] || die "no v* tag and no earlier chore: <version> commit; ask where the range starts"
+    [ -z "$(git status --porcelain -- "$manifest")" ] || die "$manifest has uncommitted changes; if an earlier prepare stopped after moving it, commit it as '$subject' or restore it with git checkout -- $manifest"
+    grep -q "\"source\": \"./$plugin\"" .claude-plugin/marketplace.json || die "marketplace.json does not list ./$plugin, so nobody could install this release; ask the user for the entry first"
+    # Both majors are tagged v<version> on one branch, so the range starts at the last tag of this one.
+    previous=$(git describe --tags --abbrev=0 --match "v${version%%.*}.*" 2>/dev/null || true)
     ./dev/kein-dev bump-version "$version"
     # RELEASE_TRAILER carries the committing agent's attribution line, which names a model and so does not belong in this file.
     if [ -n "${RELEASE_TRAILER:-}" ]; then
-      git commit -q -m "$subject" -m "$RELEASE_TRAILER" -- plugin/.claude-plugin/plugin.json .claude-plugin/marketplace.json
+      git commit -q -m "$subject" -m "$RELEASE_TRAILER" -- "$manifest"
     else
-      git commit -q -m "$subject" -- plugin/.claude-plugin/plugin.json .claude-plugin/marketplace.json
+      git commit -q -m "$subject" -- "$manifest"
     fi
     printf 'committed: %s %s\n' "$(git rev-parse --short HEAD)" "$subject"
-    printf 'range: %s..HEAD\n' "$previous"
+    if [ -n "$previous" ]; then printf 'range: %s..HEAD\n' "$previous"; else printf 'range: none, the first release of %s.x\n' "${version%%.*}"; fi
+    printf 'plugin: %s/\n' "$plugin"
     printf 'notes: %s\n' "$notes"
     ;;
   publish)
@@ -68,7 +67,8 @@ case "$step" in
     if gh release view "$tag" >/dev/null 2>&1; then
       printf 'release: %s already exists on GitHub; not created again\n' "$tag"
     else
-      gh release create "$tag" --title "$tag" --notes-file "$notes" || die "the refs are pushed but gh release create failed; run publish again"
+      case "$version" in *-*) pre=--prerelease ;; *) pre= ;; esac
+      gh release create "$tag" --title "$tag" --notes-file "$notes" $pre || die "the refs are pushed but gh release create failed; run publish again"
     fi
     # Pushing dev:main moves only the remote ref, and an agent that starts in a stale main checkout reads a stale AGENTS.md. A checkout that cannot move is reported, not fatal: the release is already done.
     git worktree list --porcelain | awk '/^worktree /{path=substr($0,10)} /^branch refs\/heads\/main$/{print path}' | while IFS= read -r path; do
