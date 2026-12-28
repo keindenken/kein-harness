@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-#: plugin2의 kein 명령과 훅을 임시 저장소에서 실행하고, 글과 코드의 분량을 출력한다.
+#: 2.0(plugins/kein)의 kein 명령과 훅을 임시 저장소에서 실행하고, 글과 코드의 분량을 출력한다.
 """막아야 할 상황이 막히는지와 정상 상황이 막히지 않는지를 함께 확인한다. 케이스는 서로 독립된 임시 저장소에서 동시에 실행한다."""
 import json, os, re, subprocess, sys, tempfile, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-ROOT = Path(os.environ.get("KEIN_BETA_ROOT") or Path(os.environ["KEIN_REPO_ROOT"]) / "plugin2")
+ROOT = Path(os.environ.get("KEIN_CHECK_ROOT") or Path(os.environ["KEIN_REPO_ROOT"]) / "plugins/kein")
 ENV = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "GIT_", "ORCA", "KEIN_"))}
 ENV.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 FAKE = """#!/usr/bin/env python3
@@ -242,7 +242,7 @@ def prompts_reach_the_right_agents(r):
     text = r.hook("lead"); assert text.index("# Lead") < text.index("오너 규칙") < text.index("프로젝트 규칙") and "for:" not in text and "역할:" not in text
     (r.path / "src/deep").mkdir(); assert "프로젝트 규칙" in r.hook("lead", env={"CLAUDE_PROJECT_DIR": str(r.path / "src/deep")})  # 하위 폴더에서 시작한 세션
     assert r.hook("lead", entry="sdk-cli") is None
-    assert "# 서브에이전트" in r.hook("subagent", agent_type="kein-beta:implementer") and r.hook("subagent", agent_type="kein-beta:reviewer") == ""
+    assert "# 서브에이전트" in r.hook("subagent", agent_type="kein:implementer") and r.hook("subagent", agent_type="kein:reviewer") == ""
     outside = r.path.parent / "plain"; outside.mkdir(); assert "# Lead" in r.hook("lead", cwd=str(outside), env={"CLAUDE_PROJECT_DIR": str(outside)})
 
 
@@ -434,7 +434,7 @@ def the_shell_launcher_follows_updates(r):
     old, new = r.path.parent / "1", r.path.parent / "2"
     for folder, text in ((old, "옛"), (new, "새")): (folder / "bin").mkdir(parents=True); (folder / "bin/kein").write_text(f"print('{text} 버전')")
     (home / "plugins").mkdir(parents=True); index = home / "plugins/installed_plugins.json"
-    index.write_text(json.dumps({"plugins": {"kein-beta@any": [{"installPath": str(old), "lastUpdated": "2026-01-01"}, {"installPath": str(new), "lastUpdated": "2026-02-01"}], "kein@any": [{"installPath": "/x"}]}})); assert run().stdout == "새 버전\n"
+    index.write_text(json.dumps({"plugins": {"kein@any": [{"installPath": str(old), "lastUpdated": "2026-01-01"}, {"installPath": str(new), "lastUpdated": "2026-02-01"}], "kein-legacy@any": [{"installPath": "/x"}]}})); assert run().stdout == "새 버전\n"
     index.unlink(); launcher.write_text(launcher.read_text().replace('SOURCE = ""', f'SOURCE = "{ROOT}"')); assert "--goal" in run().stdout
 
 
@@ -497,7 +497,7 @@ def every_agent_names_its_model(_):
     """모델을 적지 않으면 lead의 모델을 따라가, 같은 일이 세션마다 다른 모델로 돈다. 스킬이 부르는 에이전트는 이름으로 부른다."""
     for path in ROOT.glob("agents/*.md"):
         head = path.read_text().split("---")[1]; assert re.search(r"(?m)^model: \w", head) and re.search(r"(?m)^effort: \w", head), path
-    called = "".join(p.read_text() for p in ROOT.glob("skills/*/SKILL.md")); assert "kein-beta:plan-reviewer" in called and "kein-beta:reviewer" in called
+    called = "".join(p.read_text() for p in ROOT.glob("skills/*/SKILL.md")); assert "kein:plan-reviewer" in called and "kein:reviewer" in called
 
 
 def names_agree_everywhere(_):

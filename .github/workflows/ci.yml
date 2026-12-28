@@ -17,8 +17,10 @@ jobs:
         with:
           node-version: 22
       - run: npm install -g @anthropic-ai/claude-code
-      - run: claude plugin validate plugin
-      - run: claude plugin validate plugin-findings
+      - run: claude plugin validate .
+      - run: claude plugin validate plugins/kein
+      - run: claude plugin validate plugins/kein-legacy
+      - run: claude plugin validate plugins/kein-findings
 
   checks:
     runs-on: ${{ matrix.os }}
@@ -35,6 +37,7 @@ jobs:
           - check-fsd-flow
           - check-fsd-hooks
           - check-git-guard
+          - check-kein
           - check-lane-guard
           - check-paralplan-state
           - check-prompt-layers

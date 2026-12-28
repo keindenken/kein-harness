@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 #: Feed the waiver lock the typed lines that open it and the Bash calls it must refuse, and fail if either side moved.
 #
-# The lock is two hooks in one file: `arm` on UserPromptSubmit writes a one-shot token when the user types `/kein:cancel --complete ...`, and `guard` on PreToolUse Bash refuses a command that carries the waiver flag unless that token is there. Both halves are driven here from synthetic hook input with KEIN_STATE_ROOT pinned to a scratch directory, because the hooks only load at session start and a live probe cannot run inside the session that edits them.
+# The lock is two hooks in one file: `arm` on UserPromptSubmit writes a one-shot token when the user types `/kein-legacy:cancel --complete ...`, and `guard` on PreToolUse Bash refuses a command that carries the waiver flag unless that token is there. Both halves are driven here from synthetic hook input with KEIN_STATE_ROOT pinned to a scratch directory, because the hooks only load at session start and a live probe cannot run inside the session that edits them.
 # The flag text is spelled through $FLAG below so that a session which already has the guard loaded can still read and run this file.
 set -eu
 
@@ -36,7 +36,7 @@ else:
     p["tool_input"] = {"command": text}
 if who == "sub":
     p["agent_id"] = "a1"
-    p["agent_type"] = "kein:executor"
+    p["agent_type"] = "kein-legacy:executor"
 print(json.dumps(p))' "$@"
 }
 
@@ -71,13 +71,13 @@ PATHLESS="ocs state execute close $FLAG \"r\""
 REVIEW="ocs state ralplan approve s.json $RFLAG \"r\""
 fresh
 refuse "a review waiver with no token"              s1 p1 lead "$REVIEW"
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 allow "a review waiver in the armed turn"           s1 p1 lead "$REVIEW"
 no_token "after the allowed review waiver" s1
 refuse "a second review waiver"                     s1 p1 lead "$REVIEW"
 refuse "an audit waiver after the review waiver spent the token" s1 p1 lead "$CLOSE"
 fresh
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 refuse "a subagent's review waiver"                 s1 p1 sub "$REVIEW"
 need_token "after the subagent's review waiver" s1
 allow "the lead's audit waiver after the subagent's review waiver" s1 p1 lead "$CLOSE"
@@ -92,14 +92,14 @@ refuse "a pathless close with no token"             s1 p1 lead "$PATHLESS"
 
 # The pathless spelling opens once, like the others, and then shuts.
 fresh
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 allow "a pathless close in the armed turn"          s1 p1 lead "$PATHLESS"
 no_token "after the allowed pathless close" s1
 refuse "a second pathless close"                    s1 p1 lead "$PATHLESS"
 
 # The typed line opens one call, once.
 fresh
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 need_token "after arm" s1
 allow "the lead's call in the armed turn"           s1 p1 lead "$CLOSE"
 no_token "after the allowed call" s1
@@ -107,24 +107,24 @@ refuse "a second identical call"                    s1 p1 lead "$CLOSE"
 
 # Each spelling passes when armed.
 fresh
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 allow "a direct state.py call when armed"           s1 p1 lead "$DIRECT"
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 allow "the --flag=value spelling when armed"        s1 p1 lead "$EQUALS"
 
 # Time cap.
 fresh
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 backdate s1 660
 refuse "a call 11 minutes after arm"                s1 p1 lead "$CLOSE"
 fresh
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 backdate s1 540
 allow "a call 9 minutes after arm"                  s1 p1 lead "$CLOSE"
 
 # Another session.
 fresh
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 before=$(cat "$TOKENS/s1.json")
 refuse "a call from another session"                s2 p1 lead "$CLOSE"
 need_token "after the other session's refusal" s1
@@ -135,28 +135,28 @@ refuse "a token whose session_id is another session's" s2 p1 lead "$CLOSE"
 
 # A token dated ahead of the clock: past a minute it is refused, within it the clock skew is allowed.
 fresh
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 backdate s1 -120
 refuse "a token dated 2 minutes ahead"              s1 p1 lead "$CLOSE"
 fresh
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 backdate s1 -30
 allow "a token dated 30 seconds ahead"              s1 p1 lead "$CLOSE"
 
 # Turn binding.
 fresh
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 refuse "a call in another turn (p2)"                s1 p2 lead "$CLOSE"
 fresh
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 allow "a call with no prompt_id (time cap only)"    s1 - lead "$CLOSE"
 fresh
-arm s1 - "/kein:cancel --complete done"
+arm s1 - "/kein-legacy:cancel --complete done"
 allow "a call in any turn when the token has no prompt_id" s1 p9 lead "$CLOSE"
 
 # A subagent is refused and the token survives it.
 fresh
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 before=$(cat "$TOKENS/s1.json")
 refuse "a subagent's call"                          s1 p1 sub "$CLOSE"
 need_token "after the subagent's refusal" s1
@@ -169,30 +169,30 @@ refuse "a subagent's call with no token"            s1 p1 sub "$CLOSE"
 fresh
 lead_text=$(payload guard s1 p1 lead "$CLOSE" | python3 "$HOOK" guard 2>&1 >/dev/null || true)
 worker_text=$(payload guard s1 p1 sub "$CLOSE" | python3 "$HOOK" guard 2>&1 >/dev/null || true)
-case $lead_text in *"/kein:cancel --complete <reason>"*"Ask the user to type"*) ;; *) fail "the lead's refusal does not tell it to ask the user for the typed line: $lead_text" ;; esac
+case $lead_text in *"/kein-legacy:cancel --complete <reason>"*"Ask the user to type"*) ;; *) fail "the lead's refusal does not tell it to ask the user for the typed line: $lead_text" ;; esac
 case $worker_text in *"a worker does not close or approve runs"*"Report to the lead"*) ;; *) fail "the worker's refusal does not tell it to report to the lead: $worker_text" ;; esac
 case $worker_text in *"Ask the user"*) fail "the worker's refusal tells it to ask the user: $worker_text" ;; esac
 case $lead_text in *"worker"*) fail "the lead's refusal mentions a worker: $lead_text" ;; esac
 
 # Lines that must arm nothing, and leave no directory behind.
 for line in \
-  "/kein:cancel" \
-  "/kein:cancel tidy up" \
-  "/kein:cancelled --complete x" \
-  "/kein:cancel-foo --complete x" \
-  "/kein:cancel --completed x" \
-  "/kein:cancel --complete-all x" \
-  "/kein:cancel --complete=x" \
-  "/kein:cancel done --complete" \
-  "/kein:cancel abandon, do not --complete it" \
-  "/kein:cancel x
+  "/kein-legacy:cancel" \
+  "/kein-legacy:cancel tidy up" \
+  "/kein-legacy:cancelled --complete x" \
+  "/kein-legacy:cancel-foo --complete x" \
+  "/kein-legacy:cancel --completed x" \
+  "/kein-legacy:cancel --complete-all x" \
+  "/kein-legacy:cancel --complete=x" \
+  "/kein-legacy:cancel done --complete" \
+  "/kein-legacy:cancel abandon, do not --complete it" \
+  "/kein-legacy:cancel x
 
 notes: --complete" \
-  "/kein:cancel
+  "/kein-legacy:cancel
 --complete on the next line" \
-  "please /kein:cancel --complete x" \
+  "please /kein-legacy:cancel --complete x" \
   "/cancel --complete x" \
-  "/kein:execute --complete x" \
+  "/kein-legacy:execute --complete x" \
   "hello"
 do
   fresh
@@ -203,13 +203,13 @@ done
 
 # Lines that arm.
 for line in \
-  "/kein:cancel --complete x" \
-  "/kein:cancel --complete" \
-  "  /kein:cancel --complete spaced" \
+  "/kein-legacy:cancel --complete x" \
+  "/kein-legacy:cancel --complete" \
+  "  /kein-legacy:cancel --complete spaced" \
   "
-  /kein:cancel --complete after newlines" \
-  "/kein:cancel	--complete after a tab" \
-  "/kein:cancel --complete why it ended"
+  /kein-legacy:cancel --complete after newlines" \
+  "/kein-legacy:cancel	--complete after a tab" \
+  "/kein-legacy:cancel --complete why it ended"
 do
   fresh
   arm s1 p1 "$line"
@@ -235,7 +235,7 @@ mkdir -p "$TOKENS"
 printf '{"prompt_id": "p1"}' >"$TOKENS/s1.json"
 refuse "a token with no session_id or created_at"  s1 p1 lead "$CLOSE"
 fresh
-arm s1 p1 "/kein:cancel --complete done"
+arm s1 p1 "/kein-legacy:cancel --complete done"
 refuse "a payload with no session_id"               - p1 lead "$CLOSE"
 need_token "after the payload with no session_id" s1
 refuse "a payload whose session_id is not filename-safe" "../s1" p1 lead "$CLOSE"
@@ -244,9 +244,9 @@ if printf '[1, 2]' | python3 "$HOOK" guard 2>/dev/null; then :; else fail "a non
 fresh
 printf 'not json' | python3 "$HOOK" arm >"$tmp/out" 2>/dev/null || fail "arm exited non-zero on a non-JSON payload"
 [ ! -s "$tmp/out" ] || fail "arm printed on a non-JSON payload"
-arm - p1 "/kein:cancel --complete x"
-arm "../s1" p1 "/kein:cancel --complete x"
-arm "a/b" p1 "/kein:cancel --complete x"
+arm - p1 "/kein-legacy:cancel --complete x"
+arm "../s1" p1 "/kein-legacy:cancel --complete x"
+arm "a/b" p1 "/kein-legacy:cancel --complete x"
 [ ! -e "$KEIN_STATE_ROOT/.agents" ] || fail "arm wrote state for a missing or unsafe session_id"
 printf '{"session_id": "s1", "prompt": 7}' | python3 "$HOOK" arm >/dev/null 2>&1 || fail "arm exited non-zero on a non-string prompt"
 

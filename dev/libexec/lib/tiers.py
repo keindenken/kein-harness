@@ -1,4 +1,4 @@
-"""Reader for `plugin/libexec/lib/tiers.sh`, the one source for the tier-to-model and tier-to-effort mapping and for the auto-compact window of Claude roles.
+"""Reader for `plugins/kein-legacy/libexec/lib/tiers.sh`, the one source for the tier-to-model and tier-to-effort mapping and for the auto-compact window of Claude roles.
 
 The shell scripts source that file; this is the only Python reader, and it is strict so the file cannot grow logic the renderer does not see.
 A line is a comment, blank, or `NAME='value'` with no `$` or backtick in the value; anything else is refused with the line and its number.

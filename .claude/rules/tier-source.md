@@ -1,14 +1,14 @@
 ---
 paths:
-  - plugin/libexec/lib/tiers.sh
+  - plugins/kein-legacy/libexec/lib/tiers.sh
 ---
 
 # Prose that restates the tier source
 
 When you change a value in this file, change every page below that restates it in the same commit. No check compares prose with this file, so this list is the only way to find them.
 
-- `plugin/skills/guide/references/dispatch.md` restates the Claude and Codex model of each tier, the tier a call with no role runs at, the Codex effort of each tier, the effort of an explicit `--model`, the Claude effort of each tier and the per-role overrides.
-- `plugin/skills/guide/references/models.md` restates the tier of `gpt-6.2-sol` and `gpt-6.1-terra` and the effort the tier runs each of them at.
+- `plugins/kein-legacy/skills/guide/references/dispatch.md` restates the Claude and Codex model of each tier, the tier a call with no role runs at, the Codex effort of each tier, the effort of an explicit `--model`, the Claude effort of each tier and the per-role overrides.
+- `plugins/kein-legacy/skills/guide/references/models.md` restates the tier of `gpt-6.2-sol` and `gpt-6.1-terra` and the effort the tier runs each of them at.
 - `docs/{en,ko}/guides/cross-vendor.md` restates the tier table of Claude, Codex and Antigravity models, the tier a call with no role runs at, the Codex effort of each tier, the effort of an explicit `--model`, the Claude effort of each tier and the per-role overrides.
 - `docs/{en,ko}/reference/agents.md` restates the same tier table, the tier a call with no role runs at, the Codex effort of each tier, the effort of an explicit `--model`, the Claude effort of each tier, the per-role overrides, the Claude auto-compact window and the Antigravity note.
 - `docs/{en,ko}/reference/cli.md` restates the tier a call with no role runs at in the `--agent` rows, and the Codex effort of each tier and the effort of an explicit `--model` in the `--effort` and `--model` rows of `ocs ask` and `ocs team`.

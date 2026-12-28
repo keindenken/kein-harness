@@ -16,7 +16,7 @@
 | 종료 | 한 번 답하고 끝남 | 워커가 끝날 때까지 블록됨(기본 3600초) |
 | 출력 | 응답을 그대로 출력 | 워커가 쓰는 보고서 파일. 명령이 그 경로를 출력 |
 
-`/kein:guide` 스킬(`/kein:guide dispatch`와 `/kein:guide model`)은 이 선택, 플래그, 함정을 세션 앞에 보여 줍니다.
+`/kein-legacy:guide` 스킬(`/kein-legacy:guide dispatch`와 `/kein-legacy:guide model`)은 이 선택, 플래그, 함정을 세션 앞에 보여 줍니다.
 
 `--agent`가 없으면 두 명령 모두 사용자의 워커 레이어와 작업만 벤더의 일반 에이전트에게, `deep` 티어의 모델로 보냅니다.
 
@@ -40,7 +40,7 @@ ocs ask antigravity --agent critic --task-file brief.md
 
 `ocs ask codex`는 `codex exec`를 현재 디렉터리에서, 읽기 전용 샌드박스를 쓰는 임시 세션으로 실행합니다. 홈은 상속된 것이 아니라 사용자의 일반 Codex 홈(`~/.codex` 또는 `KEIN_CODEX_HOME`)에 고정해 실행하는데, 단발 조언 호출이 튜닝된 리드 설정을 가져와서는 안 되기 때문입니다. 또한 홈의 플러그인, 앱, `config.toml`이 선언한 모든 MCP 서버, 메모리, 알리미를 끕니다. 홈을 있는 그대로 두고 시작하려면 `KEIN_CODEX_VANILLA=off`를 설정하세요. 그래도 두 가지는 워커에 닿습니다. 홈의 `hooks.json`과 `AGENTS.md`이며, `AGENTS.md`는 저장소의 것과 병합됩니다.
 
-읽기 전용 샌드박스는 읽기가 아니라 쓰기를 제한하므로, 레인은 사용자가 읽을 수 있는 파일을 모두 읽을 수 있습니다. macOS에서 `--confine`은 읽기를 저장소로 제한하고, `--allow <path>`는 경로를 하나 더합니다. 저장소의 컨텍스트도 보면 안 되는 세션에는 `/kein:cleanroom`을 쓰세요.
+읽기 전용 샌드박스는 읽기가 아니라 쓰기를 제한하므로, 레인은 사용자가 읽을 수 있는 파일을 모두 읽을 수 있습니다. macOS에서 `--confine`은 읽기를 저장소로 제한하고, `--allow <path>`는 경로를 하나 더합니다. 저장소의 컨텍스트도 보면 안 되는 세션에는 `/kein-legacy:cleanroom`을 쓰세요.
 
 ### Antigravity
 
@@ -104,7 +104,7 @@ ocs team close <run-dir>
 | `standard` | `sonnet` | `gpt-6.1-terra` | `gemini-3.8-flash-medium` |
 | `fast` | `haiku` | `gpt-6-luna` | `gemini-3.8-flash-low` |
 
-이 이름들과 위의 effort는 이 버전의 하네스 스크립트가 쓰는 것이며, 파일 하나 `plugin/libexec/lib/tiers.sh`에 있습니다. Claude 서브에이전트는 `deep`이 `medium`, `standard`가 `high`, `fast`가 `medium`으로 실행되고, `analyst`, `architect`, `code-reviewer`, `critic`은 `high`로 실행됩니다. 이 역할별 예외도 역할의 frontmatter가 아니라 그 파일에 있습니다. 한 번의 호출에서 바꾸려면 `--model`과 `--effort`를 쓰세요.
+이 이름들과 위의 effort는 이 버전의 하네스 스크립트가 쓰는 것이며, 파일 하나 `plugins/kein-legacy/libexec/lib/tiers.sh`에 있습니다. Claude 서브에이전트는 `deep`이 `medium`, `standard`가 `high`, `fast`가 `medium`으로 실행되고, `analyst`, `architect`, `code-reviewer`, `critic`은 `high`로 실행됩니다. 이 역할별 예외도 역할의 frontmatter가 아니라 그 파일에 있습니다. 한 번의 호출에서 바꾸려면 `--model`과 `--effort`를 쓰세요.
 
 ## 스킬의 레인을 다른 벤더로 옮기기
 

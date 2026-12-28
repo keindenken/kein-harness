@@ -97,4 +97,4 @@ argument-hint: "<the skill to sharpen, and optionally the phrase in question>"
 
 ## 대상은 이 리포의 스킬이다
 
-바깥 프로젝트의 프롬프트에는 안 쓴다. 케이스도 러너도 그레이더도 전부 `dev/`에 있고, `dev/`는 이 리포를 개발하는 사람의 것이지 플러그인을 설치한 사람의 것이 아니다. 그래서 이 스킬은 `plugin/`이 아니라 `.claude/skills/`에 산다.
+바깥 프로젝트의 프롬프트에는 안 쓴다. 케이스도 러너도 그레이더도 전부 `dev/`에 있고, `dev/`는 이 리포를 개발하는 사람의 것이지 플러그인을 설치한 사람의 것이 아니다. 그래서 이 스킬은 `plugins/kein-legacy/`이 아니라 `.claude/skills/`에 산다.

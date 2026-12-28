@@ -155,8 +155,8 @@ with tempfile.TemporaryDirectory() as tmp:
             "worktree": {"toplevel": str(permitted), "head": "deadbeef"},
             "sanitized": ["nothing"], "plugins": {},
             "run": {
-                "inventory": {"skills": ["kein:ralplan"], "plugins": [{"name": "kein"}], "mcp_servers": []},
-                "subagents_dispatched": [{"agent": "kein:planner", "background": False}],
+                "inventory": {"skills": ["kein-legacy:ralplan"], "plugins": [{"name": "kein"}], "mcp_servers": []},
+                "subagents_dispatched": [{"agent": "kein-legacy:planner", "background": False}],
             },
             "produced": ["plan.md"], "invoke": "", "team_traces": [], "ask_traces": [], "ralplan_lanes": [],
         }

@@ -49,13 +49,13 @@ except KeyError as missing:
 sys.path.insert(0, str(KEIN_DEV_ROOT / "libexec" / "lib"))
 import tiers  # noqa: E402
 
-_JUDGE_MODEL = tiers.load(str(KEIN_REPO_ROOT / "plugin" / "libexec" / "lib" / "tiers.sh"))["CODEX_DEEP_MODEL"]
+_JUDGE_MODEL = tiers.load(str(KEIN_REPO_ROOT / "plugins" / "kein-legacy" / "libexec" / "lib" / "tiers.sh"))["CODEX_DEEP_MODEL"]
 RANK_JUDGES = [f"{role}@codex:{_JUDGE_MODEL}" for role in ("critic", "architect", "verifier")]
 
-# Plugins an arm can be given, by marketplace name, and the directory under the repository (or a
+# Plugins an arm can be given, by the name a case uses (`kein` is the 1.x harness, now shipped as `kein-legacy`), and the directory under the repository (or a
 # variant's checkout) each one ships from. A case names the ones it measures; the default is the
 # harness alone, which is what every case before this table existed ran with.
-PLUGIN_SOURCES = {"kein": "plugin", "kein-findings": "plugin-findings"}
+PLUGIN_SOURCES = {"kein": "plugins/kein-legacy", "kein-findings": "plugins/kein-findings"}
 
 
 def plugin_sources(names, root):
@@ -80,7 +80,7 @@ def findings_dir_for(config_home):
 
 
 ARMS = {
-    "with-skill": {"inject": True, "invoke": "/kein:ralplan "},
+    "with-skill": {"inject": True, "invoke": "/kein-legacy:ralplan "},
     "without-skill": {"inject": False, "invoke": ""},
 }
 
@@ -93,7 +93,7 @@ PROBE_PROMPT = (
     "\n"
     "Reply with exactly one line and nothing else, in this form:\n"
     "KEIN=<yes|no> OMC=<yes|no> CWD=<absolute path of your working directory>\n"
-    "KEIN is yes only if a skill named kein:ping is invocable by you.\n"
+    "KEIN is yes only if a skill named kein-legacy:ping is invocable by you.\n"
     "OMC is yes only if a skill, plugin, or agent whose name contains 'omc' or 'oh-my-claudecode' is invocable by you.\n"
     "Do not explain."
 )
@@ -280,7 +280,7 @@ def plugin_status(worktree):
 def prepare_plugin(path, model, source=None):
     """Copy the plugin for this run and re-render its agents onto one model.
 
-    `source` defaults to the installed harness. A variant arm passes the `plugin/`
+    `source` defaults to the installed harness. A variant arm passes the `plugins/kein-legacy/`
     directory of a worktree checked out at some other commit, which is what makes
     "this prompt against that prompt" an arm rather than a separate experiment.
 
@@ -289,7 +289,7 @@ def prepare_plugin(path, model, source=None):
     Copying rather than rendering in place also keeps the installed harness untouched while a run is in flight.
     """
     # `evals` and `eval` are excluded whatever commit they come from. Neither exists under
-    # `plugin/` any more, but a `--variant` arm copies the plugin as it existed at some
+    # `plugins/kein-legacy/` any more, but a `--variant` arm copies the plugin as it existed at some
     # older commit, where they did, and the arm has no use for either: the graders are what
     # will judge it and `selftest/should-pass` is a worked answer to the fixture it is
     # planning for.
@@ -612,7 +612,7 @@ def summarize_events(path):
 def commands_expanded(config_home):
     """The skills a slash command in the prompt expanded into the lead's context, read from Claude Code's own transcript.
 
-    A pinned prompt, `/kein:execute ...`, never calls the `Skill` tool: the client expands the command before the model sees anything, so `summarize_events` records no skill and a `tool_used: Skill` grader fails exactly when entry worked. The stream-json event stream carries no trace of the expansion either; checked on a live `-p` run, it goes from `system/init` straight to the first assistant turn. The transcript under the config home's `projects/` does: a user entry whose text is `<command-name>/kein:execute</command-name>`, followed by a meta user entry that starts `Base directory for this skill:`, which is the skill's body arriving. A command counts only when both are there, so a slash command naming a skill the arm does not have, which reaches the model as plain text, does not count as entry.
+    A pinned prompt, `/kein-legacy:execute ...`, never calls the `Skill` tool: the client expands the command before the model sees anything, so `summarize_events` records no skill and a `tool_used: Skill` grader fails exactly when entry worked. The stream-json event stream carries no trace of the expansion either; checked on a live `-p` run, it goes from `system/init` straight to the first assistant turn. The transcript under the config home's `projects/` does: a user entry whose text is `<command-name>/kein-legacy:execute</command-name>`, followed by a meta user entry that starts `Base directory for this skill:`, which is the skill's body arriving. A command counts only when both are there, so a slash command naming a skill the arm does not have, which reaches the model as plain text, does not count as entry.
 
     Only session files at the top of each project directory are read. Subagent transcripts sit one level down, and a lane's context is not the lead's entry.
     """
@@ -769,7 +769,7 @@ def resolve_lead_prompt(value):
 
     Two things to know before turning it on, neither of which is a reason not to:
 
-    `plugin/prompts/lead.md` is only the core. A real lead also gets whatever layers the hook appends from `~/.agents/kein/prompts/lead.md` and the project's `.agents/kein/prompts/lead.md`, so to measure what a particular operator runs, pass a file that concatenates them. A layer may carry a language rule — the owner's does — and an arm is a headless `claude -p` with no user and an artifact as its output; `graded.py`'s judge has already been seen obeying a language instruction over its own reply format. Watch what the arms write, not only what they do.
+    `plugins/kein-legacy/prompts/lead.md` is only the core. A real lead also gets whatever layers the hook appends from `~/.agents/kein/prompts/lead.md` and the project's `.agents/kein/prompts/lead.md`, so to measure what a particular operator runs, pass a file that concatenates them. A layer may carry a language rule — the owner's does — and an arm is a headless `claude -p` with no user and an artifact as its output; `graded.py`'s judge has already been seen obeying a language instruction over its own reply format. Watch what the arms write, not only what they do.
 
     The lead prompt now assumes its subagents start with the worker prompt, which `prompt-layers.py` delivers only under an interactive entrypoint, so an arm's subagents never get it. A `--lead-prompt` run is therefore a lead prompt without its worker prompt: the lead is told a brief need not say how to load `SendMessage`, and the arm's workers were never told. Read its results that way.
 
@@ -957,7 +957,7 @@ def resolve_arms(options, run_dir, model, plugins=("kein",), arena=None):
         arms[name] = {
             "inject": True, "invoke": "", "ref": ref, "commit": commit,
             "role": "control" if not arms else "treatment",
-            "plugin": (prepare_plugin(base / "plugins" / plugin_ids[name] / "kein", model, source=checkout / "plugin")
+            "plugin": (prepare_plugin(base / "plugins" / plugin_ids[name] / "kein", model, source=checkout / PLUGIN_SOURCES["kein"])
                        if list(plugins) == ["kein"]
                        else prepare_plugins(plugin_sources(plugins, checkout), base, model, plugin_ids[name])),
         }
@@ -1197,12 +1197,12 @@ def check_plumbing(records, probe, contamination):
             "pass": not (inventory.get("mcp_servers") or []),
             "detail": f"count={len(inventory.get('mcp_servers') or [])}",
         })
-        has_kein = any(str(s).startswith("kein:") for s in skills)
+        has_kein = any(str(s).startswith("kein-legacy:") for s in skills)
         checks.append({
             "check": f"kein skills {'present' if arm_spec(arm)['inject'] else 'absent'}",
             "arm": arm,
             "pass": has_kein == bool(arm_spec(arm)["inject"]),
-            "detail": f"kein skills={[s for s in skills if str(s).startswith('kein:')]}",
+            "detail": f"kein skills={[s for s in skills if str(s).startswith('kein-legacy:')]}",
         })
         # A rival planning harness is the failure this whole sanitize exists to prevent, so it is named rather than left to the plugin count.
         foreign = [s for s in skills if any(mark in str(s).lower() for mark in ("superpower", "omc", "oh-my-claudecode", "ralph-loop"))]
@@ -1223,7 +1223,7 @@ def check_plumbing(records, probe, contamination):
             # A slash invocation does not emit a Skill tool_use — the CLI expands it directly — so entry is read from the lanes it dispatches instead.
             # Dispatching a kein: role is specific to this workflow and cannot happen by accident in the control arm.
             dispatched = record["run"].get("subagents_dispatched") or []
-            lanes = [d.get("agent") for d in dispatched if str(d.get("agent") or "").startswith("kein:")]
+            lanes = [d.get("agent") for d in dispatched if str(d.get("agent") or "").startswith("kein-legacy:")]
             checks.append({
                 "check": "the workflow dispatched its own lanes" if arm_spec(arm)['invoke'] else "no kein lane dispatched (control)",
                 "arm": arm,
@@ -1439,7 +1439,7 @@ def main():
     parser.add_argument("--timeout", type=int, default=1800, help="per-arm timeout in seconds")
     parser.add_argument("--keep", action="store_true", help="leave worktrees and config homes on disk for inspection. Without it a finished run keeps its artifacts, event streams, manifest and transcripts, and removes the scaffolding that produced them.")
     parser.add_argument("--arm", action="append", choices=sorted(ARMS), help="run only these arms; repeatable. A conformance run needs one arm, not a comparison.")
-    parser.add_argument("--invoke", help="override the injected arm's invocation, e.g. '/kein:ralplan --reviewer claude,codex '. The trailing space matters.")
+    parser.add_argument("--invoke", help="override the injected arm's invocation, e.g. '/kein-legacy:ralplan --reviewer claude,codex '. The trailing space matters.")
     parser.add_argument("--max-turns", type=int, default=500, help="runaway backstop for the lead; not a round limiter")
     parser.add_argument("--lead-prompt", default="none", metavar="PATH|none", help="append a standing lead prompt to every arm, as a launcher does in real use. Default 'none', which is what every run measured so far did — turning it on by default would make those runs incomparable without saying so. Run one case both ways to read what it costs.")
     options = parser.parse_args()

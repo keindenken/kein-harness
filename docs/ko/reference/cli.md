@@ -2,11 +2,11 @@
 
 [English](../../en/reference/cli.md) | **한국어**
 
-하네스에는 명령이 둘 있습니다. `kein` 플러그인이 켜져 있는 동안 Bash 도구의 PATH에 올려 주는 `ocs`, 그리고 `kein-findings` 플러그인이 올려 주는 `findings`입니다. 하네스 자체를 빌드하고 테스트하는 명령은 `dev/kein-dev`에 속하며 여기서는 다루지 않습니다. [기여하기](../contributing.md#개발-명령)를 참고하십시오.
+하네스에는 명령이 둘 있습니다. `kein-legacy` 플러그인이 켜져 있는 동안 Bash 도구의 PATH에 올려 주는 `ocs`, 그리고 `kein-findings` 플러그인이 올려 주는 `findings`입니다. 하네스 자체를 빌드하고 테스트하는 명령은 `dev/kein-dev`에 속하며 여기서는 다루지 않습니다. [기여하기](../contributing.md#개발-명령)를 참고하십시오.
 
 ## ocs
 
-`ocs`는 단일 진입점입니다. 각 서브커맨드는 `plugin/libexec/ocs-<name>`의 실행 파일이며, 서브커맨드가 그 자체로 셸 명령이 되지 않도록 PATH 밖에 둡니다. 서브커맨드 파일의 첫 `#:` 주석 줄이 `ocs help`의 요약이 됩니다.
+`ocs`는 단일 진입점입니다. 각 서브커맨드는 `plugins/kein-legacy/libexec/ocs-<name>`의 실행 파일이며, 서브커맨드가 그 자체로 셸 명령이 되지 않도록 PATH 밖에 둡니다. 서브커맨드 파일의 첫 `#:` 주석 줄이 `ocs help`의 요약이 됩니다.
 
 ```sh
 ocs help          # also: ocs -h, ocs --help
@@ -27,7 +27,7 @@ ocs <command> [args...]
 | [`state`](#ocs-state) | Run a workflow's state machine. |
 | [`state-dir`](#ocs-state-dir) | Print (and create) a kein state directory for the current project. |
 | [`team`](#ocs-team) | Add one supervised teammate from another vendor's CLI as a canonical role. |
-| [`toss`](#ocs-toss) | Hand a document to a new Orca worktree and launch a session on it, the same script `/kein:toss` runs. |
+| [`toss`](#ocs-toss) | Hand a document to a new Orca worktree and launch a session on it, the same script `/kein-legacy:toss` runs. |
 | [`validate`](#ocs-validate) | Validate a workflow artifact. |
 
 알 수 없는 명령은 사용법 텍스트를 stderr에 출력하고 1로 종료합니다.
@@ -57,7 +57,7 @@ ocs ask <provider> [--agent <role>] [--trace] [--confine [--allow PATH]...] [--m
 
 Codex는 `CODEX_HOME`을 `$KEIN_CODEX_HOME`, 없으면 `~/.codex`로 고정하고, 플러그인, 앱, 메모리, 알리미, 홈이 선언한 모든 MCP 서버를 끈 채 `codex exec --ephemeral --sandbox read-only`로 실행됩니다([`KEIN_CODEX_VANILLA`](configuration.md#환경-변수) 참고).
 
-Antigravity는 `agy -p`를 실행하는데, 이것은 자체 읽기 전용 모드가 없고 print 모드에서 편집을 기본으로 승인합니다. 그래서 `ocs ask`는 agy 자신의 상태 및 임시 디렉터리를 제외한 모든 쓰기를 거부하는 macOS seatbelt 프로파일 아래에서 실행합니다. `sandbox-exec`와 `agy`가 PATH에 있어야 하므로 macOS에서만 동작하며, 프로파일이 쓰기를 허용해 둔 `~/.gemini`, `~/Library/Caches`, `/private/var/folders` 아래 디렉터리에서는 실행을 거부합니다. 이 설정의 근거가 된 측정은 `plugin/libexec/ocs-ask`의 주석에 기록되어 있습니다.
+Antigravity는 `agy -p`를 실행하는데, 이것은 자체 읽기 전용 모드가 없고 print 모드에서 편집을 기본으로 승인합니다. 그래서 `ocs ask`는 agy 자신의 상태 및 임시 디렉터리를 제외한 모든 쓰기를 거부하는 macOS seatbelt 프로파일 아래에서 실행합니다. `sandbox-exec`와 `agy`가 PATH에 있어야 하므로 macOS에서만 동작하며, 프로파일이 쓰기를 허용해 둔 `~/.gemini`, `~/Library/Caches`, `/private/var/folders` 아래 디렉터리에서는 실행을 거부합니다. 이 설정의 근거가 된 측정은 `plugins/kein-legacy/libexec/ocs-ask`의 주석에 기록되어 있습니다.
 
 실패하면 제공자의 상태로 종료하며, 제공자가 최종 메시지를 돌려주지 않으면 1로 종료합니다.
 
@@ -126,7 +126,7 @@ ocs team close <run-dir> [--discard]
 ocs toss <document> [-f | -r | -x | -rx] [-l] [--in <worktree>] [--model <model>[:<effort>]] [--name <name>] [--branch <name>] [--issue <number>] [--base <ref>] [--flags '<flags>'] [--here]
 ```
 
-`/kein:toss` 뒤에 있는 스크립트 `scripts/toss.sh`를 인자 그대로 실행하며, 출력과 종료 상태도 그대로 돌아옵니다. 옵션과 스크립트가 하는 일은 [toss](skills.md#toss)에 있습니다. `/kein:toss`는 사용자만 시작하는 스킬이므로, 이 명령은 execute 런의 리드가 같은 스크립트에 닿는 길입니다. 작업 하나를 자기 워크트리의 자식 세션에 넘길 때 씁니다([워크플로](../guides/workflows.md#워크트리-레인)를 참고하십시오).
+`/kein-legacy:toss` 뒤에 있는 스크립트 `scripts/toss.sh`를 인자 그대로 실행하며, 출력과 종료 상태도 그대로 돌아옵니다. 옵션과 스크립트가 하는 일은 [toss](skills.md#toss)에 있습니다. `/kein-legacy:toss`는 사용자만 시작하는 스킬이므로, 이 명령은 execute 런의 리드가 같은 스크립트에 닿는 길입니다. 작업 하나를 자기 워크트리의 자식 세션에 넘길 때 씁니다([워크플로](../guides/workflows.md#워크트리-레인)를 참고하십시오).
 
 서브에이전트는 이 명령을 쓸 수 없습니다. 스폰 가드가 `ocs toss`, `ocs-toss`, 그리고 모든 `toss.sh`를 워커에게 거부하며, `ocs team`과 `ocs ask`를 거부하는 것과 같습니다. 워커가 세션을 띄우면 리드가 파악하는 작업 소유 지도 밖에 작업이 생기기 때문입니다. 그 파일들을 읽기만 하는 것은 계속 허용됩니다.
 
@@ -225,7 +225,7 @@ ocs lock --help
 ocs report-back <input document> --status <word> --body-file <file> [--slug <slug>]
 ```
 
-토스된 런의 보고를 그 런을 토스한 세션에 보냅니다. 세션은 `/kein:toss`가 입력 문서의 첫 `## ` 제목 위에 써 두는 `report-to: <handle>` 줄이 가리키며, 명령은 이 줄을 `ocs state ralplan header-line --get`으로 읽습니다. `orca orchestration send --to <handle> --type status`로 보내고, 제목은 `<slug>: <status>`, 본문은 파일의 내용입니다. slug를 생략하면 문서의 파일 이름에서 `.md`를 뺀 값을 씁니다.
+토스된 런의 보고를 그 런을 토스한 세션에 보냅니다. 세션은 `/kein-legacy:toss`가 입력 문서의 첫 `## ` 제목 위에 써 두는 `report-to: <handle>` 줄이 가리키며, 명령은 이 줄을 `ocs state ralplan header-line --get`으로 읽습니다. `orca orchestration send --to <handle> --type status`로 보내고, 제목은 `<slug>: <status>`, 본문은 파일의 내용입니다. slug를 생략하면 문서의 파일 이름에서 `.md`를 뺀 값을 씁니다.
 
 `report-to:` 줄이 없는 문서는 오류가 아닙니다. 기다리는 세션이 없으므로 명령은 안내 한 줄을 출력하고 아무것도 보내지 않은 채 0으로 종료합니다. 그래서 ralplan, execute, fsd가 줄이 있는지 따로 확인하지 않고 모든 런의 끝에서 이 명령을 부를 수 있습니다. 읽을 수 없는 문서나 빠진 `--status`·`--body-file`은 2로, `orca`가 없으면 1로 종료합니다.
 
@@ -235,7 +235,7 @@ ocs report-back <input document> --status <word> --body-file <file> [--slug <slu
 ocs state <workflow> <args...>
 ```
 
-워크플로의 지속적인 런 상태를 소유하는 그 워크플로의 상태 머신을 실행합니다. `plugin/skills/<workflow>/scripts/state.py`로 디스패치하며, 없으면 `no state machine for workflow '<workflow>'`를 출력하고 1로 종료합니다. 상태 머신이 있는 워크플로는 `execute`, `ralplan`, `fsd`, `paralplan`입니다. 각각의 전이 명령은 `ocs state <workflow> --help`로 확인하며, 로드될 때 이 도움말을 포함하는 스킬은 없습니다. 상태 파일은 상태 디렉터리의 `runs/<workflow>/` 아래에 있습니다.
+워크플로의 지속적인 런 상태를 소유하는 그 워크플로의 상태 머신을 실행합니다. `plugins/kein-legacy/skills/<workflow>/scripts/state.py`로 디스패치하며, 없으면 `no state machine for workflow '<workflow>'`를 출력하고 1로 종료합니다. 상태 머신이 있는 워크플로는 `execute`, `ralplan`, `fsd`, `paralplan`입니다. 각각의 전이 명령은 `ocs state <workflow> --help`로 확인하며, 로드될 때 이 도움말을 포함하는 스킬은 없습니다. 상태 파일은 상태 디렉터리의 `runs/<workflow>/` 아래에 있습니다.
 
 스킬 텍스트는 스크립트를 `ocs state`와 `ocs validate`로 호출합니다. `CLAUDE_PLUGIN_ROOT`가 Bash 도구의 환경에 없어서, 스킬에 스크립트 경로를 적으면 우연히만 해석되기 때문입니다.
 
@@ -260,7 +260,7 @@ ocs state-dir [<sub>]
 ocs validate <workflow> <args...>
 ```
 
-워크플로 산출물의 형식을 검사합니다. `plugin/skills/<workflow>/scripts/validate_artifacts.py`로 디스패치하며, 없으면 1로 종료합니다. 현재는 `interview`에만 있습니다.
+워크플로 산출물의 형식을 검사합니다. `plugins/kein-legacy/skills/<workflow>/scripts/validate_artifacts.py`로 디스패치하며, 없으면 1로 종료합니다. 현재는 `interview`에만 있습니다.
 
 ```sh
 ocs validate interview requirements <path>

@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-#: Move one plugin's version. The major number picks the plugin: 1.x is plugin/, 2.x is plugin2/.
+#: Move one plugin's version. The major number picks the plugin: 1.x is plugins/kein-legacy, 2.x is plugins/kein.
 #
 #   kein-dev bump-version <X.Y.Z[-beta.N]>          run that plugin's gate, then move the version in its plugin.json
 #   kein-dev bump-version --plugin <X.Y.Z[-beta.N]>  print the plugin folder that version belongs to, and change nothing
@@ -16,8 +16,8 @@ new=$1
 # The version becomes a tag name, so a bad one is refused here rather than after a push.
 printf '%s\n' "$new" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?' || die "$new is not X.Y.Z or X.Y.Z-beta.N"
 case "$new" in
-  1.*) plugin=plugin gate=check-spawn-guard ;;
-  2.*) plugin=plugin2 gate=check-kein ;;
+  1.*) plugin=plugins/kein-legacy gate=check-spawn-guard ;;
+  2.*) plugin=plugins/kein gate=check-kein ;;
   *) die "no plugin carries major version ${new%%.*}" ;;
 esac
 if [ -n "$show" ]; then printf '%s\n' "$plugin"; exit 0; fi

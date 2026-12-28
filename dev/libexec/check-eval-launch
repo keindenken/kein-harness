@@ -38,8 +38,8 @@ if flag_value(bare, "--permission-mode") != "bypassPermissions":
 
 if "--agent" in bare:
     failures.append("an arm was run as an agent that its case did not ask for")
-as_agent = module.launch_command("do the task", "sonnet", False, None, 500, (), None, "kein:executor")
-if flag_value(as_agent, "--agent") != "kein:executor":
+as_agent = module.launch_command("do the task", "sonnet", False, None, 500, (), None, "kein-legacy:executor")
+if flag_value(as_agent, "--agent") != "kein-legacy:executor":
     failures.append("a case's execution.agent did not reach the command line, so the arm ran as the default lead")
 
 # A probe asks what reached the session and writes nothing, so it must not be handed bypass.
@@ -89,7 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
         failures.append("a single plugin did not produce exactly one --plugin-dir")
     chosen = [path for _, path in module.plugin_sources(["kein-findings"], root)]
     only = module.launch_command("do the task", "sonnet", False, chosen, 500)
-    if only.count("--plugin-dir") != 1 or flag_value(only, "--plugin-dir") != str(root / "plugin-findings"):
+    if only.count("--plugin-dir") != 1 or flag_value(only, "--plugin-dir") != str(root / "plugins/kein-findings"):
         failures.append("a case that chose only kein-findings did not get exactly that plugin")
     both = module.launch_command("do the task", "sonnet", False, [p for _, p in module.plugin_sources(["kein", "kein-findings"], root)], 500)
     if both.count("--plugin-dir") != 2:

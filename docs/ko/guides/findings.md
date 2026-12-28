@@ -2,7 +2,7 @@
 
 [English](../../en/guides/findings.md) | **한국어**
 
-`kein-findings`는 `kein`과 같은 마켓플레이스에 게시되는 두 번째 플러그인입니다. 에이전트가 런타임(Claude Code, Codex, Orca, 서브에이전트, 스킬, 훅, 샌드박스, 헤드리스 실행)의 동작에 대한 믿음에 기대어 답하거나 설계하기 전에, 이미 측정된 것을 찾아볼 수 있게 하고, 새 측정을 기록할 수 있게 합니다.
+`kein-findings`는 `kein-legacy`와 같은 마켓플레이스에 게시되는 두 번째 플러그인입니다. 에이전트가 런타임(Claude Code, Codex, Orca, 서브에이전트, 스킬, 훅, 샌드박스, 헤드리스 실행)의 동작에 대한 믿음에 기대어 답하거나 설계하기 전에, 이미 측정된 것을 찾아볼 수 있게 하고, 새 측정을 기록할 수 있게 합니다.
 
 finding은 실행해서 관찰한 것이며, 다음 세션이 다시 알아내지 않아도 되도록 보관한 것입니다. 선호, 정정, 진행 중인 작업의 상태는 finding이 아닙니다.
 
@@ -14,16 +14,16 @@ finding 자체는 플러그인 안에 없습니다. 플러그인은 모두에게
 
 ## 설치와 활성화
 
-모든 프로젝트에서 켜지도록 사용자 스코프로 설치하세요. 프로젝트별로 켜는 `kein`과 다른 점입니다. Claude Code나 Codex의 동작에 대한 측정은 어디서나 필요하기 때문입니다.
+모든 프로젝트에서 켜지도록 사용자 스코프로 설치하세요. 프로젝트별로 켜는 `kein-legacy`와 다른 점입니다. Claude Code나 Codex의 동작에 대한 측정은 어디서나 필요하기 때문입니다.
 
 ```sh
 claude plugin install kein-findings@kein --scope user
 ```
 
-대신 심볼릭 링크 방식을 쓴다면, 클론에서 `plugin-findings/`를 링크하고 `~/.claude/settings.json`에서 켭니다.
+대신 심볼릭 링크 방식을 쓴다면, 클론에서 `plugins/kein-findings/`를 링크하고 `~/.claude/settings.json`에서 켭니다.
 
 ```sh
-ln -s <repo>/plugin-findings ~/.claude/skills/kein-findings
+ln -s <repo>/plugins/kein-findings ~/.claude/skills/kein-findings
 ```
 
 ```json

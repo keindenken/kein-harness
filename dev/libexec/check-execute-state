@@ -4610,7 +4610,7 @@ def _section_revision_confirmation(tmp):
         first_acceptance([as_role("REVISE", "architect"), as_role("PASS", "architect")], [architect_finding]),
         reason="returned PASS over its own recorded finding")
     roles_refuse("a first acceptance holding a prefixed and a bare spelling of one role",
-        first_acceptance([as_role("PASS", "kein:code-reviewer"), as_role("PASS", "code-reviewer")]),
+        first_acceptance([as_role("PASS", "kein-legacy:code-reviewer"), as_role("PASS", "code-reviewer")]),
         reason="must hold one verdict per role")
     roles_must("a first acceptance holding two vendor lanes of one role, which are two reviewers",
         first_acceptance([as_role("PASS", "critic@claude"), as_role("PASS", "critic@codex"), as_role("PASS", "code-reviewer")]))
@@ -5175,8 +5175,8 @@ def _section_future_time(tmp):
 
 
 def _section_role_normalization(tmp):
-    # R7.2 - `kein:<role>` and `<role>` name the one reviewer everywhere a role is compared, and a role
-    # outside `plugin/agents.json` is refused outright.
+    # R7.2 - `kein-legacy:<role>` and `<role>` name the one reviewer everywhere a role is compared, and a role
+    # outside `plugins/kein-legacy/agents.json` is refused outright.
     repo = _seeded_repo(tmp, "roles")
     tasks = [
         {"id": "task-001", "title": "t", "scope": ["a.txt"], "completion_condition": "it works",
@@ -5192,30 +5192,30 @@ def _section_role_normalization(tmp):
     must("verifying task-001", set_status("task-001", "verifying", latest_verification=[verification]))
     must("reviewing task-001", set_status("task-001", "reviewing"))
 
-    refuse("a reviewer_role that is not in plugin/agents.json", set_status("task-001", "reviewing",
+    refuse("a reviewer_role that is not in plugins/kein-legacy/agents.json", set_status("task-001", "reviewing",
         unresolved_findings=[finding("not-a-real-role", "minor", None)]),
-        reason="not in plugin/agents.json")
+        reason="not in plugins/kein-legacy/agents.json")
 
-    refuse("a bare-spelled PASS over a kein:-prefixed finding of the role it normalizes to", set_status("task-001", "accepted",
-        unresolved_findings=[finding("kein:code-reviewer", "minor", None)],
+    refuse("a bare-spelled PASS over a kein-legacy:-prefixed finding of the role it normalizes to", set_status("task-001", "accepted",
+        unresolved_findings=[finding("kein-legacy:code-reviewer", "minor", None)],
         acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto",
                     "reviewers": [{"reviewer_role": "code-reviewer", "verdict": "PASS", "task_id": "task-001",
                                    "round": 1, "worktree_fingerprint": "auto", "reviewed_at": STAMP,
                                    "fresh": True, "independent": True}]}),
         reason="returned PASS over its own recorded finding")
 
-    must("a kein:-prefixed REVISE accepting over a bare-spelled finding of the same role", set_status("task-001", "accepted",
+    must("a kein-legacy:-prefixed REVISE accepting over a bare-spelled finding of the same role", set_status("task-001", "accepted",
         unresolved_findings=[finding("code-reviewer", "important", None, carried_because="tracked, not fixed")],
         acceptance={"round": 1, "worktree_fingerprint": "auto", "input_sha256": "auto",
-                    "reviewers": [{"reviewer_role": "kein:code-reviewer", "verdict": "REVISE", "task_id": "task-001",
+                    "reviewers": [{"reviewer_role": "kein-legacy:code-reviewer", "verdict": "REVISE", "task_id": "task-001",
                                    "round": 1, "worktree_fingerprint": "auto", "reviewed_at": STAMP,
                                    "fresh": True, "independent": True}]}))
     if current()["tasks"][0]["status"] != "accepted":
-        failures.append("a kein:-prefixed REVISE did not accept over a bare-spelled finding of the same role")
+        failures.append("a kein-legacy:-prefixed REVISE did not accept over a bare-spelled finding of the same role")
 
     # F1 (R7.2, cross-vendor) - `lanes.md`'s `<role>@<vendor>` recording must keep validating: the
-    # agents.json membership check strips both `kein:` and the vendor tail, but coherence strips only
-    # `kein:`, so `critic@claude` and `critic@codex` still block independently as the two lanes they are.
+    # agents.json membership check strips both `kein-legacy:` and the vendor tail, but coherence strips only
+    # `kein-legacy:`, so `critic@claude` and `critic@codex` still block independently as the two lanes they are.
     task_002_finding = finding("critic@codex", "minor", None)
     must("dispatching task-002", set_status("task-002", "implementing"))
     must("verifying task-002", set_status("task-002", "verifying", latest_verification=[dict(verification, round=1)]))
@@ -5275,7 +5275,7 @@ def _section_role_normalization(tmp):
                     "reviewers": [{"reviewer_role": "lead", "verdict": "PASS", "task_id": "task-001",
                                    "round": 1, "worktree_fingerprint": "auto", "reviewed_at": STAMP,
                                    "fresh": True, "independent": True}]}),
-        reason="not in plugin/agents.json")
+        reason="not in plugins/kein-legacy/agents.json")
 
     # A predecessor carrying a legacy `lead@claude` FINDING -- not a fresh verdict -- must still
     # checkpoint an unrelated task and abort: the legacy wedge this fix is actually about.
@@ -5311,7 +5311,7 @@ def _section_role_normalization(tmp):
                     "reviewers": [{"reviewer_role": "lead@claude", "verdict": "PASS", "task_id": "task-002",
                                    "round": 1, "worktree_fingerprint": "auto", "reviewed_at": STAMP,
                                    "fresh": True, "independent": True}]}),
-        reason="not in plugin/agents.json")
+        reason="not in plugins/kein-legacy/agents.json")
 
     settled_legacy_lead = legacy_lead_current()
     abort_candidate_lead = {"schema_version": 1, "revision": settled_legacy_lead["revision"] + 1, "workflow": "execute",
@@ -6793,7 +6793,7 @@ EXECUTE_HELP = {
                 "the lead's re-run of the task's verification on the current tree, a JSON array of {command, exit_code} (or {skipped, reason} for a verification_path entry that cannot be run); required to accept on a final run, except round 0 of the lead's own task; under task, run on the corrected tree"]),
     "file-report": ("a lane files its report",
                     "[-h] --role ROLE [--primed] [--file FILE] [state.json] task-id",
-                    ["the lane's role, e.g. code-reviewer or kein:code-reviewer; the two name one report",
+                    ["the lane's role, e.g. code-reviewer or kein-legacy:code-reviewer; the two name one report",
                      "the lane is the reviewer that raised the BLOCK this round closes, so it files fresh: false",
                      "read the report from this file, a JSON object or text holding one fenced json block; default stdin"]),
     "reopen-lane": ("reopen a lane",
@@ -7204,7 +7204,7 @@ def _section_review_input(tmp):
         ("a list blocks in lane 1", dict(sound, blocks=["a"]), "Lane 1 (code-reviewer) finding 0 blocks must be null or a string"),
     ):
         pair(label, lane_one(bad), reason, lane_one(sound))
-    pair("a duplicate role at lane 2", [_rv_lane("critic"), _rv_lane("code-reviewer"), _rv_lane("kein:critic")], "Lanes 0 and 2 are both the role critic", [_rv_lane("critic"), _rv_lane("code-reviewer"), _rv_lane("architect")])
+    pair("a duplicate role at lane 2", [_rv_lane("critic"), _rv_lane("code-reviewer"), _rv_lane("kein-legacy:critic")], "Lanes 0 and 2 are both the role critic", [_rv_lane("critic"), _rv_lane("code-reviewer"), _rv_lane("architect")])
     pair("a red second --verification entry", clean, ["1 red command", "second check"], bad_verification=[{"command": "first check", "exit_code": 0}, {"command": "second check", "exit_code": 3}], good_verification=[{"command": "first check", "exit_code": 0}, {"command": "second check", "exit_code": 0}])
     for label, bad, reason in (
         ("a second finding missing blocks", {k: v for k, v in sound.items() if k != "blocks"}, ["finding 1 must carry exactly", "missing ['blocks']"]),
@@ -7234,8 +7234,8 @@ def _section_review_input(tmp):
     _rv_accepted(rv, "readable lanes and verification files (twin of the unreadable ones)", "rv-a", clean, REVIEW_GREEN)
 
     # Two lanes of one normalized role, in both spellings, against two lanes of two vendor roles.
-    pair("two lanes of the role critic spelled kein:critic and critic", [_rv_lane("kein:critic"), _rv_lane("critic")], ["are both the role critic", "give one result per role"], [_rv_lane("critic@claude"), _rv_lane("critic@codex")])
-    pair("two lanes spelled critic and kein:critic", [_rv_lane("critic"), _rv_lane("kein:critic")], "are both the role critic", [_rv_lane("kein:critic"), _rv_lane("code-reviewer")])
+    pair("two lanes of the role critic spelled kein-legacy:critic and critic", [_rv_lane("kein-legacy:critic"), _rv_lane("critic")], ["are both the role critic", "give one result per role"], [_rv_lane("critic@claude"), _rv_lane("critic@codex")])
+    pair("two lanes spelled critic and kein-legacy:critic", [_rv_lane("critic"), _rv_lane("kein-legacy:critic")], "are both the role critic", [_rv_lane("kein-legacy:critic"), _rv_lane("code-reviewer")])
 
     # The verification file.
     pair("a red --verification entry", clean, ["red command", "does not support an acceptance"], bad_verification=[{"command": "true", "exit_code": 1}], good_verification=REVIEW_GREEN)
@@ -7328,7 +7328,7 @@ def _section_review_input(tmp):
     pair("no fresh independent PASS or REVISE (fresh false)", [_rv_lane("critic", fresh=False)], "Accepted task requires a fresh independent PASS or REVISE", clean)
     pair("no fresh independent PASS or REVISE (independent false)", [_rv_lane("critic", independent=False)], "Accepted task requires a fresh independent PASS or REVISE", clean)
     pair("an important finding without carried_because", revise(_rv_finding("a defect", "important")), "must record carried_because", revise(_rv_finding("a defect", "important", carried_because="out of scope here")))
-    pair("an unknown role", [_rv_lane("not-a-real-role")], "is not in plugin/agents.json", clean)
+    pair("an unknown role", [_rv_lane("not-a-real-role")], "is not in plugins/kein-legacy/agents.json", clean)
     pair("a blocks clause that is not in the condition", [_rv_lane("critic", "BLOCK", _rv_finding("it breaks", "important", "a clause nobody wrote"))], "blocks cites a clause that is not in this task's completion condition", [_rv_lane("critic", "BLOCK", blocking)])
 
     # A fixed finding with a tree nobody moved is refused, and so is every acceptance after the tree moved without a fixed finding; the tree moves here and stays moved.
@@ -7710,19 +7710,19 @@ def _section_review_routes(tmp):
         task = by_id(state, task_id)
         return not any("fixed" in item for item in task["unresolved_findings"] + (task.get("acceptance") or {}).get("fixed", []))
 
-    # A first-pass PASS is the hand-written acceptance over the same saved state: the lane spelled `kein:code-reviewer` is recorded as typed.
+    # A first-pass PASS is the hand-written acceptance over the same saved state: the lane spelled `kein-legacy:code-reviewer` is recorded as typed.
     rv = _ReviewRun(tmp, "review-pass")
     if rv.ok:
         rv.reach("rv-a")
         saved = rv.state_path.read_bytes()
         fingerprint = rv.task()["latest_verification"][0]["worktree_fingerprint"]
-        after, result, started, finished = _rv_driven(rv, "a first-pass PASS", "rv-a", clean("critic", "kein:code-reviewer"))
+        after, result, started, finished = _rv_driven(rv, "a first-pass PASS", "rv-a", clean("critic", "kein-legacy:code-reviewer"))
         _rv_line("a first-pass PASS", result, "rv-a", "accepted", 0)
         task = by_id(after, "rv-a")
         if task["status"] != "accepted" or task["unresolved_findings"] != [] or task["round"] != 0:
             failures.append(f"a first-pass PASS did not land accepted at round 0 with no findings: {task['status']} {task['round']} {task['unresolved_findings']}")
         reviewers = (task["acceptance"] or {}).get("reviewers", [])
-        if [(v["reviewer_role"], v["verdict"], v["task_id"], v["round"], v["worktree_fingerprint"], v["fresh"], v["independent"]) for v in reviewers] != [(role, "PASS", "rv-a", 0, fingerprint, True, True) for role in ("critic", "kein:code-reviewer")]:
+        if [(v["reviewer_role"], v["verdict"], v["task_id"], v["round"], v["worktree_fingerprint"], v["fresh"], v["independent"]) for v in reviewers] != [(role, "PASS", "rv-a", 0, fingerprint, True, True) for role in ("critic", "kein-legacy:code-reviewer")]:
             failures.append(f"the verdict records of a first-pass PASS are not what the lanes returned plus the fills: {reviewers}")
         if not all(_rv_in_window(v["reviewed_at"], started, finished) for v in reviewers):
             failures.append(f"reviewed_at is not the time of the command ({started.isoformat()} .. {finished.isoformat()}): {[v['reviewed_at'] for v in reviewers]}")
@@ -7733,7 +7733,7 @@ def _section_review_routes(tmp):
         if result.stderr.count("superseded") or result.stderr.count("dropped"):
             failures.append(f"a first-pass PASS listed findings it did not supersede or drop: {result.stderr.strip()}")
         rv.state_path.write_bytes(saved)
-        hand_reviewers = [{"reviewer_role": role, "verdict": "PASS", "task_id": "rv-a", "round": 0, "worktree_fingerprint": fingerprint, "reviewed_at": STAMP, "fresh": True, "independent": True} for role in ("critic", "kein:code-reviewer")]
+        hand_reviewers = [{"reviewer_role": role, "verdict": "PASS", "task_id": "rv-a", "round": 0, "worktree_fingerprint": fingerprint, "reviewed_at": STAMP, "fresh": True, "independent": True} for role in ("critic", "kein-legacy:code-reviewer")]
         rv.checkpoint("the hand-written acceptance, the oracle for review", both(set_round("rv-a", "accepted", 0, unresolved_findings=[], acceptance={"round": 0, "worktree_fingerprint": "auto", "input_sha256": "auto", "reviewers": hand_reviewers}), lambda state: state.update({"next_action": after["next_action"]})))
         if _rv_unstamped(rv.current()) != _rv_unstamped(after):
             failures.append("a first-pass PASS differs from the hand-written acceptance over the same saved state in more than its stamps")
@@ -7868,20 +7868,20 @@ def _section_review_routes(tmp):
             failures.append(f"the receipt does not carry the standing findings: {receipt['accepted_tasks'][0]['carried_findings']}")
         rv.state_path.write_bytes(round_one)
 
-        # A lane spelled `kein:critic` supersedes the standing findings of the role `critic`.
-        after, result, _, _ = _rv_driven(rv, "a closing PASS from kein:critic", "rv-a", clean("kein:critic"))
+        # A lane spelled `kein-legacy:critic` supersedes the standing findings of the role `critic`.
+        after, result, _, _ = _rv_driven(rv, "a closing PASS from kein-legacy:critic", "rv-a", clean("kein-legacy:critic"))
         task = by_id(after, "rv-a")
-        current_at("a closing PASS from kein:critic", after, 1)
+        current_at("a closing PASS from kein-legacy:critic", after, 1)
         if task["status"] != "accepted" or task["unresolved_findings"] != cr_findings:
-            failures.append(f"a lane spelled kein:critic did not supersede critic's findings: {task['status']} {task['unresolved_findings']}")
+            failures.append(f"a lane spelled kein-legacy:critic did not supersede critic's findings: {task['status']} {task['unresolved_findings']}")
         rv.state_path.write_bytes(round_one)
 
-        # A role that did not run again keeps its findings while the blocking role's own are replaced: a closing REVISE from a lane spelled `kein:critic` writes the standing findings first and then its own, with its role as typed.
-        after, result, _, _ = _rv_driven(rv, "a closing REVISE from kein:critic", "rv-a", [_rv_lane("kein:critic", "REVISE", _rv_finding("k new"))])
+        # A role that did not run again keeps its findings while the blocking role's own are replaced: a closing REVISE from a lane spelled `kein-legacy:critic` writes the standing findings first and then its own, with its role as typed.
+        after, result, _, _ = _rv_driven(rv, "a closing REVISE from kein-legacy:critic", "rv-a", [_rv_lane("kein-legacy:critic", "REVISE", _rv_finding("k new"))])
         task = by_id(after, "rv-a")
-        current_at("a closing REVISE from kein:critic", after, 1)
-        if task["status"] != "accepted" or task["unresolved_findings"] != cr_findings + [_rv_saved("kein:critic", "k new")]:
-            failures.append(f"a closing REVISE from kein:critic did not write the standing findings first and its own as typed: {task['status']} {task['unresolved_findings']}")
+        current_at("a closing REVISE from kein-legacy:critic", after, 1)
+        if task["status"] != "accepted" or task["unresolved_findings"] != cr_findings + [_rv_saved("kein-legacy:critic", "k new")]:
+            failures.append(f"a closing REVISE from kein-legacy:critic did not write the standing findings first and its own as typed: {task['status']} {task['unresolved_findings']}")
         rv.state_path.write_bytes(round_one)
 
         # Only code-reviewer runs again: its findings are superseded, critic's non-blocking one stands, and critic's blocking one is dropped, each listed as what it is and the blocking one never as superseded.
@@ -8026,22 +8026,22 @@ def _section_review_routes(tmp):
                 failures.append(f"the unbounded fixture is not reviewing after correction {round_number}: {rv.task()['status']}")
                 break
 
-    # A finding saved through a lane spelled `kein:critic` is superseded by a plain `critic` lane, and kept by a role that did not run, whatever its spelling; `critic@claude` is a role of its own.
+    # A finding saved through a lane spelled `kein-legacy:critic` is superseded by a plain `critic` lane, and kept by a role that did not run, whatever its spelling; `critic@claude` is a role of its own.
     rv = _ReviewRun(tmp, "review-spelling")
     if rv.ok:
         rv.reach("rv-a")
-        _rv_driven(rv, "a BLOCK from a lane spelled kein:critic", "rv-a", [_rv_lane("kein:critic", "BLOCK", blocking(), _rv_finding("critic minor")), _rv_lane("critic@claude", "REVISE", _rv_finding("vendor note"))])
+        _rv_driven(rv, "a BLOCK from a lane spelled kein-legacy:critic", "rv-a", [_rv_lane("kein-legacy:critic", "BLOCK", blocking(), _rv_finding("critic minor")), _rv_lane("critic@claude", "REVISE", _rv_finding("vendor note"))])
         rv.submit("rv-a", "correction")
         spelled = rv.state_path.read_bytes()
         after, result, _, _ = _rv_driven(rv, "a closing PASS from a plain critic lane", "rv-a", clean("critic"))
         current_at("a closing PASS from a plain critic lane", after, 1)
         if by_id(after, "rv-a")["unresolved_findings"] != [_rv_saved("critic@claude", "vendor note")]:
-            failures.append(f"a plain critic lane did not supersede the findings saved as kein:critic, or touched critic@claude's: {by_id(after, 'rv-a')['unresolved_findings']}")
-        if not any(line.startswith("superseded") and "kein:critic minor" in line for line in result.stderr.splitlines()):
-            failures.append(f"the stderr does not list the superseded kein:critic minor finding: {result.stderr.strip()}")
+            failures.append(f"a plain critic lane did not supersede the findings saved as kein-legacy:critic, or touched critic@claude's: {by_id(after, 'rv-a')['unresolved_findings']}")
+        if not any(line.startswith("superseded") and "kein-legacy:critic minor" in line for line in result.stderr.splitlines()):
+            failures.append(f"the stderr does not list the superseded kein-legacy:critic minor finding: {result.stderr.strip()}")
         rv.state_path.write_bytes(spelled)
         after, result, _, _ = _rv_driven(rv, "a closing PASS from a role that did not run", "rv-a", clean("code-reviewer"))
-        if by_id(after, "rv-a")["unresolved_findings"] != [_rv_saved("kein:critic", "critic minor"), _rv_saved("critic@claude", "vendor note")] or any(line.startswith("superseded") for line in result.stderr.splitlines()):
+        if by_id(after, "rv-a")["unresolved_findings"] != [_rv_saved("kein-legacy:critic", "critic minor"), _rv_saved("critic@claude", "vendor note")] or any(line.startswith("superseded") for line in result.stderr.splitlines()):
             failures.append(f"a role that did not run did not keep its findings as spelled: {by_id(after, 'rv-a')['unresolved_findings']} {result.stderr.strip()}")
 
     # A BLOCK round supersedes a role's earlier non-blocking finding by the same rule an acceptance does: a fresh independent lane of the role, in any spelling and with any verdict, and not one that states fresh false or independent false.
@@ -8053,9 +8053,9 @@ def _section_review_routes(tmp):
         standing_round = rv.state_path.read_bytes()
         again = blocking("it breaks again")
         for label, lanes_, expected in (
-            ("a BLOCK from a lane spelled kein:critic", [_rv_lane("kein:critic", "BLOCK", again)], [_rv_saved("kein:critic", "it breaks again", "important", REVIEW_CLAUSE)]),
-            ("a BLOCK from a kein:critic lane stating fresh false", [_rv_lane("kein:critic", "BLOCK", again, fresh=False)], [_rv_saved("critic", "critic minor"), _rv_saved("kein:critic", "it breaks again", "important", REVIEW_CLAUSE)]),
-            ("a BLOCK from a kein:critic lane stating independent false", [_rv_lane("kein:critic", "BLOCK", again, independent=False)], [_rv_saved("critic", "critic minor"), _rv_saved("kein:critic", "it breaks again", "important", REVIEW_CLAUSE)]),
+            ("a BLOCK from a lane spelled kein-legacy:critic", [_rv_lane("kein-legacy:critic", "BLOCK", again)], [_rv_saved("kein-legacy:critic", "it breaks again", "important", REVIEW_CLAUSE)]),
+            ("a BLOCK from a kein-legacy:critic lane stating fresh false", [_rv_lane("kein-legacy:critic", "BLOCK", again, fresh=False)], [_rv_saved("critic", "critic minor"), _rv_saved("kein-legacy:critic", "it breaks again", "important", REVIEW_CLAUSE)]),
+            ("a BLOCK from a kein-legacy:critic lane stating independent false", [_rv_lane("kein-legacy:critic", "BLOCK", again, independent=False)], [_rv_saved("critic", "critic minor"), _rv_saved("kein-legacy:critic", "it breaks again", "important", REVIEW_CLAUSE)]),
             ("a REVISE from critic beside a BLOCK from another role", [_rv_lane("critic", "REVISE", _rv_finding("critic new")), _rv_lane("code-reviewer", "BLOCK", again)], [_rv_saved("critic", "critic new"), _rv_saved("code-reviewer", "it breaks again", "important", REVIEW_CLAUSE)]),
         ):
             after, _, _, _ = _rv_driven(rv, label, "rv-a", lanes_)
@@ -9062,9 +9062,9 @@ def _section_lanes(tmp):
     expect("a lane reopened to run again", lanes("ln-a"), "code-reviewer REVISE critical=0/0 important=1/0 minor=0/0\n")
     # Any status is read, since the reports of a closed round stay on disk: a task not yet dispatched has none, an accepted one lists what it was accepted on, under a prefixed role as the lane filed it, and a BLOCK that opens round 1 leaves that round empty.
     expect("a task not yet dispatched", lanes("ln-c"), "no lane has filed for ln-c round 0\n")
-    filed_line = _lr_file(rv, "ln-d", "kein:code-reviewer", _lr_body(rv, "ln-d"))
+    filed_line = _lr_file(rv, "ln-d", "kein-legacy:code-reviewer", _lr_body(rv, "ln-d"))
     _lr_ok("a lane under a prefixed role", filed_line, filed_line.stdout)
-    accepted = _lr_review(rv, "ln-d", "--roles", "kein:code-reviewer")
+    accepted = _lr_review(rv, "ln-d", "--roles", "kein-legacy:code-reviewer")
     if accepted.returncode != 0 or rv.task("ln-d")["status"] != "accepted":
         failures.append(f"{here}: accepting ln-d on its report failed: exit {accepted.returncode}, {accepted.stderr.strip()!r}")
     expect("an accepted task, listing the line its lane filed", lanes("ln-d"), filed_line.stdout)
@@ -9228,7 +9228,7 @@ def _section_lane_reports(tmp):
     _lr_refused(rv, "PASS over a finding", "t-1", "verifier", {**ok, "findings": [_rv_finding("c")]}, "returned PASS over its own recorded finding")
     _lr_refused(rv, "a stale fingerprint", "t-1", "verifier", {**ok, "worktree_fingerprint": "0" * 64}, "the worktree changed since the lane read it", hints=("the tree moved since submit; re-dispatch the lane over the current round",))
     _lr_refused(rv, "a task still implementing", "lr-impl", "verifier", ok, "only a reviewing task takes a lane's report")
-    _lr_refused(rv, "the role lead", "t-1", "lead", ok, "is not in plugin/agents.json")
+    _lr_refused(rv, "the role lead", "t-1", "lead", ok, "is not in plugins/kein-legacy/agents.json")
     _lr_refused(rv, "a fixed finding", "t-1", "verifier", {**ok, "verdict": "REVISE", "findings": [_rv_finding("c", "minor", fixed=True)]}, "that is the lead's disposition")
     _lr_refused(rv, "a carried_because finding", "t-1", "verifier", {**ok, "verdict": "REVISE", "findings": [_rv_finding("c", "minor", carried_because="x")]}, "that is the lead's disposition")
     _lr_refused(rv, "two findings with the same fault", "t-1", "verifier", {**ok, "verdict": "REVISE", "findings": [_rv_finding("c", "high"), _rv_finding("d", "high")]}, "Finding 0 severity is invalid")
@@ -9238,7 +9238,7 @@ def _section_lane_reports(tmp):
     _lr_refused(rv, "a report with a key of its own", "t-1", "verifier", {**ok, "plan_sha256": "x"}, "exactly verdict, worktree_fingerprint, findings and uncertainty")
     _lr_refused(rv, "text that is not JSON", "t-1", "verifier", None, "the report is not JSON", text="verdict: PASS")
     _lr_refused(rv, "a second filing of the lane", "t-1", "code-reviewer", ok, "a report is already filed")
-    _lr_refused(rv, "kein:code-reviewer after code-reviewer", "t-1", "kein:code-reviewer", ok, "a report is already filed")
+    _lr_refused(rv, "kein-legacy:code-reviewer after code-reviewer", "t-1", "kein-legacy:code-reviewer", ok, "a report is already filed")
 
     # 3. `review --roles`: dispositions on t-1, whose code-reviewer filed an important finding.
     _lr_ok("the verifier's report", _lr_file(rv, "t-1", "verifier", ok), "verifier PASS critical=0/0 important=0/0 minor=0/0\n")
@@ -9290,9 +9290,9 @@ def _section_lane_reports(tmp):
     _lr_review_refused(rv, "a dispatched role that has not filed", "lr-miss", "verifier was dispatched and has not filed for lr-miss round 0", "--roles", "code-reviewer,verifier")
     _lr_ok("lr-miss verifier", _lr_file(rv, "lr-miss", "verifier", _lr_body(rv, "lr-miss")), "verifier PASS critical=0/0 important=0/0 minor=0/0\n")
     _lr_review_refused(rv, "a filed role that was not named", "lr-miss", "verifier filed for lr-miss round 0 and is not in --roles", "--roles", "code-reviewer")
-    result = _lr_review(rv, "lr-miss", "--roles", "kein:code-reviewer,kein:verifier")
+    result = _lr_review(rv, "lr-miss", "--roles", "kein-legacy:code-reviewer,kein-legacy:verifier")
     if result.returncode != 0 or rv.task("lr-miss")["status"] != "accepted":
-        failures.append(f"{here}: --roles kein:code-reviewer,kein:verifier over code-reviewer and verifier filings was refused, though the names are normalized: {result.stderr.strip()}")
+        failures.append(f"{here}: --roles kein-legacy:code-reviewer,kein-legacy:verifier over code-reviewer and verifier filings was refused, though the names are normalized: {result.stderr.strip()}")
 
     # 3d. Nothing filed.
     _lr_review_refused(rv, "--roles with nothing filed", "lr-none", "no lane has filed for lr-none round 0", "--roles", "code-reviewer", hints=("have the lanes run file-report, or pass --lanes with the lanes you wrote",))
@@ -9381,7 +9381,7 @@ def _section_lane_reports(tmp):
     if not guard.is_file():
         failures.append(f"{here}: {guard} is missing")
     else:
-        payload = {"tool_name": "Read", "tool_input": {"file_path": str(_lr_dir(rv, "lr-conc") / "code-reviewer.json")}, "agent_id": "a1", "agent_type": "kein:code-reviewer", "cwd": "/tmp"}
+        payload = {"tool_name": "Read", "tool_input": {"file_path": str(_lr_dir(rv, "lr-conc") / "code-reviewer.json")}, "agent_id": "a1", "agent_type": "kein-legacy:code-reviewer", "cwd": "/tmp"}
         guarded = subprocess.run([sys.executable, str(guard)], input=json.dumps(payload), capture_output=True, text=True)
         if guarded.returncode != 2 or "Refused:" not in guarded.stderr:
             failures.append(f"{here}: the lane guard exited {guarded.returncode} and said {guarded.stderr.strip()!r} on a reviewer's Read of a filed report, expected exit 2 and a refusal")

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 #: Prove the flow-pointer helper a ralplan or execute run uses to join its fsd run validates, locates a worktree, parses a stamp and joins zero, one or several runs as specified; --list prints its sections and --only <name>[,<name>...] runs just those.
 #
-# `plugin/libexec/lib/flow.py` is loaded by path from `$KEIN_ROOT/libexec/lib/flow.py`, so a copy of the plugin with that file changed is what a mutation run points `KEIN_ROOT` at.
-# It is stdlib only and must import and run under the oldest interpreter the harness supports, so the file runs directly as `KEIN_ROOT="$PWD/plugin" /usr/bin/python3 dev/libexec/check-flow` as well as through `dev/kein-dev`.
+# `plugins/kein-legacy/libexec/lib/flow.py` is loaded by path from `$KEIN_ROOT/libexec/lib/flow.py`, so a copy of the plugin with that file changed is what a mutation run points `KEIN_ROOT` at.
+# It is stdlib only and must import and run under the oldest interpreter the harness supports, so the file runs directly as `KEIN_ROOT="$PWD/plugins/kein-legacy" /usr/bin/python3 dev/libexec/check-flow` as well as through `dev/kein-dev`.
 # The fsd states the helper reads are real: one is made with the real fsd `start` in a throwaway repository and the rest are hand-edited copies of it (a renamed run id, a lifecycle of `paused`, another worktree), because `fsd start` refuses a second nonterminal run.
 # Every section is self-contained, with its own throwaway repository under one temporary directory that is removed at the end, so `--only` never needs a dependency to name.
 # The resolve cases also assert that nothing under the run directory changed, since the helper reads the fsd state and never writes it.

@@ -16,7 +16,7 @@ The `ocs` command lets a Claude Code session hand work to another vendor's CLI a
 | Ends | Answers once | Blocks until the worker finishes (default 3600 seconds) |
 | Output | The response, printed | A report file the worker writes; the command prints its path |
 
-The `/kein:guide` skill (`/kein:guide dispatch` and `/kein:guide model`) puts this choice, the flags and the pitfalls in front of the session.
+The `/kein-legacy:guide` skill (`/kein-legacy:guide dispatch` and `/kein-legacy:guide model`) puts this choice, the flags and the pitfalls in front of the session.
 
 Without `--agent`, either command sends only your worker layers and the task to the vendor's plain agent, on the `deep` tier's model.
 
@@ -40,7 +40,7 @@ A long brief is a document, not a shell word. `--task-file <path>` reads it from
 
 `ocs ask codex` runs `codex exec` in an ephemeral session with a read-only sandbox, in the current directory. It runs with its home pinned to your plain Codex home (`~/.codex`, or `KEIN_CODEX_HOME`), never an inherited one, because a one-shot advisory call must not pick up a tuned lead setup. It also switches off the home's plugins, apps, every MCP server its `config.toml` declares, memories and the notifier. Set `KEIN_CODEX_VANILLA=off` to launch with the home exactly as it is. Two things still reach the worker: the home's `hooks.json` and its `AGENTS.md`, merged with the repository's.
 
-The read-only sandbox limits writes, not reads, so the lane can read any file you can. On macOS, `--confine` limits its reads to the repository, and `--allow <path>` adds a path. For a session that must not see the repository's context either, use `/kein:cleanroom`.
+The read-only sandbox limits writes, not reads, so the lane can read any file you can. On macOS, `--confine` limits its reads to the repository, and `--allow <path>` adds a path. For a session that must not see the repository's context either, use `/kein-legacy:cleanroom`.
 
 ### Antigravity
 
@@ -104,7 +104,7 @@ Each role's tier picks the other vendor's model, as it picks a Claude subagent's
 | `standard` | `sonnet` | `gpt-6.1-terra` | `gemini-3.8-flash-medium` |
 | `fast` | `haiku` | `gpt-6-luna` | `gemini-3.8-flash-low` |
 
-These names and the efforts above are what the scripts in this version of the harness use, and they live in one file, `plugin/libexec/lib/tiers.sh`. Claude subagents run at `medium` for `deep`, `high` for `standard` and `medium` for `fast`, and `analyst`, `architect`, `code-reviewer` and `critic` run at `high`; those per-role overrides live in that file too, not in a role's frontmatter. Use `--model` and `--effort` to override them for one call.
+These names and the efforts above are what the scripts in this version of the harness use, and they live in one file, `plugins/kein-legacy/libexec/lib/tiers.sh`. Claude subagents run at `medium` for `deep`, `high` for `standard` and `medium` for `fast`, and `analyst`, `architect`, `code-reviewer` and `critic` run at `high`; those per-role overrides live in that file too, not in a role's frontmatter. Use `--model` and `--effort` to override them for one call.
 
 ## Moving a skill's lanes to another vendor
 

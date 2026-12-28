@@ -7,9 +7,9 @@
 # artifacts. The split is by audience, not by layer: `ocs` is what an agent doing work
 # calls, and this is what a person building the harness calls.
 #
-# The whole tree lives at `dev/` and NOT under `plugin/`, because a plugin folder is loaded
+# The whole tree lives at `dev/` and NOT under `plugins/`, because a plugin folder is loaded
 # whole and installed wholesale: every file here would ship to anyone who installs the
-# harness, and anything in `plugin/bin/` would additionally become a bare command on the
+# harness, and anything in `plugins/kein-legacy/bin/` would additionally become a bare command on the
 # Bash tool's PATH wherever the plugin is enabled.
 set -eu
 
@@ -23,7 +23,7 @@ set -eu
 # No CLAUDE_PLUGIN_ROOT fallback: this runs from a clone, never from an installed plugin.
 KEIN_DEV_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 KEIN_REPO_ROOT=$(CDPATH= cd -- "$KEIN_DEV_ROOT/.." && pwd)
-KEIN_ROOT="$KEIN_REPO_ROOT/plugin"
+KEIN_ROOT="$KEIN_REPO_ROOT/plugins/kein-legacy"
 export KEIN_DEV_ROOT KEIN_REPO_ROOT KEIN_ROOT
 
 KEIN_VERSION=$(

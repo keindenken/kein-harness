@@ -2,7 +2,7 @@
 
 **English** | [한국어](../../ko/reference/agents.md)
 
-The harness has fifteen roles. Each role is one file in the role library at `agents/<role>.md`, and `kein-dev render-agents` renders the library into Claude subagents (`plugin/agents/<role>.md`, invoked as `kein:<role>`) and into the manifest `plugin/agents.json`. For how the render works and why, see [Architecture](../architecture.md#the-role-library-and-the-render). To change a role, see [Contributing](../contributing.md#changing-a-role).
+The harness has fifteen roles. Each role is one file in the role library at `agents/<role>.md`, and `kein-dev render-agents` renders the library into Claude subagents (`plugins/kein-legacy/agents/<role>.md`, invoked as `kein-legacy:<role>`) and into the manifest `plugins/kein-legacy/agents.json`. For how the render works and why, see [Architecture](../architecture.md#the-role-library-and-the-render). To change a role, see [Contributing](../contributing.md#changing-a-role).
 
 Each role file opens with a vendor-neutral frontmatter of three fields:
 
@@ -36,7 +36,7 @@ By tier: `deep` has seven roles, `standard` has eight, and `fast` has none.
 
 ## Model tiers
 
-The tier is mapped onto a model by each side that launches a role. All three mappings, and every effort below, are in one file, `plugin/libexec/lib/tiers.sh`. `render-agents` reads the Claude half, `ocs ask` and `ocs team` the Codex half, and only `ocs ask` the Antigravity half.
+The tier is mapped onto a model by each side that launches a role. All three mappings, and every effort below, are in one file, `plugins/kein-legacy/libexec/lib/tiers.sh`. `render-agents` reads the Claude half, `ocs ask` and `ocs team` the Codex half, and only `ocs ask` the Antigravity half.
 
 | Tier | Claude | Codex | Antigravity (`ocs ask` only) |
 | :--- | :--- | :--- | :--- |
@@ -68,7 +68,7 @@ Independently of role, a hook refuses git state changes from any subagent's Bash
 
 ## Which roles each bridge accepts
 
-`ocs ask` and `ocs team` split the roles by `sandbox_mode`, read from `plugin/agents.json` when the command runs.
+`ocs ask` and `ocs team` split the roles by `sandbox_mode`, read from `plugins/kein-legacy/agents.json` when the command runs.
 
 | Command | Accepts | Roles today |
 | :--- | :--- | :--- |
@@ -83,4 +83,4 @@ When `--agent` is given, the command strips the role file's frontmatter and send
 
 ## Names shared with oh-my-claudecode
 
-These role names are also oh-my-claudecode's agent names. The namespace separates `kein:executor` from `oh-my-claudecode:executor`, but the prose that drives delegation is not namespaced, so a repository instruction such as "route code to `executor`" is ambiguous while both plugins are enabled. See [Architecture](../architecture.md#sharing-names-with-oh-my-claudecode).
+These role names are also oh-my-claudecode's agent names. The namespace separates `kein-legacy:executor` from `oh-my-claudecode:executor`, but the prose that drives delegation is not namespaced, so a repository instruction such as "route code to `executor`" is ambiguous while both plugins are enabled. See [Architecture](../architecture.md#sharing-names-with-oh-my-claudecode).

@@ -927,7 +927,7 @@ def _section_scenario4_guard_scope_violations():
         # `answer()` refuses every terminal lifecycle, `halted` included, so the report must carry no invitation to answer.
         if f"{question_id} (execute)" not in report_text or "unanswered" not in report_text:
             failures.append(f"report on a halted run dropped the still-unanswered parked question: {report_text!r}")
-        if "/kein:fsd" in report_text:
+        if "/kein-legacy:fsd" in report_text:
             failures.append(f"report on a halted run still invites an answer: {report_text!r}")
         refuse("answering a question on a halted run", fsd(work, "answer", str(state_path), question_id, "--text", "a"),
                reason="Terminal state cannot transition")
@@ -1181,7 +1181,7 @@ def _section_gap_aborted_execute():
             if needle not in text:
                 failures.append(f"the diagnosis of an aborted execute run does not hold {needle!r}: {answer}")
         # The restart is the stage's own invocation: the plan the run started over and the flags the flow recorded, so a lead following it does not drop the round bound.
-        if f"/kein:execute {plan_path} --max-rounds 2" not in text:
+        if f"/kein-legacy:execute {plan_path} --max-rounds 2" not in text:
             failures.append(f"the restart in the diagnosis of an aborted execute run is not the stage's invocation with the recorded flags: {text}")
         if json.loads(fsd(work, "status", str(state_path)).stdout).get("diagnosis", {}).get("execute") != text:
             failures.append("status did not carry the same diagnosis of an aborted execute run as gap")
@@ -2030,7 +2030,7 @@ def _section_scenario32_resumed_kept_occupant_strict_test_failure_no_occupant_ro
         action = gap_after.get("action", "")
         if "occupies the worktree" in action or "abort it" in action or "ocs state execute abort" in action:
             failures.append(f"gap treated the flow's own kept, still-live execute run as a mismatched occupant to abort, though the run's own input now names another plan: {action!r}")
-        if "invoke /kein:execute" not in action or str(plan_path) not in action:
+        if "invoke /kein-legacy:execute" not in action or str(plan_path) not in action:
             failures.append(f"gap did not print the ordinary invoke-execute action for the resumed, still-blocked run: {action!r}")
 
 # ---------------------------------------------------------------------------
@@ -2480,7 +2480,7 @@ def _section_chain_continue_from_interview():
                 failures.append("chain-continue-from-interview's next input.reference was not absolute")
 
             gap_next = json.loads(fsd(work, "gap", str(next_state_path)).stdout)
-            expected_action_first_line = f"invoke /kein:ralplan {shlex.quote(expected_reference)}"
+            expected_action_first_line = f"invoke /kein-legacy:ralplan {shlex.quote(expected_reference)}"
             action_first_line = gap_next["action"].split("\n", 1)[0]
             if action_first_line != expected_action_first_line:
                 failures.append(f"chain-continue-from-interview's next gap action did not name the expected requirements path: {action_first_line!r} != {expected_action_first_line!r}")
@@ -2983,7 +2983,7 @@ def _chain_schema_base_state(work, requirements_path, run_id="260101-000000-chai
         },
         "assumptions": [], "questions": [], "lessons": [],
         "retrospective": None,
-        "next_action": f"invoke /kein:ralplan {requirements_path}",
+        "next_action": f"invoke /kein-legacy:ralplan {requirements_path}",
     }
 
 
@@ -3012,7 +3012,7 @@ def _section_chain_schema():
         if set(status_payload) != expected_status_keys:
             failures.append(f"status on a current-schema state gained or lost a key: {sorted(status_payload)}")
 
-        expected_action = f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}"
+        expected_action = f"invoke /kein-legacy:ralplan {shlex.quote(str(requirements_path))}"
         gap_payload = json.loads(fsd(work, "gap", str(base_path)).stdout)
         if gap_payload["action"] != expected_action:
             failures.append(f"gap's entry-row action on a current-schema state changed: {gap_payload['action']!r}")
@@ -3209,7 +3209,7 @@ def _section_chain_schema():
 # Section "chain-gap-status": a chained state's own ralplan-pending row hands its planner the acceptance criteria still remaining and every earlier slice's own plan, ralplan receipt, execute receipt, and continue reason, never a criterion an earlier slice already covered; `status`'s own `chain` key carries the identical facts in structured form, present only once this state actually carries a `chain`; both tolerate an earlier slice that cannot be read.
 
 def _section_chain_gap_status():
-    # A dedicated proof that the unchained path is untouched, independent of chain-schema's own fixture shape: a plain, unchained ralplan-pending state's own action stays exactly `invoke /kein:ralplan <path>` and its own status key set stays exactly the unchained shape.
+    # A dedicated proof that the unchained path is untouched, independent of chain-schema's own fixture shape: a plain, unchained ralplan-pending state's own action stays exactly `invoke /kein-legacy:ralplan <path>` and its own status key set stays exactly the unchained shape.
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
@@ -3219,7 +3219,7 @@ def _section_chain_gap_status():
         result = must("starting the chain-gap-status unchained fixture", fsd(work, "start", "--run-root", str(run_root), "--slug", "unchained",
                       "--input", str(unchained_requirements), "--worktree", str(work)))
         unchained_state = require_path(result)
-        expected_unchained_action = f"invoke /kein:ralplan {shlex.quote(str(unchained_requirements))}"
+        expected_unchained_action = f"invoke /kein-legacy:ralplan {shlex.quote(str(unchained_requirements))}"
         gap_unchained = json.loads(fsd(work, "gap", str(unchained_state)).stdout)
         if gap_unchained["action"] != expected_unchained_action:
             failures.append(f"chain-gap-status's dedicated unchained fixture action did not match exactly: {gap_unchained['action']!r} != {expected_unchained_action!r}")
@@ -3267,7 +3267,7 @@ def _section_chain_gap_status():
         gap2 = json.loads(fsd(work, "gap", str(slice2_state)).stdout)
         if gap2 != {"gap": True, "completed": None, "next": "ralplan", "action": gap2["action"], "diagnosis": None}:
             failures.append(f"chain-gap-status's slice 2 gap row did not match the exact ralplan-pending shape: {gap2}")
-        expected_head = f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}"
+        expected_head = f"invoke /kein-legacy:ralplan {shlex.quote(str(requirements_path))}"
         action2 = gap2["action"]
         head2 = action2.split("\n", 1)[0]
         if head2 != expected_head:
@@ -5073,7 +5073,7 @@ def _pipeline_shape_state(work, pipeline, entry=None, stage_names=None, key=True
     state["entry"] = entry
     state["input"] = {"kind": "idea", "reference": None, "summary": "check"}
     state["stages"] = stages
-    state["next_action"] = f"invoke /kein:{entry} check"
+    state["next_action"] = f"invoke /kein-legacy:{entry} check"
     if key:
         state["pipeline"] = pipeline
     return state
@@ -5147,9 +5147,9 @@ def _section_pipeline_shape():
         # `checkpoint` over a custom pipeline: a candidate that leaves the key alone passes, a kept link is guarded for each stage of the pipeline, and the key can be added, changed, or removed by no candidate.
         current = read_json(shaped_path)
         passing = json.loads(json.dumps(current))
-        passing["next_action"] = "invoke /kein:execute plan.md"
+        passing["next_action"] = "invoke /kein-legacy:execute plan.md"
         must("checkpointing a candidate that leaves the pipeline alone", fsd(work, "checkpoint", str(shaped_path), str(candidate_path(passing))))
-        if read_json(shaped_path)["next_action"] != "invoke /kein:execute plan.md":
+        if read_json(shaped_path)["next_action"] != "invoke /kein-legacy:execute plan.md":
             failures.append("checkpoint did not apply a candidate that left the pipeline alone")
         current = read_json(shaped_path)
         before = shaped_path.read_bytes()
@@ -5225,14 +5225,14 @@ def _section_pipeline_shape():
 
 
 def _pipeline_shape_documents_state(work, pipeline, entry=None):
-    # A hand-built state whose non-built-in stages carry the document field set: skill `kein:<name>`, not interactive, an absolute output unless the stage is skipped.
+    # A hand-built state whose non-built-in stages carry the document field set: skill `kein-legacy:<name>`, not interactive, an absolute output unless the stage is skipped.
     state = _pipeline_shape_state(work, pipeline, entry=entry)
     for name in pipeline:
         if name in ("interview", "ralplan", "execute"):
             continue
         status = state["stages"][name]["status"]
         output = None if status == "skipped" else str(work / ".agents" / "kein" / "research" / f"260101-000000-shape-{name}.md")
-        state["stages"][name] = {"kind": "document", "status": status, "run": None, "skill": f"kein:{name}", "interactive": False, "output": output}
+        state["stages"][name] = {"kind": "document", "status": status, "run": None, "skill": f"kein-legacy:{name}", "interactive": False, "output": output}
     return state
 
 
@@ -5256,14 +5256,14 @@ def _pipeline_shape_documents(work, run_root, candidate_path, refuse_shape):
     bad("an interactive flag that is not a bool", lambda s: s["probe"].update(interactive="yes"), "stage probe interactive must be true or false")
     bad("an interactive flag of 1", lambda s: s["probe"].update(interactive=1), "stage probe interactive must be true or false")
     bad("an empty skill", lambda s: s["probe"].update(skill=""), "stage probe skill must be a non-empty skill name")
-    bad("a skill with nothing after its colon", lambda s: s["probe"].update(skill="kein:"), "stage probe skill must be a non-empty skill name")
+    bad("a skill with nothing after its colon", lambda s: s["probe"].update(skill="kein-legacy:"), "stage probe skill must be a non-empty skill name")
     bad("a skill that is not a string", lambda s: s["probe"].update(skill=None), "stage probe skill must be a non-empty skill name")
     bad("a bad status", lambda s: s["probe"].update(status="done"), "stage probe status is invalid")
     bad("two stages whose skills go by one name", lambda s: s["scout"].update(skill="other:probe"), "stages probe and scout name the same skill probe", pipeline=("probe", "scout", "ralplan"))
-    bad("two stages with the same skill", lambda s: s["scout"].update(skill="kein:probe"), "stages probe and scout name the same skill probe", pipeline=("probe", "scout", "ralplan"))
-    bad("a bare skill and a prefixed one of the same name", lambda s: (s["probe"].update(skill="scout"), s["scout"].update(skill="kein:scout")), "name the same skill scout", pipeline=("probe", "scout", "ralplan"))
+    bad("two stages with the same skill", lambda s: s["scout"].update(skill="kein-legacy:probe"), "stages probe and scout name the same skill probe", pipeline=("probe", "scout", "ralplan"))
+    bad("a bare skill and a prefixed one of the same name", lambda s: (s["probe"].update(skill="scout"), s["scout"].update(skill="kein-legacy:scout")), "name the same skill scout", pipeline=("probe", "scout", "ralplan"))
     for built_in in ("interview", "ralplan", "execute"):
-        bad(f"a skill that goes by {built_in}", lambda s, name=built_in: s["probe"].update(skill=f"kein:{name}"), f"stage probe skill kein:{built_in} goes by the built-in name {built_in}")
+        bad(f"a skill that goes by {built_in}", lambda s, name=built_in: s["probe"].update(skill=f"kein-legacy:{name}"), f"stage probe skill kein-legacy:{built_in} goes by the built-in name {built_in}")
     bad("a bare skill that goes by execute", lambda s: s["probe"].update(skill="execute"), "goes by the built-in name execute")
     refuse_shape("a document stage after a built-in", _pipeline_shape_documents_state_after(work), "pipeline stage probe must come before interview, ralplan, and execute")
     refuse_shape("a document stage missing from the stage set", _pipeline_shape_documents_state_without(work), "missing ['probe']")
@@ -5275,7 +5275,7 @@ def _pipeline_shape_documents(work, run_root, candidate_path, refuse_shape):
     interactive = _pipeline_shape_documents_state(work, ["probe", "ralplan"])
     interactive["stages"]["probe"]["interactive"] = True
     must("validating an interactive document stage", fsd(work, "validate", str(candidate_path(interactive))))
-    for skill in ("other:probe", "probe", "a:b:probe", "kein:interviewer"):
+    for skill in ("other:probe", "probe", "a:b:probe", "kein-legacy:interviewer"):
         legal = _pipeline_shape_documents_state(work, ["probe", "ralplan"])
         legal["stages"]["probe"]["skill"] = skill
         must(f"validating a document stage with the skill {skill}", fsd(work, "validate", str(candidate_path(legal))))
@@ -5298,7 +5298,7 @@ def _pipeline_shape_documents(work, run_root, candidate_path, refuse_shape):
 
     for label, mutate, reason in (
         ("changes a document stage's kind", lambda c: c["stages"]["probe"].update(kind="research"), "Transition cannot change stage probe's kind"),
-        ("changes a document stage's skill", lambda c: c["stages"]["probe"].update(skill="kein:other"), "Transition cannot change stage probe's skill"),
+        ("changes a document stage's skill", lambda c: c["stages"]["probe"].update(skill="kein-legacy:other"), "Transition cannot change stage probe's skill"),
         ("changes a document stage's interactive flag", lambda c: c["stages"]["probe"].update(interactive=True), "Transition cannot change stage probe's interactive"),
     ):
         refuse(f"checkpointing a candidate that {label}", fsd(work, "checkpoint", str(shaped_path), str(candidate_of(mutate))), reason=reason)
@@ -5316,7 +5316,7 @@ def _pipeline_shape_documents(work, run_root, candidate_path, refuse_shape):
         failures.append(f"the run / resolved_reference refusal changed: {refused_run.stderr.strip()!r}")
     if shaped_path.read_bytes() != before:
         failures.append("a refused document checkpoint changed the state file")
-    must("checkpointing a candidate that leaves the document fields alone", fsd(work, "checkpoint", str(shaped_path), str(candidate_of(lambda c: c.update(next_action="invoke /kein:probe check")))))
+    must("checkpointing a candidate that leaves the document fields alone", fsd(work, "checkpoint", str(shaped_path), str(candidate_of(lambda c: c.update(next_action="invoke /kein-legacy:probe check")))))
     must("checkpointing a document stage from pending to entered", fsd(work, "checkpoint", str(shaped_path), str(candidate_of(lambda c: c["stages"]["probe"].update(status="entered")))))
     shutil.rmtree(shaped_path.parent)
 
@@ -5324,7 +5324,7 @@ def _pipeline_shape_documents(work, run_root, candidate_path, refuse_shape):
 def _pipeline_shape_documents_state_after(work):
     # `probe` after `ralplan`, as a valid document entry: only the shape rule can refuse it.
     state = _pipeline_shape_state(work, ["ralplan", "probe"], entry="ralplan")
-    state["stages"]["probe"] = {"kind": "document", "status": "pending", "run": None, "skill": "kein:probe", "interactive": False,
+    state["stages"]["probe"] = {"kind": "document", "status": "pending", "run": None, "skill": "kein-legacy:probe", "interactive": False,
                                 "output": str(work / ".agents" / "kein" / "research" / "260101-000000-shape-probe.md")}
     return state
 
@@ -5343,7 +5343,7 @@ def _pipeline_gap_run(work, slug, pipeline, entry, input_value):
     run_id = f"260101-000000-{slug}"
     state["run_id"] = run_id
     state["input"] = input_value
-    state["next_action"] = f"invoke /kein:{entry} check"
+    state["next_action"] = f"invoke /kein-legacy:{entry} check"
     path = work / ".agents" / "kein" / "runs" / "fsd" / run_id / "state.json"
     path.parent.mkdir(parents=True)
     write(path, state)
@@ -5438,7 +5438,7 @@ def _section_pipeline_gap():
         plan_path = work / "plan-pg-re.md"
         pipeline = ["ralplan", "execute"]
         state_path = _pipeline_gap_run(work, "pg-re", pipeline, "ralplan", {"kind": "requirements", "reference": str(requirements_path), "summary": "check"})
-        _pipeline_gap_expect_row("ralplan,execute: the entry row", work, state_path, None, "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+        _pipeline_gap_expect_row("ralplan,execute: the entry row", work, state_path, None, "ralplan", f"invoke /kein-legacy:ralplan {shlex.quote(str(requirements_path))}")
         _pipeline_gap_expect_status("ralplan,execute: before ralplan", work, state_path, pipeline)
         must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
         _pipeline_gap_expect_none("ralplan,execute: ralplan entered", work, state_path)
@@ -5448,7 +5448,7 @@ def _section_pipeline_gap():
             failures.append(f"ralplan,execute: the ralplan child was not joined and connected: {view['stages']['ralplan']}")
         _pipeline_gap_expect_none("ralplan,execute: a live ralplan child", work, state_path)
         complete_ralplan_child(work, child, plan_path)
-        _pipeline_gap_expect_row("ralplan,execute: the next-stage row", work, state_path, "ralplan", "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))}")
+        _pipeline_gap_expect_row("ralplan,execute: the next-stage row", work, state_path, "ralplan", "execute", f"invoke /kein-legacy:execute {shlex.quote(str(plan_path))}")
         _pipeline_gap_expect_status("ralplan,execute: after ralplan", work, state_path, pipeline)
         _pipeline_gap_expect_reads("ralplan,execute", state_path, [
             ("_flow_stage_run for the interview the pipeline lacks", lambda m, s, p: m._flow_stage_run(s, "interview", p), (None, "not applicable")),
@@ -5467,7 +5467,7 @@ def _section_pipeline_gap():
         write_plan(plan_path, "Approved")
         pipeline = ["execute"]
         state_path = _pipeline_gap_run(work, "pg-e", pipeline, "execute", {"kind": "plan", "reference": str(plan_path), "summary": "check"})
-        _pipeline_gap_expect_row("execute: the entry row", work, state_path, None, "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))}")
+        _pipeline_gap_expect_row("execute: the entry row", work, state_path, None, "execute", f"invoke /kein-legacy:execute {shlex.quote(str(plan_path))}")
         _pipeline_gap_expect_status("execute: before execute", work, state_path, pipeline)
         must("entering execute", fsd(work, "enter", str(state_path), "execute"))
         _pipeline_gap_expect_none("execute: execute entered", work, state_path)
@@ -5489,7 +5489,7 @@ def _section_pipeline_gap():
         plan_path = work / "plan-pg-ir.md"
         pipeline = ["interview", "ralplan"]
         state_path = _pipeline_gap_run(work, "pg-ir", pipeline, "interview", {"kind": "idea", "reference": None, "summary": "check"})
-        _pipeline_gap_expect_row("interview,ralplan: the entry row", work, state_path, None, "interview", "invoke /kein:interview check")
+        _pipeline_gap_expect_row("interview,ralplan: the entry row", work, state_path, None, "interview", "invoke /kein-legacy:interview check")
         _pipeline_gap_expect_status("interview,ralplan: before interview", work, state_path, pipeline)
         must("entering interview", fsd(work, "enter", str(state_path), "interview"))
         _pipeline_gap_expect_interview_diagnosis("interview,ralplan: an entered interview with no ledger", work, state_path)
@@ -5497,7 +5497,7 @@ def _section_pipeline_gap():
         _pipeline_gap_complete_interview(ledger, requirements_path, "Draft")
         _pipeline_gap_expect_none("interview,ralplan: a completed ledger over a Draft document", work, state_path)
         _pipeline_gap_complete_interview(ledger, requirements_path, "Approved")
-        _pipeline_gap_expect_row("interview,ralplan: the next-stage row", work, state_path, "interview", "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+        _pipeline_gap_expect_row("interview,ralplan: the next-stage row", work, state_path, "interview", "ralplan", f"invoke /kein-legacy:ralplan {shlex.quote(str(requirements_path))}")
         must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
         child = _pipeline_gap_ralplan_child(work, state_path, "pg-ir", plan_path, requirements_path)
         _pipeline_gap_expect_none("interview,ralplan: a live ralplan child", work, state_path)
@@ -5522,7 +5522,7 @@ def _section_pipeline_gap():
         init_repo(work)
         pipeline = ["interview"]
         state_path = _pipeline_gap_run(work, "pg-i", pipeline, "interview", {"kind": "idea", "reference": None, "summary": "check"})
-        _pipeline_gap_expect_row("interview: the entry row", work, state_path, None, "interview", "invoke /kein:interview check")
+        _pipeline_gap_expect_row("interview: the entry row", work, state_path, None, "interview", "invoke /kein-legacy:interview check")
         _pipeline_gap_expect_status("interview: before interview", work, state_path, pipeline)
         must("entering interview", fsd(work, "enter", str(state_path), "interview"))
         _pipeline_gap_expect_interview_diagnosis("interview: an entered interview with no ledger", work, state_path)
@@ -5576,7 +5576,7 @@ def _section_pipeline_gap():
         if read_json(state_path)["stages"]["interview"]["resolved_reference"] != str(requirements_path):
             failures.append("interview,ralplan,execute: attach stored no resolved_reference for the ledger's output_path; the precedence case proves nothing")
         _pipeline_gap_expect_row("interview,ralplan,execute: the stored resolved_reference wins over the ledger's requirements_path", work, state_path,
-                                 "interview", "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+                                 "interview", "ralplan", f"invoke /kein-legacy:ralplan {shlex.quote(str(requirements_path))}")
         _pipeline_gap_expect_status("interview,ralplan,execute: after interview", work, state_path, pipeline)
 
     # ralplan: a single-stage pipeline whose only stage is ralplan; its completed run names closeout, and the plan reads as the ralplan's own.
@@ -5588,7 +5588,7 @@ def _section_pipeline_gap():
         plan_path = work / "plan-pg-r.md"
         pipeline = ["ralplan"]
         state_path = _pipeline_gap_run(work, "pg-r", pipeline, "ralplan", {"kind": "requirements", "reference": str(requirements_path), "summary": "check"})
-        _pipeline_gap_expect_row("ralplan: the entry row", work, state_path, None, "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+        _pipeline_gap_expect_row("ralplan: the entry row", work, state_path, None, "ralplan", f"invoke /kein-legacy:ralplan {shlex.quote(str(requirements_path))}")
         _pipeline_gap_expect_status("ralplan: before ralplan", work, state_path, pipeline)
         must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
         child = _pipeline_gap_ralplan_child(work, state_path, "pg-r", plan_path, requirements_path)
@@ -5713,7 +5713,7 @@ def _pgs_ralplan_execute(pipeline, label):
             if "pipeline" in successor and "pipeline" not in read_json(state_path):
                 failures.append(f"{label}: the successor carries a pipeline key its predecessor lacked")
             row = flow_gap(work, Path(continued.stdout.strip()))
-            if row.get("next") != "ralplan" or not str(row.get("action")).startswith(f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}"):
+            if row.get("next") != "ralplan" or not str(row.get("action")).startswith(f"invoke /kein-legacy:ralplan {shlex.quote(str(requirements_path))}"):
                 failures.append(f"{label}: the successor's first row is not the ralplan entry: {row}")
 
 
@@ -6041,7 +6041,7 @@ def _ds_expect_stages(label, work, state_path, entry, statuses, skills=None, int
         if name in BUILT_IN_STAGES or name == "closeout":
             wanted = {"status": status, "run": None, "resolved_reference": None}
         else:
-            wanted = {"kind": "document", "status": status, "run": None, "skill": (skills or {}).get(name, f"kein:{name}"), "interactive": name in interactive,
+            wanted = {"kind": "document", "status": status, "run": None, "skill": (skills or {}).get(name, f"kein-legacy:{name}"), "interactive": name in interactive,
                       "output": None if status == "skipped" else str(research / f"{state_path.parent.name}-{name}.md")}
         if state["stages"][name] != wanted:
             failures.append(f"{label}: stage {name} is {state['stages'][name]}, not {wanted}")
@@ -6096,7 +6096,7 @@ def _ds_entries():
             if state.get("pipeline") != pipeline.split(","):
                 failures.append(f"{label}: the pipeline key is {state.get('pipeline')!r}")
             target = state["input"]["reference"] or state["input"]["summary"]
-            wanted_action = f"invoke /kein:{entry} {target}"
+            wanted_action = f"invoke /kein-legacy:{entry} {target}"
             if state["next_action"] != wanted_action:
                 failures.append(f"{label}: next_action is {state['next_action']!r}, not {wanted_action!r}")
             _ds_abort(work, state_path)
@@ -6178,12 +6178,12 @@ def _ds_refusals():
         research = work / ".agents" / "kein" / "research"
         for index, (pipeline, extra, reason) in enumerate((
             ("interview=foo,ralplan", (), "pipeline stage interview is a built-in and takes no skill"),
-            ("ralplan=kein:plan,execute", (), "pipeline stage ralplan is a built-in and takes no skill"),
+            ("ralplan=kein-legacy:plan,execute", (), "pipeline stage ralplan is a built-in and takes no skill"),
             ("probe,interview=foo,ralplan", (), "pipeline stage interview is a built-in and takes no skill"),
             ("probe=,ralplan", (), "pipeline stage probe names no skill after the ="),
             ("probe=a:x,scout=b:x,ralplan", (), "stages probe and scout name the same skill x"),
-            ("probe,scout=kein:probe,ralplan", (), "stages probe and scout name the same skill probe"),
-            ("probe=kein:interview,ralplan", (), "stage probe skill kein:interview goes by the built-in name interview"),
+            ("probe,scout=kein-legacy:probe,ralplan", (), "stages probe and scout name the same skill probe"),
+            ("probe=kein-legacy:interview,ralplan", (), "stage probe skill kein-legacy:interview goes by the built-in name interview"),
             ("probe=execute,ralplan", (), "stage probe skill execute goes by the built-in name execute"),
             ("probe,ralplan", ("--interactive", "interview"), "--interactive cannot name interview"),
             ("probe,ralplan", ("--interactive", "probe,ralplan"), "--interactive cannot name ralplan"),
@@ -6247,7 +6247,7 @@ def _ds_default_run_unchanged():
         state = read_json(state_path)
         if "pipeline" in state or any("kind" in stage or set(stage) != {"status", "run", "resolved_reference"} for stage in state["stages"].values()):
             failures.append(f"a default run's state changed shape: {sorted(state)} {state['stages']}")
-        if state["next_action"] != "invoke /kein:interview an idea":
+        if state["next_action"] != "invoke /kein-legacy:interview an idea":
             failures.append(f"a default run's next_action changed: {state['next_action']!r}")
         if (work / ".agents" / "kein" / "research").exists():
             failures.append("a default run created the research directory")
@@ -6295,7 +6295,7 @@ def _ds_enter_and_attach():
         notes.write_text("Status: Approved\n")
         must("attaching a file inside the worktree", fsd(work, "attach", str(state_path), "probe", str(notes)))
         attached = read_json(state_path)["stages"]["probe"]
-        if attached != {"kind": "document", "status": "entered", "run": None, "skill": "kein:probe", "interactive": False, "output": str(notes)}:
+        if attached != {"kind": "document", "status": "entered", "run": None, "skill": "kein-legacy:probe", "interactive": False, "output": str(notes)}:
             failures.append(f"attach did not re-point the output and nothing else: {attached}")
         before = state_path.read_bytes()
         must("attaching the same file again", fsd(work, "attach", str(state_path), "probe", str(notes)))
@@ -6353,7 +6353,7 @@ def _ds_writers_answer():
         module = _fsd_module()
         state = read_json(state_path)
         successor = module._ralplan_entry_stages(state)
-        wanted = {"kind": "document", "status": "skipped", "run": None, "skill": "kein:probe", "interactive": False, "output": None}
+        wanted = {"kind": "document", "status": "skipped", "run": None, "skill": "kein-legacy:probe", "interactive": False, "output": None}
         if successor.get("probe") != wanted or successor["ralplan"]["status"] != "pending":
             failures.append(f"the stages a continued slice gets are {successor}")
         state["stages"] = successor
@@ -6374,7 +6374,7 @@ def _ds_help():
         text = " ".join(result.stdout.split())
         if result.returncode != 0:
             failures.append(f"start --help failed: {result.stderr.strip()}")
-        for needle in ("--pipeline name[=skill],...", "--interactive name,...", "document stage", "kein:<name>", "name=skill", "Status: line"):
+        for needle in ("--pipeline name[=skill],...", "--interactive name,...", "document stage", "kein-legacy:<name>", "name=skill", "Status: line"):
             if needle not in text:
                 failures.append(f"start --help does not mention {needle!r}: {text}")
         # `close --help` names the false-seam refusal in a sentence of its own.
@@ -6507,13 +6507,13 @@ def _section_stage_flags_start():
 
         # The recorded key, and the off-switch.
         state = _sf_expect("approved requirements with the line", base, str(flagged_requirements), both)
-        if state is not None and state["next_action"] != f"invoke /kein:ralplan {flagged_requirements} --reviewer codex --max-rounds 3":
+        if state is not None and state["next_action"] != f"invoke /kein-legacy:ralplan {flagged_requirements} --reviewer codex --max-rounds 3":
             failures.append(f"the flagged requirements run's next_action did not end with the entry stage's flags: {state['next_action']}")
         _sf_expect("a draft plan with the line", base, str(flagged_draft_plan), both)
-        for label, path, action in (("approved requirements", plain_requirements, f"invoke /kein:ralplan {plain_requirements}"),
-                                    ("a draft plan", draft_plan, f"invoke /kein:ralplan {draft_plan}"),
-                                    ("an approved plan", approved_plan, f"invoke /kein:execute {approved_plan}"),
-                                    ("an idea", "an idea text", "invoke /kein:interview an idea text")):
+        for label, path, action in (("approved requirements", plain_requirements, f"invoke /kein-legacy:ralplan {plain_requirements}"),
+                                    ("a draft plan", draft_plan, f"invoke /kein-legacy:ralplan {draft_plan}"),
+                                    ("an approved plan", approved_plan, f"invoke /kein-legacy:execute {approved_plan}"),
+                                    ("an idea", "an idea text", "invoke /kein-legacy:interview an idea text")):
             state = _sf_expect(f"{label} with no flags anywhere", base, str(path), None)
             if state is not None and state["next_action"] != action:
                 failures.append(f"{label} with no flags had next_action {state['next_action']!r}, not {action!r}")
@@ -6728,9 +6728,9 @@ def _section_stage_flags_gap():
         plan_path = work / "plan-sfg.md"
         state_path = _sfg_start(work, "sfg-req", str(requirements_path), flags)
         ralplan_flags = "--reviewer codex --max-rounds 3"
-        if read_json(state_path)["next_action"] != f"invoke /kein:ralplan {requirements_path} {ralplan_flags}":
+        if read_json(state_path)["next_action"] != f"invoke /kein-legacy:ralplan {requirements_path} {ralplan_flags}":
             failures.append(f"start's next_action did not end with the entry stage's flags: {read_json(state_path)['next_action']!r}")
-        _pipeline_gap_expect_row("a flagged requirements run: the entry row", work, state_path, None, "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))} {ralplan_flags}")
+        _pipeline_gap_expect_row("a flagged requirements run: the entry row", work, state_path, None, "ralplan", f"invoke /kein-legacy:ralplan {shlex.quote(str(requirements_path))} {ralplan_flags}")
         wanted = {"ralplan": {"--reviewer": "codex", "--max-rounds": 3}, "execute": {"--reviewer": "codex", "--executor": "lead", "--max-rounds": 3}}
         status = json.loads(fsd(work, "status", str(state_path)).stdout)
         if status.get("stage_flags") != wanted:
@@ -6739,7 +6739,7 @@ def _section_stage_flags_gap():
         child = _pipeline_gap_ralplan_child(work, state_path, "sfg-req", plan_path, requirements_path)
         complete_ralplan_child(work, child, plan_path)
         _pipeline_gap_expect_row("a flagged requirements run: after ralplan", work, state_path, "ralplan", "execute",
-                                 f"invoke /kein:execute {shlex.quote(str(plan_path))} --reviewer codex --executor lead --max-rounds 3")
+                                 f"invoke /kein-legacy:execute {shlex.quote(str(plan_path))} --reviewer codex --executor lead --max-rounds 3")
 
     # A lead planner is ralplan's flag alone, and the printed action ends with it.
     with tempfile.TemporaryDirectory() as tmp:
@@ -6748,7 +6748,7 @@ def _section_stage_flags_gap():
         requirements_path = work / "req-sfg-lead.md"
         write_requirements(requirements_path, "Approved")
         state_path = _sfg_start(work, "sfg-lead", str(requirements_path), "--planner lead")
-        _pipeline_gap_expect_row("a lead planner run: the entry row", work, state_path, None, "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))} --planner lead")
+        _pipeline_gap_expect_row("a lead planner run: the entry row", work, state_path, None, "ralplan", f"invoke /kein-legacy:ralplan {shlex.quote(str(requirements_path))} --planner lead")
 
     # An approved plan enters at execute and the flags are execute's only.
     with tempfile.TemporaryDirectory() as tmp:
@@ -6757,9 +6757,9 @@ def _section_stage_flags_gap():
         plan_path = work / "plan-sfg-exec.md"
         write_plan(plan_path, "Approved")
         state_path = _sfg_start(work, "sfg-exec", str(plan_path), "--primed --max-rounds 2")
-        if read_json(state_path)["next_action"] != f"invoke /kein:execute {plan_path} --primed --max-rounds 2":
+        if read_json(state_path)["next_action"] != f"invoke /kein-legacy:execute {plan_path} --primed --max-rounds 2":
             failures.append(f"an execute entry's next_action did not end with execute's flags: {read_json(state_path)['next_action']!r}")
-        _pipeline_gap_expect_row("a flagged execute entry", work, state_path, None, "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))} --primed --max-rounds 2")
+        _pipeline_gap_expect_row("a flagged execute entry", work, state_path, None, "execute", f"invoke /kein-legacy:execute {shlex.quote(str(plan_path))} --primed --max-rounds 2")
 
     # A run with no flags has no key in `status`.
     with tempfile.TemporaryDirectory() as tmp:
@@ -6789,13 +6789,13 @@ def _section_stage_flags_gap():
         must("attaching the interview ledger", fsd(work, "attach", str(state_path), "interview", str(ledger)))
         write_requirements(requirements_path, "Approved")
         write_completed_ledger(ledger, requirements_path)
-        _pipeline_gap_expect_row("an idea run: after the interview", work, state_path, "interview", "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+        _pipeline_gap_expect_row("an idea run: after the interview", work, state_path, "interview", "ralplan", f"invoke /kein-legacy:ralplan {shlex.quote(str(requirements_path))}")
         must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
         plan_path = work / ".agents" / "kein" / "plans" / "sfgidea.md"
         plan_path.parent.mkdir(parents=True)
         child = _pipeline_gap_ralplan_child(work, state_path, "sfgidea", plan_path, requirements_path)
         complete_ralplan_child(work, child, plan_path)
-        _pipeline_gap_expect_row("an idea run: after ralplan", work, state_path, "ralplan", "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))} --executor lead --primed")
+        _pipeline_gap_expect_row("an idea run: after ralplan", work, state_path, "ralplan", "execute", f"invoke /kein-legacy:execute {shlex.quote(str(plan_path))} --executor lead --primed")
 
     # A document stage ahead of ralplan carries no flag; the ralplan action after it carries ralplan's.
     with tempfile.TemporaryDirectory() as tmp:
@@ -6803,10 +6803,10 @@ def _section_stage_flags_gap():
         init_repo(work)
         state_path = _sfg_start(work, "sfgdoc", "an idea", "--ralplan '--primed'", pipeline="probe,ralplan,execute")
         output = _dg_output(state_path)
-        _pipeline_gap_expect_row("a flagged run's document stage", work, state_path, None, "probe", _dg_action("kein:probe", "probe", "an idea", output))
+        _pipeline_gap_expect_row("a flagged run's document stage", work, state_path, None, "probe", _dg_action("kein-legacy:probe", "probe", "an idea", output))
         must("entering probe", fsd(work, "enter", str(state_path), "probe"))
         _dg_document(state_path, "Approved")
-        _pipeline_gap_expect_row("a flagged run's ralplan after the document", work, state_path, "probe", "ralplan", f"invoke /kein:ralplan {shlex.quote(output)} --primed")
+        _pipeline_gap_expect_row("a flagged run's ralplan after the document", work, state_path, "probe", "ralplan", f"invoke /kein-legacy:ralplan {shlex.quote(output)} --primed")
 
 
 # Section "stage-flags-chain": a chained `continue` gives the successor the same `stage_flags`, and its `gap` head, before the first newline, names ralplan with ralplan's flags.
@@ -6824,7 +6824,7 @@ def _section_stage_flags_chain():
         if read_json(slice2_state).get("stage_flags") != wanted:
             failures.append(f"the successor's stage_flags did not match: {read_json(slice2_state).get('stage_flags')}")
         head = flow_gap(work, slice2_state)["action"].split("\n", 1)[0]
-        expected = f"invoke /kein:ralplan {shlex.quote(str(requirements_path))} --reviewer codex --max-rounds 3"
+        expected = f"invoke /kein-legacy:ralplan {shlex.quote(str(requirements_path))} --reviewer codex --max-rounds 3"
         if head != expected:
             failures.append(f"the successor's gap head did not carry ralplan's flags: {head!r} != {expected!r}")
         if read_json(slice2_state)["next_action"].split("\n", 1)[0] != expected:
@@ -6893,7 +6893,7 @@ def _dg_unreadable_and_spelled(work, state_path, label):
     output.mkdir()
     if document() != "missing":
         failures.append(f"{label}: a directory at the output read as {document()}")
-    _dg_expect_diagnosis(f"{label}: a directory at the output", work, state_path, "probe", str(output), "kein:probe")
+    _dg_expect_diagnosis(f"{label}: a directory at the output", work, state_path, "probe", str(output), "kein-legacy:probe")
     output.rmdir()
     output.symlink_to(output.parent / "nowhere.md")
     if document() != "missing":
@@ -6902,7 +6902,7 @@ def _dg_unreadable_and_spelled(work, state_path, label):
     output.write_bytes(b"\xff\xfe\x00Status: Approved\n")
     if document() != "missing":
         failures.append(f"{label}: a file that is not text read as {document()}")
-    _dg_expect_diagnosis(f"{label}: a file that is not text", work, state_path, "probe", str(output), "kein:probe")
+    _dg_expect_diagnosis(f"{label}: a file that is not text", work, state_path, "probe", str(output), "kein-legacy:probe")
     output.unlink()
     # A FIFO at the output is not a regular file and must never be opened, since reading one blocks; the commands run with a timeout so that a regression fails here and does not hang the check.
     if hasattr(os, "mkfifo"):
@@ -6948,9 +6948,9 @@ def _dg_rows():
     # `probe` over an idea at the head of each shape: the entry row, the stage entered with no file, the spellings, `Approved` naming the row after it and `Aborted` naming closeout.
     closeout = "run ocs state fsd closeout <state>"
     cases = (
-        ("probe,interview,ralplan,execute", "interview", "invoke /kein:interview 'an idea', using {out} as its input", "execute is not started, not completed"),
-        ("probe,ralplan,execute", "ralplan", "invoke /kein:ralplan {out}", "execute is not started, not completed"),
-        ("probe,execute", "execute", "invoke /kein:execute {out}", "execute is not started, not completed"),
+        ("probe,interview,ralplan,execute", "interview", "invoke /kein-legacy:interview 'an idea', using {out} as its input", "execute is not started, not completed"),
+        ("probe,ralplan,execute", "ralplan", "invoke /kein-legacy:ralplan {out}", "execute is not started, not completed"),
+        ("probe,execute", "execute", "invoke /kein-legacy:execute {out}", "execute is not started, not completed"),
         ("probe", "closeout", closeout, None),
     )
     for pipeline, next_stage, template, refusal in cases:
@@ -6960,7 +6960,7 @@ def _dg_rows():
             init_repo(work)
             state_path = require_path(must(f"starting {pipeline}", _ds_start(work, "dg-r1", pipeline, "an idea")))
             output = _dg_output(state_path)
-            _pipeline_gap_expect_row(f"{pipeline}: the entry row", work, state_path, None, "probe", _dg_action("kein:probe", "probe", "an idea", output))
+            _pipeline_gap_expect_row(f"{pipeline}: the entry row", work, state_path, None, "probe", _dg_action("kein-legacy:probe", "probe", "an idea", output))
             _pipeline_gap_expect_status(f"{pipeline}: before probe", work, state_path, names)
             _dg_expect_view(f"{pipeline}: before probe", work, state_path, "probe", "pending", "missing")
             for stage in names[1:] + ["closeout"]:
@@ -6968,7 +6968,7 @@ def _dg_rows():
                     failures.append(f"{pipeline}: status carried a document field for {stage}")
             must("entering probe", fsd(work, "enter", str(state_path), "probe"))
             _dg_expect_view(f"{pipeline}: probe entered with no file", work, state_path, "probe", "entered", "missing")
-            _dg_expect_diagnosis(f"{pipeline}: probe entered with no file", work, state_path, "probe", output, "kein:probe")
+            _dg_expect_diagnosis(f"{pipeline}: probe entered with no file", work, state_path, "probe", output, "kein-legacy:probe")
             _pipeline_gap_expect_status(f"{pipeline}: probe entered", work, state_path, names)
             _dg_unreadable_and_spelled(work, state_path, pipeline)
             _dg_document(state_path, "Approved")
@@ -7016,11 +7016,11 @@ def _dg_document_after_document():
         must("entering probe", fsd(work, "enter", str(state_path), "probe"))
         _dg_document(state_path, "Approved", "probe")
         _pipeline_gap_expect_row("probe,scout,ralplan: probe Approved", work, state_path, "probe", "scout",
-                                 _dg_action("kein:scout", "scout", "an idea", second, using=first))
+                                 _dg_action("kein-legacy:scout", "scout", "an idea", second, using=first))
         must("entering scout", fsd(work, "enter", str(state_path), "scout"))
-        _dg_expect_diagnosis("probe,scout,ralplan: scout entered with no file", work, state_path, "scout", second, "kein:scout")
+        _dg_expect_diagnosis("probe,scout,ralplan: scout entered with no file", work, state_path, "scout", second, "kein-legacy:scout")
         _dg_document(state_path, "Approved", "scout")
-        _pipeline_gap_expect_row("probe,scout,ralplan: scout Approved", work, state_path, "scout", "ralplan", f"invoke /kein:ralplan {shlex.quote(second)}")
+        _pipeline_gap_expect_row("probe,scout,ralplan: scout Approved", work, state_path, "scout", "ralplan", f"invoke /kein-legacy:ralplan {shlex.quote(second)}")
         _dg_document(state_path, "Aborted", "scout")
         _pipeline_gap_expect_row("probe,scout,ralplan: scout Aborted", work, state_path, "scout", "closeout", "run ocs state fsd closeout <state>")
     with tempfile.TemporaryDirectory() as tmp:
@@ -7030,7 +7030,7 @@ def _dg_document_after_document():
         must("entering probe", fsd(work, "enter", str(state_path), "probe"))
         _dg_document(state_path, "Approved", "probe")
         _pipeline_gap_expect_row("probe,scout: probe Approved", work, state_path, "probe", "scout",
-                                 _dg_action("kein:scout", "scout", "an idea", _dg_output(state_path, "scout"), using=_dg_output(state_path, "probe")))
+                                 _dg_action("kein-legacy:scout", "scout", "an idea", _dg_output(state_path, "scout"), using=_dg_output(state_path, "probe")))
         must("entering scout", fsd(work, "enter", str(state_path), "scout"))
         _dg_document(state_path, "Approved", "scout")
         _pipeline_gap_expect_row("probe,scout: scout Approved", work, state_path, "scout", "closeout", "run ocs state fsd closeout <state>")
@@ -7042,7 +7042,7 @@ def _dg_document_after_document():
         init_repo(work)
         state_path = require_path(must("starting probe in a path with a space", _ds_start(work, "dg-d3", "probe", "an idea")))
         output = _dg_output(state_path)
-        _pipeline_gap_expect_row("probe in a path with a space: the entry row", work, state_path, None, "probe", _dg_action("kein:probe", "probe", "an idea", output))
+        _pipeline_gap_expect_row("probe in a path with a space: the entry row", work, state_path, None, "probe", _dg_action("kein-legacy:probe", "probe", "an idea", output))
         if shlex.quote(output) == output or f"to '{output}' and" not in flow_gap(work, state_path)["action"]:
             failures.append("the document clause does not quote an output path that holds a space")
     with tempfile.TemporaryDirectory() as tmp:
@@ -7053,7 +7053,7 @@ def _dg_document_after_document():
         state_path = require_path(must("starting past probe", _ds_start(work, "dg-d4", "probe,ralplan,execute", str(requirements))))
         _dg_expect_view("an entry past probe", work, state_path, "probe", "skipped", "missing", output=None)
         _pipeline_gap_expect_status("an entry past probe", work, state_path, ["probe", "ralplan", "execute"])
-        _pipeline_gap_expect_row("an entry past probe: the entry row", work, state_path, None, "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements))}")
+        _pipeline_gap_expect_row("an entry past probe: the entry row", work, state_path, None, "ralplan", f"invoke /kein-legacy:ralplan {shlex.quote(str(requirements))}")
 
 
 def _dg_hook_substituted(action, state_path):
@@ -7117,7 +7117,7 @@ def _dg_quoted_input_path():
         output = _dg_output(state_path)
         if shlex.quote(output) == output:
             failures.append("the quoting case has no path that needs quoting")
-        _pipeline_gap_expect_row("probe,interview in a path with a space", work, state_path, "probe", "interview", f"invoke /kein:interview 'an idea', using {shlex.quote(output)} as its input")
+        _pipeline_gap_expect_row("probe,interview in a path with a space", work, state_path, "probe", "interview", f"invoke /kein-legacy:interview 'an idea', using {shlex.quote(output)} as its input")
 
 
 def _dg_idea_refusals():
@@ -7148,7 +7148,7 @@ def _dg_loop_order():
         complete_ralplan_child(work, child, plan_path)
         if read_json(state_path)["stages"]["ralplan"]["status"] != "pending":
             failures.append("the ralplan stage was entered, so the case does not hold")
-        _pipeline_gap_expect_row("probe,ralplan,execute: ralplan pending beside a completed child", work, state_path, "probe", "ralplan", f"invoke /kein:ralplan {shlex.quote(output)}")
+        _pipeline_gap_expect_row("probe,ralplan,execute: ralplan pending beside a completed child", work, state_path, "probe", "ralplan", f"invoke /kein-legacy:ralplan {shlex.quote(output)}")
     with tempfile.TemporaryDirectory() as tmp:
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
@@ -7161,7 +7161,7 @@ def _dg_loop_order():
         complete_ralplan_child(work, child, plan_path)
         if read_json(state_path)["stages"]["interview"]["run"] is not None or read_json(state_path)["stages"]["ralplan"]["status"] != "pending":
             failures.append("the interview was linked or ralplan entered, so the case does not hold")
-        _pipeline_gap_expect_row("default: no linked ledger and a completed ralplan child", work, state_path, "ralplan", "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))}")
+        _pipeline_gap_expect_row("default: no linked ledger and a completed ralplan child", work, state_path, "ralplan", "execute", f"invoke /kein-legacy:execute {shlex.quote(str(plan_path))}")
 
 
 def _dg_ralplan_seam():
@@ -7196,7 +7196,7 @@ def _dg_ralplan_seam():
             ("_plan_of_flow before ralplan completes", lambda m, s, p: m._plan_of_flow(s, p), None),
         ])
         complete_ralplan_child(work, child, plan_path)
-        _pipeline_gap_expect_row("probe,ralplan,execute: ralplan completed", work, state_path, "ralplan", "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))}")
+        _pipeline_gap_expect_row("probe,ralplan,execute: ralplan completed", work, state_path, "ralplan", "execute", f"invoke /kein-legacy:execute {shlex.quote(str(plan_path))}")
         _pipeline_gap_expect_reads("probe,ralplan,execute, ralplan completed", state_path, [
             ("_plan_of_flow", lambda m, s, p: m._plan_of_flow(s, p), str(plan_path)),
             ("_stage_input_expected for execute", lambda m, s, p: m._stage_input_expected(s, "execute", p), (str(plan_path), None)),
@@ -7388,7 +7388,7 @@ def _dg_row_evidence_failures():
         must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
         child = _pipeline_gap_ralplan_child(work, state_path, "dg-z1", plan_path, requirements)
         complete_ralplan_child(work, child, plan_path)
-        _pipeline_gap_expect_row("ralplan,execute: ralplan completed", work, state_path, "ralplan", "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))}")
+        _pipeline_gap_expect_row("ralplan,execute: ralplan completed", work, state_path, "ralplan", "execute", f"invoke /kein-legacy:execute {shlex.quote(str(plan_path))}")
         occupant_plan = work / "plan-occupant.md"
         write_plan(occupant_plan, "Approved")
         occupant = template_execute(work, base, occupant_plan)
@@ -7429,7 +7429,7 @@ def _dg_occupant_beside_ralplan_row():
         must("entering probe", fsd(work, "enter", str(state_path), "probe"))
         _dg_document(state_path, "Approved")
         output = _dg_output(state_path)
-        _pipeline_gap_expect_row("probe,ralplan,execute: a foreign execute run beside the ralplan row", work, state_path, "probe", "ralplan", f"invoke /kein:ralplan {shlex.quote(output)}")
+        _pipeline_gap_expect_row("probe,ralplan,execute: a foreign execute run beside the ralplan row", work, state_path, "probe", "ralplan", f"invoke /kein-legacy:ralplan {shlex.quote(output)}")
 
 
 def _dg_continue():
@@ -7459,13 +7459,13 @@ def _dg_continue():
             successor_path = Path(continued.stdout.strip())
             successor = read_json(successor_path)
             must("probe,interview,ralplan,execute: validating the successor", fsd(work, "validate", str(successor_path)))
-            wanted_probe = {"kind": "document", "status": "skipped", "run": None, "skill": "kein:probe", "interactive": False, "output": None}
+            wanted_probe = {"kind": "document", "status": "skipped", "run": None, "skill": "kein-legacy:probe", "interactive": False, "output": None}
             if successor["stages"]["probe"] != wanted_probe or successor["stages"]["interview"]["status"] != "skipped" or successor["stages"]["ralplan"]["status"] != "pending":
                 failures.append(f"probe,interview,ralplan,execute: the successor's stages are {successor['stages']}")
             if successor.get("pipeline") != ["probe", "interview", "ralplan", "execute"] or successor["entry"] != "ralplan":
                 failures.append(f"probe,interview,ralplan,execute: the successor's pipeline is {successor.get('pipeline')!r} and its entry {successor['entry']!r}")
             row = flow_gap(work, successor_path)
-            if row.get("next") != "ralplan" or not str(row.get("action")).startswith(f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}"):
+            if row.get("next") != "ralplan" or not str(row.get("action")).startswith(f"invoke /kein-legacy:ralplan {shlex.quote(str(requirements_path))}"):
                 failures.append(f"probe,interview,ralplan,execute: the successor's first row is not the ralplan entry: {row}")
             _dg_expect_view("the successor", work, successor_path, "probe", "skipped", "missing", output=None)
             _pipeline_gap_expect_status("the successor", work, successor_path, ["probe", "interview", "ralplan", "execute"])
@@ -7495,7 +7495,7 @@ def _dg_skill_names():
             candidate = work / "candidate-skill.json"
             write(candidate, state)
             refuse(f"validating the skill {skill!r}", fsd(work, "validate", str(candidate)), reason="stage probe skill")
-        for skill in ("a", "A1", "other:probe", "a.b_c-d:e", "0x", "kein:a-b"):
+        for skill in ("a", "A1", "other:probe", "a.b_c-d:e", "0x", "kein-legacy:a-b"):
             state = _pipeline_shape_documents_state(work, ["probe", "ralplan"])
             state["stages"]["probe"]["skill"] = skill
             candidate = work / "candidate-skill.json"
@@ -7578,16 +7578,16 @@ def _dg_default_pipeline_unchanged():
         work = (Path(tmp) / "repo").resolve()
         init_repo(work)
         state_path = require_path(must("starting the default pipeline", _ds_start(work, "dg-u1", None, "an idea")))
-        _pipeline_gap_expect_row("default: the entry row", work, state_path, None, "interview", "invoke /kein:interview 'an idea'")
+        _pipeline_gap_expect_row("default: the entry row", work, state_path, None, "interview", "invoke /kein-legacy:interview 'an idea'")
         must("entering interview", fsd(work, "enter", str(state_path), "interview"))
         ledger, requirements_path = _pipeline_gap_link_interview(work, state_path, "dg-u1")
         _pipeline_gap_complete_interview(ledger, requirements_path, "Approved")
-        _pipeline_gap_expect_row("default: interview done", work, state_path, "interview", "ralplan", f"invoke /kein:ralplan {shlex.quote(str(requirements_path))}")
+        _pipeline_gap_expect_row("default: interview done", work, state_path, "interview", "ralplan", f"invoke /kein-legacy:ralplan {shlex.quote(str(requirements_path))}")
         must("entering ralplan", fsd(work, "enter", str(state_path), "ralplan"))
         plan_path = work / "plan-dg-u1.md"
         child = _pipeline_gap_ralplan_child(work, state_path, "dg-u1", plan_path, requirements_path)
         complete_ralplan_child(work, child, plan_path)
-        _pipeline_gap_expect_row("default: ralplan done", work, state_path, "ralplan", "execute", f"invoke /kein:execute {shlex.quote(str(plan_path))}")
+        _pipeline_gap_expect_row("default: ralplan done", work, state_path, "ralplan", "execute", f"invoke /kein-legacy:execute {shlex.quote(str(plan_path))}")
         view = json.loads(fsd(work, "status", str(state_path)).stdout)
         for stage, entry in view["stages"].items():
             if "document" in entry or "output" in entry:

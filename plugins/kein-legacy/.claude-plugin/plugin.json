@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "kein-legacy",
+  "displayName": "Kein Legacy",
+  "version": "1.10.0",
+  "description": "The 1.x harness, kept for repositories that still use it. New work goes into kein.",
+  "author": {
+    "name": "kein"
+  },
+  "license": "MIT",
+  "keywords": [
+    "claude-code",
+    "harness",
+    "orchestration"
+  ]
+}

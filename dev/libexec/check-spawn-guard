@@ -12,7 +12,7 @@ import json,sys
 agent, tool, field, value = sys.argv[1:5]
 payload = {"tool_name": tool, "tool_input": {field: value} if field else {}, "session_id": "s", "cwd": "/tmp", "hook_event_name": "PreToolUse"}
 if agent == "sub":
-    payload["agent_id"] = "a1"; payload["agent_type"] = "kein:executor"
+    payload["agent_id"] = "a1"; payload["agent_type"] = "kein-legacy:executor"
 elif agent == "agent-flag":
     payload["agent_type"] = "lead"
 print(json.dumps(payload))' "$@" | "${PY:-python3}" "$GUARD" 2>/dev/null; }
@@ -22,18 +22,18 @@ status() { rc=0; run "$@" || rc=$?; echo "$rc"; }
 refuse() { label=$1; shift; rc=$(status "$@"); [ "$rc" -eq 2 ] || { printf 'check-spawn-guard: %s exited %s, not 2\n' "$label" "$rc" >&2; failures=$((failures + 1)); }; }
 allow()  { label=$1; shift; rc=$(status "$@"); [ "$rc" -eq 0 ] || { printf 'check-spawn-guard: %s exited %s, not 0\n' "$label" "$rc" >&2; failures=$((failures + 1)); }; }
 
-refuse "a worker spawning an executor"          sub Agent subagent_type kein:executor
-refuse "a worker spawning a reviewer"           sub Agent subagent_type kein:code-reviewer
+refuse "a worker spawning an executor"          sub Agent subagent_type kein-legacy:executor
+refuse "a worker spawning a reviewer"           sub Agent subagent_type kein-legacy:code-reviewer
 refuse "a worker spawning general-purpose"      sub Agent subagent_type general-purpose
 refuse "a worker spawning with no type"         sub Agent "" ""
-refuse "a worker spawning through Task"         sub Task subagent_type kein:writer
-refuse "a worker invoking kein:execute"         sub Skill skill kein:execute
+refuse "a worker spawning through Task"         sub Task subagent_type kein-legacy:writer
+refuse "a worker invoking kein-legacy:execute"         sub Skill skill kein-legacy:execute
 refuse "a worker invoking bare execute"         sub Skill skill execute
-refuse "a worker invoking /kein:ralplan"        sub Skill skill /kein:ralplan
-refuse "a worker invoking kein:plan"            sub Skill skill kein:plan
-refuse "a worker invoking kein:fsd"             sub Skill skill kein:fsd
-refuse "a worker invoking kein:research"        sub Skill skill kein:research
-refuse "a worker invoking an unknown kein skill" sub Skill skill kein:not-yet-classified
+refuse "a worker invoking /kein-legacy:ralplan"        sub Skill skill /kein-legacy:ralplan
+refuse "a worker invoking kein-legacy:plan"            sub Skill skill kein-legacy:plan
+refuse "a worker invoking kein-legacy:fsd"             sub Skill skill kein-legacy:fsd
+refuse "a worker invoking kein-legacy:research"        sub Skill skill kein-legacy:research
+refuse "a worker invoking an unknown kein skill" sub Skill skill kein-legacy:not-yet-classified
 refuse "a worker running a workflow"            sub Workflow "" ""
 refuse "a worker running ocs team"              sub Bash command 'ocs team codex --agent executor --task-file p'
 refuse "a worker running ocs ask after cd"      sub Bash command 'cd /x && ocs ask codex --agent critic --task-file p'
@@ -59,126 +59,126 @@ refuse "a worker running ocs after a quoted <<"  sub Bash command 'echo "use <<E
 ocs team codex x'
 refuse "a worker running libexec ocs-team"      sub Bash command '$KEIN_ROOT/libexec/ocs-team codex x'
 refuse "a worker running ocs cleanroom"        sub Bash command 'ocs cleanroom codex d -- hi'
-refuse "a worker running libexec ocs-cleanroom" sub Bash command 'plugin/libexec/ocs-cleanroom claude d'
-refuse "a worker running ocs-ask by relative path" sub Bash command 'plugin/libexec/ocs-ask codex x'
-refuse "a worker running ocs-team through bash"  sub Bash command 'bash plugin/libexec/ocs-team codex x'
+refuse "a worker running libexec ocs-cleanroom" sub Bash command 'plugins/kein-legacy/libexec/ocs-cleanroom claude d'
+refuse "a worker running ocs-ask by relative path" sub Bash command 'plugins/kein-legacy/libexec/ocs-ask codex x'
+refuse "a worker running ocs-team through bash"  sub Bash command 'bash plugins/kein-legacy/libexec/ocs-team codex x'
 refuse "a worker running ocs-ask through env"    sub Bash command 'env FOO=1 /abs/plugin/libexec/ocs-ask codex'
-refuse "a worker running ocs-team under timeout" sub Bash command 'timeout 600 plugin/libexec/ocs-team codex'
-refuse "a worker running ocs-ask after &&"       sub Bash command 'cd /x && plugin/libexec/ocs-ask codex'
-refuse "a worker running ocs-team after a pipe"  sub Bash command 'ls | plugin/libexec/ocs-team codex'
-refuse "a worker running ocs-ask in a substitution" sub Bash command 'echo $(plugin/libexec/ocs-ask codex)'
+refuse "a worker running ocs-team under timeout" sub Bash command 'timeout 600 plugins/kein-legacy/libexec/ocs-team codex'
+refuse "a worker running ocs-ask after &&"       sub Bash command 'cd /x && plugins/kein-legacy/libexec/ocs-ask codex'
+refuse "a worker running ocs-team after a pipe"  sub Bash command 'ls | plugins/kein-legacy/libexec/ocs-team codex'
+refuse "a worker running ocs-ask in a substitution" sub Bash command 'echo $(plugins/kein-legacy/libexec/ocs-ask codex)'
 refuse "a worker running ocs-team after cd line" sub Bash command 'cd /x
-plugin/libexec/ocs-team codex'
-refuse "a worker running ocs-ask through sh -c"  sub Bash command "sh -c 'plugin/libexec/ocs-ask codex'"
-refuse "a worker running ocs-ask under timeout -s" sub Bash command 'timeout -s KILL 5 plugin/libexec/ocs-ask x'
-refuse "a worker running ocs-ask under sudo -u"  sub Bash command 'sudo -u bob plugin/libexec/ocs-ask'
-refuse "a worker running ocs-ask through find"   sub Bash command 'find . -exec plugin/libexec/ocs-ask {} ;'
-refuse "a worker running ocs-team through xargs -I" sub Bash command 'ls | xargs -I{} plugin/libexec/ocs-team {}'
-refuse "a worker piping a read into sh"          sub Bash command 'cat plugin/libexec/ocs-ask | sh'
-refuse "a worker running ocs-ask after a grep"   sub Bash command 'grep x plugin/libexec/ocs-ask && plugin/libexec/ocs-ask codex'
+plugins/kein-legacy/libexec/ocs-team codex'
+refuse "a worker running ocs-ask through sh -c"  sub Bash command "sh -c 'plugins/kein-legacy/libexec/ocs-ask codex'"
+refuse "a worker running ocs-ask under timeout -s" sub Bash command 'timeout -s KILL 5 plugins/kein-legacy/libexec/ocs-ask x'
+refuse "a worker running ocs-ask under sudo -u"  sub Bash command 'sudo -u bob plugins/kein-legacy/libexec/ocs-ask'
+refuse "a worker running ocs-ask through find"   sub Bash command 'find . -exec plugins/kein-legacy/libexec/ocs-ask {} ;'
+refuse "a worker running ocs-team through xargs -I" sub Bash command 'ls | xargs -I{} plugins/kein-legacy/libexec/ocs-team {}'
+refuse "a worker piping a read into sh"          sub Bash command 'cat plugins/kein-legacy/libexec/ocs-ask | sh'
+refuse "a worker running ocs-ask after a grep"   sub Bash command 'grep x plugins/kein-legacy/libexec/ocs-ask && plugins/kein-legacy/libexec/ocs-ask codex'
 refuse "a worker piping ocs team text into bash" sub Bash command 'echo ocs team codex | bash'
 refuse "a worker running ocs ask in a substitution" sub Bash command 'echo $(ocs ask codex x)'
 refuse "a worker running ocs team after grep &&" sub Bash command 'grep -n x p && ocs team codex'
 refuse "a worker running ocs ask after a read pipe" sub Bash command 'cat p | ocs ask codex'
 refuse "a worker: cat reading a process substitution that dispatches" sub Bash command 'cat <(ocs ask codex x)'
-refuse "a worker: cat of a process substitution on the path" sub Bash command 'cat <(plugin/libexec/ocs-ask codex)'
+refuse "a worker: cat of a process substitution on the path" sub Bash command 'cat <(plugins/kein-legacy/libexec/ocs-ask codex)'
 refuse "a worker: cat of a backtick dispatch" sub Bash command 'cat ` ocs ask codex `'
-refuse "a worker: cat into a process substitution shell" sub Bash command 'cat plugin/libexec/ocs-ask > >(sh)'
-refuse "a worker: cat into tee and a shell" sub Bash command 'cat plugin/libexec/ocs-ask | tee >(bash)'
-refuse "a worker: reader into a shell with |&" sub Bash command 'cat plugin/libexec/ocs-ask |& sh'
-refuse "a worker: reader into a subshell shell" sub Bash command 'cat plugin/libexec/ocs-ask | (sh)'
-refuse "a worker: reader into source" sub Bash command 'cat plugin/libexec/ocs-ask | source /dev/stdin'
-refuse "a worker: reader into dot" sub Bash command 'cat plugin/libexec/ocs-ask | . /dev/stdin'
-refuse "a worker: shell fed a here-string" sub Bash command 'sh <<< $(cat plugin/libexec/ocs-ask)'
-refuse "a worker: command substitution as the command" sub Bash command '$(ls plugin/libexec/ocs-ask) codex x'
-refuse "a worker: variable holding the script path" sub Bash command 'x=$(ls plugin/libexec/ocs-ask); $x codex'
-refuse "a worker: eval of a reader's output" sub Bash command 'eval "$(cat plugin/libexec/ocs-ask)"'
-refuse "a worker: sh -c of a reader's output" sub Bash command 'sh -c "$(ls plugin/libexec/ocs-ask) codex"'
-refuse "a worker: xargs running the listed path" sub Bash command 'ls plugin/libexec/ocs-ask | xargs -I{} {} codex'
-refuse "a worker: xargs env of the listed path" sub Bash command 'ls plugin/libexec/ocs-ask | xargs env'
-refuse "a worker: while loop running the listed path" sub Bash command 'ls plugin/libexec/ocs-ask | while read f; do "$f" codex; done'
-refuse "a worker: parallel running the listed path" sub Bash command 'ls plugin/libexec/ocs-ask | parallel {} codex'
-refuse "a worker: perl running the listed path" sub Bash command "ls plugin/libexec/ocs-ask | perl -ne 'system(\$_)'"
-refuse "a worker: python running the text" sub Bash command "head -1 plugin/libexec/ocs-ask | python3 -c 'import os,sys; os.system(sys.stdin.read())'"
-refuse "a worker: cat to a file then sh" sub Bash command 'cat plugin/libexec/ocs-ask > /tmp/x.sh; sh /tmp/x.sh codex'
-refuse "a worker: git show to a file then sh" sub Bash command 'git show HEAD:plugin/libexec/ocs-ask > y && sh y'
-refuse "a worker: env -u taking cat as its value" sub Bash command 'env -u cat plugin/libexec/ocs-ask codex'
+refuse "a worker: cat into a process substitution shell" sub Bash command 'cat plugins/kein-legacy/libexec/ocs-ask > >(sh)'
+refuse "a worker: cat into tee and a shell" sub Bash command 'cat plugins/kein-legacy/libexec/ocs-ask | tee >(bash)'
+refuse "a worker: reader into a shell with |&" sub Bash command 'cat plugins/kein-legacy/libexec/ocs-ask |& sh'
+refuse "a worker: reader into a subshell shell" sub Bash command 'cat plugins/kein-legacy/libexec/ocs-ask | (sh)'
+refuse "a worker: reader into source" sub Bash command 'cat plugins/kein-legacy/libexec/ocs-ask | source /dev/stdin'
+refuse "a worker: reader into dot" sub Bash command 'cat plugins/kein-legacy/libexec/ocs-ask | . /dev/stdin'
+refuse "a worker: shell fed a here-string" sub Bash command 'sh <<< $(cat plugins/kein-legacy/libexec/ocs-ask)'
+refuse "a worker: command substitution as the command" sub Bash command '$(ls plugins/kein-legacy/libexec/ocs-ask) codex x'
+refuse "a worker: variable holding the script path" sub Bash command 'x=$(ls plugins/kein-legacy/libexec/ocs-ask); $x codex'
+refuse "a worker: eval of a reader's output" sub Bash command 'eval "$(cat plugins/kein-legacy/libexec/ocs-ask)"'
+refuse "a worker: sh -c of a reader's output" sub Bash command 'sh -c "$(ls plugins/kein-legacy/libexec/ocs-ask) codex"'
+refuse "a worker: xargs running the listed path" sub Bash command 'ls plugins/kein-legacy/libexec/ocs-ask | xargs -I{} {} codex'
+refuse "a worker: xargs env of the listed path" sub Bash command 'ls plugins/kein-legacy/libexec/ocs-ask | xargs env'
+refuse "a worker: while loop running the listed path" sub Bash command 'ls plugins/kein-legacy/libexec/ocs-ask | while read f; do "$f" codex; done'
+refuse "a worker: parallel running the listed path" sub Bash command 'ls plugins/kein-legacy/libexec/ocs-ask | parallel {} codex'
+refuse "a worker: perl running the listed path" sub Bash command "ls plugins/kein-legacy/libexec/ocs-ask | perl -ne 'system(\$_)'"
+refuse "a worker: python running the text" sub Bash command "head -1 plugins/kein-legacy/libexec/ocs-ask | python3 -c 'import os,sys; os.system(sys.stdin.read())'"
+refuse "a worker: cat to a file then sh" sub Bash command 'cat plugins/kein-legacy/libexec/ocs-ask > /tmp/x.sh; sh /tmp/x.sh codex'
+refuse "a worker: git show to a file then sh" sub Bash command 'git show HEAD:plugins/kein-legacy/libexec/ocs-ask > y && sh y'
+refuse "a worker: env -u taking cat as its value" sub Bash command 'env -u cat plugins/kein-legacy/libexec/ocs-ask codex'
 refuse "a worker: exec -a taking cat as its value" sub Bash command 'exec -a cat ocs ask codex'
-refuse "a worker: xargs -I taking head as its value" sub Bash command 'xargs -I head plugin/libexec/ocs-ask head < /dev/null'
-refuse "a worker: xargs -E taking cat as its value" sub Bash command 'echo x | xargs -E cat plugin/libexec/ocs-ask codex'
-refuse "a worker: rg --pre running the script" sub Bash command 'rg --pre plugin/libexec/ocs-ask x codex'
-refuse "a worker: rg --pre= running the script" sub Bash command 'rg --pre=plugin/libexec/ocs-ask x'
+refuse "a worker: xargs -I taking head as its value" sub Bash command 'xargs -I head plugins/kein-legacy/libexec/ocs-ask head < /dev/null'
+refuse "a worker: xargs -E taking cat as its value" sub Bash command 'echo x | xargs -E cat plugins/kein-legacy/libexec/ocs-ask codex'
+refuse "a worker: rg --pre running the script" sub Bash command 'rg --pre plugins/kein-legacy/libexec/ocs-ask x codex'
+refuse "a worker: rg --pre= running the script" sub Bash command 'rg --pre=plugins/kein-legacy/libexec/ocs-ask x'
 refuse "a worker: git grep -O running the script" sub Bash command 'git grep -Oplugin/libexec/ocs-ask x'
-refuse "a worker: git grep pager running the script" sub Bash command 'git grep --open-files-in-pager=plugin/libexec/ocs-ask x'
-refuse "a worker: sed with an e command and the path" sub Bash command 'sed -n 1e\ plugin/libexec/ocs-ask /dev/null'
-refuse "a worker: git with a pager config" sub Bash command 'git -c core.pager=plugin/libexec/ocs-ask log'
-refuse "a worker: a pager variable before git" sub Bash command 'GIT_PAGER=plugin/libexec/ocs-ask git log'
-refuse "a worker: less running a command" sub Bash command 'less +!plugin/libexec/ocs-ask f'
+refuse "a worker: git grep pager running the script" sub Bash command 'git grep --open-files-in-pager=plugins/kein-legacy/libexec/ocs-ask x'
+refuse "a worker: sed with an e command and the path" sub Bash command 'sed -n 1e\ plugins/kein-legacy/libexec/ocs-ask /dev/null'
+refuse "a worker: git with a pager config" sub Bash command 'git -c core.pager=plugins/kein-legacy/libexec/ocs-ask log'
+refuse "a worker: a pager variable before git" sub Bash command 'GIT_PAGER=plugins/kein-legacy/libexec/ocs-ask git log'
+refuse "a worker: less running a command" sub Bash command 'less +!plugins/kein-legacy/libexec/ocs-ask f'
 refuse "a worker: a for loop after cat" sub Bash command 'for f in cat; do ocs ask codex; done'
 refuse "a worker: reader then a dispatch after an &&" sub Bash command 'cat f && ocs team codex'
-refuse "a worker invoking kein:Execute"         sub Skill skill 'kein:Execute'
-refuse "a worker invoking execute with a space" sub Skill skill 'kein:execute '
+refuse "a worker invoking kein-legacy:Execute"         sub Skill skill 'kein-legacy:Execute'
+refuse "a worker invoking execute with a space" sub Skill skill 'kein-legacy:execute '
 
 # A flagged command that only reads is allowed, and every shape that is not a plain read stays refused.
-refuse "a worker: reader into sh by sed"         sub Bash command 'sed -n 1p plugin/libexec/ocs-ask | sh'
-refuse "a worker: reader backgrounded with a dispatch" sub Bash command 'cat plugin/libexec/ocs-ask & plugin/libexec/ocs-ask codex'
-refuse "a worker: reader then a dispatch on a new line" sub Bash command 'grep x plugin/libexec/ocs-ask
-plugin/libexec/ocs-ask codex'
-refuse "a worker: rg --pre and --pre-glob"       sub Bash command "rg --pre-glob '*' --pre plugin/libexec/ocs-ask x"
-refuse "a worker: rg --hostname-bin"             sub Bash command 'rg --hostname-bin plugin/libexec/ocs-ask --hyperlink-format=default x plugin/libexec/ocs-team'
-refuse "a worker: sed with an e script"          sub Bash command "sed -n '1p;e date' plugin/libexec/ocs-ask"
-refuse "a worker: sed with a w script"           sub Bash command "sed -n 'w x.sh' plugin/libexec/ocs-ask"
-refuse "a worker: sed -i"                        sub Bash command 'sed -i 1p plugin/libexec/ocs-ask'
-refuse "a worker: sed without -n"                sub Bash command 'sed 1p plugin/libexec/ocs-ask'
-refuse "a worker: a reader redirected to a script" sub Bash command 'cat plugin/libexec/ocs-ask > x.sh'
-refuse "a worker: an env prefix on a reader"     sub Bash command 'FOO=1 cat plugin/libexec/ocs-ask'
-refuse "a worker: command in front of a reader"  sub Bash command 'command cat plugin/libexec/ocs-ask'
-refuse "a worker: a reader named by a substitution" sub Bash command 'cat "$(echo plugin/libexec/ocs-ask)"'
-refuse "a worker: a reader by absolute path"     sub Bash command '/bin/cat plugin/libexec/ocs-ask'
-refuse "a worker: a comment hiding a dispatch from the lexer" sub Bash command 'cat plugin/libexec/ocs-ask x#;plugin/libexec/ocs-ask codex'
-refuse "a worker: a carriage return between words" sub Bash command "$(printf 'cat plugin/libexec/ocs-ask\rsh')"
+refuse "a worker: reader into sh by sed"         sub Bash command 'sed -n 1p plugins/kein-legacy/libexec/ocs-ask | sh'
+refuse "a worker: reader backgrounded with a dispatch" sub Bash command 'cat plugins/kein-legacy/libexec/ocs-ask & plugins/kein-legacy/libexec/ocs-ask codex'
+refuse "a worker: reader then a dispatch on a new line" sub Bash command 'grep x plugins/kein-legacy/libexec/ocs-ask
+plugins/kein-legacy/libexec/ocs-ask codex'
+refuse "a worker: rg --pre and --pre-glob"       sub Bash command "rg --pre-glob '*' --pre plugins/kein-legacy/libexec/ocs-ask x"
+refuse "a worker: rg --hostname-bin"             sub Bash command 'rg --hostname-bin plugins/kein-legacy/libexec/ocs-ask --hyperlink-format=default x plugins/kein-legacy/libexec/ocs-team'
+refuse "a worker: sed with an e script"          sub Bash command "sed -n '1p;e date' plugins/kein-legacy/libexec/ocs-ask"
+refuse "a worker: sed with a w script"           sub Bash command "sed -n 'w x.sh' plugins/kein-legacy/libexec/ocs-ask"
+refuse "a worker: sed -i"                        sub Bash command 'sed -i 1p plugins/kein-legacy/libexec/ocs-ask'
+refuse "a worker: sed without -n"                sub Bash command 'sed 1p plugins/kein-legacy/libexec/ocs-ask'
+refuse "a worker: a reader redirected to a script" sub Bash command 'cat plugins/kein-legacy/libexec/ocs-ask > x.sh'
+refuse "a worker: an env prefix on a reader"     sub Bash command 'FOO=1 cat plugins/kein-legacy/libexec/ocs-ask'
+refuse "a worker: command in front of a reader"  sub Bash command 'command cat plugins/kein-legacy/libexec/ocs-ask'
+refuse "a worker: a reader named by a substitution" sub Bash command 'cat "$(echo plugins/kein-legacy/libexec/ocs-ask)"'
+refuse "a worker: a reader by absolute path"     sub Bash command '/bin/cat plugins/kein-legacy/libexec/ocs-ask'
+refuse "a worker: a comment hiding a dispatch from the lexer" sub Bash command 'cat plugins/kein-legacy/libexec/ocs-ask x#;plugins/kein-legacy/libexec/ocs-ask codex'
+refuse "a worker: a carriage return between words" sub Bash command "$(printf 'cat plugins/kein-legacy/libexec/ocs-ask\rsh')"
 refuse "a worker: a quote spanning a newline"    sub Bash command "grep 'x
-' plugin/libexec/ocs-ask; plugin/libexec/ocs-ask codex"
-refuse "a worker: a trailing pipe then a shell"  sub Bash command 'cat plugin/libexec/ocs-ask |
+' plugins/kein-legacy/libexec/ocs-ask; plugins/kein-legacy/libexec/ocs-ask codex"
+refuse "a worker: a trailing pipe then a shell"  sub Bash command 'cat plugins/kein-legacy/libexec/ocs-ask |
 sh'
 refuse "a worker: a dispatch after a mid-word #" sub Bash command 'echo a#;ocs team codex'
 refuse "a worker: a dispatch between comments holding apostrophes" sub Bash command "# don't forget
 ocs ask codex x
 # isn't it"
 refuse "a worker: a dispatch line after an apostrophe in a trailing comment" sub Bash command "ls # check that's
-plugin/libexec/ocs-ask codex
+plugins/kein-legacy/libexec/ocs-ask codex
 # isn't"
 refuse "a worker: a dispatch in a quoted substitution" sub Bash command 'echo "$(ocs ask codex x)"'
-refuse "a worker: a dispatch in a quoted backtick" sub Bash command 'echo "`plugin/libexec/ocs-ask codex`"'
-refuse "a worker: a zsh extended glob before the script" sub Bash command 'rg x ^n plugin/libexec/ocs-ask'
-refuse "a worker: a glob that a planted file name could turn into an option" sub Bash command 'rg x * plugin/libexec/ocs-ask'
-refuse "a worker: a sed glob before the script"  sub Bash command 'sed -n 1p * plugin/libexec/ocs-ask'
-refuse "a worker: a quoted ; splitting sed from its option" sub Bash command "sed -n 1p ';' cat -e 'e date' plugin/libexec/ocs-ask"
-refuse "a worker: an escaped ; splitting sed from its option" sub Bash command 'sed -n 1p \; cat -e x plugin/libexec/ocs-ask'
-refuse "a worker: a quoted | splitting grep from an option" sub Bash command "sed -n 1p '|' grep -e x plugin/libexec/ocs-ask"
-refuse "a worker: a quoted && splitting sed from an option" sub Bash command 'sed -n 1p "&&" cat -f s.sed plugin/libexec/ocs-ask'
-refuse "a worker: a separator inside a quoted pattern" sub Bash command "grep 'a|b' plugin/libexec/ocs-ask"
-refuse "a worker: rg --pre= alone"               sub Bash command 'rg --pre=sh x plugin/libexec/ocs-ask'
-refuse "a worker: file -C writing a file"        sub Bash command 'file -C plugin/libexec/ocs-ask'
-refuse "a worker: an unknown long option"        sub Bash command 'grep --exec=sh x plugin/libexec/ocs-ask'
-refuse "a worker: xargs after a reader"          sub Bash command 'ls plugin/libexec/ocs-ask | xargs cat'
-refuse "a worker: a reader after tee"            sub Bash command 'cat plugin/libexec/ocs-ask | tee y'
-allow "a worker grepping two ocs scripts"        sub Bash command 'grep -n x plugin/libexec/ocs-ask plugin/libexec/ocs-team'
-allow "a worker cat-ing ocs-team"                sub Bash command 'cat plugin/libexec/ocs-team'
-allow "a worker reading a range with sed"        sub Bash command 'sed -n 1,80p plugin/libexec/ocs-ask'
-allow "a worker reading a head through grep"     sub Bash command 'head -40 plugin/libexec/ocs-ask | grep TIER'
-allow "a worker searching with rg"               sub Bash command 'rg -n effort plugin/libexec/ocs-team'
-allow "a worker listing and counting"            sub Bash command 'ls -la plugin/libexec/ocs-ask; wc -l plugin/libexec/ocs-team'
-allow "a worker reading with a safe long option" sub Bash command 'grep --line-number --max-count=5 TIER plugin/libexec/ocs-ask'
+refuse "a worker: a dispatch in a quoted backtick" sub Bash command 'echo "`plugins/kein-legacy/libexec/ocs-ask codex`"'
+refuse "a worker: a zsh extended glob before the script" sub Bash command 'rg x ^n plugins/kein-legacy/libexec/ocs-ask'
+refuse "a worker: a glob that a planted file name could turn into an option" sub Bash command 'rg x * plugins/kein-legacy/libexec/ocs-ask'
+refuse "a worker: a sed glob before the script"  sub Bash command 'sed -n 1p * plugins/kein-legacy/libexec/ocs-ask'
+refuse "a worker: a quoted ; splitting sed from its option" sub Bash command "sed -n 1p ';' cat -e 'e date' plugins/kein-legacy/libexec/ocs-ask"
+refuse "a worker: an escaped ; splitting sed from its option" sub Bash command 'sed -n 1p \; cat -e x plugins/kein-legacy/libexec/ocs-ask'
+refuse "a worker: a quoted | splitting grep from an option" sub Bash command "sed -n 1p '|' grep -e x plugins/kein-legacy/libexec/ocs-ask"
+refuse "a worker: a quoted && splitting sed from an option" sub Bash command 'sed -n 1p "&&" cat -f s.sed plugins/kein-legacy/libexec/ocs-ask'
+refuse "a worker: a separator inside a quoted pattern" sub Bash command "grep 'a|b' plugins/kein-legacy/libexec/ocs-ask"
+refuse "a worker: rg --pre= alone"               sub Bash command 'rg --pre=sh x plugins/kein-legacy/libexec/ocs-ask'
+refuse "a worker: file -C writing a file"        sub Bash command 'file -C plugins/kein-legacy/libexec/ocs-ask'
+refuse "a worker: an unknown long option"        sub Bash command 'grep --exec=sh x plugins/kein-legacy/libexec/ocs-ask'
+refuse "a worker: xargs after a reader"          sub Bash command 'ls plugins/kein-legacy/libexec/ocs-ask | xargs cat'
+refuse "a worker: a reader after tee"            sub Bash command 'cat plugins/kein-legacy/libexec/ocs-ask | tee y'
+allow "a worker grepping two ocs scripts"        sub Bash command 'grep -n x plugins/kein-legacy/libexec/ocs-ask plugins/kein-legacy/libexec/ocs-team'
+allow "a worker cat-ing ocs-team"                sub Bash command 'cat plugins/kein-legacy/libexec/ocs-team'
+allow "a worker reading a range with sed"        sub Bash command 'sed -n 1,80p plugins/kein-legacy/libexec/ocs-ask'
+allow "a worker reading a head through grep"     sub Bash command 'head -40 plugins/kein-legacy/libexec/ocs-ask | grep TIER'
+allow "a worker searching with rg"               sub Bash command 'rg -n effort plugins/kein-legacy/libexec/ocs-team'
+allow "a worker listing and counting"            sub Bash command 'ls -la plugins/kein-legacy/libexec/ocs-ask; wc -l plugins/kein-legacy/libexec/ocs-team'
+allow "a worker reading with a safe long option" sub Bash command 'grep --line-number --max-count=5 TIER plugins/kein-legacy/libexec/ocs-ask'
 
 allow "a worker spawning Explore"               sub Agent subagent_type Explore
 allow "a worker spawning lowercase explore"     sub Agent subagent_type explore
-refuse "a worker spawning kein:explore"         sub Agent subagent_type kein:explore
-allow "a worker spawning document-specialist"   sub Agent subagent_type kein:document-specialist
+refuse "a worker spawning kein-legacy:explore"         sub Agent subagent_type kein-legacy:explore
+allow "a worker spawning document-specialist"   sub Agent subagent_type kein-legacy:document-specialist
 allow "a worker spawning claude-code-guide"     sub Agent subagent_type claude-code-guide
 allow "a worker loading a reference skill"      sub Skill skill kein-findings:findings
 allow "a worker loading another plugin's plan"  sub Skill skill other:plan
-allow "a worker loading kein:deliberate"        sub Skill skill kein:deliberate
+allow "a worker loading kein-legacy:deliberate"        sub Skill skill kein-legacy:deliberate
 allow "a worker loading bare interview"         sub Skill skill interview
 allow "a worker loading its own bare skill"     sub Skill skill my-own-skill
 allow "a worker running other ocs commands"     sub Bash command 'ocs state-dir runs/execute'
@@ -198,21 +198,21 @@ He said \"run \`ocs ask\` later\".
 EOF2"
 allow "a worker running plain Bash"             sub Bash command 'ls -la'
 
-allow "the lead spawning an executor"           lead Agent subagent_type kein:executor
-allow "the lead invoking kein:execute"          lead Skill skill kein:execute
+allow "the lead spawning an executor"           lead Agent subagent_type kein-legacy:executor
+allow "the lead invoking kein-legacy:execute"          lead Skill skill kein-legacy:execute
 allow "the lead running ocs team"               lead Bash command 'ocs team codex --agent executor'
 allow "the lead running a workflow"             lead Workflow "" ""
 
 # `ocs toss` launches a session in a new worktree, so it is a dispatch like `ocs team`; `toss.sh`, the script behind it and the toss skill, is refused by its basename.
 refuse "a worker running ocs toss"              sub Bash command 'ocs toss x.md -x'
 refuse "a worker running ocs toss through sh -c" sub Bash command "sh -c 'ocs toss x.md -x'"
-refuse "a worker running toss.sh through sh"    sub Bash command 'sh plugin/skills/toss/scripts/toss.sh x.md -x'
-refuse "a worker running libexec ocs-toss"      sub Bash command 'plugin/libexec/ocs-toss x.md -x'
+refuse "a worker running toss.sh through sh"    sub Bash command 'sh plugins/kein-legacy/skills/toss/scripts/toss.sh x.md -x'
+refuse "a worker running libexec ocs-toss"      sub Bash command 'plugins/kein-legacy/libexec/ocs-toss x.md -x'
 allow "the lead running ocs toss"               lead Bash command 'ocs toss x.md -x'
-allow "a worker reading ocs-toss"               sub Bash command 'cat plugin/libexec/ocs-toss'
-allow "a worker reading toss.sh"                sub Bash command 'sed -n 1,80p plugin/skills/toss/scripts/toss.sh'
-allow "a lead started with --agent spawning"    agent-flag Agent subagent_type kein:executor
-allow "a lead started with --agent on execute"  agent-flag Skill skill kein:execute
+allow "a worker reading ocs-toss"               sub Bash command 'cat plugins/kein-legacy/libexec/ocs-toss'
+allow "a worker reading toss.sh"                sub Bash command 'sed -n 1,80p plugins/kein-legacy/skills/toss/scripts/toss.sh'
+allow "a lead started with --agent spawning"    agent-flag Agent subagent_type kein-legacy:executor
+allow "a lead started with --agent on execute"  agent-flag Skill skill kein-legacy:execute
 
 # A refused Bash call is told that Read and Grep do the reading without Bash; a refused Agent call is not, since they would not help it.
 bash_msg=$(python3 -c 'import json; print(json.dumps({"tool_name": "Bash", "tool_input": {"command": "ocs ask codex x"}, "agent_id": "a1"}))' | python3 "$GUARD" 2>&1 >/dev/null || true)
@@ -224,7 +224,7 @@ printf 'not json' | python3 "$GUARD" 2>/dev/null || { printf 'check-spawn-guard:
 
 # Plain `python3` on PATH is what hooks.json runs, and on stock macOS that is 3.9.
 if [ -x /usr/bin/python3 ]; then
-  PY=/usr/bin/python3 refuse "under /usr/bin/python3, a worker spawning an executor" sub Agent subagent_type kein:executor
+  PY=/usr/bin/python3 refuse "under /usr/bin/python3, a worker spawning an executor" sub Agent subagent_type kein-legacy:executor
   PY=/usr/bin/python3 allow "under /usr/bin/python3, a worker spawning Explore" sub Agent subagent_type Explore
 fi
 

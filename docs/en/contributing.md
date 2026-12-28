@@ -6,14 +6,14 @@ This page is for people who change the harness itself. It restates the rules in 
 
 ## What ships and what does not
 
-- Only `plugin/` (the `kein` plugin) and `plugin-findings/` (the `kein-findings` plugin) are installed. `agents/`, `dev/`, `docs/` and `.agents/` are not shipped. Whatever the harness uses while it runs goes in `plugin/`, and whatever builds and checks the harness goes in `dev/`.
-- `plugin/bin/` holds `ocs` and nothing else. Every file there goes on the Bash PATH in every project where the plugin is enabled.
-- A new `ocs` subcommand is an executable at `plugin/libexec/ocs-<name>`. Its first `#:` comment line becomes its summary in `ocs help`. Code shared by more than one subcommand goes in `plugin/libexec/lib/`.
+- Only `plugins/kein-legacy/` (the `kein-legacy` plugin) and `plugins/kein-findings/` (the `kein-findings` plugin) are installed. `agents/`, `dev/`, `docs/` and `.agents/` are not shipped. Whatever the harness uses while it runs goes in `plugins/kein-legacy/`, and whatever builds and checks the harness goes in `dev/`.
+- `plugins/kein-legacy/bin/` holds `ocs` and nothing else. Every file there goes on the Bash PATH in every project where the plugin is enabled.
+- A new `ocs` subcommand is an executable at `plugins/kein-legacy/libexec/ocs-<name>`. Its first `#:` comment line becomes its summary in `ocs help`. Code shared by more than one subcommand goes in `plugins/kein-legacy/libexec/lib/`.
 - A development command is an executable at `dev/libexec/<name>`, run as `dev/kein-dev <name>`. Nothing under `ocs` references `dev/`.
 
 ## Changing a role
 
-A role is one file, `agents/<role>.md`, with the frontmatter fields `description`, `tier` and `sandbox_mode`, then the prompt body. Edit that file, frontmatter included. `plugin/agents/` and `plugin/agents.json` are render output, so do not edit them by hand.
+A role is one file, `agents/<role>.md`, with the frontmatter fields `description`, `tier` and `sandbox_mode`, then the prompt body. Edit that file, frontmatter included. `plugins/kein-legacy/agents/` and `plugins/kein-legacy/agents.json` are render output, so do not edit them by hand.
 
 After an edit:
 
@@ -24,7 +24,7 @@ dev/kein-dev check-agents
 
 `render-agents` regenerates the rendered subagents and the manifest. `check-agents` re-renders into a scratch directory and diffs against the committed copy, and fails on drift. See [Architecture](architecture.md#the-role-library-and-the-render) for why there is no recorded hash.
 
-Do not write a model name in prompt prose. The model comes from the role's `tier` in the frontmatter. A role is limited to the frontmatter keys `description`, `tier` and `sandbox_mode`, each given exactly once. The tier's models and efforts, and a role's own effort, are in `plugin/libexec/lib/tiers.sh` and not in the role file, and `render-agents` refuses an `effort:` line there.
+Do not write a model name in prompt prose. The model comes from the role's `tier` in the frontmatter. A role is limited to the frontmatter keys `description`, `tier` and `sandbox_mode`, each given exactly once. The tier's models and efforts, and a role's own effort, are in `plugins/kein-legacy/libexec/lib/tiers.sh` and not in the role file, and `render-agents` refuses an `effort:` line there.
 
 ## State and records
 
@@ -35,11 +35,11 @@ Do not write a model name in prompt prose. The model comes from the role's `tier
 
 ## Changing a skill or a prompt
 
-Decide whether a rule should exist with `/kein:deliberate`. It reaches a verdict and edits nothing, and the edit happens afterwards under the standing-prompt rule, the `kein:standing-prompt` skill, which governs how any agent instruction file is written. A rule that describes how you want an agent to work gets no staleness signal, so adding one needs a moment of resistance and removing one needs evidence.
+Decide whether a rule should exist with `/kein-legacy:deliberate`. It reaches a verdict and edits nothing, and the edit happens afterwards under the standing-prompt rule, the `kein-legacy:standing-prompt` skill, which governs how any agent instruction file is written. A rule that describes how you want an agent to work gets no staleness signal, so adding one needs a moment of resistance and removing one needs evidence.
 
 A project skill, `/sharpen`, decides from evidence whether a skill or prompt should change, and produces a verdict, not an edit.
 
-`kein-dev bump-version` refuses to release while a kein skill is not classified in `plugin/hooks/spawn-guard.py` as dispatching or non-dispatching, so a new skill must be classified there. `dev/kein-dev check-spawn-guard` fails on the same condition.
+`kein-dev bump-version` refuses to release while a kein skill is not classified in `plugins/kein-legacy/hooks/spawn-guard.py` as dispatching or non-dispatching, so a new skill must be classified there. `dev/kein-dev check-spawn-guard` fails on the same condition.
 
 ## Evaluations
 
@@ -59,7 +59,7 @@ Eval run directories are created in the hub's `../eval/`, which is outside the r
 
 | Command | Purpose |
 | :--- | :--- |
-| `bump-version` | Move the version in one plugin's `plugin.json`: a 1.x version goes to `plugin/`, a 2.x version to `plugin2/`. Refuses when that plugin's check (`check-spawn-guard` or `check-kein`) fails, and on any branch but `dev`. |
+| `bump-version` | Move the version in one plugin's `plugin.json`: a 1.x version goes to `plugins/kein-legacy/`, a 2.x version to `plugins/kein/`. Refuses when that plugin's check (`check-spawn-guard` or `check-kein`) fails, and on any branch but `dev`. |
 | `check-agents` | Fail when the rendered agents have drifted from the role library. |
 | `check-bg-shell-watch` | Feed the background-shell watcher synthetic start and Stop payloads and fail if its notices move. |
 | `check-cleanroom` | Check that `ocs cleanroom` and `ocs ask --confine` refuse what would widen them and launch with the profile. macOS only; no model is called. |
@@ -81,7 +81,7 @@ Eval run directories are created in the hub's `../eval/`, which is outside the r
 | `check-ralplan-state` | Drive a full RALPLAN run through the state machine and fail if any invariant stopped holding. |
 | `check-spawn-guard` | Feed the spawn guard the worker calls it must refuse and the ones it must not, and fail if either side moved. |
 | `check-stage-flags` | Fail when fsd's `STAGE_FLAGS` table, its `STAGE_FLAG_ALIASES` and the `argument-hint` lines of interview, ralplan, execute and fsd disagree on which stage takes which flag or what value it takes. |
-| `check-standing-prompt-guard` | Feed the standing-prompt guard the edits of instruction files it must refuse until the agent has invoked the `kein:standing-prompt` skill and the ones it must not, each agent keyed on its own, and fail if either side moved. |
+| `check-standing-prompt-guard` | Feed the standing-prompt guard the edits of instruction files it must refuse until the agent has invoked the `kein-legacy:standing-prompt` skill and the ones it must not, each agent keyed on its own, and fail if either side moved. |
 | `check-toss` | Drive `toss.sh` through its modes, bundled flags, refusals, the ralplan-then-execute chain, `--in` and `ocs report-back` under a stub orca, and fail if any of them stops holding. |
 | `check-waiver-lock` | Feed the waiver lock the typed lines that open it and the Bash calls it must refuse, and fail if either side moved. |
 | `eval` | Run an A/B evaluation of skill variants against a pinned fixture, or a graded case with `--case`. |
@@ -108,7 +108,7 @@ Nothing else should set them. The derived roots `KEIN_REPO_ROOT` and `KEIN_DEV_R
 
 ```sh
 claude plugin validate plugin                     # kein manifest
-claude plugin validate plugin-findings            # kein-findings manifest
+claude plugin validate plugins/kein-findings            # kein-findings manifest
 dev/kein-dev check-agents                         # rendered agents match the role library
 dev/kein-dev check-findings                       # findings checker and kein-findings tree
 ```
@@ -125,6 +125,6 @@ In this repository, an agent commits once a unit of work has been verified and d
 
 ## Releasing
 
-Raise the version with the `bump-version` skill. Its script `.claude/skills/bump-version/scripts/release.sh` runs in two steps around the release notes: `prepare <new-version>` runs `dev/kein-dev bump-version <new-version>`, which updates the `plugin.json` of `plugin/` for a 1.x version or `plugin2/` for a 2.x version, the only place a version is written. `prepare` refuses a plugin that `.claude-plugin/marketplace.json` does not list. The command refuses to run on any branch but `dev`. `prepare` then commits the manifest on `dev` as `chore: <new-version>`, and `publish <new-version>` pushes `dev`, fast-forwards `origin/main` to it, tags `v<new-version>` on the bump commit, and publishes a GitHub release, marked as a prerelease for a version such as `2.0.0-beta.2`. If `main` holds a commit `dev` lacks, the fast-forward is refused and the skill stops rather than force-pushing. The `kein-findings` plugin carries its own version in `plugin-findings/.claude-plugin/plugin.json`, which `bump-version` does not touch.
+Raise the version with the `bump-version` skill. Its script `.claude/skills/bump-version/scripts/release.sh` runs in two steps around the release notes: `prepare <new-version>` runs `dev/kein-dev bump-version <new-version>`, which updates the `plugin.json` of `plugins/kein-legacy/` for a 1.x version or `plugins/kein/` for a 2.x version, the only place a version is written. `prepare` refuses a plugin that `.claude-plugin/marketplace.json` does not list. The command refuses to run on any branch but `dev`. `prepare` then commits the manifest on `dev` as `chore: <new-version>`, and `publish <new-version>` pushes `dev`, fast-forwards `origin/main` to it, tags `v<new-version>` on the bump commit, and publishes a GitHub release, marked as a prerelease for a version such as `2.0.0-beta.2`. If `main` holds a commit `dev` lacks, the fast-forward is refused and the skill stops rather than force-pushing. The `kein-findings` plugin carries its own version in `plugins/kein-findings/.claude-plugin/plugin.json`, which `bump-version` does not touch.
 
 Marketplace installs only receive new commits once the version string has moved. See [The version trap](architecture.md#the-version-trap).

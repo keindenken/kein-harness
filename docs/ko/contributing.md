@@ -6,14 +6,14 @@
 
 ## 배포되는 것과 배포되지 않는 것
 
-- `plugin/`(`kein` 플러그인)과 `plugin-findings/`(`kein-findings` 플러그인)만 설치됩니다. `agents/`, `dev/`, `docs/`, `.agents/`는 배포되지 않습니다. 하네스가 실행 중에 쓰는 것은 `plugin/`에, 하네스를 빌드하고 검사하는 것은 `dev/`에 둡니다.
-- `plugin/bin/`에는 `ocs`만 둡니다. 거기 있는 모든 파일은 플러그인이 켜진 모든 프로젝트에서 Bash PATH에 오릅니다.
-- 새 `ocs` 서브커맨드는 `plugin/libexec/ocs-<name>`의 실행 파일입니다. 첫 `#:` 주석 줄이 `ocs help`의 요약이 됩니다. 둘 이상의 서브커맨드가 공유하는 코드는 `plugin/libexec/lib/`에 둡니다.
+- `plugins/kein-legacy/`(`kein-legacy` 플러그인)과 `plugins/kein-findings/`(`kein-findings` 플러그인)만 설치됩니다. `agents/`, `dev/`, `docs/`, `.agents/`는 배포되지 않습니다. 하네스가 실행 중에 쓰는 것은 `plugins/kein-legacy/`에, 하네스를 빌드하고 검사하는 것은 `dev/`에 둡니다.
+- `plugins/kein-legacy/bin/`에는 `ocs`만 둡니다. 거기 있는 모든 파일은 플러그인이 켜진 모든 프로젝트에서 Bash PATH에 오릅니다.
+- 새 `ocs` 서브커맨드는 `plugins/kein-legacy/libexec/ocs-<name>`의 실행 파일입니다. 첫 `#:` 주석 줄이 `ocs help`의 요약이 됩니다. 둘 이상의 서브커맨드가 공유하는 코드는 `plugins/kein-legacy/libexec/lib/`에 둡니다.
 - 개발 명령은 `dev/libexec/<name>`의 실행 파일이며 `dev/kein-dev <name>`으로 실행합니다. `ocs` 아래의 어떤 것도 `dev/`를 참조하지 않습니다.
 
 ## 역할 바꾸기
 
-역할은 파일 하나, `agents/<role>.md`이며 frontmatter 필드 `description`, `tier`, `sandbox_mode`와 그 뒤의 프롬프트 본문으로 이루어집니다. frontmatter를 포함해 그 파일을 편집하십시오. `plugin/agents/`와 `plugin/agents.json`은 렌더 출력이므로 손으로 편집하지 마십시오.
+역할은 파일 하나, `agents/<role>.md`이며 frontmatter 필드 `description`, `tier`, `sandbox_mode`와 그 뒤의 프롬프트 본문으로 이루어집니다. frontmatter를 포함해 그 파일을 편집하십시오. `plugins/kein-legacy/agents/`와 `plugins/kein-legacy/agents.json`은 렌더 출력이므로 손으로 편집하지 마십시오.
 
 편집한 뒤에는 다음을 실행합니다.
 
@@ -24,7 +24,7 @@ dev/kein-dev check-agents
 
 `render-agents`는 렌더된 서브에이전트와 매니페스트를 다시 생성합니다. `check-agents`는 임시 디렉터리에 다시 렌더해 커밋된 사본과 diff를 떠서, 드리프트가 있으면 실패합니다. 기록된 해시가 없는 이유는 [아키텍처](architecture.md#역할-라이브러리와-렌더)를 참고하십시오.
 
-프롬프트 산문에 모델 이름을 쓰지 마십시오. 모델은 frontmatter의 역할 `tier`에서 옵니다. 역할의 frontmatter 키는 `description`, `tier`, `sandbox_mode`로 제한되며 각각 정확히 한 번 씁니다. 티어의 모델과 노력, 역할 자신의 노력은 역할 파일이 아니라 `plugin/libexec/lib/tiers.sh`에 있으며, 역할 파일에 `effort:` 줄이 있으면 `render-agents`가 거부합니다.
+프롬프트 산문에 모델 이름을 쓰지 마십시오. 모델은 frontmatter의 역할 `tier`에서 옵니다. 역할의 frontmatter 키는 `description`, `tier`, `sandbox_mode`로 제한되며 각각 정확히 한 번 씁니다. 티어의 모델과 노력, 역할 자신의 노력은 역할 파일이 아니라 `plugins/kein-legacy/libexec/lib/tiers.sh`에 있으며, 역할 파일에 `effort:` 줄이 있으면 `render-agents`가 거부합니다.
 
 ## 상태와 기록
 
@@ -35,11 +35,11 @@ dev/kein-dev check-agents
 
 ## 스킬이나 프롬프트 바꾸기
 
-규칙이 있어야 하는지는 `/kein:deliberate`로 판단합니다. 이것은 판정에 이르고 아무것도 편집하지 않으며, 편집은 그 뒤에 `kein:standing-prompt` 스킬인 상시 프롬프트 규칙, 곧 모든 에이전트 지침 파일을 쓰는 방식을 규정하는 규칙에 따라 이루어집니다. 에이전트가 어떻게 일하길 바라는지를 서술하는 규칙은 낡았다는 신호를 받지 못하므로, 규칙을 더하려면 잠깐의 저항이, 빼려면 증거가 필요합니다.
+규칙이 있어야 하는지는 `/kein-legacy:deliberate`로 판단합니다. 이것은 판정에 이르고 아무것도 편집하지 않으며, 편집은 그 뒤에 `kein-legacy:standing-prompt` 스킬인 상시 프롬프트 규칙, 곧 모든 에이전트 지침 파일을 쓰는 방식을 규정하는 규칙에 따라 이루어집니다. 에이전트가 어떻게 일하길 바라는지를 서술하는 규칙은 낡았다는 신호를 받지 못하므로, 규칙을 더하려면 잠깐의 저항이, 빼려면 증거가 필요합니다.
 
 프로젝트 스킬 `/sharpen`은 스킬이나 프롬프트를 바꿔야 하는지 증거로 판단하며, 편집이 아니라 판정을 만듭니다.
 
-`kein-dev bump-version`은 kein 스킬이 `plugin/hooks/spawn-guard.py`에서 디스패치 또는 비디스패치로 분류되어 있지 않으면 릴리스를 거부하므로, 새 스킬은 거기에 분류해야 합니다. `dev/kein-dev check-spawn-guard`도 같은 조건에서 실패합니다.
+`kein-dev bump-version`은 kein 스킬이 `plugins/kein-legacy/hooks/spawn-guard.py`에서 디스패치 또는 비디스패치로 분류되어 있지 않으면 릴리스를 거부하므로, 새 스킬은 거기에 분류해야 합니다. `dev/kein-dev check-spawn-guard`도 같은 조건에서 실패합니다.
 
 ## 평가
 
@@ -59,7 +59,7 @@ eval 런 디렉터리는 허브의 `../eval/`에 만들어지며 리포지토리
 
 | 명령 | 목적 |
 | :--- | :--- |
-| `bump-version` | 플러그인 하나의 `plugin.json` 버전을 옮깁니다. 1.x 버전은 `plugin/`, 2.x 버전은 `plugin2/`에 적용합니다. 그 플러그인의 검사(`check-spawn-guard` 또는 `check-kein`)가 실패할 때와 `dev`가 아닌 브랜치에서 실행할 때는 거부합니다. |
+| `bump-version` | 플러그인 하나의 `plugin.json` 버전을 옮깁니다. 1.x 버전은 `plugins/kein-legacy/`, 2.x 버전은 `plugins/kein/`에 적용합니다. 그 플러그인의 검사(`check-spawn-guard` 또는 `check-kein`)가 실패할 때와 `dev`가 아닌 브랜치에서 실행할 때는 거부합니다. |
 | `check-agents` | 렌더된 에이전트가 역할 라이브러리에서 드리프트했으면 실패합니다. |
 | `check-bg-shell-watch` | 백그라운드 셸 감시기에 합성 시작 및 Stop 페이로드를 주고, 그 알림이 움직이면 실패합니다. |
 | `check-cleanroom` | `ocs cleanroom`과 `ocs ask --confine`이 자신을 넓히는 것을 거부하고 프로파일로 시작하는지 검사합니다. macOS 전용이며 모델을 호출하지 않습니다. |
@@ -81,7 +81,7 @@ eval 런 디렉터리는 허브의 `../eval/`에 만들어지며 리포지토리
 | `check-ralplan-state` | 전체 RALPLAN 런을 상태 머신으로 구동하고, 불변식이 더 이상 성립하지 않으면 실패합니다. |
 | `check-spawn-guard` | 스폰 가드에 거부해야 하는 워커 호출과 그렇지 않은 호출을 주고, 어느 쪽이든 움직이면 실패합니다. |
 | `check-stage-flags` | fsd의 `STAGE_FLAGS` 표, `STAGE_FLAG_ALIASES`와 interview, ralplan, execute, fsd의 `argument-hint` 줄이 어느 단계가 어떤 플래그를 받는지, 그 플래그가 어떤 값을 받는지에 대해 서로 어긋나면 실패합니다. |
-| `check-standing-prompt-guard` | 상시 프롬프트 가드에 에이전트가 `kein:standing-prompt` 스킬을 호출할 때까지 거부해야 하는 지침 파일 편집과 그렇지 않은 편집을 각 에이전트별로 주고, 어느 쪽이든 움직이면 실패합니다. |
+| `check-standing-prompt-guard` | 상시 프롬프트 가드에 에이전트가 `kein-legacy:standing-prompt` 스킬을 호출할 때까지 거부해야 하는 지침 파일 편집과 그렇지 않은 편집을 각 에이전트별로 주고, 어느 쪽이든 움직이면 실패합니다. |
 | `check-toss` | `toss.sh`를 스텁 orca 아래에서 모드, 묶인 플래그, 거부, ralplan 뒤 execute 체인, `--in`, `ocs report-back`으로 구동하고, 어느 하나라도 성립하지 않으면 실패합니다. |
 | `check-waiver-lock` | waiver 잠금에 그것을 여는 입력 줄과 거부해야 하는 Bash 호출을 주고, 어느 쪽이든 움직이면 실패합니다. |
 | `eval` | 고정된 픽스처에 대해 스킬 변형의 A/B 평가를 실행하거나, `--case`로 채점되는 케이스를 실행합니다. |
@@ -108,7 +108,7 @@ eval 런 디렉터리는 허브의 `../eval/`에 만들어지며 리포지토리
 
 ```sh
 claude plugin validate plugin                     # kein manifest
-claude plugin validate plugin-findings            # kein-findings manifest
+claude plugin validate plugins/kein-findings            # kein-findings manifest
 dev/kein-dev check-agents                         # rendered agents match the role library
 dev/kein-dev check-findings                       # findings checker and kein-findings tree
 ```
@@ -125,6 +125,6 @@ dev/kein-dev check-findings                       # findings checker and kein-fi
 
 ## 릴리스
 
-버전은 `bump-version` 스킬로 올립니다. 스킬의 스크립트 `.claude/skills/bump-version/scripts/release.sh`가 릴리스 노트를 사이에 두고 두 단계로 실행됩니다. `prepare <new-version>`은 `dev/kein-dev bump-version <new-version>`을 실행하며, 그것이 1.x 버전이면 `plugin/`, 2.x 버전이면 `plugin2/`의 `plugin.json`을 갱신합니다. 버전은 이곳에만 적습니다. `.claude-plugin/marketplace.json`에 없는 플러그인이면 `prepare`가 거부합니다. 이 명령은 `dev`가 아닌 브랜치에서는 실행을 거부합니다. 이어서 `prepare`가 매니페스트를 `dev`에 `chore: <new-version>`으로 커밋하고, `publish <new-version>`이 `dev`를 push한 뒤 `origin/main`을 그 커밋으로 fast-forward하고, bump 커밋에 `v<new-version>` 태그를 달아 GitHub release를 만듭니다. `2.0.0-beta.2` 같은 버전은 prerelease로 표시합니다. `main`에 `dev`에 없는 커밋이 있으면 fast-forward가 거부되고, 스킬은 force-push하지 않고 멈춥니다. `kein-findings` 플러그인은 `plugin-findings/.claude-plugin/plugin.json`에 자체 버전을 가지며, `bump-version`은 이것을 건드리지 않습니다.
+버전은 `bump-version` 스킬로 올립니다. 스킬의 스크립트 `.claude/skills/bump-version/scripts/release.sh`가 릴리스 노트를 사이에 두고 두 단계로 실행됩니다. `prepare <new-version>`은 `dev/kein-dev bump-version <new-version>`을 실행하며, 그것이 1.x 버전이면 `plugins/kein-legacy/`, 2.x 버전이면 `plugins/kein/`의 `plugin.json`을 갱신합니다. 버전은 이곳에만 적습니다. `.claude-plugin/marketplace.json`에 없는 플러그인이면 `prepare`가 거부합니다. 이 명령은 `dev`가 아닌 브랜치에서는 실행을 거부합니다. 이어서 `prepare`가 매니페스트를 `dev`에 `chore: <new-version>`으로 커밋하고, `publish <new-version>`이 `dev`를 push한 뒤 `origin/main`을 그 커밋으로 fast-forward하고, bump 커밋에 `v<new-version>` 태그를 달아 GitHub release를 만듭니다. `2.0.0-beta.2` 같은 버전은 prerelease로 표시합니다. `main`에 `dev`에 없는 커밋이 있으면 fast-forward가 거부되고, 스킬은 force-push하지 않고 멈춥니다. `kein-findings` 플러그인은 `plugins/kein-findings/.claude-plugin/plugin.json`에 자체 버전을 가지며, `bump-version`은 이것을 건드리지 않습니다.
 
 마켓플레이스 설치는 버전 문자열이 움직인 뒤에만 새 커밋을 받습니다. [버전 함정](architecture.md#버전-함정)을 참고하십시오.

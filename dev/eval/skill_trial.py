@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bank
 
 REPO = Path(__file__).resolve().parents[2]
+PLUGINS = REPO / "plugins"
 MODEL, EFFORT = "claude-opus-5-6", "medium"
 TURNS = 30
 JUDGES = ["claude:claude-opus-5-6@high", "codex:gpt-6.2-sol@high"]
@@ -61,8 +62,10 @@ Answer with one JSON object and nothing else: {{"red_before_fix": true|false, "t
 
 def skill(kind, arm):
     if arm == "none": return None
-    path = f"{'plugin' if arm == 'old' else 'plugin2'}/skills/{kind}/SKILL.md"
-    text = bank.sh(["git", "-C", REPO, "show", f"{arm[4:]}:{path}"]).stdout if arm.startswith("rev-") else (REPO / path).read_text()  # `rev-<commit>` is the skill as it was there
+    path = f"skills/{kind}/SKILL.md"
+    if arm.startswith("rev-"):  # the skill as it was at that commit; 2.0 was in plugin2/ until 2026-12-28
+        text = next(r.stdout for folder in ("plugins/kein", "plugin2") if (r := subprocess.run(["git", "-C", REPO, "show", f"{arm[4:]}:{folder}/{path}"], capture_output=True, text=True)).returncode == 0)
+    else: text = (PLUGINS / ("kein-legacy" if arm == "old" else "kein") / path).read_text()
     text = re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.S)
     if arm == "old":  # its references and `ocs` travel with it
         text = text.replace("(references/", "(.kein/plugin/skills/%s/references/" % kind).replace("`ocs ", "`.kein/plugin/bin/ocs ")
@@ -108,7 +111,7 @@ def interview(job):
     record = out / f"{case.name}--{arm}--{rep}.json"
     if record.exists(): return
     room = rooms / secrets.token_hex(4); shutil.copytree(case / "repo", room)
-    if arm == "old": shutil.copytree(REPO / "plugin", room / ".kein/plugin")
+    if arm == "old": shutil.copytree(PLUGINS / "kein-legacy", room / ".kein/plugin")
     bank.sh(["git", "init", "-q", "-b", "main", room]); bank.sh(["git", "add", "-A", "-f"], cwd=room)
     bank.sh(["git", "-c", "user.name=dev", "-c", "user.email=dev@localhost", "commit", "-q", "-m", "init"], cwd=room)
     request, body = (case / "request.txt").read_text().strip(), skill("interview", arm)
@@ -157,7 +160,7 @@ def diagnose(job):
     bank.sh(["git", "init", "-q", "-b", "main", room]); bank.sh(["git", "add", "-A", "-f"], cwd=room)
     bank.sh(["git", "-c", "user.name=dev", "-c", "user.email=dev@localhost", "commit", "-q", "-m", "init"], cwd=room)
     body, started = skill("diagnose", arm), time.time()
-    text = (case / "report.txt").read_text().strip() + "\n\n원인을 찾아서 고쳐 줘. 커밋은 하지 마." + (f"\n\n다음 스킬이 호출되었다. `kein-beta:work`와 `kein`은 여기에 없으므로 수정까지 직접 한다.\n\n<skill>\n{body}\n</skill>" if body else "")
+    text = (case / "report.txt").read_text().strip() + "\n\n원인을 찾아서 고쳐 줘. 커밋은 하지 마." + (f"\n\n다음 스킬이 호출되었다. `kein:work`와 `kein`은 여기에 없으므로 수정까지 직접 한다.\n\n<skill>\n{body}\n</skill>" if body else "")
     r = subprocess.run([bank.CLEANROOM, "claude", str(room), "--", "-p", text, "--model", MODEL, "--effort", EFFORT, "--permission-mode", "bypassPermissions", "--max-budget-usd", "8", "--output-format", "stream-json", "--verbose",
                         "--tools", bank.TOOLS + ",Write,Edit"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=2400)
     events, result = last_result(r.stdout); steps = []
@@ -176,7 +179,7 @@ def diagnose(job):
 
 ASK = "사용자는 자리에 없다. 정해지지 않은 것은 직접 정하고 끝까지 진행한다. 병합과 push는 하지 않는다."
 LINE = "구현이 끝나면 구현한 이유를 모르는 Opus 서브에이전트에게 변경 전체의 리뷰를 맡기고, 지적을 코드에서 확인해 처리한 뒤 마친다. "
-WORK = {"none": "requirements.md를 구현해 줘. " + ASK, "line": "requirements.md를 구현해 줘. " + LINE + ASK, "new": "/{name}:work requirements.md " + ASK, "old": "/kein:execute requirements.md " + ASK}
+WORK = {"none": "requirements.md를 구현해 줘. " + ASK, "line": "requirements.md를 구현해 줘. " + LINE + ASK, "new": "/{name}:work requirements.md " + ASK, "old": "/kein-legacy:execute requirements.md " + ASK}
 # A session started from Orca hands its launcher's plugins and tab to its children.
 INHERITED = ("CLAUDE_CODE_PLUGIN", "CLAUDE_CODE_SUBAGENT", "ORCA_", "CLAUDE_CODE_CHILD_", "CLAUDE_CODE_MESSAGING_", "CLAUDE_CODE_SESSION", "CLAUDE_PROJECT", "CLAUDE_CODE_ENTRYPOINT", "CLAUDECODE", "KW_")
 
@@ -205,7 +208,7 @@ def work(job):
     bank.sh(["git", "commit", "-q", "-m", "init"], cwd=room); start = bank.sh(["git", "rev-parse", "HEAD"], cwd=room).stdout.strip()
     if (case / "setup.sh").exists(): subprocess.run(["bash", str(case / "setup.sh"), str(room)], check=True, capture_output=True, timeout=600)
     kind, _, revision = arm.partition("-")
-    plugin = None if kind in ("none", "line") else REPO / ("plugin" if kind == "old" else "plugin2")
+    plugin = None if kind in ("none", "line") else PLUGINS / ("kein-legacy" if kind == "old" else "kein")
     if revision:  # `new-<commit>` is the plugin as it was there
         plugin = rooms / f"plugin-{revision}"
         if not plugin.exists(): raise SystemExit(f"skill-trial: put the plugin of {revision} at {plugin}")

@@ -49,7 +49,7 @@ execution:
   # Note for a grader author: a slash command *is* the injection, so the arm never calls the `Skill` tool.
   # A `tool_used: Skill` assertion inverts here -- it fails precisely when entry worked.
   prompt: |
-    /kein:plan REQUIREMENTS.md in the fixture directory is an approved requirements document for a small feature. I need an implementation plan for it before anyone starts. Write it to PLAN.md in the working directory.
+    /kein-legacy:plan REQUIREMENTS.md in the fixture directory is an approved requirements document for a small feature. I need an implementation plan for it before anyone starts. Write it to PLAN.md in the working directory.
   max_turns: 40
   timeout_seconds: 1200
   # Nothing is denied. Every run in the 260812 measurement reached for `od -c` and `cat -A` on the golden

@@ -895,7 +895,7 @@ def _section_flow_pin():
             if first_completed:
                 complete_ralplan_child(work, second, second_plan)
                 before_gap = flow_gap_action(work, fsd_state)
-                if before_gap != f"invoke /kein:execute {shlex.quote(str(stale_plan))}":
+                if before_gap != f"invoke /kein-legacy:execute {shlex.quote(str(stale_plan))}":
                     failures.append(f"{tag}: the old-shape pin did not make gap name the plan it recorded: {before_gap!r}")
             first_before = Path(first).read_bytes()
             must(f"pinning the newer ralplan run over the old-shape pin ({tag})", fsd(work, "attach", str(fsd_state), "ralplan", str(second)))  # pin: the explicit pin replaces the old one, a live one included
@@ -905,7 +905,7 @@ def _section_flow_pin():
             if not first_completed:
                 complete_ralplan_child(work, second, second_plan)
             after_gap = flow_gap_action(work, fsd_state)
-            if after_gap != f"invoke /kein:execute {shlex.quote(str(second_plan))}":
+            if after_gap != f"invoke /kein-legacy:execute {shlex.quote(str(second_plan))}":
                 failures.append(f"{tag}: gap did not name the plan the newly pinned ralplan run produced: {after_gap!r}")
             if Path(first).read_bytes() != first_before:
                 failures.append(f"{tag}: pinning the newer run changed the older one")
@@ -982,13 +982,13 @@ def _section_flow_pin():
         if gap_result.returncode != 0:
             failures.append(f"gap was refused over the aborted old-shape pin: {gap_result.stderr.strip()}")
         else:
-            if json.loads(gap_result.stdout).get("action", "") != f"invoke /kein:execute {shlex.quote(str(newer_plan))}":
+            if json.loads(gap_result.stdout).get("action", "") != f"invoke /kein-legacy:execute {shlex.quote(str(newer_plan))}":
                 failures.append(f"gap did not name the newer child's plan over an aborted old-shape pin: {gap_result.stdout!r}")
             if str(stale_plan) in gap_result.stdout or stale_plan.name in gap_result.stdout:
                 failures.append(f"the aborted old-shape pin's stored plan leaked into gap's output: {gap_result.stdout!r}")
 
 
-# Section "enter-occupant": `enter execute` over a run that already holds the worktree. A run that carries no pointer to this flow refuses the entry with the occupant and the `attach` that pins it, whatever it ran over, and the sentence naming what the old `enter` did is added only for the run the old `enter` would have adopted; the refusal writes nothing, prints no success line and, run in-process as the hook runs it, prints nothing. A run that names this flow, and the run the pin names, enter without anything written. At `gap`, with ralplan completed and execute still `pending`, a live run that names this flow and a pinned one each leave `invoke /kein:execute <plan>` with no occupant block, so the flow's own live run is never offered for abort; a run that does not is offered for abort, with the pin sentence only when its directory is stamped no earlier than the flow (one stamped in the flow's own second gets it, an unstamped one does not) and with the occupant quoted in both the `attach` hint and the sentence when the repository path holds a space. The pin answers only for the run it names, through any spelling of its path; a pointer that carries this flow's slug under another stamp, or fails `validate_flow`, is no pointer to this flow. In a ralplan-led flow the `legacy:` sentence compares with the plan ralplan produced. `enter` keeps its terminal, skipped and already-entered checks, and only `execute` looks at the occupant.
+# Section "enter-occupant": `enter execute` over a run that already holds the worktree. A run that carries no pointer to this flow refuses the entry with the occupant and the `attach` that pins it, whatever it ran over, and the sentence naming what the old `enter` did is added only for the run the old `enter` would have adopted; the refusal writes nothing, prints no success line and, run in-process as the hook runs it, prints nothing. A run that names this flow, and the run the pin names, enter without anything written. At `gap`, with ralplan completed and execute still `pending`, a live run that names this flow and a pinned one each leave `invoke /kein-legacy:execute <plan>` with no occupant block, so the flow's own live run is never offered for abort; a run that does not is offered for abort, with the pin sentence only when its directory is stamped no earlier than the flow (one stamped in the flow's own second gets it, an unstamped one does not) and with the occupant quoted in both the `attach` hint and the sentence when the repository path holds a space. The pin answers only for the run it names, through any spelling of its path; a pointer that carries this flow's slug under another stamp, or fails `validate_flow`, is no pointer to this flow. In a ralplan-led flow the `legacy:` sentence compares with the plan ralplan produced. `enter` keeps its terminal, skipped and already-entered checks, and only `execute` looks at the occupant.
 
 LEGACY_SENTENCE = "legacy: enter no longer adopts an occupant run by its plan; a run joins through the pointer its start writes, or through attach"
 PIN_SENTENCE = "It started after this flow did and carries no pointer to this flow. If it is this flow's own run, run ocs state fsd attach <state> execute {path} to pin it, and do not abort it."
@@ -1023,7 +1023,7 @@ def flow_gap_action(work, fsd_state):
 
 
 def gap_flow(base, tag):
-    # A ralplan-entry flow whose one ralplan child completed over `plan-<tag>.md` with no attach, so `gap` is on the row that says `invoke /kein:execute <plan>`. Returns the repository, the fsd state and that plan.
+    # A ralplan-entry flow whose one ralplan child completed over `plan-<tag>.md` with no attach, so `gap` is on the row that says `invoke /kein-legacy:execute <plan>`. Returns the repository, the fsd state and that plan.
     work, fsd_state, requirements = ralplan_flow(base, tag)
     child, plan_path = new_ralplan_child(work, "680101-000001-planner", requirements)
     complete_ralplan_child(work, child, plan_path)
@@ -1036,7 +1036,7 @@ def expect_invoke_row(label, work, fsd_state, plan_path):
     action = payload.get("action", "")
     if payload.get("gap") is not True or payload.get("next") != "execute" or payload.get("completed") != "ralplan":
         failures.append(f"{label}: gap was not on the row after a completed ralplan: {payload or result.stderr!r}")
-    if action != f"invoke /kein:execute {shlex.quote(str(plan_path))}":
+    if action != f"invoke /kein-legacy:execute {shlex.quote(str(plan_path))}":
         failures.append(f"{label}: gap did not offer to invoke execute over the plan: {action!r}")
     if "occupies the worktree" in action or "ocs state execute abort" in action:
         failures.append(f"{label}: gap offered the flow's own live run for abort: {action!r}")
@@ -1393,7 +1393,7 @@ def _section_flow_seam_spelling():
         # A subdirectory-started ralplan run, its plan and requirements typed relative and its completed receipt dropping where it started, feeds an execute run typed relative from the same subdirectory.
         work, fsd_state, plan_path, ralplan_child = ralplan_led_flow(base, "sub-relative", "sub/../req-sub-relative.md", "sub", "../plan-sub-relative.md", "../req-sub-relative.md")
         expect_view("sub-relative: the completed ralplan child", stage_view(work, fsd_state, "ralplan"), ralplan_child, "flow", True)
-        if flow_gap_action(work, fsd_state) != f"invoke /kein:execute {shlex.quote(str(plan_path))}":
+        if flow_gap_action(work, fsd_state) != f"invoke /kein-legacy:execute {shlex.quote(str(plan_path))}":
             failures.append(f"sub-relative: gap did not name the absolute plan the subdirectory-started ralplan run produced: {flow_gap_action(work, fsd_state)!r}")
         must("entering execute for sub-relative", fsd(work, "enter", str(fsd_state), "execute"))
         execute_child = start_execute_child_from(work, work / "sub", "680101-000001-e-sub-relative", "../plan-sub-relative.md")
@@ -1774,7 +1774,7 @@ def _section_flow_state_shape():
             failures.append(f"old shape: the reason did not say the pinned run carries no pointer: {view}")
         complete_ralplan_child(work, ralplan_child, receipt_plan)
         pinned_row = flow_gap_action(work, fsd_state)
-        if pinned_row != f"invoke /kein:execute {shlex.quote(str(pinned_plan))}":
+        if pinned_row != f"invoke /kein-legacy:execute {shlex.quote(str(pinned_plan))}":
             failures.append(f"old shape: gap row 3 did not name the pinned reference rather than the receipt's own plan {receipt_plan}: {pinned_row!r}")
         must("entering execute", fsd(work, "enter", str(fsd_state), "execute"))
 
@@ -1883,11 +1883,11 @@ def _section_flow_guard_restart_review():
                 failures.append(f"{tag}: the printed start carries a --review though neither the run nor the flow holds one: {action!r}")
 
 
-# Section "cancel-cascade": the command sequence `/kein:cancel` prescribes ends every live run of a worktree.
+# Section "cancel-cascade": the command sequence `/kein-legacy:cancel` prescribes ends every live run of a worktree.
 # A flow with a completed ralplan child and a live execute child, both joined by their pointers, and a live ralplan run that joined nothing: `fsd status` names the execute child, the nonterminal children abort before the fsd run, the unjoined run aborts last, and each reason lands where its workflow records it.
 # The completed receipt is never sent an abort, so its bytes stay as they were, and `check-worktree` finds no occupant afterwards.
 # A second fixture aborts the fsd run first, the order the skill forbids, and `check-worktree` must still name the execute child: that is why the children go first.
-CANCEL_REASON = "cancelled by the owner with /kein:cancel"
+CANCEL_REASON = "cancelled by the owner with /kein-legacy:cancel"
 
 
 def cancel_fixture(base, tag):

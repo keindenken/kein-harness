@@ -78,120 +78,120 @@ over() {
   set +f
 }
 
-REFUSED_TYPES="kein:architect kein:critic kein:code-reviewer kein:verifier Explore general-purpose"
-ALLOWED_TYPES="kein:planner kein:executor planner executor"
+REFUSED_TYPES="kein-legacy:architect kein-legacy:critic kein-legacy:code-reviewer kein-legacy:verifier Explore general-purpose"
+ALLOWED_TYPES="kein-legacy:planner kein-legacy:executor planner executor"
 for t in $REFUSED_TYPES; do over refuse sub "$t"; done
 for t in $ALLOWED_TYPES; do over allow sub "$t"; done
 # The lead has no agent_id, and a main session started with --agent has agent_type alone, a reviewer's included.
 over allow lead -
-over allow agent-flag kein:critic
-over allow agent-flag kein:planner
+over allow agent-flag kein-legacy:critic
+over allow agent-flag kein-legacy:planner
 
 # A reviewer's own work: the plan, the run's state, the round's findings file, its own report command.
-allow "a reviewer reading the plan"                  sub kein:critic Read file_path /w/.agents/kein/plans/x.md
-allow "a reviewer reading state.json"                sub kein:critic Read file_path "$RUNS/ralplan/r/state.json"
-allow "a reviewer reading the findings file"         sub kein:critic Read file_path "$RUNS/ralplan/r/round-1-findings.json"
-allow "a reviewer filing through a heredoc that names a reports path" sub kein:critic Bash command "ocs state ralplan file-report s.json --lane critic@claude <<'EOF'
+allow "a reviewer reading the plan"                  sub kein-legacy:critic Read file_path /w/.agents/kein/plans/x.md
+allow "a reviewer reading state.json"                sub kein-legacy:critic Read file_path "$RUNS/ralplan/r/state.json"
+allow "a reviewer reading the findings file"         sub kein-legacy:critic Read file_path "$RUNS/ralplan/r/round-1-findings.json"
+allow "a reviewer filing through a heredoc that names a reports path" sub kein-legacy:critic Bash command "ocs state ralplan file-report s.json --lane critic@claude <<'EOF'
 {\"note\": \"$REPORT\"}
 EOF"
 # A heredoc body is dropped only up to its terminator: a command after it is read.
-refuse "a reviewer's cat after a heredoc"            sub kein:critic Bash command "cat <<'EOF'
+refuse "a reviewer's cat after a heredoc"            sub kein-legacy:critic Bash command "cat <<'EOF'
 harmless
 EOF
 cat $REPORT"
 # `lane-reports` as a bare word has no `/` beside it, so it is a search for the name, not a path.
-allow "a reviewer searching for the directory name"  sub kein:critic Bash command 'grep -n "lane-reports" plugin/hooks/lane-guard.py'
-allow "a reviewer reading ocs-ask"                   sub kein:critic Read file_path plugin/libexec/ocs-ask
-allow "a reviewer reading a runs path with no ask"   sub kein:critic Read file_path /w/.agents/kein/runs/ralplan/r/state.json
-allow "a reviewer reading a name that only starts like ask" sub kein:critic Read file_path /w/.agents/kein/runs/asker/x
-allow "a reviewer reading a lane-reports-old file"   sub kein:critic Read file_path /w/docs/lane-reports-old/x.md
+allow "a reviewer searching for the directory name"  sub kein-legacy:critic Bash command 'grep -n "lane-reports" plugins/kein-legacy/hooks/lane-guard.py'
+allow "a reviewer reading ocs-ask"                   sub kein-legacy:critic Read file_path plugins/kein-legacy/libexec/ocs-ask
+allow "a reviewer reading a runs path with no ask"   sub kein-legacy:critic Read file_path /w/.agents/kein/runs/ralplan/r/state.json
+allow "a reviewer reading a name that only starts like ask" sub kein-legacy:critic Read file_path /w/.agents/kein/runs/asker/x
+allow "a reviewer reading a lane-reports-old file"   sub kein-legacy:critic Read file_path /w/docs/lane-reports-old/x.md
 refuse "a subagent whose payload carries no agent_type" sub - Read file_path "$REPORT"
 
 # `reopen-lane` is refused as a shell token, and as a word of a quoted command string such as `sh -c`; a pattern that merely holds the text is not the subcommand.
-refuse "a reviewer sh -c reopening a lane"           sub kein:critic Bash command "sh -c 'ocs state ralplan reopen-lane s.json --lane critic@claude'"
-refuse "a reviewer's grep for the bare word reopen-lane (the accepted cost)" sub kein:critic Bash command 'grep -n "reopen-lane" docs/x.md'
-allow "a reviewer's git log --grep=reopen-lane"      sub kein:critic Bash command 'git log --grep=reopen-lane'
-allow "a reviewer's rg for an alternation holding reopen-lane" sub kein:critic Bash command 'rg "reopen-lane|file-report" docs'
-allow "a reviewer's sed address holding reopen-lane" sub kein:critic Bash command "sed -n '/reopen-lane/p' docs/x.md"
+refuse "a reviewer sh -c reopening a lane"           sub kein-legacy:critic Bash command "sh -c 'ocs state ralplan reopen-lane s.json --lane critic@claude'"
+refuse "a reviewer's grep for the bare word reopen-lane (the accepted cost)" sub kein-legacy:critic Bash command 'grep -n "reopen-lane" docs/x.md'
+allow "a reviewer's git log --grep=reopen-lane"      sub kein-legacy:critic Bash command 'git log --grep=reopen-lane'
+allow "a reviewer's rg for an alternation holding reopen-lane" sub kein-legacy:critic Bash command 'rg "reopen-lane|file-report" docs'
+allow "a reviewer's sed address holding reopen-lane" sub kein-legacy:critic Bash command "sed -n '/reopen-lane/p' docs/x.md"
 
 # `state execute lanes` prints each filed lane's verdict and counts, so it is refused as the pair of words in order, as a script path ending `state.py` and as a quoted command string; the bare word, another command named lanes, and a search for the pair pass.
-refuse "a reviewer listing the filed lanes"          sub kein:critic Bash command 'ocs state execute lanes s.json t-1'
-refuse "a reviewer listing the lanes with the state left out" sub kein:critic Bash command 'ocs state execute lanes t-1'
-refuse "a reviewer listing the lanes through the script" sub kein:critic Bash command 'python3 plugin/skills/execute/scripts/state.py lanes t-1'
-refuse "a reviewer sh -c listing the lanes"          sub kein:critic Bash command "sh -c 'ocs state execute lanes t-1'"
-refuse "a reviewer listing the lanes after an earlier execute" sub kein:critic Bash command 'ocs state execute reconcile s.json; ocs state execute lanes s.json t-1'
-refuse "a task-dispatched subagent listing the lanes" sub kein:code-reviewer Bash command 'ocs state execute lanes t-1'
-allow "the planner listing the lanes"                sub kein:planner Bash command 'ocs state execute lanes t-1'
-allow "the executor listing the lanes"               sub kein:executor Bash command 'ocs state execute lanes t-1'
-allow "a reviewer searching for the word lanes"      sub kein:critic Bash command 'grep -n "lanes" plugin/skills/execute/SKILL.md'
-refuse "a reviewer's grep for the quoted pair (the accepted cost, as with reopen-lane)" sub kein:critic Bash command 'grep -n "execute lanes" docs/x.md'
-allow "a reviewer's grep that joins the pair to other characters" sub kein:critic Bash command 'grep -n "execute-lanes" docs/x.md'
-allow "a reviewer's other command named lanes"       sub kein:critic Bash command 'ocs state ralplan lanes s.json'
-allow "a reviewer reading execute then an unrelated lanes word" sub kein:critic Bash command 'ocs state execute reconcile s.json; echo lanes'
+refuse "a reviewer listing the filed lanes"          sub kein-legacy:critic Bash command 'ocs state execute lanes s.json t-1'
+refuse "a reviewer listing the lanes with the state left out" sub kein-legacy:critic Bash command 'ocs state execute lanes t-1'
+refuse "a reviewer listing the lanes through the script" sub kein-legacy:critic Bash command 'python3 plugins/kein-legacy/skills/execute/scripts/state.py lanes t-1'
+refuse "a reviewer sh -c listing the lanes"          sub kein-legacy:critic Bash command "sh -c 'ocs state execute lanes t-1'"
+refuse "a reviewer listing the lanes after an earlier execute" sub kein-legacy:critic Bash command 'ocs state execute reconcile s.json; ocs state execute lanes s.json t-1'
+refuse "a task-dispatched subagent listing the lanes" sub kein-legacy:code-reviewer Bash command 'ocs state execute lanes t-1'
+allow "the planner listing the lanes"                sub kein-legacy:planner Bash command 'ocs state execute lanes t-1'
+allow "the executor listing the lanes"               sub kein-legacy:executor Bash command 'ocs state execute lanes t-1'
+allow "a reviewer searching for the word lanes"      sub kein-legacy:critic Bash command 'grep -n "lanes" plugins/kein-legacy/skills/execute/SKILL.md'
+refuse "a reviewer's grep for the quoted pair (the accepted cost, as with reopen-lane)" sub kein-legacy:critic Bash command 'grep -n "execute lanes" docs/x.md'
+allow "a reviewer's grep that joins the pair to other characters" sub kein-legacy:critic Bash command 'grep -n "execute-lanes" docs/x.md'
+allow "a reviewer's other command named lanes"       sub kein-legacy:critic Bash command 'ocs state ralplan lanes s.json'
+allow "a reviewer reading execute then an unrelated lanes word" sub kein-legacy:critic Bash command 'ocs state execute reconcile s.json; echo lanes'
 
 # A word bounded by `/` on one side only is still refused: the directory listed, or entered with a relative path after a `cd`.
-refuse "a project's own runs/ask directory (a named false refusal: the test does not look for the state directory)" sub kein:critic Read file_path src/runs/ask/handler.py
-refuse "a project's own lane-reports directory (a named false refusal)" sub kein:critic Read file_path docs/lane-reports/index.md
-refuse "a reviewer's ls of the reports directory (a slash before only)" sub kein:critic Bash command "ls $RUNS/ralplan/r/lane-reports"
-refuse "a reviewer's relative cat in the reports directory (a slash after only)" sub kein:critic Bash command 'cat lane-reports/round-1/critic@claude.json'
+refuse "a project's own runs/ask directory (a named false refusal: the test does not look for the state directory)" sub kein-legacy:critic Read file_path src/runs/ask/handler.py
+refuse "a project's own lane-reports directory (a named false refusal)" sub kein-legacy:critic Read file_path docs/lane-reports/index.md
+refuse "a reviewer's ls of the reports directory (a slash before only)" sub kein-legacy:critic Bash command "ls $RUNS/ralplan/r/lane-reports"
+refuse "a reviewer's relative cat in the reports directory (a slash after only)" sub kein-legacy:critic Bash command 'cat lane-reports/round-1/critic@claude.json'
 
 # Boundaries of the name as a Bash word: a file or directory whose name only holds it is not the reports directory.
-allow "a reviewer reading the plan file named lane-reports.md" sub kein:critic Bash command 'cat .agents/kein/plans/lane-reports.md'
-allow "a reviewer reading a lane-reports-old directory in Bash" sub kein:critic Bash command 'cat docs/lane-reports-old/x.md'
-allow "a reviewer reading a my-lane-reports directory in Bash" sub kein:critic Bash command 'cat docs/my-lane-reports/x'
-allow "a reviewer reading an ask directory not under runs" sub kein:critic Read file_path /w/docs/ask/x.md
-allow "a reviewer's Bash on a runs/asker path"       sub kein:critic Bash command 'cat /w/.agents/kein/runs/asker/x'
+allow "a reviewer reading the plan file named lane-reports.md" sub kein-legacy:critic Bash command 'cat .agents/kein/plans/lane-reports.md'
+allow "a reviewer reading a lane-reports-old directory in Bash" sub kein-legacy:critic Bash command 'cat docs/lane-reports-old/x.md'
+allow "a reviewer reading a my-lane-reports directory in Bash" sub kein-legacy:critic Bash command 'cat docs/my-lane-reports/x'
+allow "a reviewer reading an ask directory not under runs" sub kein-legacy:critic Read file_path /w/docs/ask/x.md
+allow "a reviewer's Bash on a runs/asker path"       sub kein-legacy:critic Bash command 'cat /w/.agents/kein/runs/asker/x'
 
 # A checkout whose own absolute path has a `lane-reports` segment: only what sits below the project is tested, so ordinary work in it passes and a filed report in it is still refused.
 proj="$tmp/x/lane-reports"
 mkdir -p "$proj/.git" "$proj/plugin/hooks"
 export CHECK_CWD="$proj"
-allow "in a checkout named lane-reports, a reviewer reading a file"  sub kein:critic Read file_path "$proj/plugin/hooks/lane-guard.py"
-allow "in a checkout named lane-reports, a reviewer's cd and git diff" sub kein:critic Bash command "cd $proj && git diff"
-allow "in a checkout named lane-reports, a reviewer's Grep root"     sub kein:critic Grep path "$proj" pattern x
-allow "in a checkout named lane-reports, a reviewer's Glob path"     sub kein:critic Glob path "$proj" pattern '*.py'
-refuse "in a checkout named lane-reports, a reviewer reading a filed report" sub kein:critic Read file_path "$proj/.agents/kein/runs/ralplan/r/lane-reports/round-1/critic@claude.json"
-refuse "in a checkout named lane-reports, a reviewer's cat of a filed report" sub kein:critic Bash command "cat $proj/.agents/kein/runs/ralplan/r/lane-reports/round-1/critic@claude.json"
+allow "in a checkout named lane-reports, a reviewer reading a file"  sub kein-legacy:critic Read file_path "$proj/plugin/hooks/lane-guard.py"
+allow "in a checkout named lane-reports, a reviewer's cd and git diff" sub kein-legacy:critic Bash command "cd $proj && git diff"
+allow "in a checkout named lane-reports, a reviewer's Grep root"     sub kein-legacy:critic Grep path "$proj" pattern x
+allow "in a checkout named lane-reports, a reviewer's Glob path"     sub kein-legacy:critic Glob path "$proj" pattern '*.py'
+refuse "in a checkout named lane-reports, a reviewer reading a filed report" sub kein-legacy:critic Read file_path "$proj/.agents/kein/runs/ralplan/r/lane-reports/round-1/critic@claude.json"
+refuse "in a checkout named lane-reports, a reviewer's cat of a filed report" sub kein-legacy:critic Bash command "cat $proj/.agents/kein/runs/ralplan/r/lane-reports/round-1/critic@claude.json"
 # A worktree's `.git` is a file, and a working directory below the root finds it too.
 proj2="$tmp/y/lane-reports"
 mkdir -p "$proj2/plugin"
 printf 'gitdir: /elsewhere\n' > "$proj2/.git"
 export CHECK_CWD="$proj2/plugin"
-allow "in a linked worktree named lane-reports, from a subdirectory"  sub kein:critic Read file_path "$proj2/plugin/x.py"
+allow "in a linked worktree named lane-reports, from a subdirectory"  sub kein-legacy:critic Read file_path "$proj2/plugin/x.py"
 # A working directory that is itself a reports directory hides nothing: the root is the project above it.
 proj3="$tmp/z"
 mkdir -p "$proj3/.git" "$proj3/.agents/kein/runs/ralplan/r/lane-reports"
 export CHECK_CWD="$proj3/.agents/kein/runs/ralplan/r/lane-reports"
-refuse "with a reports directory as the working directory, a reviewer reading a report" sub kein:critic Read file_path "$CHECK_CWD/round-1/critic@claude.json"
+refuse "with a reports directory as the working directory, a reviewer reading a report" sub kein-legacy:critic Read file_path "$CHECK_CWD/round-1/critic@claude.json"
 # With no `.git` above the working directory nothing is taken out, so an absolute path with the segment is refused as before.
 export CHECK_CWD="$tmp/nogit/lane-reports"
 mkdir -p "$CHECK_CWD"
-refuse "with no .git above a reports working directory, a report in it" sub kein:critic Read file_path "$CHECK_CWD/a.json"
+refuse "with no .git above a reports working directory, a report in it" sub kein-legacy:critic Read file_path "$CHECK_CWD/a.json"
 unset CHECK_CWD
 
 # The project root also comes from CLAUDE_PROJECT_DIR when the working directory has no `.git` above it.
 envroot="$tmp/p/lane-reports"
 mkdir -p "$envroot" "$tmp/elsewhere"
 export CHECK_CWD="$tmp/elsewhere"
-CLAUDE_PROJECT_DIR="$envroot" allow "with CLAUDE_PROJECT_DIR in a checkout named lane-reports, a reviewer reading a file" sub kein:critic Read file_path "$envroot/plugin/x.py"
-CLAUDE_PROJECT_DIR="$envroot" refuse "with CLAUDE_PROJECT_DIR in a checkout named lane-reports, a reviewer reading a filed report" sub kein:critic Read file_path "$envroot/.agents/kein/runs/ralplan/r/lane-reports/round-1/critic@claude.json"
+CLAUDE_PROJECT_DIR="$envroot" allow "with CLAUDE_PROJECT_DIR in a checkout named lane-reports, a reviewer reading a file" sub kein-legacy:critic Read file_path "$envroot/plugin/x.py"
+CLAUDE_PROJECT_DIR="$envroot" refuse "with CLAUDE_PROJECT_DIR in a checkout named lane-reports, a reviewer reading a filed report" sub kein-legacy:critic Read file_path "$envroot/.agents/kein/runs/ralplan/r/lane-reports/round-1/critic@claude.json"
 unset CHECK_CWD
 
 # A quoted string holding `reopen-lane` as a word is refused whatever it is; joined to other characters it passes.
-refuse "a reviewer's quoted string holding reopen-lane as a word" sub kein:critic Bash command "grep -n 'run reopen-lane now' docs/x.md"
+refuse "a reviewer's quoted string holding reopen-lane as a word" sub kein-legacy:critic Bash command "grep -n 'run reopen-lane now' docs/x.md"
 
 # The named holes, pinned so that closing one shows up as a deliberate edit here and in the docs that list them. None of these is claimed as protected.
-allow "a reviewer's cd into the reports directory (hole: a bare word)" sub kein:critic Bash command 'cd lane-reports'
-allow "a reviewer's python3 reading a report from a heredoc body (hole: a body that runs)" sub kein:critic Bash command "python3 - <<'EOF'
+allow "a reviewer's cd into the reports directory (hole: a bare word)" sub kein-legacy:critic Bash command 'cd lane-reports'
+allow "a reviewer's python3 reading a report from a heredoc body (hole: a body that runs)" sub kein-legacy:critic Bash command "python3 - <<'EOF'
 print(open('$REPORT').read())
 EOF"
-allow "a reviewer's command ending in a comment that opens a heredoc (hole: the lines after it are dropped)" sub kein:critic Bash command "true # <<X
+allow "a reviewer's command ending in a comment that opens a heredoc (hole: the lines after it are dropped)" sub kein-legacy:critic Bash command "true # <<X
 cat $REPORT
 X"
-allow "a reviewer's Glob with a wildcard inside the directory name (hole)" sub kein:critic Glob pattern '.agents/kein/runs/*/lane-report*/**'
-allow "a reviewer's cat over a wildcard inside the directory name of a Bash path (hole)" sub kein:critic Bash command 'cat .agents/kein/runs/ralplan/r/lane-*/round-1/*'
-allow "a reviewer's shell command run through the Monitor tool (hole: the matcher does not reach it)" sub kein:critic Monitor command "cat $REPORT"
-allow "a reviewer's Read with the directory in another case (hole)" sub kein:critic Read file_path "$RUNS/ralplan/r/Lane-Reports/round-1/critic@claude.json"
+allow "a reviewer's Glob with a wildcard inside the directory name (hole)" sub kein-legacy:critic Glob pattern '.agents/kein/runs/*/lane-report*/**'
+allow "a reviewer's cat over a wildcard inside the directory name of a Bash path (hole)" sub kein-legacy:critic Bash command 'cat .agents/kein/runs/ralplan/r/lane-*/round-1/*'
+allow "a reviewer's shell command run through the Monitor tool (hole: the matcher does not reach it)" sub kein-legacy:critic Monitor command "cat $REPORT"
+allow "a reviewer's Read with the directory in another case (hole)" sub kein-legacy:critic Read file_path "$RUNS/ralplan/r/Lane-Reports/round-1/critic@claude.json"
 
 # An unreadable payload is not a refusal.
 allow "an empty payload"                             lead - raw ''
@@ -200,9 +200,9 @@ allow "a payload that is not an object"              lead - raw '[1, 2]'
 
 # Plain `python3` on PATH is what hooks.json runs, and on stock macOS that is 3.9.
 if [ -x /usr/bin/python3 ]; then
-  PY=/usr/bin/python3 refuse "under /usr/bin/python3, a critic reading a report" sub kein:critic Read file_path "$REPORT"
-  PY=/usr/bin/python3 refuse "under /usr/bin/python3, a critic's cat of a report" sub kein:critic Bash command "cat $REPORT"
-  PY=/usr/bin/python3 allow "under /usr/bin/python3, a planner reading a report" sub kein:planner Read file_path "$REPORT"
+  PY=/usr/bin/python3 refuse "under /usr/bin/python3, a critic reading a report" sub kein-legacy:critic Read file_path "$REPORT"
+  PY=/usr/bin/python3 refuse "under /usr/bin/python3, a critic's cat of a report" sub kein-legacy:critic Bash command "cat $REPORT"
+  PY=/usr/bin/python3 allow "under /usr/bin/python3, a planner reading a report" sub kein-legacy:planner Read file_path "$REPORT"
   PY=/usr/bin/python3 allow "under /usr/bin/python3, the lead reading a report" lead - Read file_path "$REPORT"
 fi
 
@@ -214,10 +214,10 @@ sed 's/^REPORTS_DIR = "lane-reports"/REPORTS_DIR = "zz-reports"/' "$KEIN_ROOT/li
 if cmp -s "$KEIN_ROOT/libexec/lib/lane_reports.py" "$drift/libexec/lib/lane_reports.py"; then
   printf 'check-lane-guard: lane_reports.py no longer defines REPORTS_DIR = "lane-reports" at the start of a line, so the drift case measured nothing\n' >&2; failures=$((failures + 1))
 fi
-GUARD_UNDER_TEST="$drift/hooks/lane-guard.py" refuse "a copy whose REPORTS_DIR is renamed, a critic reading the new name" sub kein:critic Read file_path /w/.agents/kein/runs/ralplan/r/zz-reports/round-1/a.json
-GUARD_UNDER_TEST="$drift/hooks/lane-guard.py" allow "a copy whose REPORTS_DIR is renamed, a critic reading the old name" sub kein:critic Read file_path "$REPORT"
-GUARD_UNDER_TEST="$drift/hooks/lane-guard.py" refuse "a copy whose REPORTS_DIR is renamed, a critic's cat of the new name" sub kein:critic Bash command "cat /w/.agents/kein/runs/ralplan/r/zz-reports/round-1/a.json"
-GUARD_UNDER_TEST="$drift/hooks/lane-guard.py" allow "a copy whose REPORTS_DIR is renamed, a critic's cat of the old name" sub kein:critic Bash command "cat $REPORT"
+GUARD_UNDER_TEST="$drift/hooks/lane-guard.py" refuse "a copy whose REPORTS_DIR is renamed, a critic reading the new name" sub kein-legacy:critic Read file_path /w/.agents/kein/runs/ralplan/r/zz-reports/round-1/a.json
+GUARD_UNDER_TEST="$drift/hooks/lane-guard.py" allow "a copy whose REPORTS_DIR is renamed, a critic reading the old name" sub kein-legacy:critic Read file_path "$REPORT"
+GUARD_UNDER_TEST="$drift/hooks/lane-guard.py" refuse "a copy whose REPORTS_DIR is renamed, a critic's cat of the new name" sub kein-legacy:critic Bash command "cat /w/.agents/kein/runs/ralplan/r/zz-reports/round-1/a.json"
+GUARD_UNDER_TEST="$drift/hooks/lane-guard.py" allow "a copy whose REPORTS_DIR is renamed, a critic's cat of the old name" sub kein-legacy:critic Bash command "cat $REPORT"
 
 # hooks.json registers the guard once, on the four tools.
 if ! python3 - "$KEIN_ROOT/hooks/hooks.json" <<'PY'

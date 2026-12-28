@@ -49,23 +49,23 @@
 
 | 순서 | 경로 | 비고 |
 | :--- | :--- | :--- |
-| 1 | `plugin/prompts/<role>.md` | 플러그인과 함께 배포되는 코어. `<role>`은 `lead` 또는 `worker`입니다. |
+| 1 | `plugins/kein-legacy/prompts/<role>.md` | 플러그인과 함께 배포되는 코어. `<role>`은 `lead` 또는 `worker`입니다. |
 | 2 | `~/.agents/kein/prompts/<role>.md`, 이어서 `<role>.*.md` | 사용자 전체 레이어와 그 추가 파일. 선택입니다. |
 | 3 | `<repo>/.agents/kein/prompts/<role>.md`, 이어서 `<role>.*.md` | 프로젝트 레이어와 그 추가 파일. 선택입니다. |
 
-각 디렉터리에서 `<role>.md`가 있으면 그 뒤에 같은 디렉터리의 `<role>.*.md` 파일들이 파일 이름의 바이트 순서로 이어지며, 어느 쪽도 혼자 있어도 됩니다(워커는 `worker.*.md`, `worker.a.md`가 `worker.b.md`보다 먼저). 파일은 두 `---` 줄 사이에 `key: value` 줄을 담은 프론트매터 블록으로 시작할 수 있으며, 파일을 넘기기 전에 제거됩니다. 레지스트리의 키는 `disable-in-toss` 하나이며 대소문자 구분 없는 `true` 또는 `false`인 bool입니다. `/kein:toss`가 시작한 세션에서는 `true`인 `lead`나 `worker` 레이어를 `<!-- kein <role> layer skipped in tossed session: <path> -->` 주석으로 바꿉니다. 세션은 띄운 체크아웃의 `.agents/kein/runs/toss/` 아래 세 종류의 기록으로 알아봅니다. 기록은 모두 UTF-8 JSON 객체 한 줄이며 한 번에 통째로 쓰입니다. `pending-<nonce>`(`{at}`)는 `toss.sh`가 자기가 만든 워크트리에만 쓰며 훅이 쓰인 지 120초 안에 가져갑니다. 창의 `ORCA_TERMINAL_HANDLE`을 이름으로 쓰는 핸들 마커(`{at, session}`)는 훅이 묶기 전까지 `session`이 비어 있습니다. `session-<session_id>`(`{at}`)는 resume되거나 깨어난 세션을 다시 알아보게 하는 alias입니다. 리드 훅은 기록을 읽고 쓰며 서브에이전트 훅은 읽기만 합니다. 읽을 수 없는 기록은 없는 것으로 치고 알림을 한 번 냅니다. 쓰기가 실패해도 다른 것은 잃지 않습니다. 토스된 세션마다 alias가 하나씩 남으며, 끝난 세션의 alias만 지우십시오. 살아 있는 세션의 alias를 지우면 그 세션을 다른 창에서 resume할 때와, `/clear`나 compact 뒤 그 서브에이전트를 알아보지 못합니다. `ocs ask`와 `ocs team` 워커는 레이어를 건너뛰지 않습니다. 모르는 키, `key: value`가 아닌 줄, 반복된 키, 잘못되었거나 빈 값, 닫히지 않는 블록이 있는 파일은 그 파일만 알림과 함께 건너뛰고 다른 레이어는 그대로 도착합니다. 알림은 훅에서는 `systemMessage`, `ocs ask`와 `ocs team`에서는 stderr의 `ocs:` 줄이며, 이 둘은 레이어 때문에 중단되지 않습니다. `*.local.md` 파일도 평범한 레이어이며, 파일 이름 끝의 `.local.md`는 git에 올리지 않을 파일을 위한 관례입니다. 훅과 `lib/agent-layers.sh`는 하나의 리더 `libexec/lib/layers.py`를 함께 씁니다.
+각 디렉터리에서 `<role>.md`가 있으면 그 뒤에 같은 디렉터리의 `<role>.*.md` 파일들이 파일 이름의 바이트 순서로 이어지며, 어느 쪽도 혼자 있어도 됩니다(워커는 `worker.*.md`, `worker.a.md`가 `worker.b.md`보다 먼저). 파일은 두 `---` 줄 사이에 `key: value` 줄을 담은 프론트매터 블록으로 시작할 수 있으며, 파일을 넘기기 전에 제거됩니다. 레지스트리의 키는 `disable-in-toss` 하나이며 대소문자 구분 없는 `true` 또는 `false`인 bool입니다. `/kein-legacy:toss`가 시작한 세션에서는 `true`인 `lead`나 `worker` 레이어를 `<!-- kein <role> layer skipped in tossed session: <path> -->` 주석으로 바꿉니다. 세션은 띄운 체크아웃의 `.agents/kein/runs/toss/` 아래 세 종류의 기록으로 알아봅니다. 기록은 모두 UTF-8 JSON 객체 한 줄이며 한 번에 통째로 쓰입니다. `pending-<nonce>`(`{at}`)는 `toss.sh`가 자기가 만든 워크트리에만 쓰며 훅이 쓰인 지 120초 안에 가져갑니다. 창의 `ORCA_TERMINAL_HANDLE`을 이름으로 쓰는 핸들 마커(`{at, session}`)는 훅이 묶기 전까지 `session`이 비어 있습니다. `session-<session_id>`(`{at}`)는 resume되거나 깨어난 세션을 다시 알아보게 하는 alias입니다. 리드 훅은 기록을 읽고 쓰며 서브에이전트 훅은 읽기만 합니다. 읽을 수 없는 기록은 없는 것으로 치고 알림을 한 번 냅니다. 쓰기가 실패해도 다른 것은 잃지 않습니다. 토스된 세션마다 alias가 하나씩 남으며, 끝난 세션의 alias만 지우십시오. 살아 있는 세션의 alias를 지우면 그 세션을 다른 창에서 resume할 때와, `/clear`나 compact 뒤 그 서브에이전트를 알아보지 못합니다. `ocs ask`와 `ocs team` 워커는 레이어를 건너뛰지 않습니다. 모르는 키, `key: value`가 아닌 줄, 반복된 키, 잘못되었거나 빈 값, 닫히지 않는 블록이 있는 파일은 그 파일만 알림과 함께 건너뛰고 다른 레이어는 그대로 도착합니다. 알림은 훅에서는 `systemMessage`, `ocs ask`와 `ocs team`에서는 stderr의 `ocs:` 줄이며, 이 둘은 레이어 때문에 중단되지 않습니다. `*.local.md` 파일도 평범한 레이어이며, 파일 이름 끝의 `.local.md`는 git에 올리지 않을 파일을 위한 관례입니다. 훅과 `lib/agent-layers.sh`는 하나의 리더 `libexec/lib/layers.py`를 함께 씁니다.
 
-없는 레이어는 조용히 건너뜁니다. 비어 있는 레이어, 곧 공백만 담았거나 프론트매터 블록만 있는 레이어도 건너뛰며 `/kein:onboard`가 만드는 파일이 그런 경우입니다. 이런 레이어는 Claude 세션을 위해 훅이 읽을 때도, 다른 벤더의 워커를 위해 `ocs ask`와 `ocs team`이 읽을 때도 경로 주석조차 넘기지 않습니다. 그 밖의 각 레이어는 자신의 경로를 적은 주석 아래에 도착합니다. 코어 파일이 없으면 사용자에게 보고하는데, 프롬프트가 없는 세션은 있는 세션과 똑같아 보이기 때문입니다. 레이어의 프로젝트 루트는 `KEIN_STATE_ROOT`, `CLAUDE_PROJECT_DIR`, git 순으로 해석되며, `ocs state-dir`의 config home 폴백은 쓰지 않습니다.
+없는 레이어는 조용히 건너뜁니다. 비어 있는 레이어, 곧 공백만 담았거나 프론트매터 블록만 있는 레이어도 건너뛰며 `/kein-legacy:onboard`가 만드는 파일이 그런 경우입니다. 이런 레이어는 Claude 세션을 위해 훅이 읽을 때도, 다른 벤더의 워커를 위해 `ocs ask`와 `ocs team`이 읽을 때도 경로 주석조차 넘기지 않습니다. 그 밖의 각 레이어는 자신의 경로를 적은 주석 아래에 도착합니다. 코어 파일이 없으면 사용자에게 보고하는데, 프롬프트가 없는 세션은 있는 세션과 똑같아 보이기 때문입니다. 레이어의 프로젝트 루트는 `KEIN_STATE_ROOT`, `CLAUDE_PROJECT_DIR`, git 순으로 해석되며, `ocs state-dir`의 config home 폴백은 쓰지 않습니다.
 
 레이어가 `.agents/` 아래에 있는 것은 벤더 중립이 되도록 의도했기 때문입니다. 레이어는 대화형 세션과 그 서브에이전트에만 적용됩니다. 헤드리스 `claude -p` 런은 받지 않는데, 훅이 `CLAUDE_CODE_ENTRYPOINT`가 `cli`일 때만 동작하기 때문입니다. `ocs ask`나 `ocs team`이 시작한 다른 벤더의 워커는 레이어 2와 3을 받지만, Claude 런타임과 플러그인의 훅을 설명하는 플러그인 코어는 받지 않습니다. 이 두 레이어는 Claude 전용 표현 없이 쓰십시오.
 
-모든 프로젝트에 적용되는 규칙은 사용자 전체 레이어에, 한 프로젝트의 규칙은 그 프로젝트의 레이어에 두십시오. 개인 규칙을 `plugin/prompts/`에 두지 마십시오.
+모든 프로젝트에 적용되는 규칙은 사용자 전체 레이어에, 한 프로젝트의 규칙은 그 프로젝트의 레이어에 두십시오. 개인 규칙을 `plugins/kein-legacy/prompts/`에 두지 마십시오.
 
 ### 상시 프롬프트 규칙
 
-`kein:standing-prompt` 스킬(`plugin/skills/standing-prompt/SKILL.md`)은 에이전트 지침 파일을 편집하는 규칙입니다. 플러그인은 규칙을 배포할 수 없으므로 파일을 읽을 때가 아니라 편집하는 순간에 훅이 이 규칙을 요구합니다. `standing-prompt-guard.py`는 `hooks/standing-prompt-paths.txt`가 나열하는 파일에 대한 `Write`, `Edit`, `MultiEdit`을, 그 에이전트가 스킬을 호출할 때까지 경로 없이 스킬 이름만 적은 한 줄과 함께 거부합니다. 프로젝트 아래에 있는 파일은 프로젝트 루트(작업 디렉터리의 조상 중 `.git`이 있는 가장 가까운 곳, 없으면 `CLAUDE_PROJECT_DIR`)에 대한 상대 경로로 대조하므로, `prompts`라는 이름의 디렉터리 밑에 놓인 체크아웃의 모든 `.md`가 걸리지는 않고, 작업 디렉터리가 `plugin/prompts` 안에 있는 세션도 그 안의 파일은 여전히 걸립니다. 루트 자신의 디렉터리 이름을 그 경로 앞에 붙인 형태도 대조하므로, 루트가 `.claude`나 `prompts` 자체인 경우에도 `rules/x.md`와 `foo.md`는 걸립니다. 기준이 될 루트가 없거나 루트 밖의 파일은 절대 경로로 대조합니다. glob은 그 파일에만 적혀 있습니다.
+`kein-legacy:standing-prompt` 스킬(`plugins/kein-legacy/skills/standing-prompt/SKILL.md`)은 에이전트 지침 파일을 편집하는 규칙입니다. 플러그인은 규칙을 배포할 수 없으므로 파일을 읽을 때가 아니라 편집하는 순간에 훅이 이 규칙을 요구합니다. `standing-prompt-guard.py`는 `hooks/standing-prompt-paths.txt`가 나열하는 파일에 대한 `Write`, `Edit`, `MultiEdit`을, 그 에이전트가 스킬을 호출할 때까지 경로 없이 스킬 이름만 적은 한 줄과 함께 거부합니다. 프로젝트 아래에 있는 파일은 프로젝트 루트(작업 디렉터리의 조상 중 `.git`이 있는 가장 가까운 곳, 없으면 `CLAUDE_PROJECT_DIR`)에 대한 상대 경로로 대조하므로, `prompts`라는 이름의 디렉터리 밑에 놓인 체크아웃의 모든 `.md`가 걸리지는 않고, 작업 디렉터리가 `plugins/kein-legacy/prompts` 안에 있는 세션도 그 안의 파일은 여전히 걸립니다. 루트 자신의 디렉터리 이름을 그 경로 앞에 붙인 형태도 대조하므로, 루트가 `.claude`나 `prompts` 자체인 경우에도 `rules/x.md`와 `foo.md`는 걸립니다. 기준이 될 루트가 없거나 루트 밖의 파일은 절대 경로로 대조합니다. glob은 그 파일에만 적혀 있습니다.
 
-`kein:standing-prompt`에 대한 `Skill` 호출은 `kein:` 접두사가 있든 없든, 호출한 에이전트에 대해 가드를 풉니다. 스킬 파일을 `Read`하는 것은 아무것도 풀지 않습니다. 키는 세션과 에이전트이므로, 서브에이전트는 따로 한 번 안내받고 리드가 호출한 것은 그 서브에이전트를 대신하지 않습니다. 기록은 `<tmp>/kein-standing-prompt-<uid>/` 아래의 빈 파일이며, 훅 외에는 아무도 읽지 않습니다. 남은 파일은 해롭지 않고, 일주일이 넘은 것은 새 기록을 쓸 때마다 지워집니다. 그 디렉터리를 만들 수 없으면 가드는 편집을 통과시킵니다. `KEIN_STANDING_PROMPT_GUARD=0`으로 끕니다.
+`kein-legacy:standing-prompt`에 대한 `Skill` 호출은 `kein-legacy:` 접두사가 있든 없든, 호출한 에이전트에 대해 가드를 풉니다. 스킬 파일을 `Read`하는 것은 아무것도 풀지 않습니다. 키는 세션과 에이전트이므로, 서브에이전트는 따로 한 번 안내받고 리드가 호출한 것은 그 서브에이전트를 대신하지 않습니다. 기록은 `<tmp>/kein-standing-prompt-<uid>/` 아래의 빈 파일이며, 훅 외에는 아무도 읽지 않습니다. 남은 파일은 해롭지 않고, 일주일이 넘은 것은 새 기록을 쓸 때마다 지워집니다. 그 디렉터리를 만들 수 없으면 가드는 편집을 통과시킵니다. `KEIN_STANDING_PROMPT_GUARD=0`으로 끕니다.
 
 스킬을 호출할 수 없는 에이전트(`Skill` 도구가 없는 경우: 그것을 뺀 `tools:` 허용 목록, `--disallowedTools Skill`, `--disable-slash-commands`)는 시도할 때마다 거부되고, 멈추고 보고하라는 안내를 받습니다. 그런 세션에는 `KEIN_STANDING_PROMPT_GUARD=0`을 설정하십시오. 쓰기가 가능한 kein 역할은 모두 `Skill` 도구를 가지고 있습니다. `ocs team`이 시작한 Codex 워커는 Claude 훅을 실행하지 않고 Claude 스킬을 호출할 수도 없으므로, 지침 파일을 편집시키는 브리프는 `skills/standing-prompt/SKILL.md`를 직접 가리켜야 합니다.
 
@@ -82,14 +82,14 @@
 프로젝트에서 하네스가 활성인지는 `enabledPlugins`가 정합니다. 프로젝트는 `.claude/settings.json`으로 옵트인합니다.
 
 ```json
-{ "enabledPlugins": { "kein@skills-dir": true } }
+{ "enabledPlugins": { "kein-legacy@skills-dir": true } }
 ```
 
-플러그인 id는 설치 방식에 따라 다릅니다. 심볼릭 링크 설치는 `kein@skills-dir`, 마켓플레이스 설치는 `kein@kein`입니다. 로드 방식은 [아키텍처](../architecture.md#플러그인이-로드되는-방식)를, 설치는 [시작하기](../getting-started.md)를 참고하십시오.
+플러그인 id는 설치 방식에 따라 다릅니다. 심볼릭 링크 설치는 `kein-legacy@skills-dir`, 마켓플레이스 설치는 `kein-legacy@kein`입니다. 로드 방식은 [아키텍처](../architecture.md#플러그인이-로드되는-방식)를, 설치는 [시작하기](../getting-started.md)를 참고하십시오.
 
 ### MCP 서버
 
-`plugin/.mcp.json`은 하네스가 기대하는 호스팅 MCP 서버 둘을 선언하며, 둘 다 공개 티어에서는 키가 필요 없습니다.
+`plugins/kein-legacy/.mcp.json`은 하네스가 기대하는 호스팅 MCP 서버 둘을 선언하며, 둘 다 공개 티어에서는 키가 필요 없습니다.
 
 | 서버 | URL |
 | :--- | :--- |
@@ -107,11 +107,11 @@ Claude Code는 플러그인의 MCP 서버를 사용자와 프로젝트의 것과
 | 경로 | 쓰는 주체 | 보존 여부 |
 | :--- | :--- | :--- |
 | `runs/` | 상태 머신과 레인: `runs/interview/`, `runs/ralplan/`, `runs/execute/`, `runs/fsd/`, `runs/paralplan/`, `runs/cancel/`(waiver 잠금의 일회용 토큰), `runs/ask/`(`--trace`일 때), `runs/team/`, `runs/toss/`(토스된 세션의 기록, 띄운 체크아웃에 쓰이며 [프롬프트 레이어](#프롬프트-레이어) 참고). ralplan과 execute의 각 런은 제출된 리뷰 보고서를 `lane-reports/` 아래에 둡니다 | 임시. 프로젝트의 `.gitignore`에 추가할 만합니다. |
-| `requirements/` | `/kein:interview` | 기록. 파일은 `YYMMDD-<slug>.md`입니다. |
-| `plans/` | `/kein:plan`, `/kein:ralplan` | 기록. |
-| `research/` | `/kein:research` | 기록. |
-| `handoff/` | `/kein:handoff` | 기록. |
-| `retros/` | `/kein:fsd` 마무리, `close`가 완료된 런의 회고를 여기로 옮길 때 | 기록. |
+| `requirements/` | `/kein-legacy:interview` | 기록. 파일은 `YYMMDD-<slug>.md`입니다. |
+| `plans/` | `/kein-legacy:plan`, `/kein-legacy:ralplan` | 기록. |
+| `research/` | `/kein-legacy:research` | 기록. |
+| `handoff/` | `/kein-legacy:handoff` | 기록. |
+| `retros/` | `/kein-legacy:fsd` 마무리, `close`가 완료된 런의 회고를 여기로 옮길 때 | 기록. |
 | `reports/` | `ocs team`, 워커 런마다 `<run name>.md` 하나. 다른 프로젝트의 세션이 하네스 체크아웃에 `YYMMDD-<slug>.md` 보고서를 남기기도 합니다 | 기록. |
 
 프로젝트에 그 종류의 문서에 대한 자체 관례가 있으면 스킬은 그것을 대신 따릅니다.
@@ -122,7 +122,7 @@ Claude Code는 플러그인의 MCP 서버를 사용자와 프로젝트의 것과
 
 ### 온보딩
 
-`/kein:onboard`는 머신의 네 곳에 쓰고, 이전 버전이 남긴 링크는 삭제합니다. `~/.claude/settings.json`은 절대 편집하지 않습니다.
+`/kein-legacy:onboard`는 머신의 네 곳에 쓰고, 이전 버전이 남긴 링크는 삭제합니다. `~/.claude/settings.json`은 절대 편집하지 않습니다.
 
 | 위치 | 내용 |
 | :--- | :--- |
@@ -141,7 +141,7 @@ Claude Code는 플러그인의 MCP 서버를 사용자와 프로젝트의 것과
 
 ## 훅
 
-`plugin/hooks/hooks.json`은 다음 훅을 등록합니다. Python 훅은 훅 페이로드를 stdin에서 읽습니다. 가드는 종료 상태 2로 차단하며, 이유가 모델에게 돌려집니다.
+`plugins/kein-legacy/hooks/hooks.json`은 다음 훅을 등록합니다. Python 훅은 훅 페이로드를 stdin에서 읽습니다. 가드는 종료 상태 2로 차단하며, 이유가 모델에게 돌려집니다.
 
 | 이벤트 | 매처 | 스크립트 | 하는 일 |
 | :--- | :--- | :--- | :--- |
@@ -149,25 +149,25 @@ Claude Code는 플러그인의 MCP 서버를 사용자와 프로젝트의 것과
 | `SessionStart` | `startup\|resume` | `libexec/ocs-home-run --hook` | Orca 창에서 창을 홈 런에 묶습니다. Orca 밖에서는 조용합니다. |
 | `SubagentStart` | all | `hooks/prompt-layers.py worker` | 대화형 세션의 서브에이전트에 워커 프롬프트(코어와 레이어)를 건넵니다. `runs/toss/`의 토스 기록을 읽기만 하고 쓰지는 않습니다. |
 | `UserPromptSubmit` | all | `hud/repair.sh` | 온보딩이 마커를 켜 두었으면 Orca의 상태 표시줄 스크립트에 HUD 래퍼를 되돌려 넣습니다. stdout이 모델의 컨텍스트로 들어가므로 모든 경로에서 조용합니다. |
-| `UserPromptSubmit` | all | `hooks/waiver-lock.py arm` | 입력한 줄이 `/kein:cancel`, 공백이나 탭 하나 이상, 그리고 하나의 단어로서의 `--complete`로 시작하면, 상태 디렉터리의 `runs/cancel/` 아래에 이 세션용 일회용 토큰을 씁니다. 맨 `/cancel` 형태는 아무것도 켜지 않습니다. 두 플러그인이 `cancel`을 정의하면 훅이 맨 줄이 누구의 스킬을 불렀는지 구분할 수 없기 때문입니다. 다른 프롬프트는 아무것도 건드리지 않습니다. stdout이 모델의 컨텍스트로 들어가므로 모든 경로에서 조용합니다. |
+| `UserPromptSubmit` | all | `hooks/waiver-lock.py arm` | 입력한 줄이 `/kein-legacy:cancel`, 공백이나 탭 하나 이상, 그리고 하나의 단어로서의 `--complete`로 시작하면, 상태 디렉터리의 `runs/cancel/` 아래에 이 세션용 일회용 토큰을 씁니다. 맨 `/cancel` 형태는 아무것도 켜지 않습니다. 두 플러그인이 `cancel`을 정의하면 훅이 맨 줄이 누구의 스킬을 불렀는지 구분할 수 없기 때문입니다. 다른 프롬프트는 아무것도 건드리지 않습니다. stdout이 모델의 컨텍스트로 들어가므로 모든 경로에서 조용합니다. |
 | `PreToolUse` | `Bash` | `hooks/git-guard.py` | git 상태를 바꾸는 서브에이전트의 Bash 호출을 거부합니다. 워커의 git 호출은 그 안의 모든 `git` 호출이 읽기 전용일 때만 통과합니다. 리드는 영향을 받지 않습니다. |
-| `PreToolUse` | `Agent\|Task\|Skill\|Workflow\|Bash` | `hooks/spawn-guard.py` | 서브에이전트가 자신의 워커를 시작하는 것을 거부합니다. 조회 역할(`Explore`, `kein:document-specialist`, `claude-code-guide`) 외의 `Agent` 또는 `Task` 호출, 비디스패치로 분류되지 않은 모든 kein 스킬(분류되지 않은 새 스킬은 거부됩니다), `Workflow`, 그리고 기본 이름이 `ocs-team` 또는 `ocs-ask`인 토큰이나 `ocs` 다음에 `team` 또는 `ask`가 오는 토큰이 있는 모든 Bash 명령이 해당합니다. 다만 읽기만 하는 명령은 통과합니다. 명령마다 `cat`, `head`, `tail`, `grep`, `rg`, `wc`, `nl`, `ls`, `file`, `stat`, 또는 `Np`나 `N,Mp` 스크립트를 쓰는 `sed -n`으로 시작하고, `|`, `||`, `&&`, `;`, 줄바꿈으로만 이어지며, 치환, 리다이렉션, 글롭(`*`, `?`, `[`, `^`, `~`), `#`, 백슬래시, 백그라운드 작업, 따옴표 안의 구분자, `NAME=value` 접두가 없고 해롭지 않은 긴 옵션만 써야 합니다. 그래서 `grep -n TIER plugin/libexec/ocs-ask`와 `sed -n 1,80p plugin/libexec/ocs-team`은 실행되고 `cat plugin/libexec/ocs-ask | sh`는 거부됩니다. 그 밖에 해당 스크립트를 이름으로 부르는 명령은 거부되며, Bash 없이 Read와 Grep 도구로 읽을 수 있습니다. 리드는 영향을 받지 않습니다. |
+| `PreToolUse` | `Agent\|Task\|Skill\|Workflow\|Bash` | `hooks/spawn-guard.py` | 서브에이전트가 자신의 워커를 시작하는 것을 거부합니다. 조회 역할(`Explore`, `kein-legacy:document-specialist`, `claude-code-guide`) 외의 `Agent` 또는 `Task` 호출, 비디스패치로 분류되지 않은 모든 kein 스킬(분류되지 않은 새 스킬은 거부됩니다), `Workflow`, 그리고 기본 이름이 `ocs-team` 또는 `ocs-ask`인 토큰이나 `ocs` 다음에 `team` 또는 `ask`가 오는 토큰이 있는 모든 Bash 명령이 해당합니다. 다만 읽기만 하는 명령은 통과합니다. 명령마다 `cat`, `head`, `tail`, `grep`, `rg`, `wc`, `nl`, `ls`, `file`, `stat`, 또는 `Np`나 `N,Mp` 스크립트를 쓰는 `sed -n`으로 시작하고, `|`, `||`, `&&`, `;`, 줄바꿈으로만 이어지며, 치환, 리다이렉션, 글롭(`*`, `?`, `[`, `^`, `~`), `#`, 백슬래시, 백그라운드 작업, 따옴표 안의 구분자, `NAME=value` 접두가 없고 해롭지 않은 긴 옵션만 써야 합니다. 그래서 `grep -n TIER plugins/kein-legacy/libexec/ocs-ask`와 `sed -n 1,80p plugins/kein-legacy/libexec/ocs-team`은 실행되고 `cat plugins/kein-legacy/libexec/ocs-ask | sh`는 거부됩니다. 그 밖에 해당 스크립트를 이름으로 부르는 명령은 거부되며, Bash 없이 Read와 Grep 도구로 읽을 수 있습니다. 리드는 영향을 받지 않습니다. |
 | `PreToolUse` | `Bash` | `hooks/waiver-lock.py guard` | `--waive-audit`이나 `--waive-review`를 담은 Bash 명령을, 이 세션이 `arm`이 쓴 토큰을 갖고 있고 그 토큰이 10분 이내이며 두 페이로드가 모두 `prompt_id`를 담았을 때는 같은 턴에서 켠 것이 아니면 거부합니다. 통과한 호출은 토큰을 지우므로, 입력한 줄 하나로 호출 한 번이 열립니다. 서브에이전트의 명령이 플래그를 담고 있으면 언제나 거부하며 토큰은 그대로 둡니다. 플래그가 없는 명령은 곧바로 통과합니다. |
-| `PreToolUse` | `Read\|Grep\|Glob\|Bash` | `hooks/lane-guard.py` | 다른 리뷰 레인이 제출한 보고서를 가리키는 리뷰어 서브에이전트의 호출을 거부합니다. Read의 `file_path`, Grep의 `path`나 `glob`, Glob의 `path`나 `pattern`에 `lane-reports` 세그먼트가 있거나 `runs` 바로 다음에 `ask`가 오는 경우(`ocs ask --trace`가 Codex 레인의 응답을 복사하는 곳)와, 둘 중 하나를 `/`로 적어도 한쪽이 경계가 된 채 담은 셸 단어나 `reopen-lane`이라는 단어가 있는 Bash 명령, 또는 `execute`나 `state.py`로 끝나는 스크립트 바로 뒤에 `lanes`라는 단어가 있는 Bash 명령(`ocs state execute lanes`는 제출된 레인마다 판정과 개수를 출력합니다)입니다. heredoc 본문은 뺍니다. planner와 executor 역할은 플러그인 접두사가 있든 없든(`kein:planner`, `planner`) 통과하고, 리드와 `--agent`로 시작한 메인 세션도 통과합니다. 이 역할들은 보고서를 소비하기 때문입니다. 그 밖의 서브에이전트는 모두 거부되며, 리뷰어가 시작할 수 있는 조회 역할도 포함됩니다. 경로는 프로젝트 아래 부분만 검사하므로, 체크아웃 자체의 경로에 `lane-reports` 세그먼트가 있어도 통째로 거부되지는 않습니다. 다만 상태 디렉터리인지는 보지 않으므로, 프로젝트가 가진 `lane-reports/`나 `runs/ask/` 디렉터리(`src/runs/ask/handler.py` 같은 파일)도 어느 실행에서든 그 서브에이전트에게 거부되며, 거부 문구는 제출된 리뷰 보고서를 가리킨다고 말합니다. 리뷰어의 명령에 맨 `reopen-lane` 단어가 있으면 그것도 거부되며 `grep -n "reopen-lane" f`도 마찬가지입니다. 공백으로 구분된 단어로 그 텍스트를 담은 인용 문자열이면 무엇이든 거부된다는 뜻이며, `grep -n 'run reopen-lane now' f`가 그 예입니다. 다른 문자와 붙여 담은 패턴은 통과하므로 `git log --grep=reopen-lane`이나 `rg "reopen-lane\|" docs`처럼 쓰면 됩니다. `execute lanes`를 공백으로 구분된 단어로 담은 인용 문자열도 같은 방식으로 거부되며 `grep -n 'execute lanes' f`도 마찬가지입니다. 두 단어를 다른 문자로 이어 붙인 패턴은 통과하므로 `grep -n 'execute-lanes' f`처럼 쓰면 됩니다. |
-| `PreToolUse` | `Write\|Edit\|MultiEdit` | `hooks/standing-prompt-guard.py guard` | 지침 파일(`hooks/standing-prompt-paths.txt`의 목록) 편집을, 편집하는 에이전트가 `kein:standing-prompt` 스킬을 호출할 때까지 경로 없이 스킬 이름만 적은 한 줄과 함께 거부합니다. 리드와 모든 서브에이전트에 적용되며 각각 따로 키를 가집니다. [상시 프롬프트 규칙](#상시-프롬프트-규칙)을 보십시오. |
-| `PostToolUse` | `Skill` | `hooks/standing-prompt-guard.py seen` | 이 에이전트가 `kein:standing-prompt`를 호출했음을 기록해 `guard`를 통과시킵니다. 다른 스킬의 호출이나 이 스킬 파일의 `Read`는 아무것도 기록하지 않습니다. |
+| `PreToolUse` | `Read\|Grep\|Glob\|Bash` | `hooks/lane-guard.py` | 다른 리뷰 레인이 제출한 보고서를 가리키는 리뷰어 서브에이전트의 호출을 거부합니다. Read의 `file_path`, Grep의 `path`나 `glob`, Glob의 `path`나 `pattern`에 `lane-reports` 세그먼트가 있거나 `runs` 바로 다음에 `ask`가 오는 경우(`ocs ask --trace`가 Codex 레인의 응답을 복사하는 곳)와, 둘 중 하나를 `/`로 적어도 한쪽이 경계가 된 채 담은 셸 단어나 `reopen-lane`이라는 단어가 있는 Bash 명령, 또는 `execute`나 `state.py`로 끝나는 스크립트 바로 뒤에 `lanes`라는 단어가 있는 Bash 명령(`ocs state execute lanes`는 제출된 레인마다 판정과 개수를 출력합니다)입니다. heredoc 본문은 뺍니다. planner와 executor 역할은 플러그인 접두사가 있든 없든(`kein-legacy:planner`, `planner`) 통과하고, 리드와 `--agent`로 시작한 메인 세션도 통과합니다. 이 역할들은 보고서를 소비하기 때문입니다. 그 밖의 서브에이전트는 모두 거부되며, 리뷰어가 시작할 수 있는 조회 역할도 포함됩니다. 경로는 프로젝트 아래 부분만 검사하므로, 체크아웃 자체의 경로에 `lane-reports` 세그먼트가 있어도 통째로 거부되지는 않습니다. 다만 상태 디렉터리인지는 보지 않으므로, 프로젝트가 가진 `lane-reports/`나 `runs/ask/` 디렉터리(`src/runs/ask/handler.py` 같은 파일)도 어느 실행에서든 그 서브에이전트에게 거부되며, 거부 문구는 제출된 리뷰 보고서를 가리킨다고 말합니다. 리뷰어의 명령에 맨 `reopen-lane` 단어가 있으면 그것도 거부되며 `grep -n "reopen-lane" f`도 마찬가지입니다. 공백으로 구분된 단어로 그 텍스트를 담은 인용 문자열이면 무엇이든 거부된다는 뜻이며, `grep -n 'run reopen-lane now' f`가 그 예입니다. 다른 문자와 붙여 담은 패턴은 통과하므로 `git log --grep=reopen-lane`이나 `rg "reopen-lane\|" docs`처럼 쓰면 됩니다. `execute lanes`를 공백으로 구분된 단어로 담은 인용 문자열도 같은 방식으로 거부되며 `grep -n 'execute lanes' f`도 마찬가지입니다. 두 단어를 다른 문자로 이어 붙인 패턴은 통과하므로 `grep -n 'execute-lanes' f`처럼 쓰면 됩니다. |
+| `PreToolUse` | `Write\|Edit\|MultiEdit` | `hooks/standing-prompt-guard.py guard` | 지침 파일(`hooks/standing-prompt-paths.txt`의 목록) 편집을, 편집하는 에이전트가 `kein-legacy:standing-prompt` 스킬을 호출할 때까지 경로 없이 스킬 이름만 적은 한 줄과 함께 거부합니다. 리드와 모든 서브에이전트에 적용되며 각각 따로 키를 가집니다. [상시 프롬프트 규칙](#상시-프롬프트-규칙)을 보십시오. |
+| `PostToolUse` | `Skill` | `hooks/standing-prompt-guard.py seen` | 이 에이전트가 `kein-legacy:standing-prompt`를 호출했음을 기록해 `guard`를 통과시킵니다. 다른 스킬의 호출이나 이 스킬 파일의 `Read`는 아무것도 기록하지 않습니다. |
 | `PostToolUse` | `Bash` | `hooks/bg-shell-watch.py start` | 백그라운드 셸의 시작 시각을 기록합니다. |
 | `Stop` | all | `hooks/bg-shell-watch.py stop` | `KEIN_BG_WATCH_MIN`분(기본 15)보다 오래 실행된 백그라운드 셸을 사용자에게 알리고, 그 두 배의 나이에 다시 알리는 식으로 이어갑니다. 서브에이전트와 `ocs team` 또는 `ocs ask`를 실행하는 셸은 건드리지 않는데, 리드가 일부러 그것들을 기다리고 있기 때문입니다. 차단하지는 않습니다. |
 
 git 가드, 스폰 가드, 레인 가드는 서브에이전트의 도구 이벤트가 싣고 오는 `agent_id` 필드로 워커의 호출과 리드의 호출을 구분합니다. 다른 벤더의 워커에는 어느 가드도 적용되지 않는데, 거기서는 Claude 훅이 실행되지 않기 때문입니다. Codex 워커는 대신 git에 대해 자신의 샌드박스에 의존하며, `spawn-guard.py`는 다른 CLI를 통해 에이전트를 시작하는 워커를 다루지 않습니다.
 
-레인 가드는 경계가 아니라 속도 방지턱이며, 막지 못하는 구멍이 있습니다. 보고서를 담은 루트를 훑는 검색, 곧 Bash의 `grep -r`이나 숨김 디렉터리를 보여 주는 플래그를 준 `rg`, 또는 루트가 상위 디렉터리인 Grep은 보고서에 닿습니다. Claude Code 2.1.337에서 측정했을 때 `kein:critic`과 `kein:planner`는 Grep과 Glob 도구가 없었고, 둘 다 저장소 루트에서 `grep -r`로 제출된 보고서에 닿았으며, 같은 실행에서 기본 `rg`는 아무것도 찾지 못했습니다. 그 플래그를 준 `rg`는 측정하지 않았습니다. 패턴의 디렉터리 이름 안의 와일드카드나 중괄호(`lane-report*`), 또는 Bash 경로 안의 것(`cat runs/*/lane-*/round-1/*`)과, 대소문자를 가리지 않는 볼륨에서 다른 대소문자로 쓴 디렉터리도 통과합니다. 셸이나 인터프리터가 실행하는 heredoc 본문, 곧 보고서를 여는 스크립트를 담은 `python3 - <<'EOF'`는 검사 전에 본문이 빠지는데, 리뷰어 자신의 `file-report` 호출이 보고서를 그 안에 담아 보내기 때문입니다. 주석 안의 `<<X`도 그 뒤의 줄을 같은 방식으로 떨어뜨립니다. 셸이 실행 시점에 조립하는 경로는 통과하고, 실행 디렉터리로 `cd`한 뒤의 `cd lane-reports`처럼 맨 `lane-reports` 단어도 통과합니다. 맨 단어를 거부하면 그 이름을 검색하는 모든 명령도 거부되기 때문입니다. MCP 파일 도구는 매처가 닿지 않고, Monitor 같은 다른 내장 도구로 실행하는 셸 명령도 닿지 않으며, Codex 레인은 Claude 훅이 실행되지 않는 곳에서 돕니다.
+레인 가드는 경계가 아니라 속도 방지턱이며, 막지 못하는 구멍이 있습니다. 보고서를 담은 루트를 훑는 검색, 곧 Bash의 `grep -r`이나 숨김 디렉터리를 보여 주는 플래그를 준 `rg`, 또는 루트가 상위 디렉터리인 Grep은 보고서에 닿습니다. Claude Code 2.1.337에서 측정했을 때 `kein-legacy:critic`과 `kein-legacy:planner`는 Grep과 Glob 도구가 없었고, 둘 다 저장소 루트에서 `grep -r`로 제출된 보고서에 닿았으며, 같은 실행에서 기본 `rg`는 아무것도 찾지 못했습니다. 그 플래그를 준 `rg`는 측정하지 않았습니다. 패턴의 디렉터리 이름 안의 와일드카드나 중괄호(`lane-report*`), 또는 Bash 경로 안의 것(`cat runs/*/lane-*/round-1/*`)과, 대소문자를 가리지 않는 볼륨에서 다른 대소문자로 쓴 디렉터리도 통과합니다. 셸이나 인터프리터가 실행하는 heredoc 본문, 곧 보고서를 여는 스크립트를 담은 `python3 - <<'EOF'`는 검사 전에 본문이 빠지는데, 리뷰어 자신의 `file-report` 호출이 보고서를 그 안에 담아 보내기 때문입니다. 주석 안의 `<<X`도 그 뒤의 줄을 같은 방식으로 떨어뜨립니다. 셸이 실행 시점에 조립하는 경로는 통과하고, 실행 디렉터리로 `cd`한 뒤의 `cd lane-reports`처럼 맨 `lane-reports` 단어도 통과합니다. 맨 단어를 거부하면 그 이름을 검색하는 모든 명령도 거부되기 때문입니다. MCP 파일 도구는 매처가 닿지 않고, Monitor 같은 다른 내장 도구로 실행하는 셸 명령도 닿지 않으며, Codex 레인은 Claude 훅이 실행되지 않는 곳에서 돕니다.
 
-waiver 잠금은 리드에게도 적용되며, 경계가 아니라 속도 방지턱입니다. 명령의 텍스트를 맞춰 보므로, 셸이 실행 시점에 조립하는 플래그, 플래그를 만들어 내는 스크립트 파일, `state.py`를 직접 부르는 Python 호출은 통과합니다. 모델이 시작한 중첩 `claude -p` 세션에서 입력된 `/kein:cancel --complete` 줄은 그 세션 자신의 토큰을 켜고, 다른 벤더의 워커와 사용자 자신의 터미널에는 훅이 없습니다(사용자 자신의 터미널 사용은 의도한 것입니다). 플래그 텍스트를 담은 Bash 명령은 `grep`이라도 토큰을 소진하고, 다른 `PreToolUse` 훅이 뒤이어 막은 호출도 소진합니다. 페이로드에 `prompt_id`가 없으면 10분이라는 나이가 유일한 한계입니다. 잠금이 로드된 세션에서 플래그를 검색해야 하면 대시 없이 `waive-audit`이나 `waive-review`를 검색하십시오. 플래그와는 맞고 플래그 문자열 자체는 담지 않습니다.
+waiver 잠금은 리드에게도 적용되며, 경계가 아니라 속도 방지턱입니다. 명령의 텍스트를 맞춰 보므로, 셸이 실행 시점에 조립하는 플래그, 플래그를 만들어 내는 스크립트 파일, `state.py`를 직접 부르는 Python 호출은 통과합니다. 모델이 시작한 중첩 `claude -p` 세션에서 입력된 `/kein-legacy:cancel --complete` 줄은 그 세션 자신의 토큰을 켜고, 다른 벤더의 워커와 사용자 자신의 터미널에는 훅이 없습니다(사용자 자신의 터미널 사용은 의도한 것입니다). 플래그 텍스트를 담은 Bash 명령은 `grep`이라도 토큰을 소진하고, 다른 `PreToolUse` 훅이 뒤이어 막은 호출도 소진합니다. 페이로드에 `prompt_id`가 없으면 10분이라는 나이가 유일한 한계입니다. 잠금이 로드된 세션에서 플래그를 검색해야 하면 대시 없이 `waive-audit`이나 `waive-review`를 검색하십시오. 플래그와는 맞고 플래그 문자열 자체는 담지 않습니다.
 
 ### fsd 훅
 
-`/kein:fsd` 스킬은 `SKILL.md` frontmatter에 자신의 훅을 선언하며, 그 스킬이 실행되는 동안에만 켜집니다. 넷 모두 `skills/fsd/scripts/hook.py`를 호출합니다.
+`/kein-legacy:fsd` 스킬은 `SKILL.md` frontmatter에 자신의 훅을 선언하며, 그 스킬이 실행되는 동안에만 켜집니다. 넷 모두 `skills/fsd/scripts/hook.py`를 호출합니다.
 
 | 이벤트 | 매처 | 모드 | 하는 일 |
 | :--- | :--- | :--- | :--- |

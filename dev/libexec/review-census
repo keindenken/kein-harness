@@ -23,7 +23,7 @@ STATE_CMD = re.compile(r'\bocs state (execute|ralplan|paralplan)\s')
 STATE_PATH = re.compile(r'runs/(execute|ralplan|paralplan)/(\d{6}-\d{6}-[\w.-]+)')
 RUN_ID = re.compile(r'"run_id"\s*:\s*"(\d{6}-\d{6}-[\w.-]+)"')
 FILE_REPORT = re.compile(r'\bocs state (execute|ralplan|paralplan) file-report\b')
-CMD_RE = re.compile(r'<command-name>/kein:(execute|ralplan|paralplan|fsd)</command-name>')
+CMD_RE = re.compile(r'<command-name>/kein-legacy:(execute|ralplan|paralplan|fsd)</command-name>')
 VERDICT_LINE = re.compile(r'(?mi)^[\s>*#_|-]*VERDICT[\W_]*(PASS|REVISE|BLOCK|APPROVE|REJECT)\b(?![ \t]*[|/,])')  # markdown prefixes only, so a JSON "verdict" key is not an answer
 JSON_VERDICT = re.compile(r'"verdict"\s*:\s*"(PASS|REVISE|BLOCK|APPROVE|REJECT)"', re.I)
 COUNT_LINE = re.compile(r'(?m)^[\w@.-]+ (PASS|REVISE|BLOCK)\b.*\b\w+=\d')
@@ -230,7 +230,7 @@ def session_events(path):
                 am = re.search(r'agent-message from="?(\w+)', txt)
                 if cm:
                     args = re.search(r'<command-args>([\s\S]*?)</command-args>', txt)
-                    yield ts, key, 'INVOKE', f"/kein:{cm.group(1)} {cut(args.group(1) if args else '', 400)}", None, None
+                    yield ts, key, 'INVOKE', f"/kein-legacy:{cm.group(1)} {cut(args.group(1) if args else '', 400)}", None, None
                 elif am and am.group(1) in nofile:
                     body = lane_text(nofile[am.group(1)], {'text': txt, 'filed': [], 'cmds': []})
                     if body:
@@ -345,7 +345,7 @@ def extract(out, since, keep_all):
             continue
         with open(p, errors='replace') as f:
             head = f.read()
-        if not re.search(r'command-name>/kein:(execute|ralplan|paralplan|fsd)<|ocs state (execute|ralplan|paralplan) ', head):
+        if not re.search(r'command-name>/kein-legacy:(execute|ralplan|paralplan|fsd)<|ocs state (execute|ralplan|paralplan) ', head):
             continue
         if not keep_all and is_harness_session(p):
             skipped += 1

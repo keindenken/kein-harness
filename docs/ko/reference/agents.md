@@ -2,7 +2,7 @@
 
 [English](../../en/reference/agents.md) | **한국어**
 
-하네스에는 역할이 열다섯 개 있습니다. 각 역할은 `agents/<role>.md`의 역할 라이브러리에 파일 하나씩이며, `kein-dev render-agents`가 라이브러리를 Claude 서브에이전트(`plugin/agents/<role>.md`, `kein:<role>`로 호출)와 매니페스트 `plugin/agents.json`으로 렌더합니다. 렌더가 어떻게, 왜 그렇게 동작하는지는 [아키텍처](../architecture.md#역할-라이브러리와-렌더)를 참고하십시오. 역할을 바꾸려면 [기여하기](../contributing.md#역할-바꾸기)를 참고하십시오.
+하네스에는 역할이 열다섯 개 있습니다. 각 역할은 `agents/<role>.md`의 역할 라이브러리에 파일 하나씩이며, `kein-dev render-agents`가 라이브러리를 Claude 서브에이전트(`plugins/kein-legacy/agents/<role>.md`, `kein-legacy:<role>`로 호출)와 매니페스트 `plugins/kein-legacy/agents.json`으로 렌더합니다. 렌더가 어떻게, 왜 그렇게 동작하는지는 [아키텍처](../architecture.md#역할-라이브러리와-렌더)를 참고하십시오. 역할을 바꾸려면 [기여하기](../contributing.md#역할-바꾸기)를 참고하십시오.
 
 각 역할 파일은 벤더 중립 frontmatter 세 필드로 시작합니다.
 
@@ -36,7 +36,7 @@
 
 ## 모델 티어
 
-티어는 역할을 실행하는 각 쪽이 모델에 매핑합니다. 세 매핑과 아래의 모든 노력 값은 파일 하나 `plugin/libexec/lib/tiers.sh`에 있습니다. `render-agents`가 Claude 절반을, `ocs ask`와 `ocs team`이 Codex 절반을, `ocs ask`만 Antigravity 절반을 읽습니다.
+티어는 역할을 실행하는 각 쪽이 모델에 매핑합니다. 세 매핑과 아래의 모든 노력 값은 파일 하나 `plugins/kein-legacy/libexec/lib/tiers.sh`에 있습니다. `render-agents`가 Claude 절반을, `ocs ask`와 `ocs team`이 Codex 절반을, `ocs ask`만 Antigravity 절반을 읽습니다.
 
 | 티어 | Claude | Codex | Antigravity (`ocs ask`만) |
 | :--- | :--- | :--- | :--- |
@@ -68,7 +68,7 @@ Codex는 샌드박스에서 `read-only`를 강제합니다. Claude에는 서브�
 
 ## 각 브리지가 받아들이는 역할
 
-`ocs ask`와 `ocs team`은 명령이 실행될 때 `plugin/agents.json`에서 읽은 `sandbox_mode`로 역할을 나눕니다.
+`ocs ask`와 `ocs team`은 명령이 실행될 때 `plugins/kein-legacy/agents.json`에서 읽은 `sandbox_mode`로 역할을 나눕니다.
 
 | 명령 | 받는 것 | 현재 역할 |
 | :--- | :--- | :--- |
@@ -83,4 +83,4 @@ Codex는 샌드박스에서 `read-only`를 강제합니다. Claude에는 서브�
 
 ## oh-my-claudecode와 겹치는 이름
 
-이 역할 이름은 oh-my-claudecode의 에이전트 이름이기도 합니다. 네임스페이스는 `kein:executor`와 `oh-my-claudecode:executor`를 구분하지만, 위임을 이끄는 프롬프트 문장에는 네임스페이스가 붙지 않으므로, 두 플러그인이 모두 켜져 있는 동안 "코드는 `executor`로 보내라" 같은 리포지토리 지침은 모호합니다. [아키텍처](../architecture.md#oh-my-claudecode와-이름-공유)를 참고하십시오.
+이 역할 이름은 oh-my-claudecode의 에이전트 이름이기도 합니다. 네임스페이스는 `kein-legacy:executor`와 `oh-my-claudecode:executor`를 구분하지만, 위임을 이끄는 프롬프트 문장에는 네임스페이스가 붙지 않으므로, 두 플러그인이 모두 켜져 있는 동안 "코드는 `executor`로 보내라" 같은 리포지토리 지침은 모호합니다. [아키텍처](../architecture.md#oh-my-claudecode와-이름-공유)를 참고하십시오.

@@ -309,7 +309,7 @@ revised|JSON array of per-item closure dispositions from a primed reader; omit t
 approve|JSON array of the findings the approved plan stands over; omit to take the round's filed reports
 approve|JSON array of {finding: <lane key>#<index>, reason, caught_by[, agreed_by]} over the filed reports
 approve|override one lane; repeatable. Blocking lanes are otherwise derived from --findings; advisory lanes stay unset unless named here
-approve|the owner waives the review of the fix that follows; opened only in a turn started with /kein:cancel --complete
+approve|the owner waives the review of the fix that follows; opened only in a turn started with /kein-legacy:cancel --complete
 fix|JSON array of the approved findings the correction answered, exactly as approval recorded them
 fix|a finding of the approving round's filed reports the correction answered; repeatable
 file-report|the lane's roster key, e.g. critic@claude
@@ -980,7 +980,7 @@ case "$(cat "$WN/a.rc") $(cat "$WN/b.rc")" in "0 1" | "1 0") ;; *) fail "filed r
 
 # 9. The lane guard refuses a reviewer's Read of the report case 1 wrote.
 python3 -c 'import json, sys
-print(json.dumps({"tool_name": "Read", "tool_input": {"file_path": sys.argv[1]}, "agent_id": "a1", "agent_type": "kein:critic", "cwd": "/tmp"}))' "$FILED_PATH" > "$WORK/fr-guard.json"
+print(json.dumps({"tool_name": "Read", "tool_input": {"file_path": sys.argv[1]}, "agent_id": "a1", "agent_type": "kein-legacy:critic", "cwd": "/tmp"}))' "$FILED_PATH" > "$WORK/fr-guard.json"
 [ -f "$KEIN_ROOT/hooks/lane-guard.py" ] || fail "filed reports: $KEIN_ROOT/hooks/lane-guard.py is missing"
 status=0; python3 "$KEIN_ROOT/hooks/lane-guard.py" < "$WORK/fr-guard.json" >/dev/null 2>"$WORK/err" || status=$?
 { [ "$status" -eq 2 ] && grep -qF 'Refused:' "$WORK/err"; } || fail "filed reports: the lane guard exited $status and said '$(cat "$WORK/err")' on a reviewer's Read of $FILED_PATH, expected exit 2 and a refusal"
@@ -1947,11 +1947,11 @@ header Draft "Drafted." "waiver body v0"
 must start "$STW" --plan "$PLAN" --summary "Waiver task" --lanes architect@claude,critic@claude --planner lead
 header "In Review" "" "waiver body v0"
 must open "$STW"
-header Approved "the owner, by /kein:cancel --complete, 2026-12-15" "waiver body v0"
+header Approved "the owner, by /kein-legacy:cancel --complete, 2026-12-15" "waiver body v0"
 header "In Review" "" "waiver body v0"
 capture approve "$STW" --findings "$WORK/lead-revise.json" "$WAIVE" "too early"
 { [ "$status" -ne 0 ] && grep -q 'set the plan.s Status line to Approved first' "$WORK/err"; } || fail "waiver run: a waiver over an In Review plan exited $status and said: $(cat "$WORK/err")"
-header Approved "the owner, by /kein:cancel --complete, 2026-12-15" "waiver body v0"
+header Approved "the owner, by /kein-legacy:cancel --complete, 2026-12-15" "waiver body v0"
 refuse "a blank review waiver" approve "$STW" --findings "$WORK/lead-revise.json" "$WAIVE" " "
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["review_waiver"] = {"reason": "typed by hand"}; json.dump(d, open(sys.argv[2], "w"))' "$STW" "$WORK/wv-hand.json"
 refuse "a checkpoint writing review_waiver over an unapproved state (refused by the transition rules and the status check; the pre-check is pinned by the waiver-round case below)" checkpoint "$STW" "$WORK/wv-hand.json"
@@ -1960,7 +1960,7 @@ want_json "waiver run (after approve)" "$STW" review_waiver '{"reason": "the own
 refuse "a second review waiver" approve "$STW" --findings "$WORK/lead-revise.json" "$WAIVE" "again"
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["review_waiver"] = {"reason": "rewritten"}; json.dump(d, open(sys.argv[2], "w"))' "$STW" "$WORK/wv-move.json"
 refuse "a checkpoint changing review_waiver" checkpoint "$STW" "$WORK/wv-move.json"
-header Approved "the owner, by /kein:cancel --complete, 2026-12-15" "waiver body v1, the REVISE item applied by the lead"
+header Approved "the owner, by /kein-legacy:cancel --complete, 2026-12-15" "waiver body v1, the REVISE item applied by the lead"
 must fix "$STW" --findings "$WORK/lead-revise.json"
 must close "$STW"
 want_json "waiver run (completed receipt)" "$STW" review_waiver '{"reason": "the owner closes it as it stands"}'
@@ -1977,7 +1977,7 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); d["review_waiver"] 
 capture checkpoint "$STV" "$WORK/wv-graft.json"
 { [ "$status" -ne 0 ] && grep -q 'checkpoint cannot write `review_waiver`' "$WORK/err"; } || fail "waiver round: a hand candidate adding the waiver to an approval exited $status and said: $(cat "$WORK/err")"
 # The waiver answers its own round: once the next round opens it is gone, and that round's plain approval does not let a lead run fix.
-header Approved "the owner, by /kein:cancel --complete, 2026-12-15" "waiver round v0"
+header Approved "the owner, by /kein-legacy:cancel --complete, 2026-12-15" "waiver round v0"
 must approve "$STV" --findings "$WORK/lead-revise.json" "$WAIVE" "round one only"
 header "In Review" "" "waiver round v0"
 must block "$STV" --findings "$WORK/lead-revise.json"

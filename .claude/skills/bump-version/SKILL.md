@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # Bump version
 
-Run this from a checkout of the `dev` branch, never `main`: `main` is what marketplace installs read, and a release moves it by fast-forwarding it to `dev`. If the user gave no version, ask for it before running anything. Its major number picks the plugin: 1.x releases `plugin/`, 2.x releases `plugin2/`. A version with `-beta.N` becomes a GitHub prerelease.
+Run this from a checkout of the `dev` branch, never `main`: `main` is what marketplace installs read, and a release moves it by fast-forwarding it to `dev`. If the user gave no version, ask for it before running anything. Its major number picks the plugin: 1.x releases `plugins/kein-legacy/`, 2.x releases `plugins/kein/`. A version with `-beta.N` becomes a GitHub prerelease.
 
 [scripts/release.sh](scripts/release.sh) does the mechanical steps, in two calls around the notes you write:
 
@@ -20,7 +20,7 @@ Run this from a checkout of the `dev` branch, never `main`: `main` is what marke
 The release body is the only changelog; there is no `CHANGELOG.md`. Write it in English.
 
 - Range: the one `prepare` printed, from the last release with the same major number to the bump commit. When it printed none, this is the first release of that major: read the plugin folder and say what the plugin does and how to install it, instead of listing changes.
-- Read `git log --no-merges <range>` and the diff under the printed plugin folder and `plugin-findings/`. Those are what users of this release install, so lead with changes to them. Leave out changes to the other plugin.
+- Read `git log --no-merges <range>` and the diff under the printed plugin folder and `plugins/kein-findings/`. Those are what users of this release install, so lead with changes to them. Leave out changes to the other plugin.
 - Group by what changed for a user, not by commit: **Added**, **Changed**, **Fixed**. Omit empty groups. One line each, saying what is different now, not which commit did it.
 - Put changes that only touch `dev/`, `docs/`, `agents/`, `.agents/` or evals under a final **Internal** group in one or two lines, or leave them out. They are not shipped.
 - Do not invent: a line must trace to a commit or diff in the range. Do not paste commit hashes or `.agents/` paths.

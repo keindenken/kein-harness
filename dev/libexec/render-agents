@@ -1,9 +1,9 @@
 #!/usr/bin/env sh
 #: Render the canonical role library into a vendor's agent definitions.
 #
-# `agents/<role>.md` at the repository root is the source of truth, one file per role: a vendor-neutral frontmatter of `description`, `tier` and `sandbox_mode`, then the role text. Per-role effort is not a frontmatter field here: it lives in `CLAUDE_ROLE_EFFORT` in `plugin/libexec/lib/tiers.sh`, beside the tier mapping. `tier` and `sandbox_mode` are facts about a role rather than about a vendor, and each vendor's render translates them.
+# `agents/<role>.md` at the repository root is the source of truth, one file per role: a vendor-neutral frontmatter of `description`, `tier` and `sandbox_mode`, then the role text. Per-role effort is not a frontmatter field here: it lives in `CLAUDE_ROLE_EFFORT` in `plugins/kein-legacy/libexec/lib/tiers.sh`, beside the tier mapping. `tier` and `sandbox_mode` are facts about a role rather than about a vendor, and each vendor's render translates them.
 #
-# `plugin/agents/` is what Claude Code auto-discovers as subagents: the same body under Claude's frontmatter. A second vendor gets its own target the same way, which is why the destination is an argument rather than a constant.
+# `plugins/kein-legacy/agents/` is what Claude Code auto-discovers as subagents: the same body under Claude's frontmatter. A second vendor gets its own target the same way, which is why the destination is an argument rather than a constant.
 #
 # There is no separate copy for Codex. `ocs ask` and `ocs team` strip the frontmatter at dispatch, because a second rendered copy of a body that is already byte-identical is a thing to keep in step for no gain.
 #
@@ -17,7 +17,7 @@ source_dir=${KEIN_ROLE_LIBRARY:-$KEIN_REPO_ROOT/agents}
 source_manifest=${KEIN_ROLE_MANIFEST:-}
 destination=${1:-$KEIN_ROOT/agents}
 # The tier mapping comes from this checkout's source, never from `KEIN_ROOT`: an eval arm's `KEIN_ROOT` can be a plugin copy from before the source existed, and the renderer, like its tier table, is the current tree's for every arm.
-tier_source=$KEIN_REPO_ROOT/plugin/libexec/lib/tiers.sh
+tier_source=$KEIN_REPO_ROOT/plugins/kein-legacy/libexec/lib/tiers.sh
 # A pinned library (an eval arm's commit) may still carry `effort:` in a role's frontmatter; this checkout's own library may not.
 pinned=0
 [ -z "$source_manifest" ] && [ -z "${KEIN_ROLE_LIBRARY:-}" ] || pinned=1

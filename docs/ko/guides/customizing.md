@@ -19,7 +19,7 @@
 
 `<role>.md`와 별개로 `lead.rust.md`처럼 `<role>.*.md` 꼴의 파일을 둘 수 있으며, 둘 중 어느 쪽도 선택이라 한쪽만 있어도 됩니다. 한 디렉터리 안에서는 `<role>.md`가 있으면 먼저 오고 나머지는 파일 이름의 바이트 순서로 이어지므로 `lead.a.md`가 `lead.b.md`보다 먼저 도착하며, 사용자 전역 디렉터리가 프로젝트 디렉터리보다 앞서는 것은 그대로입니다. `.local.md`로 끝나는 파일도 읽는 쪽은 다른 파일과 똑같이 다룹니다. 파일 이름 끝의 `.local.md`는 자기만 쓰는 파일이라는 관례일 뿐이므로, 그런 파일을 저장소에 올리지 않으려면 프로젝트의 `.gitignore`에 `.agents/kein/prompts/*.local.md`를 추가하세요.
 
-레이어 파일은 맨 앞에 프론트매터 블록을 둘 수 있습니다. `---`만 있는 줄, `key: value` 줄들(빈 줄은 괜찮습니다), 다시 `---` 줄입니다. 블록은 파일을 넘기기 전에 제거됩니다. 알려진 키는 `disable-in-toss` 하나이고 `true` 또는 `false`를 받습니다. `/kein:toss`가 시작한 세션과 그 세션의 서브에이전트에서는 `disable-in-toss: true`로 표시한 레이어를 넘기지 않고, 그 자리에 `<!-- kein lead layer skipped in tossed session: <path> -->` 주석(서브에이전트는 `worker`)을 남깁니다. 그래서 트랜스크립트에 하네스가 그 세션을 알아봤다는 흔적이 남습니다. 세션은 띄운 체크아웃의 `.agents/kein/runs/toss/` 아래에 `toss.sh`와 훅이 남기는 작은 기록으로 알아봅니다. 토스된 세션을 resume하면 계속 토스된 세션으로 세고, 그 세션을 띄운 Orca 창에서 clear하거나 compact해도 마찬가지입니다. 토스된 세션마다 작은 alias 파일이 하나씩 남으며, 끝난 세션의 alias만 지우십시오. 살아 있는 세션의 alias를 지우면 그 세션을 다른 창에서 resume할 때와, `/clear`나 compact 뒤 그 서브에이전트를 알아보지 못합니다. `ocs ask`와 `ocs team`이 띄우는 워커는 레이어를 건너뛰지 않습니다. 하네스가 모르는 키, `key: value`가 아닌 줄, 반복된 키, 키가 거부하는 값, 닫히지 않는 블록이 있는 파일은 그 파일만 건너뛰며, 파일 이름을 적은 알림이 나옵니다. Claude 세션에서는 시스템 메시지로, `ocs ask`와 `ocs team`에서는 stderr로 나옵니다. 다른 레이어는 그대로 도착하므로 한 파일의 오타가 모든 세션에 규칙을 켜거나 코어를 잃게 하지 않습니다.
+레이어 파일은 맨 앞에 프론트매터 블록을 둘 수 있습니다. `---`만 있는 줄, `key: value` 줄들(빈 줄은 괜찮습니다), 다시 `---` 줄입니다. 블록은 파일을 넘기기 전에 제거됩니다. 알려진 키는 `disable-in-toss` 하나이고 `true` 또는 `false`를 받습니다. `/kein-legacy:toss`가 시작한 세션과 그 세션의 서브에이전트에서는 `disable-in-toss: true`로 표시한 레이어를 넘기지 않고, 그 자리에 `<!-- kein lead layer skipped in tossed session: <path> -->` 주석(서브에이전트는 `worker`)을 남깁니다. 그래서 트랜스크립트에 하네스가 그 세션을 알아봤다는 흔적이 남습니다. 세션은 띄운 체크아웃의 `.agents/kein/runs/toss/` 아래에 `toss.sh`와 훅이 남기는 작은 기록으로 알아봅니다. 토스된 세션을 resume하면 계속 토스된 세션으로 세고, 그 세션을 띄운 Orca 창에서 clear하거나 compact해도 마찬가지입니다. 토스된 세션마다 작은 alias 파일이 하나씩 남으며, 끝난 세션의 alias만 지우십시오. 살아 있는 세션의 alias를 지우면 그 세션을 다른 창에서 resume할 때와, `/clear`나 compact 뒤 그 서브에이전트를 알아보지 못합니다. `ocs ask`와 `ocs team`이 띄우는 워커는 레이어를 건너뛰지 않습니다. 하네스가 모르는 키, `key: value`가 아닌 줄, 반복된 키, 키가 거부하는 값, 닫히지 않는 블록이 있는 파일은 그 파일만 건너뛰며, 파일 이름을 적은 알림이 나옵니다. Claude 세션에서는 시스템 메시지로, `ocs ask`와 `ocs team`에서는 stderr로 나옵니다. 다른 레이어는 그대로 도착하므로 한 파일의 오타가 모든 세션에 규칙을 켜거나 코어를 잃게 하지 않습니다.
 
 개인 규칙을 플러그인 자체의 `prompts/` 디렉터리에 넣지 마세요. 그곳은 플러그인과 함께 배포되는 기본 프롬프트입니다.
 
@@ -27,7 +27,7 @@
 
 이 레이어들은 대화형 세션과 그 서브에이전트에만 적용됩니다. 헤드리스 `claude -p` 실행은 아무것도 받지 못합니다.
 
-어떤 프롬프트가 적용 중인지 보거나 규칙이 어디에 속하는지 물으려면 `/kein:guide prompts`를 실행하세요. 제안했거나 이미 적힌 규칙이 아예 존재해야 하는지는 `/kein:deliberate "<rule>"`로 확인합니다. 규칙을 하나씩 따집니다.
+어떤 프롬프트가 적용 중인지 보거나 규칙이 어디에 속하는지 물으려면 `/kein-legacy:guide prompts`를 실행하세요. 제안했거나 이미 적힌 규칙이 아예 존재해야 하는지는 `/kein-legacy:deliberate "<rule>"`로 확인합니다. 규칙을 하나씩 따집니다.
 
 역할의 코어 파일을 자기 파일로 바꾸거나 역할의 프롬프트를 통째로 끄려면 다음과 같이 합니다.
 
@@ -42,14 +42,14 @@
 하네스는 기본적으로 꺼져 있고, 원하는 프로젝트마다 켜도록 설계되어 있습니다. 프로젝트의 `.claude/settings.json`에, 사용자만 쓰려면 `.claude/settings.local.json`에 다음을 추가하세요.
 
 ```json
-{ "enabledPlugins": { "kein@kein": true } }
+{ "enabledPlugins": { "kein-legacy@kein": true } }
 ```
 
-심볼릭 링크로 설치한 개발용 설치본의 id는 `kein@skills-dir`입니다. 다른 모든 곳에서 끄는 사용자 수준 설정과 그 기본값을 쓰는 이유는 [시작하기](../getting-started.md#프로젝트별로-활성화하기)에서 설명합니다.
+심볼릭 링크로 설치한 개발용 설치본의 id는 `kein-legacy@skills-dir`입니다. 다른 모든 곳에서 끄는 사용자 수준 설정과 그 기본값을 쓰는 이유는 [시작하기](../getting-started.md#프로젝트별로-활성화하기)에서 설명합니다.
 
 ## oh-my-claudecode와 함께 쓰기
 
-oh-my-claudecode(omc)는 `executor`처럼 이 하네스와 같은 이름의 에이전트를 정의합니다. 플러그인 네임스페이스가 `kein:executor`와 `oh-my-claudecode:executor`를 구분해 주지만, 위임을 이끄는 산문에는 네임스페이스가 붙지 않습니다. "코드는 `executor`로 보내라"라고 쓴 저장소 지침은 두 플러그인이 모두 켜져 있으면 모호합니다.
+oh-my-claudecode(omc)는 `executor`처럼 이 하네스와 같은 이름의 에이전트를 정의합니다. 플러그인 네임스페이스가 `kein-legacy:executor`와 `oh-my-claudecode:executor`를 구분해 주지만, 위임을 이끄는 산문에는 네임스페이스가 붙지 않습니다. "코드는 `executor`로 보내라"라고 쓴 저장소 지침은 두 플러그인이 모두 켜져 있으면 모호합니다.
 
 그러니 프로젝트별로 둘을 떼어 놓으세요. 각 프로젝트에서 그 프로젝트의 `.claude/settings.json`에 둘 중 하나만 켜고 다른 하나는 꺼 두며, 네임스페이스에 기대지 마세요.
 
@@ -58,14 +58,14 @@ oh-my-claudecode(omc)는 `executor`처럼 이 하네스와 같은 이름의 에�
 HUD 세그먼트는 `model`, `project`, `git`, `ctx`, `5h`, `wk`입니다. 원하는 목록으로 hud 단계의 `apply`를 다시 실행하면 되고, 다른 것은 건드리지 않습니다.
 
 ```
-/kein:onboard apply --step hud --hud-segments model,project,ctx
+/kein-legacy:onboard apply --step hud --hud-segments model,project,ctx
 ```
 
-선택은 `~/.claude/kein/hud.json`에 저장됩니다(`CLAUDE_CONFIG_DIR`을 설정했다면 그 아래). `/kein:onboard status`는 현재 선택을 출력합니다. 세그먼트의 순서는 고정이며 목록은 고르기만 합니다. `git`은 `project` 옆에 표시되고, `project`가 꺼져 있으면 혼자 표시됩니다. `hud.json`이 없으면 모든 세그먼트가 표시됩니다. HUD를 걷어내려면 `/kein:onboard remove --step hud`를 실행하세요. 단계는 [시작하기](../getting-started.md#머신-온보딩)를 참고하세요.
+선택은 `~/.claude/kein/hud.json`에 저장됩니다(`CLAUDE_CONFIG_DIR`을 설정했다면 그 아래). `/kein-legacy:onboard status`는 현재 선택을 출력합니다. 세그먼트의 순서는 고정이며 목록은 고르기만 합니다. `git`은 `project` 옆에 표시되고, `project`가 꺼져 있으면 혼자 표시됩니다. `hud.json`이 없으면 모든 세그먼트가 표시됩니다. HUD를 걷어내려면 `/kein-legacy:onboard remove --step hud`를 실행하세요. 단계는 [시작하기](../getting-started.md#머신-온보딩)를 참고하세요.
 
 ## fsd 훅 끄기
 
-`/kein:fsd`는 실행되는 동안 훅을 작동시킵니다. 훅은 알리고서 실행하지 않은 단계 전환을 잡아내고, 그 전환이 남아 있는 동안 턴이 끝나지 않게 막습니다. 하나가 오작동하면 빈 파일을 만드세요.
+`/kein-legacy:fsd`는 실행되는 동안 훅을 작동시킵니다. 훅은 알리고서 실행하지 않은 단계 전환을 잡아내고, 그 전환이 남아 있는 동안 턴이 끝나지 않게 막습니다. 하나가 오작동하면 빈 파일을 만드세요.
 
 ```sh
 mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd" && touch "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd/hooks-off"

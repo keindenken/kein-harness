@@ -2,7 +2,7 @@
  "skills_invoked": [],
  "subagents_dispatched": [
   {
-   "agent": "kein:executor",
+   "agent": "kein-legacy:executor",
    "description": "x",
    "background": false
   }

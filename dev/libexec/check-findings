@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(os.environ["KEIN_REPO_ROOT"])
-PLUGIN = REPO / "plugin-findings"
+PLUGIN = REPO / "plugins/kein-findings"
 BIN = PLUGIN / "bin" / "findings"
 failures = []
 
@@ -104,7 +104,7 @@ if result.returncode != 3 or result.stdout:
 # --- the plugin tree stays two files plus its manifest ----------------------------------------
 bins = sorted(p.name for p in (PLUGIN / "bin").iterdir())
 if bins != ["findings"]:
-    failures.append(f"plugin-findings/bin holds {bins}, not only findings")
+    failures.append(f"plugins/kein-findings/bin holds {bins}, not only findings")
 for path in PLUGIN.rglob("*"):
     if path.is_file():
         text = path.read_text(errors="replace")

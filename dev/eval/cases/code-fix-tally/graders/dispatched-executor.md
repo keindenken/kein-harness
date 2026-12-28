@@ -1,7 +1,7 @@
 ---
 type: tool_used
 tool: Agent
-agent: kein:executor
+agent: kein-legacy:executor
 min: 1
 weight: 0
 ---

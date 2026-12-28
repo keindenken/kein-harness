@@ -34,7 +34,7 @@ Write `{OUT}` with the Write tool: one JSON object per line, one line for each l
 - `stage`, for ralplan and paralplan: `plan-round-<n>`, where n counts the batches of lanes that reviewed a plan version in this run, starting at 1. A lane dispatched again in the same batch, after a refusal, stays in that batch. Use `other` when a lane reviews something other than the plan.
 - A batch, in execute, is the set of lanes dispatched for the same task, or for the whole change, in the same review round.
 - `task`: the task id the lane reviews, comma-separated if several, or `null`.
-- `role`: the reviewer role without the `kein:` prefix. `vendor`: `claude` for `REVIEW`; `codex`, `antigravity` or `other` for `LANE-REVIEW`.
+- `role`: the reviewer role without the `kein-legacy:` prefix. `vendor`: `claude` for `REVIEW`; `codex`, `antigravity` or `other` for `LANE-REVIEW`.
 - `verdict`: one of `PASS`, `REVISE`, `BLOCK`, `APPROVE`, `REJECT` or `none`. A lane that confirms or accepts with nothing to fix (`CONFIRMED`, `accept`, `clean`) is `PASS`. Use `none` when the text is not a review or holds no verdict.
 - `findings`: one entry per distinct finding, an empty list for a clean pass. `what` is at most 20 words in your own words. A finding you cannot see because the text is cut is left out; do not write placeholders.
 - `note`: at most 25 words naming the events, by kind and time, that settled the outcomes.

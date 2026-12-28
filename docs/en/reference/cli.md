@@ -2,11 +2,11 @@
 
 **English** | [한국어](../../ko/reference/cli.md)
 
-Two commands ship with the harness: `ocs`, which the `kein` plugin puts on the Bash tool's PATH while the plugin is enabled, and `findings`, which the `kein-findings` plugin puts there. The commands that build and test the harness itself answer to `dev/kein-dev` and are not documented here; see [Contributing](../contributing.md#development-commands).
+Two commands ship with the harness: `ocs`, which the `kein-legacy` plugin puts on the Bash tool's PATH while the plugin is enabled, and `findings`, which the `kein-findings` plugin puts there. The commands that build and test the harness itself answer to `dev/kein-dev` and are not documented here; see [Contributing](../contributing.md#development-commands).
 
 ## ocs
 
-`ocs` is the single entry point. Each subcommand is an executable at `plugin/libexec/ocs-<name>`, kept off PATH so that a subcommand is not also a bare shell command. The first `#:` comment line in a subcommand file is its summary in `ocs help`.
+`ocs` is the single entry point. Each subcommand is an executable at `plugins/kein-legacy/libexec/ocs-<name>`, kept off PATH so that a subcommand is not also a bare shell command. The first `#:` comment line in a subcommand file is its summary in `ocs help`.
 
 ```sh
 ocs help          # also: ocs -h, ocs --help
@@ -27,7 +27,7 @@ ocs <command> [args...]
 | [`state`](#ocs-state) | Run a workflow's state machine. |
 | [`state-dir`](#ocs-state-dir) | Print (and create) a kein state directory for the current project. |
 | [`team`](#ocs-team) | Add one supervised teammate from another vendor's CLI as a canonical role. |
-| [`toss`](#ocs-toss) | Hand a document to a new Orca worktree and launch a session on it, the same script `/kein:toss` runs. |
+| [`toss`](#ocs-toss) | Hand a document to a new Orca worktree and launch a session on it, the same script `/kein-legacy:toss` runs. |
 | [`validate`](#ocs-validate) | Validate a workflow artifact. |
 
 An unknown command prints the usage text to stderr and exits 1.
@@ -57,7 +57,7 @@ The tier-to-model table is in [Agents](agents.md#model-tiers).
 
 Codex runs as `codex exec --ephemeral --sandbox read-only` with `CODEX_HOME` pinned to `$KEIN_CODEX_HOME`, else `~/.codex`, and with plugins, apps, memories, the notifier and every MCP server the home declares switched off (see [`KEIN_CODEX_VANILLA`](configuration.md#environment-variables)).
 
-Antigravity runs `agy -p`, which has no read-only mode of its own and approves edits by default in print mode. `ocs ask` therefore runs it under a macOS seatbelt profile that denies every write except agy's own state and temp directories. This needs `sandbox-exec` and `agy` on PATH, so it works on macOS only, and it refuses to run in a directory under `~/.gemini`, `~/Library/Caches` or `/private/var/folders`, which the profile leaves writable. The measurements behind these settings are recorded in the comments of `plugin/libexec/ocs-ask`.
+Antigravity runs `agy -p`, which has no read-only mode of its own and approves edits by default in print mode. `ocs ask` therefore runs it under a macOS seatbelt profile that denies every write except agy's own state and temp directories. This needs `sandbox-exec` and `agy` on PATH, so it works on macOS only, and it refuses to run in a directory under `~/.gemini`, `~/Library/Caches` or `/private/var/folders`, which the profile leaves writable. The measurements behind these settings are recorded in the comments of `plugins/kein-legacy/libexec/ocs-ask`.
 
 The command exits with the provider's status on failure, and exits 1 when the provider returns no final message.
 
@@ -126,7 +126,7 @@ Unlike `ocs ask`, `ocs team` has no trace flag: it always records the run direct
 ocs toss <document> [-f | -r | -x | -rx] [-l] [--in <worktree>] [--model <model>[:<effort>]] [--name <name>] [--branch <name>] [--issue <number>] [--base <ref>] [--flags '<flags>'] [--here]
 ```
 
-Runs `scripts/toss.sh`, the script behind `/kein:toss`, with its arguments, and its output and exit status come back unchanged. The options and what the script does are in [toss](skills.md#toss). `/kein:toss` is a skill only you start, so this command is how the lead of an execute run reaches the same script, to hand a task to a child session in its own worktree (see [Workflows](../guides/workflows.md#worktree-lanes)).
+Runs `scripts/toss.sh`, the script behind `/kein-legacy:toss`, with its arguments, and its output and exit status come back unchanged. The options and what the script does are in [toss](skills.md#toss). `/kein-legacy:toss` is a skill only you start, so this command is how the lead of an execute run reaches the same script, to hand a task to a child session in its own worktree (see [Workflows](../guides/workflows.md#worktree-lanes)).
 
 A subagent is refused it. The spawn guard refuses `ocs toss`, `ocs-toss` and any `toss.sh` to a worker, as it refuses `ocs team` and `ocs ask`, because a worker that launched a session would put work outside the lead's map of who owns what. A plain read of those files stays allowed.
 
@@ -225,7 +225,7 @@ The plugin's background-shell watch tells you about a shell older than 15 minute
 ocs report-back <input document> --status <word> --body-file <file> [--slug <slug>]
 ```
 
-Sends the report of a run that was tossed to the session that tossed it. The session is named by the `report-to: <handle>` line `/kein:toss` writes above the input document's first `## ` heading, which the command reads with `ocs state ralplan header-line --get`. It sends `orca orchestration send --to <handle> --type status`, with the subject `<slug>: <status>` and the file's text as the body; the slug defaults to the document's file name without `.md`.
+Sends the report of a run that was tossed to the session that tossed it. The session is named by the `report-to: <handle>` line `/kein-legacy:toss` writes above the input document's first `## ` heading, which the command reads with `ocs state ralplan header-line --get`. It sends `orca orchestration send --to <handle> --type status`, with the subject `<slug>: <status>` and the file's text as the body; the slug defaults to the document's file name without `.md`.
 
 A document with no `report-to:` line is not an error: nobody is waiting, so the command prints a notice, sends nothing and exits 0. That lets ralplan, execute and fsd call it at the end of every run without testing for the line first. An unreadable document or a missing `--status` or `--body-file` exits 2, and a missing `orca` exits 1.
 
@@ -235,7 +235,7 @@ A document with no `report-to:` line is not an error: nobody is waiting, so the 
 ocs state <workflow> <args...>
 ```
 
-Runs a workflow's state machine, which owns that workflow's durable run state. It dispatches to `plugin/skills/<workflow>/scripts/state.py` and exits 1 with `no state machine for workflow '<workflow>'` when there is none. The workflows with a state machine are `execute`, `ralplan`, `fsd` and `paralplan`. Run `ocs state <workflow> --help` for the transition commands of each; no skill embeds that help when it loads. The state files live under `runs/<workflow>/` in the state directory.
+Runs a workflow's state machine, which owns that workflow's durable run state. It dispatches to `plugins/kein-legacy/skills/<workflow>/scripts/state.py` and exits 1 with `no state machine for workflow '<workflow>'` when there is none. The workflows with a state machine are `execute`, `ralplan`, `fsd` and `paralplan`. Run `ocs state <workflow> --help` for the transition commands of each; no skill embeds that help when it loads. The state files live under `runs/<workflow>/` in the state directory.
 
 Skill text calls the scripts through `ocs state` and `ocs validate` because `CLAUDE_PLUGIN_ROOT` is not in the Bash tool's environment, so a script path written into a skill would resolve only by accident.
 
@@ -260,7 +260,7 @@ State lives in the repository and not in a vendor's config home, so that a run s
 ocs validate <workflow> <args...>
 ```
 
-Checks the shape of a workflow's artifact. It dispatches to `plugin/skills/<workflow>/scripts/validate_artifacts.py` and exits 1 when there is none. Today only `interview` has one:
+Checks the shape of a workflow's artifact. It dispatches to `plugins/kein-legacy/skills/<workflow>/scripts/validate_artifacts.py` and exits 1 when there is none. Today only `interview` has one:
 
 ```sh
 ocs validate interview requirements <path>

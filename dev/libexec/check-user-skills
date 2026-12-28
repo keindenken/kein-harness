@@ -183,7 +183,7 @@ def main(root):
 
 
 if __name__ == "__main__":
-    root = Path(os.environ.get("KEIN_ROOT") or Path(__file__).resolve().parent.parent.parent / "plugin")
+    root = Path(os.environ.get("KEIN_ROOT") or Path(__file__).resolve().parent.parent.parent / "plugins/kein-legacy")
     try:
         sys.exit(main(root))
     except (OSError, ValueError) as error:

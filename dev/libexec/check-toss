@@ -241,55 +241,55 @@ def snapshot(env, name, doc_rel):
 
 def section_modes():
     env = Env("modes-default")
-    launched("the default mode", env, [REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium", target="id:wt-r")
+    launched("the default mode", env, [REQUIREMENTS], f"/kein-legacy:fsd {REQUIREMENTS}", "opus", "medium", target="id:wt-r")
     env = Env("modes-f")
-    launched("-f", env, ["-f", REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium")
+    launched("-f", env, ["-f", REQUIREMENTS], f"/kein-legacy:fsd {REQUIREMENTS}", "opus", "medium")
     env = Env("modes-r")
-    launched("-r", env, ["-r", REQUIREMENTS], f"/kein:ralplan {REQUIREMENTS}", "opus", "medium")
+    launched("-r", env, ["-r", REQUIREMENTS], f"/kein-legacy:ralplan {REQUIREMENTS}", "opus", "medium")
     env = Env("modes-x")
-    launched("-x", env, ["-x", PLAN], f"/kein:execute {PLAN}", "sonnet", "high")
+    launched("-x", env, ["-x", PLAN], f"/kein-legacy:execute {PLAN}", "sonnet", "high")
     if " --executor" in env.launch() or " --lead" in env.launch():
         fail(f"-x added an executor or a lead on its own: {env.launch()!r}")
     # An idea file with no heading and no final newline takes the report-to: line like any other document.
     env = Env("modes-idea")
     env.write(".agents/kein/requirements/idea.md", "do the thing")
-    launched("a one-line document with no final newline", env, [".agents/kein/requirements/idea.md"], "/kein:fsd .agents/kein/requirements/idea.md", "opus", "medium", extra={"ORCA_TERMINAL_HANDLE": "term_caller"})
+    launched("a one-line document with no final newline", env, [".agents/kein/requirements/idea.md"], "/kein-legacy:fsd .agents/kein/requirements/idea.md", "opus", "medium", extra={"ORCA_TERMINAL_HANDLE": "term_caller"})
     idea_copy = env.worktree_path("idea") / ".agents/kein/requirements/idea.md"
     if header_value(idea_copy, "report-to") != "term_caller" or not idea_copy.read_text().endswith("do the thing"):
         fail(f"a document with no final newline did not take the report-to: line cleanly: {idea_copy.read_text()!r}")
     env = Env("modes-xl")
-    launched("-x -l", env, ["-x", "-l", PLAN], f"/kein:execute {PLAN} --lead", "sonnet", "high")
+    launched("-x -l", env, ["-x", "-l", PLAN], f"/kein-legacy:execute {PLAN} --lead", "sonnet", "high")
     env = Env("modes-rl")
-    launched("-r -l", env, ["-r", "-l", REQUIREMENTS], f"/kein:ralplan {REQUIREMENTS} --lead", "opus", "medium")
+    launched("-r -l", env, ["-r", "-l", REQUIREMENTS], f"/kein-legacy:ralplan {REQUIREMENTS} --lead", "opus", "medium")
     env = Env("modes-xflags")
-    launched("-x --flags", env, ["-x", "--flags", "--primed", PLAN], f"/kein:execute {PLAN} --primed", "sonnet", "high")
+    launched("-x --flags", env, ["-x", "--flags", "--primed", PLAN], f"/kein-legacy:execute {PLAN} --primed", "sonnet", "high")
     env = Env("modes-xlflags")
-    launched("-x -l --flags", env, ["-x", "-l", "--flags", "--max-rounds 3", PLAN], f"/kein:execute {PLAN} --lead --max-rounds 3", "sonnet", "high")
+    launched("-x -l --flags", env, ["-x", "-l", "--flags", "--max-rounds 3", PLAN], f"/kein-legacy:execute {PLAN} --lead --max-rounds 3", "sonnet", "high")
 
     # -f -l writes --lead into the document's fsd-flags: line, ahead of the flags that line would carry anyway.
     env = Env("modes-fl")
-    launched("-f -l", env, ["-f", "-l", REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium")
+    launched("-f -l", env, ["-f", "-l", REQUIREMENTS], f"/kein-legacy:fsd {REQUIREMENTS}", "opus", "medium")
     for where in (env.repo, env.worktree_path("r")):
         if header_value(where / REQUIREMENTS, "fsd-flags") != "--lead":
             fail(f"-f -l wrote fsd-flags: {header_value(where / REQUIREMENTS, 'fsd-flags')!r} into {where}, expected '--lead'")
     env = Env("modes-fl-flags")
-    launched("-f -l --flags", env, ["-f", "-l", "--flags", "--primed", REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium")
+    launched("-f -l --flags", env, ["-f", "-l", "--flags", "--primed", REQUIREMENTS], f"/kein-legacy:fsd {REQUIREMENTS}", "opus", "medium")
     if header_value(env.repo / REQUIREMENTS, "fsd-flags") != "--lead --primed":
         fail(f"-f -l --flags '--primed' wrote {header_value(env.repo / REQUIREMENTS, 'fsd-flags')!r}")
     env = Env("modes-fl-own")
     env.write(REQUIREMENTS, requirements_text(["fsd-flags: --primed --max-rounds 3"]))
-    launched("-f -l over a document's own flags", env, ["-f", "-l", REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium")
+    launched("-f -l over a document's own flags", env, ["-f", "-l", REQUIREMENTS], f"/kein-legacy:fsd {REQUIREMENTS}", "opus", "medium")
     if header_value(env.repo / REQUIREMENTS, "fsd-flags") != "--lead --primed --max-rounds 3":
         fail(f"-f -l over a document's own flags wrote {header_value(env.repo / REQUIREMENTS, 'fsd-flags')!r}, expected the document's flags behind --lead")
     env = Env("modes-fl-replace")
     env.write(REQUIREMENTS, requirements_text(["fsd-flags: --primed --max-rounds 3"]))
-    launched("-f --flags over a document's own flags", env, ["-f", "--flags", "--reviewer codex", REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium")
+    launched("-f --flags over a document's own flags", env, ["-f", "--flags", "--reviewer codex", REQUIREMENTS], f"/kein-legacy:fsd {REQUIREMENTS}", "opus", "medium")
     if header_value(env.repo / REQUIREMENTS, "fsd-flags") != "--reviewer codex":
         fail(f"-f --flags did not replace the document's line: {header_value(env.repo / REQUIREMENTS, 'fsd-flags')!r}")
     env = Env("modes-f-plain")
     text = requirements_text(["fsd-flags: --primed --max-rounds 3"])
     env.write(REQUIREMENTS, text)
-    launched("-f with neither -l nor --flags", env, ["-f", REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium")
+    launched("-f with neither -l nor --flags", env, ["-f", REQUIREMENTS], f"/kein-legacy:fsd {REQUIREMENTS}", "opus", "medium")
     if (env.repo / REQUIREMENTS).read_text() != text:
         fail("-f with neither -l nor --flags changed the document's bytes")
 
@@ -393,7 +393,7 @@ def section_worktree_options():
     env = Env("wtopts-all")
     side = git(env.repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "side")
     git(env.repo, "branch", "side", side)
-    launched("--branch --issue --base", env, ["--branch", "feat/topic", "--issue", "42", "--base", "side", REQUIREMENTS], f"/kein:fsd {REQUIREMENTS}", "opus", "medium")
+    launched("--branch --issue --base", env, ["--branch", "feat/topic", "--issue", "42", "--base", "side", REQUIREMENTS], f"/kein-legacy:fsd {REQUIREMENTS}", "opus", "medium")
     call = create_call(env)
     for needle in ("--branch feat/topic", "--issue 42", "--base-branch side"):
         if call is None or needle not in call:
@@ -465,7 +465,7 @@ def section_worktree_options():
 
 def section_chain():
     env = Env("chain")
-    launched("-rx", env, ["-rx", REQUIREMENTS], f"/kein:ralplan {REQUIREMENTS}", "opus", "medium")
+    launched("-rx", env, ["-rx", REQUIREMENTS], f"/kein-legacy:ralplan {REQUIREMENTS}", "opus", "medium")
     copy = env.worktree_path("r") / REQUIREMENTS
     if header_value(copy, "toss-then") != f"{env.worktree_path('r')} -x --model sonnet:high":
         fail(f"-rx wrote toss-then: {header_value(copy, 'toss-then')!r} into the copy, expected the new worktree and sonnet:high")
@@ -477,7 +477,7 @@ def section_chain():
     if [call.split()[0] for call in env.calls() if not call.startswith("terminal")] != ["status", "worktree", "agent"]:
         fail(f"-rx made the calls {env.calls()}")
     env = Env("chain-model")
-    result = launched("-rxl --model opus:high,sonnet:medium", env, ["-rxl", "--model", "opus:high,sonnet:medium", REQUIREMENTS], f"/kein:ralplan {REQUIREMENTS} --lead", "opus", "high")
+    result = launched("-rxl --model opus:high,sonnet:medium", env, ["-rxl", "--model", "opus:high,sonnet:medium", REQUIREMENTS], f"/kein-legacy:ralplan {REQUIREMENTS} --lead", "opus", "high")
     copy = env.worktree_path("r") / REQUIREMENTS
     if header_value(copy, "toss-then") != f"{env.worktree_path('r')} -x -l --model sonnet:medium":
         fail(f"-rxl wrote toss-then: {header_value(copy, 'toss-then')!r}")
@@ -485,7 +485,7 @@ def section_chain():
     if fields.get("model") != "opus:high,sonnet:medium" or fields.get("mode") != "ralplan,execute":
         fail(f"-rxl reported mode {fields.get('mode')!r} and model {fields.get('model')!r}")
     env = Env("chain-here")
-    launched("-rx --here", env, ["-rx", "--here", REQUIREMENTS], f"/kein:ralplan {REQUIREMENTS}", "opus", "medium", target="active")
+    launched("-rx --here", env, ["-rx", "--here", REQUIREMENTS], f"/kein-legacy:ralplan {REQUIREMENTS}", "opus", "medium", target="active")
     if header_value(env.repo / REQUIREMENTS, "toss-then") != f"{env.repo} -x --model sonnet:high":
         fail(f"-rx --here wrote toss-then: {header_value(env.repo / REQUIREMENTS, 'toss-then')!r}, expected the caller's checkout")
     if any(call.startswith("worktree") for call in env.calls()):
@@ -512,7 +512,7 @@ def section_then():
     requirements = env.repo / REQUIREMENTS
     # KEIN_STATE_ROOT is unset so the caller's project, not the plan checkout, is what the default run root would be: only a gate that names the plan checkout's own run root passes.
     extra = {"ORCA_TERMINAL_HANDLE": "term_ralplan", "CLAUDE_PROJECT_DIR": str(elsewhere), "KEIN_STATE_ROOT": None}
-    launched("--then", env, [PLAN, "--then", REQUIREMENTS], f"/kein:execute {PLAN} --lead", "sonnet", "medium", target=f"path:{env.repo}", extra=extra)
+    launched("--then", env, [PLAN, "--then", REQUIREMENTS], f"/kein-legacy:execute {PLAN} --lead", "sonnet", "medium", target=f"path:{env.repo}", extra=extra)
     if header_value(env.repo / PLAN, "report-to") != "term_orig":
         fail(f"--then wrote report-to: {header_value(env.repo / PLAN, 'report-to')!r} into the plan, expected the original caller's")
     if header_value(requirements, "toss-then") is not None:
@@ -576,7 +576,7 @@ def section_then():
     env = Env("then-stale-report")
     then_setup(env, lines=[f"toss-then: {env.repo} -x --model sonnet:high"])
     subprocess.run([sys.executable, str(RALPLAN), "header-line", str(env.repo / PLAN), "report-to", "term_stale"], check=True, capture_output=True)
-    launched("--then over requirements with no report-to:", env, [PLAN, "--then", REQUIREMENTS], f"/kein:execute {PLAN}", "sonnet", "high", target=f"path:{env.repo}", extra=extra)
+    launched("--then over requirements with no report-to:", env, [PLAN, "--then", REQUIREMENTS], f"/kein-legacy:execute {PLAN}", "sonnet", "high", target=f"path:{env.repo}", extra=extra)
     if header_value(env.repo / PLAN, "report-to") is not None:
         fail(f"--then left the stale report-to: {header_value(env.repo / PLAN, 'report-to')!r} in the plan")
     env = Env("then-open")
@@ -814,7 +814,7 @@ def section_hint():
     skill = TOSS_SKILL.read_text()
     match = re.search(r'^argument-hint:\s*"(.*)"\s*$', skill.split("\n---", 1)[0], re.MULTILINE)
     if not match:
-        fail("plugin/skills/toss/SKILL.md has no argument-hint in its frontmatter")
+        fail("plugins/kein-legacy/skills/toss/SKILL.md has no argument-hint in its frontmatter")
         return
     result = subprocess.run(["sh", str(TOSS), "--help"], capture_output=True, text=True)
     if result.returncode != 2 or not result.stderr.startswith("usage:"):
@@ -837,7 +837,7 @@ def section_in():
     env = Env("in")
     env.plan_run(PLAN, env.repo / ".agents" / "kein" / "runs" / "ralplan", "p", "completed")
     extra = {"CLAUDE_PROJECT_DIR": str(elsewhere.repo), "KEIN_STATE_ROOT": None, "ORCA_TERMINAL_HANDLE": "term_caller"}
-    launched("-x --in", env, ["-x", "--in", str(env.repo), str(env.repo / PLAN)], f"/kein:execute {PLAN}", "sonnet", "high", target=f"path:{env.repo}", cwd=elsewhere.repo, extra=extra)
+    launched("-x --in", env, ["-x", "--in", str(env.repo), str(env.repo / PLAN)], f"/kein-legacy:execute {PLAN}", "sonnet", "high", target=f"path:{env.repo}", cwd=elsewhere.repo, extra=extra)
     if any(call.startswith("worktree") for call in env.calls()) or any(call.startswith("terminal") for call in env.calls()):
         fail(f"-x --in created a worktree or tidied terminals: {env.calls()}")
     if header_value(env.repo / PLAN, "report-to") != "term_caller":
@@ -911,7 +911,7 @@ def section_report_back():
     helped = subprocess.run(["sh", str(OCS), "help"], cwd=str(env.repo), env={**env.environ(), "PATH": path}, capture_output=True, text=True)
     expect("ocs help", helped, 0, "report-back", stream="stdout")
     if sorted(entry.name for entry in (ROOT / "bin").iterdir()) != ["ocs"]:
-        fail(f"plugin/bin holds {sorted(entry.name for entry in (ROOT / 'bin').iterdir())}, not only ocs")
+        fail(f"plugins/kein-legacy/bin holds {sorted(entry.name for entry in (ROOT / 'bin').iterdir())}, not only ocs")
 
 
 def section_ocs_toss():

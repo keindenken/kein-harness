@@ -664,7 +664,7 @@ def scoped(task, line):
     return f"Intro.\n\n### {task}\n\n{line}"
 
 
-def planned(env, slug, line="- **scope:** `plugin/x/y.py`", kind="approved", commit=True, directory=None, body=None):
+def planned(env, slug, line="- **scope:** `plugins/kein-legacy/x/y.py`", kind="approved", commit=True, directory=None, body=None):
     """A slot on the board over a plan file: with no ralplan run, a live one, an aborted one or an approved one, committed or not."""
     directory = directory or env.plans
     directory.mkdir(parents=True, exist_ok=True)
@@ -761,7 +761,7 @@ def section_toss_approval():
     planned(env, "live", kind="live")
     planned(env, "aborted", kind="aborted")
     changed = planned(env, "changed")
-    write_plan(changed, "Approved", scoped("T1", "- **scope:** `plugin/x/y.py`") + " and then changed")
+    write_plan(changed, "Approved", scoped("T1", "- **scope:** `plugins/kein-legacy/x/y.py`") + " and then changed")
     env.commit(changed)
     dirty = planned(env, "dirty")
     dirty.write_text(dirty.read_text().replace("Approved — reason", "Approved — another reason"))
@@ -801,7 +801,7 @@ def section_toss_approval():
     # An aborted run no lane reviewed does not revoke the approval before it, the same as `ralplan approved` reads it. The abort leaves the plan reading Draft, so the lead sets the Status line back to the one the approval wrote and the plan stands as committed. A run a lane filed on still supersedes.
     replanned = {}
     for slug in ("unreviewed", "reviewed"):
-        line = f"- **scope:** `plugin/{slug}/y.py`"
+        line = f"- **scope:** `plugins/kein-legacy/{slug}/y.py`"
         body = scoped("T1", line)
         plan = replanned[slug] = planned(env, slug, line)
         time.sleep(1.1)
@@ -829,34 +829,34 @@ def section_toss_approval():
 def section_toss_basic():
     env = Env("toss-basic")
     must("start", env.pl("start", "--slug", "sprint"))
-    first = planned(env, "first", "- **scope:** `plugin/x/y.py`")
+    first = planned(env, "first", "- **scope:** `plugins/kein-legacy/x/y.py`")
     head = env.git("rev-parse", "HEAD")
     result = tossed(env, "first")
     record = slot_of(env, "first")["toss"]
     wanted = str(env.wts / "first")
     if result.stdout.strip() != f"first tossed worktree={wanted} handle=term_first":
         fail(f"toss printed {result.stdout.strip()!r}")
-    expected = {"worktree": wanted, "branch": "first", "base_commit": head, "handle": "term_first", "scopes": ["plugin/x/y.py"], "owner_ruling": None, "overlaps": [], "review_sha256": review_hash(first)}
+    expected = {"worktree": wanted, "branch": "first", "base_commit": head, "handle": "term_first", "scopes": ["plugins/kein-legacy/x/y.py"], "owner_ruling": None, "overlaps": [], "review_sha256": review_hash(first)}
     for key, value in expected.items():
         if record[key] != value:
             fail(f"the toss record holds {key}={record[key]!r}, expected {value!r}")
     if [call.split()[0] for call in env.calls()] != ["status", "worktree", "agent"]:
         fail(f"toss made the calls {env.calls()}")
-    if "--worktree id:wt-first" not in env.calls()[-1] or "--prompt /kein:execute .agents/kein/plans/first.md --lead" not in env.calls()[-1]:
+    if "--worktree id:wt-first" not in env.calls()[-1] or "--prompt /kein-legacy:execute .agents/kein/plans/first.md --lead" not in env.calls()[-1]:
         fail(f"toss launched with {env.calls()[-1]!r}")
     if env.tidy_calls() != [f"terminal list --worktree path:{wanted} --json", "terminal close --terminal term_blank --tab", "terminal close --terminal term_named --tab"]:
         fail(f"toss tidied terminals with {env.tidy_calls()}, expected a list and a close of the two blank tabs only")
     expect("toss of a slot already tossed", env.pl("toss", "first"), 2, stderr="already tossed")
 
     # An overlap warns and the toss goes through, with the collision on the board; a ruling is optional, stored on that one toss, and does not carry to the next.
-    planned(env, "second", "- **scope:** `plugin/x/`")
-    planned(env, "third", "- **scope:** `plugin/x/y.py`")
-    result = warned(env, "an overlapping toss with no ruling", "second", "second T1 plugin/x/ meets first plugin/x/y.py", exact=["second T1 plugin/x/ meets first plugin/x/y.py"], partners=["first"])
+    planned(env, "second", "- **scope:** `plugins/kein-legacy/x/`")
+    planned(env, "third", "- **scope:** `plugins/kein-legacy/x/y.py`")
+    result = warned(env, "an overlapping toss with no ruling", "second", "second T1 plugins/kein-legacy/x/ meets first plugins/kein-legacy/x/y.py", exact=["second T1 plugins/kein-legacy/x/ meets first plugins/kein-legacy/x/y.py"], partners=["first"])
     if result.stdout.strip() != f"second tossed worktree={env.wts / 'second'} handle=term_second":
         fail(f"an overlapping toss printed {result.stdout.strip()!r}")
     if slot_of(env, "second")["toss"]["owner_ruling"] is not None:
         fail("a toss with no ruling stored one")
-    warned(env, "an overlapping toss with a ruling", "third", "third T1 plugin/x/y.py meets first plugin/x/y.py", "third T1 plugin/x/y.py meets second plugin/x/", args=("--owner-ruling", "go"))
+    warned(env, "an overlapping toss with a ruling", "third", "third T1 plugins/kein-legacy/x/y.py meets first plugins/kein-legacy/x/y.py", "third T1 plugins/kein-legacy/x/y.py meets second plugins/kein-legacy/x/", args=("--owner-ruling", "go"))
     if slot_of(env, "third")["toss"]["owner_ruling"] != "go":
         fail("the owner's ruling was not stored on its toss")
     if slot_of(env, "second")["toss"]["owner_ruling"] is not None or slot_of(env, "first")["toss"]["overlaps"] != []:
@@ -871,15 +871,15 @@ def section_toss_basic():
 def section_toss_disjoint():
     env = Env("toss-disjoint")
     must("start", env.pl("start", "--slug", "sprint"))
-    planned(env, "first", "- **scope:** `plugin/x/`")
+    planned(env, "first", "- **scope:** `plugins/kein-legacy/x/`")
     # The other reading of a scope line, and a directory that only shares a prefix with another.
-    planned(env, "other", "Scope: `plugin/xy.py`, `plugin/zz.py`.")
+    planned(env, "other", "Scope: `plugins/kein-legacy/xy.py`, `plugins/kein-legacy/zz.py`.")
     planned(env, "whole", "- **scope:** `.`")
     tossed(env, "first")
     tossed(env, "other")
-    if slot_of(env, "other")["toss"]["scopes"] != ["plugin/xy.py", "plugin/zz.py"]:
+    if slot_of(env, "other")["toss"]["scopes"] != ["plugins/kein-legacy/xy.py", "plugins/kein-legacy/zz.py"]:
         fail(f"`Scope: ...` was read as {slot_of(env, 'other')['toss']['scopes']}")
-    warned(env, "a toss scoped to the whole tree", "whole", "whole T1 . meets first plugin/x/", "whole T1 . meets other plugin/xy.py")
+    warned(env, "a toss scoped to the whole tree", "whole", "whole T1 . meets first plugins/kein-legacy/x/", "whole T1 . meets other plugins/kein-legacy/xy.py")
     must("drop the toss scoped to the whole tree", env.pl("drop", "whole", "--reason", "check"))
 
     # Scope lines: the shapes that read and the ones that stop the gate naming their task.
@@ -898,8 +898,8 @@ def section_toss_disjoint():
     refused(env, "an absolute scope entry", "absolute", 3, "absolute path")
     refused(env, "a scope entry with a .. part", "parent", 3, ".. part")
     # A step-4 refusal also prints the overlaps step 5 found, as warnings, so one refusal shows everything about the toss.
-    planned(env, "both", body=scoped("T1", "- **scope:** `plugin/x/z.py`\n- **scope:** `src/*.py`"))
-    refused(env, "a glob beside an overlap", "both", 3, "both T1 scope entry 'src/*.py' has glob characters", "both T1 plugin/x/z.py meets first plugin/x/")
+    planned(env, "both", body=scoped("T1", "- **scope:** `plugins/kein-legacy/x/z.py`\n- **scope:** `src/*.py`"))
+    refused(env, "a glob beside an overlap", "both", 3, "both T1 scope entry 'src/*.py' has glob characters", "both T1 plugins/kein-legacy/x/z.py meets first plugins/kein-legacy/x/")
     refused(env, "a scope line with a glob", "glob", 3, "glob T1 scope entry 'src/*.py' has glob characters")
     refused(env, "a scope line with no backtick span", "prose", 3, "prose T1 scope line names no backtick entry")
     refused(env, "a plan with no scope line", "none", 3, "the plan has no scope line")
@@ -1299,21 +1299,21 @@ def section_toss_hidden():
 def section_toss_flags():
     env = Env("toss-flags")
     must("start", env.pl("start", "--slug", "sprint", "--execute-flags=--fsd"))
-    planned(env, "first", "- **scope:** `plugin/x/y.py`")
+    planned(env, "first", "- **scope:** `plugins/kein-legacy/x/y.py`")
     tossed(env, "first")
     if "--lead --fsd " not in env.calls()[-1]:
         fail(f"a toss on a board with --execute-flags=--fsd launched with {env.calls()[-1]!r}")
     # Flags that name an executor keep the lead out: the prompt carries the board's executor and no --lead.
     env = Env("toss-flags-executor")
     must("start", env.pl("start", "--slug", "sprint", "--execute-flags=--executor codex"))
-    planned(env, "first", "- **scope:** `plugin/x/y.py`")
+    planned(env, "first", "- **scope:** `plugins/kein-legacy/x/y.py`")
     tossed(env, "first")
-    if "--prompt /kein:execute .agents/kein/plans/first.md --executor codex" not in env.calls()[-1] or "--lead" in env.calls()[-1]:
+    if "--prompt /kein-legacy:execute .agents/kein/plans/first.md --executor codex" not in env.calls()[-1] or "--lead" in env.calls()[-1]:
         fail(f"a toss on a board with --execute-flags='--executor codex' launched with {env.calls()[-1]!r}")
     # The same board with the `=` spelling is read as naming an executor too, as toss.sh reads it.
     env = Env("toss-flags-executor-eq")
     must("start", env.pl("start", "--slug", "sprint", "--execute-flags=--executor=codex"))
-    planned(env, "first", "- **scope:** `plugin/x/y.py`")
+    planned(env, "first", "- **scope:** `plugins/kein-legacy/x/y.py`")
     tossed(env, "first")
     if "--executor=codex" not in env.calls()[-1] or "--lead" in env.calls()[-1]:
         fail(f"a toss on a board with --execute-flags='--executor=codex' launched with {env.calls()[-1]!r}")
@@ -1357,8 +1357,8 @@ def section_toss_diverged():
 def section_toss_lock():
     env = Env("toss-lock")
     must("start", env.pl("start", "--slug", "sprint"))
-    planned(env, "first", "- **scope:** `plugin/x/y.py`")
-    planned(env, "second", "- **scope:** `plugin/x/`")
+    planned(env, "first", "- **scope:** `plugins/kein-legacy/x/y.py`")
+    planned(env, "second", "- **scope:** `plugins/kein-legacy/x/`")
     # Each toss spends a second in `worktree create`, so without a lock both would pass the gate before either records.
     extra = {"ORCA_STUB_DELAY": "1.5"}
     children = [subprocess.Popen([sys.executable, str(PARALPLAN), "toss", slug], cwd=str(env.repo), env=env.environ(extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for slug in ("first", "second")]

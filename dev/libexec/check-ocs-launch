@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #: Check what `ocs ask` and `ocs team` would launch for each tier, and that `ocs team --worktree new` refuses an untrusted project before creating a worktree, under stub `codex`, `orca` and `agy`. No model is called.
 #
-# The expected models and efforts are read by sourcing the tier source (`plugin/libexec/lib/tiers.sh`), so this tests that both scripts take their values from it and never compares prose with code.
+# The expected models and efforts are read by sourcing the tier source (`plugins/kein-legacy/libexec/lib/tiers.sh`), so this tests that both scripts take their values from it and never compares prose with code.
 # After check-cleanroom's pattern: a stub `codex` records its arguments, and nothing here needs the real CLIs, a network or a running Orca.
 set -u
 : "${KEIN_ROOT:?}"

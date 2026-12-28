@@ -19,7 +19,7 @@ Create the file and write the rule as plain text. A worker layer applies from th
 
 Besides `<role>.md` you can add files named `<role>.*.md`, such as `lead.rust.md`; either kind is optional and one can exist without the other. In each directory `<role>.md`, when it exists, comes first and the others follow in byte order of their names, so `lead.a.md` arrives before `lead.b.md`; the user-wide directory still comes before the project's. The reader treats a file ending in `.local.md` like any other. The ending is only a convention for a file that is yours alone, so add `.agents/kein/prompts/*.local.md` to the project's `.gitignore` to keep such files out of the repository.
 
-A layer file may start with a frontmatter block: a line that is exactly `---`, then `key: value` lines (blank lines are fine), then another `---`. The block is removed before the file is handed in. The only known key is `disable-in-toss`, which takes `true` or `false`; in a session `/kein:toss` started, and in that session's subagents, a layer marked `disable-in-toss: true` is not handed in: the comment `<!-- kein lead layer skipped in tossed session: <path> -->` (`worker` for a subagent) stands in its place, so the transcript shows that the harness recognised the session. The session is recognised from small records that `toss.sh` and the hook keep in the launched checkout under `.agents/kein/runs/toss/`. Resuming a tossed session keeps it counted as tossed, and so does clearing or compacting it in the Orca pane that launched it. Each tossed session leaves one small alias file there; delete only the aliases of sessions that have ended, since deleting a live session's alias costs its recognition when it is resumed in another pane and its subagents' recognition after a `/clear` or compaction. Workers that `ocs ask` and `ocs team` start never skip a layer. A file with a key the harness does not know, a line that is not `key: value`, a repeated key, a value the key refuses, or a block that never closes is skipped on its own, with a notice naming the file: in the session's system message for a Claude session, on stderr for `ocs ask` and `ocs team`. Every other layer still arrives, so a typo in one file never turns a rule on in every session or costs the core.
+A layer file may start with a frontmatter block: a line that is exactly `---`, then `key: value` lines (blank lines are fine), then another `---`. The block is removed before the file is handed in. The only known key is `disable-in-toss`, which takes `true` or `false`; in a session `/kein-legacy:toss` started, and in that session's subagents, a layer marked `disable-in-toss: true` is not handed in: the comment `<!-- kein lead layer skipped in tossed session: <path> -->` (`worker` for a subagent) stands in its place, so the transcript shows that the harness recognised the session. The session is recognised from small records that `toss.sh` and the hook keep in the launched checkout under `.agents/kein/runs/toss/`. Resuming a tossed session keeps it counted as tossed, and so does clearing or compacting it in the Orca pane that launched it. Each tossed session leaves one small alias file there; delete only the aliases of sessions that have ended, since deleting a live session's alias costs its recognition when it is resumed in another pane and its subagents' recognition after a `/clear` or compaction. Workers that `ocs ask` and `ocs team` start never skip a layer. A file with a key the harness does not know, a line that is not `key: value`, a repeated key, a value the key refuses, or a block that never closes is skipped on its own, with a notice naming the file: in the session's system message for a Claude session, on stderr for `ocs ask` and `ocs team`. Every other layer still arrives, so a typo in one file never turns a rule on in every session or costs the core.
 
 Do not put personal rules into the plugin's own `prompts/` directory: that is the base prompt that ships with the plugin.
 
@@ -27,7 +27,7 @@ Write these files without Claude-specific wording, particularly the worker file.
 
 These layers apply to interactive sessions and their subagents only. A headless `claude -p` run gets none of them.
 
-To see which prompt is in effect, or to ask where a rule belongs, run `/kein:guide prompts`. To check whether a rule, proposed or already written, should exist at all, run `/kein:deliberate "<rule>"`; it takes rules one by one.
+To see which prompt is in effect, or to ask where a rule belongs, run `/kein-legacy:guide prompts`. To check whether a rule, proposed or already written, should exist at all, run `/kein-legacy:deliberate "<rule>"`; it takes rules one by one.
 
 To replace a role's core file with your own, or to turn a role's prompts off entirely:
 
@@ -42,14 +42,14 @@ To replace a role's core file with your own, or to turn a role's prompts off ent
 The harness is designed to be off by default and enabled in each project that wants it. Add this to the project's `.claude/settings.json`, or to `.claude/settings.local.json` if only you should have it:
 
 ```json
-{ "enabledPlugins": { "kein@kein": true } }
+{ "enabledPlugins": { "kein-legacy@kein": true } }
 ```
 
-For a symlinked development install the id is `kein@skills-dir`. [Getting started](../getting-started.md#enable-it-per-project) explains the user-level setting that turns it off everywhere else and why that default is used.
+For a symlinked development install the id is `kein-legacy@skills-dir`. [Getting started](../getting-started.md#enable-it-per-project) explains the user-level setting that turns it off everywhere else and why that default is used.
 
 ## Coexisting with oh-my-claudecode
 
-oh-my-claudecode (omc) defines agents with the same names as this harness, such as `executor`. Plugin namespacing separates `kein:executor` from `oh-my-claudecode:executor`, but prose that drives delegation is not namespaced. A repository instruction that says "route code to `executor`" is ambiguous while both plugins are enabled.
+oh-my-claudecode (omc) defines agents with the same names as this harness, such as `executor`. Plugin namespacing separates `kein-legacy:executor` from `oh-my-claudecode:executor`, but prose that drives delegation is not namespaced. A repository instruction that says "route code to `executor`" is ambiguous while both plugins are enabled.
 
 So keep them apart per project. In each project, enable one of them in that project's `.claude/settings.json` and leave the other off, rather than relying on the namespace.
 
@@ -58,14 +58,14 @@ So keep them apart per project. In each project, enable one of them in that proj
 The HUD segments are `model`, `project`, `git`, `ctx`, `5h` and `wk`. Re-run `apply` for the hud step with the list you want; nothing else is touched:
 
 ```
-/kein:onboard apply --step hud --hud-segments model,project,ctx
+/kein-legacy:onboard apply --step hud --hud-segments model,project,ctx
 ```
 
-Your choice is stored in `~/.claude/kein/hud.json` (under `CLAUDE_CONFIG_DIR` if you set it). `/kein:onboard status` prints the current choice. The order of segments is fixed and the list only selects. `git` is shown beside `project`, or alone when `project` is off. Without a `hud.json`, every segment shows. To take the HUD out, run `/kein:onboard remove --step hud`. See [Getting started](../getting-started.md#onboard-the-machine) for the steps.
+Your choice is stored in `~/.claude/kein/hud.json` (under `CLAUDE_CONFIG_DIR` if you set it). `/kein-legacy:onboard status` prints the current choice. The order of segments is fixed and the list only selects. `git` is shown beside `project`, or alone when `project` is off. Without a `hud.json`, every segment shows. To take the HUD out, run `/kein-legacy:onboard remove --step hud`. See [Getting started](../getting-started.md#onboard-the-machine) for the steps.
 
 ## Turning off the fsd hooks
 
-`/kein:fsd` arms hooks while it runs. They catch a stage transition that was announced but not taken and keep a turn from ending while that transition is owed. If one misfires, create an empty file:
+`/kein-legacy:fsd` arms hooks while it runs. They catch a stage transition that was announced but not taken and keep a turn from ending while that transition is owed. If one misfires, create an empty file:
 
 ```sh
 mkdir -p "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd" && touch "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/kein/fsd/hooks-off"
