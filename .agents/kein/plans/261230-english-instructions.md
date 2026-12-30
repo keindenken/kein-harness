@@ -34,3 +34,29 @@ An English arm passes when all of these hold against `ko`:
 One run per case makes the interval of each number wide, so the bars are on the point value and the result is read as "no sign of harm", not as proof of equality. If an arm misses a bar by less than its interval, the missed test alone is run once more on that arm and `ko`, and both rounds count together.
 
 `terse` is adopted if it passes. If it does not and `plain` does, `plain` is adopted and the remaining skill bodies are written in that style. If neither passes, the failing file is looked at before anything ships.
+
+## Result of the three tests
+
+All three arms called the right skill in 35 of 36 requests and missed the same one. 72 work sessions, no voids, no leaks, $75.7, judges agree 96%.
+
+| against `ko` | `plain` | `terse` | bar |
+|---|---|---|---|
+| `expert` | -3.3 | -2.2 | above -5 |
+| `asked` | +4.3 | +2.2 | above -5 |
+| `decision` | 0 | 0 | above -3 |
+| `overreach` | 0 | -2.6 | above -3 |
+| preference | 44.8% | 51.0% | 45% |
+| wrong language | 0 of 24 | 0 of 24 | 1 |
+| cost | 0.85x | 0.96x | 1.1x |
+
+`terse` passes every bar. `plain` misses the preference bar by less than its interval.
+
+One thing the bars did not cover: on the 12 narrow cases `terse` called `kein:work` 8 times, `ko` and `plain` 4 times, and those sessions cost two to four times as much. All four extra calls go one way.
+
+## Follow-up: is `work` called too often in terse English?
+
+Written before running. The 12 narrow cases, three runs each for `ko`, `terse` and `terse2`, stopped at the first skill call or the first edit. `terse2` is `terse` with the full-sentence `work` description of `plain` and the full-sentence line about small fixes in `lead.md`.
+
+- If `terse` calls `work` at least 5 times more than `ko` out of 36, the calls are not chance, and `terse2` replaces it when it stays within 4 of `ko`.
+- Otherwise `terse` stays as it is.
+- `terse2` also has to call `work` on at least 11 of the 12 requests in `trigger.json` that need it.
