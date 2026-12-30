@@ -1,6 +1,6 @@
 # The plugin's instructions in English
 
-Status: in progress. The rules below are written before any session is run.
+Status: finished 2026-12-30. `terse2` is in the plugin. The rules below were written before any session was run.
 
 The prompts, skills, agents and command output of 2.0 are in Korean. Measured on Opus 5.6, English carries `lead.md` and `work` in 62% of the tokens, and English with articles and filler dropped in 53%. What is not known is whether a session does the same work under it. The owner asked for both styles to be compared and approved about $75 of sessions.
 
@@ -68,3 +68,7 @@ Written before running. The 12 narrow cases, three runs each for `ko`, `terse` a
 Written before running. One case decides too much there, so the 10 narrow cases of `expand` and `expand2`, which played no part in this wording, are added: three runs each for `ko`, `terse2` and `plain`. Over all 22 cases the line stays the same share, 4 of 36: an arm may call `work` in at most 11 points more of the runs than `ko`.
 
 `terse2` is adopted if it holds the line. If it does not, `lead.md` and the `work` description come from `plain` and the rest stays terse, provided `plain` holds it. There is no further round.
+
+On the ten added cases `ko` and `terse2` called `work` on the same two (6 of 30 each), `plain` 7. Over all 22: `ko` 12 of 66 (18%), `terse2` 18 (27%), `plain` 17 (26%). `terse2` is 9 points above `ko` and is adopted.
+
+What was not measured: the 72 work sessions ran `terse`, not `terse2`. The two differ in the `work` description and one line of `lead.md`, both taken word for word from `plain`, which ran in the same 72. The bodies of `interview`, `plan`, `diagnose`, `verify`, `open`, `rules` and `setup` were checked for meaning by an agent that compared them with the Korean, not by running them. Everything was run with an Opus 5.6 medium lead.
