@@ -1,49 +1,49 @@
 ---
 name: verify
-description: 앱을 실제로 띄워 사용자처럼 조작하고 증거를 남기는 방법을 그 저장소의 스킬 `verify-<앱>`으로 만들거나, 낡은 것을 고친다. 사용자가 이런 스킬을 만들거나 고쳐 달라고 할 때, 만들자는 제안에 동의했을 때 사용한다. 지금 변경을 확인하는 일에는 사용하지 않는다.
-argument-hint: "[앱 이름]"
+description: Creates a repository skill `verify-<app>` that says how to run the app, use it as a user would and keep evidence, or fixes one that is out of date. Use when the user asks to create or fix such a skill, or agrees to a suggestion to make one. Not for checking the current change.
+argument-hint: "[app name]"
 ---
 
-# 앱을 확인하는 스킬 만들기
+# Make a skill that checks the app
 
-`.claude/skills/verify-<앱>/`을 만든다. 읽는 쪽은 작업 도중에 이 앱을 처음 보는 에이전트다. 매번 실행 방법을 알아내는 시간과, 화면을 보지 않고 끝냈다고 말하는 일을 줄이는 것이 목적이다.
+Create `.claude/skills/verify-<app>/`. Its reader is an agent in the middle of other work, seeing this app for the first time. It should save working out how to run the app every time, and stop agents calling work done without looking at the screen.
 
-이미 있으면 새로 만들지 않는다. 적힌 대로 실행해 보고 틀린 곳만 고친다.
+If one exists, don't create another. Run it as written and fix only what is wrong.
 
-## 1. 알아내기
+## 1. Find out
 
-이미 있는 E2E 테스트나 실행 스크립트가 있으면 그것을 사용한다. 다음은 자주 틀리는 곳이다.
+Use existing E2E tests or run scripts if there are any. These often go wrong:
 
-- **준비됐다는 신호:** 상태 확인 주소는 앱이 요청을 처리할 수 있기 전에도 성공할 수 있다. 실제 기능 하나가 응답하는 것으로 판단한다.
-- **격리:** 사용자가 띄워 둔 앱과 데이터를 건드리지 않는다. 다른 포트와 빈 데이터 폴더를 사용한다. 두 개를 동시에 띄울 수 없는 앱이면 그렇게 적고, 이미 실행 중이면 앱을 끄지 말고 확인을 중단해 사용자에게 알리게 한다.
-- **입구:** 같은 기능도 화면, API, 명령에서 다르게 동작할 수 있다. 사용자가 실제로 사용하는 입구로 확인하고, 다른 점이 있으면 적는다.
-- **밖에 남는 것:** 임시 폴더나 홈 폴더에 쓰는 파일, 계속 실행되는 프로세스, 열린 포트. 정리하는 방법에 넣는다.
-- **로그인과 시드 데이터:** 비밀 값은 적지 않고 어느 환경변수에서 읽는지 적는다.
+- **Ready signal:** a health check can succeed before the app can serve requests. Judge by one real feature responding.
+- **Isolation:** don't touch the app or data the user has running. Use another port and an empty data folder. If two copies can't run at once, write that, and have the reader stop checking and tell the user when it's already running, not shut it down.
+- **Entrance:** a feature can behave differently through screen, API and command. Check through the one users really use, and write any differences.
+- **What it leaves outside:** files in temporary or home folders, processes still running, open ports. Include them in the cleanup.
+- **Login and seed data:** no secrets; write which environment variable they're read from.
 
-앱이 뜨지 않으면 실행 명령과 준비 과정은 바로잡되 앱의 코드는 고치지 않는다. 그래도 뜨지 않으면 무엇이 실패했는지 보고하고 멈춘다.
+If the app won't start, correct the run command and preparation, but not the app's code. If it still won't start, report what failed and stop.
 
-## 2. 작성하기
+## 2. Write
 
-`SKILL.md`에는 그대로 실행할 수 있는 명령을 적는다.
+`SKILL.md` holds commands that run as written.
 
-- **띄우기:** 명령, 준비됐다는 신호, 걸리는 시간
-- **조작하기:** 도구와, 기능마다 사용자의 행동과 보여야 하는 결과. 자주 확인할 기능 서너 개로 시작한다
-- **증거:** 스크린샷이나 출력을 저장할 곳. git이 무시하는 폴더를 사용하고, 없으면 임시 폴더를 사용한다
-- **정리:** 자신이 띄운 것만 끄는 명령
-- **함정:** 실제로 겪은 것만 적는다
+- **Start:** command, ready signal, time it takes
+- **Use:** the tool, and for each feature what the user does and what should appear. Start with the three or four features checked most often
+- **Evidence:** where to save screenshots or output. A folder git ignores, or a temporary folder if there is none
+- **Clean up:** commands that stop only what it started
+- **Pitfalls:** only ones that really happened
 
-명령이 길거나 순서가 중요하면 `scripts/`에 스크립트로 둔다. `description`에는 언제 사용하는지를 적는다. 예: "이 저장소의 화면이나 API 동작이 바뀌었을 때, 끝냈다고 말하기 전에 사용한다."
+Long commands, or ones where order matters: put them in a script under `scripts/`. `description` says when to use it, e.g. "Use when a screen or API behaviour in this repository changed, before saying it's done."
 
-기능 목록이 길어지면 `features/<기능>.md`로 나눈다. 실행해 보지 않은 기능은 그렇게 표시한다.
+If the feature list grows long, split it into `features/<feature>.md`. Mark features you haven't run.
 
-## 3. 증명하기
+## 3. Prove it
 
-작성한 것은 실행해 보기 전까지 초안이다.
+What you wrote is a draft until it has been run.
 
-1. 새 에이전트에게 스킬의 경로와 확인할 기능 하나만 주고 끝까지 실행하게 한다. 이 대화를 모르는 에이전트가 해낼 수 있어야 한다.
-2. 에이전트가 막히거나 추측한 곳을 고치고, 고친 부분을 다시 실행한다.
-3. 증거 파일을 직접 열어 말한 결과가 실제로 있는지 확인한다.
-4. **실패를 잡는지 확인한다.** 임시 복사본에서 그 기능을 일부러 망가뜨리고 같은 방법으로 실행해 실패하는 것을 본다. 통과하면 확인 방법이 틀린 것이다.
-5. 프로세스와 임시 파일이 남지 않았는지, 사용자의 앱과 데이터가 그대로인지 확인한다.
+1. Give a new agent only the skill's path and one feature to check, and have it run to the end. An agent that doesn't know this conversation must manage it.
+2. Fix where it got stuck or guessed, and run the fixed parts again.
+3. Open the evidence files yourself and see that the claimed result is really there.
+4. **Check that it catches a failure.** In a temporary copy, break the feature on purpose, run the same way and see it fail. If it passes, the check is wrong.
+5. Check that no processes or temporary files remain and that the user's app and data are untouched.
 
-증명한 기능, 아직 실행하지 않은 기능, 확인할 수 없는 것과 이유를 보고한다.
+Report features proven, features not yet run, and what can't be checked, with reasons.

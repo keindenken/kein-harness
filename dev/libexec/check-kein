@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-#: 2.0(plugins/kein)의 kein 명령과 훅을 임시 저장소에서 실행하고, 글과 코드의 분량을 출력한다.
-"""막아야 할 상황이 막히는지와 정상 상황이 막히지 않는지를 함께 확인한다. 케이스는 서로 독립된 임시 저장소에서 동시에 실행한다."""
+#: Run the kein command and hooks of 2.0 (plugins/kein) in temporary repositories, and print the size of prose and code.
+"""Check both that what must be refused is refused and that normal work is not. Cases run concurrently, each in its own temporary repository."""
 import json, os, re, subprocess, sys, tempfile, time, traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -15,14 +15,14 @@ here = pathlib.Path(__file__).parent; me = pathlib.Path(__file__).name; args = s
 with open(here / "calls.jsonl", "a") as log: log.write(json.dumps([me, *args]) + "\\n")
 if me == "claude": print((here / "agents.json").read_text()); sys.exit()
 fail = here / "fail"
-if fail.exists() and fail.read_text() in " ".join(args): print(json.dumps({"ok": False, "error": {"message": "안 됨"}})); sys.exit(1)
+if fail.exists() and fail.read_text() in " ".join(args): print(json.dumps({"ok": False, "error": {"message": "no"}})); sys.exit(1)
 if args[:2] == ["worktree", "ps"]: print(json.dumps({"ok": True, "result": {"worktrees": [{"path": (here / "seen").read_text() if (here / "seen").exists() else "/x", "isActive": True}]}}))
 elif args[0] == "worktree":
     path = here.parent / "made"; subprocess.run(["git", "worktree", "add", "-q", str(path), "-b", args[args.index("--branch") + 1]], check=True); print(json.dumps({"ok": True, "result": {"worktree": {"path": str(path)}}}))
 elif args[:2] == ["terminal", "list"] and "--include-visual-layouts" in args: print(json.dumps({"ok": True, "result": {"visualLayouts": [{"root": {"activeTabId": "tab-1"}}]}}))
 elif args[:2] == ["terminal", "list"]: print((here / "tabs.json").read_text())
 else:
-    if args[:2] == ["terminal", "close"] and (here / "agents.json").read_text().startswith("[{") and "--tab" not in args:  # 탭을 닫으면 그 안의 세션이 끝난다
+    if args[:2] == ["terminal", "close"] and (here / "agents.json").read_text().startswith("[{") and "--tab" not in args:  # closing a tab ends the session in it
         for a in json.loads((here / "agents.json").read_text()):
             if "pid" in a: os.kill(a["pid"], signal.SIGKILL)
         (here / "agents.json").write_text("[]")
@@ -42,24 +42,24 @@ class Repo:
 
     def kein(self, *args, stdin="", fails=False, cwd=None):
         done = subprocess.run([sys.executable, str(ROOT / "bin/kein"), *args], cwd=cwd or self.path, env={**ENV, **self.env}, input=stdin, capture_output=True, text=True)
-        assert bool(done.returncode) == fails, f"kein {' '.join(args)}: 종료 코드 {done.returncode}\n{done.stdout}{done.stderr}"
+        assert bool(done.returncode) == fails, f"kein {' '.join(args)}: exit code {done.returncode}\n{done.stdout}{done.stderr}"
         assert "Traceback" not in done.stderr, done.stderr
         return done.stdout + done.stderr
 
     def start(self, name="w", *more):
-        out = self.kein("start", name, "--goal", "목표 문장", "--done", "기준 하나", *more); (self.path / "src/changed.txt").write_text("1")  # 리뷰할 변경
+        out = self.kein("start", name, "--goal", "목표 문장", "--done", "기준 하나", *more); (self.path / "src/changed.txt").write_text("1")  # a change to review
         return out
 
     def team(self):
-        """역할 두 개와 가짜 orca, claude."""
+        """Two roles, and fake orca and claude."""
         self.home, self.fake = self.path.parent / "home", self.path.parent / "fake"
         for folder in (self.fake, self.home / ".claude/skills/aws-cdk", self.home / ".claude/skills/aws-iam", self.path / ".agents/kein/roles", self.path / "apps/web", self.path / ".claude"): folder.mkdir(parents=True)
-        (self.path / "apps/web/page.txt").write_text("1")  # git은 빈 폴더를 새 작업 트리에 만들지 않는다
+        (self.path / "apps/web/page.txt").write_text("1")  # git does not create empty folders in a new worktree
         for name in ("aws-cdk", "aws-iam"): (self.home / f".claude/skills/{name}/SKILL.md").write_text("x")
         for name in ("orca", "claude"): (self.fake / name).write_text(FAKE); (self.fake / name).chmod(0o755)
         (self.fake / "agents.json").write_text(json.dumps([{"sessionId": "lead-1", "name": "대장", "status": "busy"}]))
-        (self.path / ".agents/kein/roles/design.md").write_text("---\ndescription: 시안\ncwd: apps/web\nwrite: apps/*/proto, docs\nmcp: figma\nskills: aws-c*\nmodel: opus\n---\n\n테스트하지 않는다.\n")
-        (self.path / ".agents/kein/roles/develop.md").write_text("---\ndescription: 구현\nworktree: yes\n---\n테스트한다.\n")
+        (self.path / ".agents/kein/roles/design.md").write_text("---\ndescription: mockups\ncwd: apps/web\nwrite: apps/*/proto, docs\nmcp: figma\nskills: aws-c*\nmodel: opus\n---\n\nNever run tests.\n")
+        (self.path / ".agents/kein/roles/develop.md").write_text("---\ndescription: build\nworktree: yes\n---\nRun tests.\n")
         (self.path / ".agents/kein/mcp.json").write_text(json.dumps({"mcpServers": {"figma": {"command": "f"}, "supabase": {"command": "s"}}}))
         (self.path / ".claude/settings.json").write_text(json.dumps({"permissions": {"deny": ["Bash(bad *)"]}, "env": {"A": "1"}})); self.sh("git add -A && git commit -qm team")
         self.env = {"PATH": f"{self.fake}:{ENV['PATH']}", "HOME": str(self.home), "CLAUDE_CODE_SESSION_ID": "lead-1", "ORCA_TERMINAL_HANDLE": "term_lead"}
@@ -81,11 +81,11 @@ class Repo:
         return json.loads(out).get("hookSpecificOutput", {}).get("additionalContext", "") if out else None
 
     def talked(self, session):
-        """이 세션의 대화가 저장된 것으로 만든다."""
+        """Make this session's conversation a saved one."""
         (self.home / ".claude/projects/p").mkdir(parents=True, exist_ok=True); (self.home / f".claude/projects/p/{session}.jsonl").write_text("{}")
 
     def running(self, session, status):
-        """실제 프로세스를 가진 세션. 좀비가 남지 않게 손자로 만든다."""
+        """A session with a real process, made a grandchild so no zombie remains."""
         pid = int(subprocess.run("sleep 60 >/dev/null 2>&1 & echo $!", shell=True, capture_output=True, text=True).stdout)
         (self.fake / "agents.json").write_text(json.dumps([{"sessionId": session, "name": "a", "status": status, "pid": pid}])); return pid
 
@@ -111,29 +111,29 @@ class Repo:
 def red_check_blocks_review(r):
     r.start(); r.kein("check", "--", "test -f src/new.txt", fails=True)
     assert "test -f src/new.txt" in r.kein("review", fails=True) and r.refusals() == ["red"]
-    r.kein("check", "--", "true")                      # 다른 명령의 통과는 실패를 지우지 않는다
+    r.kein("check", "--", "true")                      # another command's pass does not clear a failure
     r.kein("review", fails=True)
     (r.path / "src/new.txt").write_text("x"); r.kein("check", "--", "test -f src/new.txt")
     assert "kein file 1" in r.kein("review")
 
 
 def red_check_can_be_set_aside(r):
-    r.start(); r.kein("check", "--", "false", fails=True); r.kein("check", "--set-aside", "원래 실패함", "--", "false")
-    r.kein("review"); assert "제외: false — 원래 실패함" in r.kein("status")
-    r.kein("check", "--", "false", fails=True); r.kein("review", fails=True)  # 다시 실행해 실패하면 다시 막는다
+    r.start(); r.kein("check", "--", "false", fails=True); r.kein("check", "--set-aside", "failed already", "--", "false")
+    r.kein("review"); assert "set aside: false — failed already" in r.kein("status")
+    r.kein("check", "--", "false", fails=True); r.kein("review", fails=True)  # failing again on a rerun blocks again
 
 
 def unfiled_reviewer_is_not_a_pass(r):
-    r.start(); assert "리뷰하지 않음" in r.kein("status")
-    r.kein("review"); assert "제출되지 않음" in r.kein("status")
-    r.kein("review"); r.kein("file", "2", stdin="[]")     # 죽은 리뷰어를 새 리뷰로 대체
-    out = r.kein("status"); assert "1회 제출됨" in out and "리뷰하지 않음" not in out
+    r.start(); assert "not reviewed" in r.kein("status")
+    r.kein("review"); assert "not submitted" in r.kein("status")
+    r.kein("review"); r.kein("file", "2", stdin="[]")     # a new review replaces a dead reviewer
+    out = r.kein("status"); assert "reviews submitted: 1" in out and "not reviewed" not in out
     r.kein("file", "9", stdin="[]", fails=True)
 
 
 def overlapping_tasks(r):
     r.start(); r.kein("task", "open", "one", "--paths", "src/a", "README.md")
-    r.kein("task", "open", "two", "--paths", "src/ab", "README.md")            # 이름만 비슷한 경로와 문서는 겹치지 않는다
+    r.kein("task", "open", "two", "--paths", "src/ab", "README.md")            # similar names and documents do not overlap
     r.kein("task", "open", "three", "--paths", "src/a/deep.ts", fails=True)
     r.kein("task", "open", "four", "--by", "lead", "--paths", "./src/", fails=True); assert r.refusals() == ["overlap"] * 2
     r.kein("task", "done", "one"); r.kein("task", "open", "three", "--paths", "src/a/deep.ts")
@@ -145,18 +145,18 @@ def findings_are_normalised_and_settled(r):
     r.start(); r.kein("review")
     r.kein("file", "1", stdin='```json\n{"findings": [{"title": "가", "severity": "CRITICAL", "file": "src/a.txt"}, "나", {"claim": "다", "severity": "nit"}]}\n```\n')
     out = r.kein("status")
-    for line in ("1.1 [차단] 가 (src/a.txt) → 처리하지 않음", "1.2 [주요] 나", "1.3 [경미] 다"): assert line in out, out
-    r.kein("settle", "1.1", "fixed", "막음"); assert "이유" in r.kein("settle", "1.2", "dismissed", fails=True); r.kein("settle", "1.2", "dismissed", "사실이 아님"); r.kein("settle", "1.9", "fixed", fails=True)
-    out = r.kein("status"); assert "수정: 막음" in out and "기각: 사실이 아님" in out
-    r.kein("file", "1", stdin="괜찮아 보입니다", fails=True); assert r.refusals() == ["format"]
+    for line in ("1.1 [blocking] 가 (src/a.txt) → not settled", "1.2 [major] 나", "1.3 [minor] 다"): assert line in out, out
+    r.kein("settle", "1.1", "fixed", "blocked it"); assert "reason" in r.kein("settle", "1.2", "dismissed", fails=True); r.kein("settle", "1.2", "dismissed", "not true"); r.kein("settle", "1.9", "fixed", fails=True)
+    out = r.kein("status"); assert "fixed: blocked it" in out and "dismissed: not true" in out
+    r.kein("file", "1", stdin="Looks fine to me", fails=True); assert r.refusals() == ["format"]
 
 
 def changes_after_check_and_review_show(r):
     r.start(); r.kein("check", "--", "true"); r.kein("review"); r.kein("file", "1", stdin="[]")
     (r.path / "docs/x.txt").write_text("x"); (r.path / "NOTE.md").write_text("x"); r.sh("git add -A && git commit -qm docs")
-    (r.path / "docs/설명.txt").write_text("x"); out = r.kein("status"); assert out.count("이후 문서 파일 3개가 바뀜") == 2 and "코드 파일" not in out, out
-    (r.path / "src/a.txt").write_text("2"); assert r.kein("status").count("코드 파일 1개, 문서 파일 3개가 바뀜") == 2
-    assert "통과: true" in (out := r.kein("review")) and "코드 파일 1개" in out  # 리뷰어에게도 알린다
+    (r.path / "docs/설명.txt").write_text("x"); out = r.kein("status"); assert out.count("changed since: document files: 3") == 2 and "code files" not in out, out
+    (r.path / "src/a.txt").write_text("2"); assert r.kein("status").count("changed since: code files: 1, document files: 3") == 2
+    assert "passed: true" in (out := r.kein("review")) and "code files: 1" in out  # the reviewer is told too
 
 
 def a_pipe_does_not_hide_a_failure(r):
@@ -165,8 +165,8 @@ def a_pipe_does_not_hide_a_failure(r):
 
 def an_unfinished_check_replaces_an_older_pass(r):
     r.start(); r.kein("check", "--", "test ! -f /dev/null/x"); log = r.path / ".git/kein/w.jsonl"
-    r.kein("check", "--", "kill -9 $PPID", fails=True)    # kein이 도중에 죽는다
-    assert "끝나지 않음: kill" in r.kein("status"), log.read_text()
+    r.kein("check", "--", "kill -9 $PPID", fails=True)    # kein dies midway
+    assert "not finished: kill" in r.kein("status"), log.read_text()
     r.kein("review", fails=True)
 
 
@@ -174,13 +174,13 @@ def an_edit_in_the_same_second_is_seen(r):
     for n in range(2):
         (r.path / "src/a.txt").write_text(f"{n}x"); r.sh("git add -A && git commit -qm x"); (r.path / "src/a.txt").write_text(f"{n}y")
         if n == 0: r.start()
-        time.sleep(1.1)                                 # 같은 초에 확인하면 git이 스스로 다시 읽어 문제가 드러나지 않는다
+        time.sleep(1.1)                                 # checked within the same second, git rereads by itself and the problem does not show
         tree = re.search(r"git diff \w+ (\w+)", r.kein("review")).group(1); assert r.sh(f"git show {tree}:src/a.txt") == f"{n}y"
 
 
 def pruned_trees_do_not_break_status(r):
     r.start(); (r.path / "src/a.txt").write_text("gone"); r.kein("check", "--", "true"); (r.path / "src/a.txt").write_text("2"); r.sh("git prune --expire=now")
-    assert "비교할 수 없음" in r.kein("status")
+    assert "cannot compare" in r.kein("status")
 
 
 def packet_covers_uncommitted_and_new_files(r):
@@ -188,7 +188,7 @@ def packet_covers_uncommitted_and_new_files(r):
     before = r.sh("git status --porcelain"); out = r.kein("review")
     base, tree = re.search(r"git diff (\w+) (\w+)", out).groups(); names = r.sh(f"git diff --name-only {base} {tree}")
     assert names.split() == ["src/a.txt", "src/changed.txt", "src/n.txt"] and "로그인 동작" in out and "#7" in out
-    assert r.sh("git status --porcelain") == before     # 실제 인덱스는 바뀌지 않는다
+    assert r.sh("git status --porcelain") == before     # the real index is unchanged
 
 
 def base_follows_the_target_branch(r):
@@ -202,22 +202,22 @@ def record_outlives_its_worktree(r):
     tree = r.path.parent / "wt"; r.sh(f"git worktree add -q {tree} -b feat"); r.start("main-work")
     r.kein("start", "wt-work", "--goal", "g", cwd=tree); r.kein("check", "--", "true", cwd=tree)
     assert "wt-work" in r.kein("status", cwd=tree) and "main-work" in r.kein("status")
-    assert "주의" not in r.kein("status", cwd=tree) and "주의" in r.kein("check", "--run", "wt-work", "--", "true") and str(tree) in r.kein("status", "--run", "wt-work")
+    assert "Warning" not in r.kein("status", cwd=tree) and "Warning" in r.kein("check", "--run", "wt-work", "--", "true") and str(tree) in r.kein("status", "--run", "wt-work")
     lost = r.path.parent / "wt2"; r.sh(f"git worktree add -q {lost} -b lost"); assert f"wt-work: cd {tree}" in r.kein("status", cwd=lost)
     assert r.sh("git status --porcelain", cwd=tree) == ""; r.sh(f"git worktree remove {tree}")
-    assert "통과: true" in r.kein("status", "--run", "wt-work")
+    assert "passed: true" in r.kein("status", "--run", "wt-work")
 
 
 def misuse_is_explained(r):
-    assert "kein start" in r.kein("status") and "없다" in r.kein("status", "--run", "오타", fails=True); r.start(); r.start_again = r.kein("start", "w", "--goal", "g", fails=True)
-    r.kein("start", "../x", "--goal", "g", fails=True); r.kein("check", fails=True); r.kein("start", "y", "--goal", "g", "--base", "없는브랜치", fails=True)
+    assert "kein start" in r.kein("status") and "No task named" in r.kein("status", "--run", "typo", fails=True); r.start(); r.start_again = r.kein("start", "w", "--goal", "g", fails=True)
+    r.kein("start", "../x", "--goal", "g", fails=True); r.kein("check", fails=True); r.kein("start", "y", "--goal", "g", "--base", "no-such-branch", fails=True)
     (r.path / "src/deep").mkdir(); r.kein("check", "--", "test", "-f", "../a.txt", cwd=r.path / "src/deep"); assert "(src/deep)" in r.kein("status")
 
 
 def guard_refuses_a_worker(r):
     for c in ("git stash", "git status && git stash pop", "cd src; git checkout -- .", "git -C src reset --hard", "FOO=1 git commit -qam x", "git push\n", "bash -c 'git clean -fd'",
               "ls\ngit restore .", "(git switch main)", "git -c a=b rebase main", "if true; then git merge x; fi", "# don't\ngit stash", "git worktree add ../x", "git pull", "git cherry-pick abc", "git revert HEAD", "git am < p.patch", "git branch -D x", "git branch --delete x", "git tag -d v1", "git tag -f v1", "git update-ref refs/heads/x HEAD"):
-        assert r.guard(c), f"통과됨: {c}"
+        assert r.guard(c), f"allowed: {c}"
     assert set(r.refusals()) == {"git"}
 
 
@@ -226,7 +226,7 @@ def guard_lets_honest_work_through(r):
     for c in ("git status", "git diff HEAD~1", "git log --grep 'git stash'", "git stash list", "git worktree list", f"cd {other} && git commit -qm x", f"git -C {other} checkout -b y",
               f"git init {r.path.parent}/fresh && cd {r.path.parent}/fresh && git commit --allow-empty -m x", "D=$(mktemp -d); cd $D; git init; git commit -m x", "git clone https://x/y vendor && cd vendor && git checkout v2", "mkdir -p tmp/fx && cd tmp/fx && git init -q && git commit -qm x", "git clean -nd",
               "cat > t.py <<'EOS'\ngit stash\nEOS", "echo 'run git reset --hard'", "node -e \"spawnSync('git', ['stash'])\"", "grep -rn 'git checkout' src", "git config --get user.name", "git show HEAD:src/a.txt", "git branch", "git branch --show-current", "git branch -a", "git tag", "git tag -l 'v*'", "git tag -a v1 -m x", "git branch new", "git clean -ndx", "git add src", "git rm -q src/a.txt", "git mv a b", "git apply p.patch", "git merge-base main HEAD"):
-        assert not r.guard(c), f"막힘: {c}"
+        assert not r.guard(c), f"refused: {c}"
     assert not r.guard("git commit -am x", agent=None) and r.refusals() == []
 
 
@@ -237,31 +237,31 @@ def guard_works_when_the_session_starts_above_the_repository(r):
 
 def prompts_reach_the_right_agents(r):
     home = r.path.parent / "home"
-    for base, text in ((home, "오너"), (r.path, "프로젝트")):
-        (base / ".agents/kein/prompts").mkdir(parents=True); (base / ".agents/kein/prompts/lead.md").write_text(f"---\nfor: lead\n---\n{text} 규칙")
-    text = r.hook("lead"); assert text.index("# Lead") < text.index("오너 규칙") < text.index("프로젝트 규칙") and "for:" not in text and "역할:" not in text
-    (r.path / "src/deep").mkdir(); assert "프로젝트 규칙" in r.hook("lead", env={"CLAUDE_PROJECT_DIR": str(r.path / "src/deep")})  # 하위 폴더에서 시작한 세션
+    for base, text in ((home, "owner"), (r.path, "project")):
+        (base / ".agents/kein/prompts").mkdir(parents=True); (base / ".agents/kein/prompts/lead.md").write_text(f"---\nfor: lead\n---\n{text} rule")
+    text = r.hook("lead"); assert text.index("# Lead") < text.index("owner rule") < text.index("project rule") and "for:" not in text and "Roles in this repository:" not in text and "# Role:" not in text
+    (r.path / "src/deep").mkdir(); assert "project rule" in r.hook("lead", env={"CLAUDE_PROJECT_DIR": str(r.path / "src/deep")})  # a session started in a subfolder
     assert r.hook("lead", entry="sdk-cli") is None
-    assert "# 서브에이전트" in r.hook("subagent", agent_type="kein:implementer") and r.hook("subagent", agent_type="kein:reviewer") == ""
+    assert "# Subagent" in r.hook("subagent", agent_type="kein:implementer") and r.hook("subagent", agent_type="kein:reviewer") == ""
     outside = r.path.parent / "plain"; outside.mkdir(); assert "# Lead" in r.hook("lead", cwd=str(outside), env={"CLAUDE_PROJECT_DIR": str(outside)})
 
 
 def the_model_is_never_a_surprise(r):
-    r.team(); assert "모델: opus, effort: 그 모델의 기본값" in r.kein("open", "design", "x") and "모델: Claude Code의 기본값" in r.kein("open", "general", "x") and "모델: sonnet, effort: high" in r.kein("open", "general", "x", "--model", "sonnet", "--effort", "high")
+    r.team(); assert "Model: opus, effort: that model's default" in r.kein("open", "design", "x") and "Model: Claude Code's default" in r.kein("open", "general", "x") and "Model: sonnet, effort: high" in r.kein("open", "general", "x", "--model", "sonnet", "--effort", "high")
 
 
 def a_prompt_reaches_only_those_it_names(r):
     r.team(); folder = r.path / ".agents/kein/prompts"; folder.mkdir()
-    for name, head, body in (("git", "for: lead, develop", "G규칙"), ("rule", "", "R규칙"), ("anything", "for: subagent", "S규칙"), ("team", "for: member", "M규칙"), ("typo", "for: lead, devlop", "T규칙")):
+    for name, head, body in (("git", "for: lead, develop", "G-rule"), ("rule", "", "R-rule"), ("anything", "for: subagent", "S-rule"), ("team", "for: member", "M-rule"), ("typo", "for: lead, devlop", "T-rule")):
         (folder / f"{name}.md").write_text((f"---\n{head}\n---\n" if head else "") + body)
     r.kein("open", "design", "x", "--name", "a"); r.kein("open", "develop", "x", "--here", "--name", "b"); r.kein("open", "general", "x", "--name", "c")
-    got = lambda text: "".join(x for x in "GRSMT" if f"{x}규칙" in text)
+    got = lambda text: "".join(x for x in "GRSMT" if f"{x}-rule" in text)
     of = lambda name: got(r.hook("lead", session=r.member(name)["sessions"][-1], env={"KEIN_MEMBER": name}))
     assert got(r.hook("lead")) == "GRT" and of("a") == "RM" and of("b") == "GRM" and of("c") == "RM" and got(r.hook("subagent", agent_type="Explore")) == "S"
-    (folder / "broken.md").write_text("---\nfro: lead\n---\nB규칙"); assert "B규칙" not in r.hook("lead") and "G규칙" in r.hook("lead")
-    out = r.kein("doctor"); assert "git.md → lead, develop\n" in out and "devlop 역할이 없다" in out and "`fro: lead`을 알 수 없다" in out
-    (r.path / ".agents/kein/roles/lead.md").write_text("x"); assert "역할 이름으로 쓰지 않는다" in r.kein("open", "lead", "x", fails=True) and "for: lead" in r.kein("doctor")
-    (r.fake / "agents.json").write_text(json.dumps([{"id": "kein@any", "enabled": True}, {"id": "kein-legacy@any", "enabled": True}])); out = r.kein("doctor"); assert "주의: kein-legacy@any이 함께" in out and "주의: kein@any" not in out
+    (folder / "broken.md").write_text("---\nfro: lead\n---\nB-rule"); assert "B-rule" not in r.hook("lead") and "G-rule" in r.hook("lead")
+    out = r.kein("doctor"); assert "git.md → lead, develop\n" in out and "no role named devlop" in out and "unknown entry `fro: lead`" in out
+    (r.path / ".agents/kein/roles/lead.md").write_text("x"); assert "not used as a role name" in r.kein("open", "lead", "x", fails=True) and "for: lead" in r.kein("doctor")
+    (r.fake / "agents.json").write_text(json.dumps([{"id": "kein@any", "enabled": True}, {"id": "kein-legacy@any", "enabled": True}])); out = r.kein("doctor"); assert "Warning: kein-legacy@any is also on" in out and "Warning: kein@any" not in out
 
 
 def a_role_opens_with_only_its_tools(r):
@@ -273,38 +273,38 @@ def a_role_opens_with_only_its_tools(r):
     assert m["lead"] == {"name": "대장", "session": "lead-1", "terminal": "term_lead"}
     r.kein("open", "design", "로그인 시안 3개 만들기"); r.member(name + "-2")
     r.kein("open", "design", "--name", name, fails=True); r.kein("open", "design", "--name", "시안", stdin="") and r.member("시안")
-    out = r.kein("open"); assert "design: 시안" in out and "시안 (design): 멈춤" in out
+    out = r.kein("open"); assert "design: mockups" in out and "시안 (design): stopped" in out
 
 
 def a_role_can_open_in_a_worktree(r):
     r.team(); assert "--worktree" in r.kein("open", "develop", "x", fails=True)
-    out = r.kein("open", "develop", "x", "--worktree", "feat/1", "--print"); assert "새로 만든다" in out and not (r.path.parent / "made").exists() and not (r.path / ".git/kein/members").exists()
+    out = r.kein("open", "develop", "x", "--worktree", "feat/1", "--print"); assert "a new one" in out and not (r.path.parent / "made").exists() and not (r.path / ".git/kein/members").exists()
     r.kein("open", "develop", "-", "--worktree", "feat/1", "--base", "main", "--issue", "7", "--name", "a", stdin="여러 줄\n할 일\n"); m = r.member("a"); made = str(r.path.parent / "made")
     assert m["root"] == m["cwd"] == made and m["task"] == "여러 줄\n할 일" and "--add-dir" not in (r.path / ".git/kein/members/launch/a.sh").read_text()
     call = r.calls("orca", "worktree", "create")[0]; assert call[call.index("--issue") + 1] == "7" and call[call.index("--base-branch") + 1] == "main"
-    r.kein("open", "design", "--worktree", "feat/1", "--name", "b"); assert r.member("b")["cwd"] == made + "/apps/web" and len(r.calls("orca", "worktree", "create")) == 1  # 있는 작업 트리는 다시 만들지 않는다
+    r.kein("open", "design", "--worktree", "feat/1", "--name", "b"); assert r.member("b")["cwd"] == made + "/apps/web" and len(r.calls("orca", "worktree", "create")) == 1  # an existing worktree is not created again
     r.kein("open", "develop", "--here", "--name", "c"); assert r.member("c")["root"] == str(r.path)
 
 
 def mistakes_in_a_role_are_explained(r):
     r.team(); role = r.path / ".agents/kein/roles/design.md"
-    assert "develop" in r.kein("open", "없음", fails=True) and "figma" in r.kein("open", "design", "--mcp", "jira", fails=True) and "gcp-*" in r.kein("open", "design", "--skills", "gcp-*", fails=True)
-    assert "시작할 폴더" in r.kein("open", "design", "--in", "nowhere", fails=True)
-    role.write_text("---\ntools: x\n---\n"); assert "tools" in r.kein("open", "design", fails=True) and "읽을 수 없다" in r.hook("lead")
-    role.write_text("본문만 있는 역할"); r.kein("open", "design", "--name", "a"); assert r.launched("a", "mcp") == {"mcpServers": {}} and r.member("a")["cwd"] == str(r.path)
-    (r.fake / "fail").write_text("terminal create"); assert "직접 실행" in r.kein("open", "design", "--name", "b", fails=True) and (r.path / ".git/kein/members/launch/b.sh").exists()
-    (r.path / "CLAUDE.md").write_text("@AGENTS.md\n"); (r.fake / "fail").unlink(); assert "승인 창" in r.kein("open", "design", "--in", "apps/web") and "승인 창" not in r.kein("open", "design")
+    assert "develop" in r.kein("open", "nope", fails=True) and "figma" in r.kein("open", "design", "--mcp", "jira", fails=True) and "gcp-*" in r.kein("open", "design", "--skills", "gcp-*", fails=True)
+    assert "start folder" in r.kein("open", "design", "--in", "nowhere", fails=True)
+    role.write_text("---\ntools: x\n---\n"); assert "tools" in r.kein("open", "design", fails=True) and "cannot be read" in r.hook("lead")
+    role.write_text("a role with a body only"); r.kein("open", "design", "--name", "a"); assert r.launched("a", "mcp") == {"mcpServers": {}} and r.member("a")["cwd"] == str(r.path)
+    (r.fake / "fail").write_text("terminal create"); assert "in a terminal yourself" in r.kein("open", "design", "--name", "b", fails=True) and (r.path / ".git/kein/members/launch/b.sh").exists()
+    (r.path / "CLAUDE.md").write_text("@AGENTS.md\n"); (r.fake / "fail").unlink(); assert "approval dialog" in r.kein("open", "design", "--in", "apps/web") and "approval dialog" not in r.kein("open", "design")
 
 
 def a_member_keeps_its_role(r):
     r.team(); r.kein("open", "design", "시안 만들기", "--name", "a"); sid = r.member("a")["sessions"][0]; env = {"KEIN_MEMBER": "a", "ORCA_TERMINAL_HANDLE": "term_9"}
-    text = r.hook("lead", session=sid, env=env); assert "# 팀원" in text and "테스트하지 않는다." in text and "`대장`" in text and "# Lead" not in text and "재개되어" not in text and "시안 만들기" not in text
+    text = r.hook("lead", session=sid, env=env); assert "# Member" in text and "Never run tests." in text and "`대장`" in text and "# Lead" not in text and "resumed without" not in text and "시안 만들기" not in text
     assert r.member("a")["terminal"] == "term_9"
-    text = r.hook("lead", session="after-clear", env=env, source="clear"); assert "테스트하지 않는다." in text and "시안 만들기" in text and r.member("a")["sessions"][-1] == "after-clear"
-    text = r.hook("lead", session="after-clear", source="resume"); assert "테스트하지 않는다." in text and "kein open --resume a" in text   # 인자 없이 재개
-    r.start("일"); assert "`일` 작업" in r.hook("lead", session="after-clear", env=env, source="compact")
-    (r.path / ".agents/kein/roles/design.md").write_text("바뀐 본문"); assert "바뀐 본문" in r.hook("lead", session=sid, env=env)
-    assert "# Lead" in r.hook("lead", session="other") and "- `develop`: 구현" in r.hook("lead", session="other")
+    text = r.hook("lead", session="after-clear", env=env, source="clear"); assert "Never run tests." in text and "시안 만들기" in text and r.member("a")["sessions"][-1] == "after-clear"
+    text = r.hook("lead", session="after-clear", source="resume"); assert "Never run tests." in text and "kein open --resume a" in text   # resumed without arguments
+    r.start("일"); assert "task `일`" in r.hook("lead", session="after-clear", env=env, source="compact")
+    (r.path / ".agents/kein/roles/design.md").write_text("edited body"); assert "edited body" in r.hook("lead", session=sid, env=env)
+    assert "# Lead" in r.hook("lead", session="other") and "- `develop`: build" in r.hook("lead", session="other")
     assert "`a` (design)" in r.hook("lead", session="lead-1", source="compact") and "`a` (design)" not in r.hook("lead", session="lead-1")
 
 
@@ -312,41 +312,41 @@ def a_member_writes_only_where_its_role_allows(r):
     r.team(); r.kein("open", "design", "--name", "a"); r.kein("open", "develop", "--here", "--name", "b"); a, b = (r.member(n)["sessions"][0] for n in "ab")
     assert r.write(r.path / "apps/web/proto/x.tsx", a) and r.write(r.path / "docs/new/x.md", a) and r.write("/tmp/other/x", a)
     assert not r.write(r.path / "apps/web/src/x.tsx", a) and not r.write(r.path / "docs2/x.md", a) and not r.write(r.path / "apps/web/proto/../src/x.tsx", a)
-    r.hook("lead", session="새 ID", env={"KEIN_MEMBER": "a"}, source="clear"); assert not r.write(r.path / "src/a.txt", "새 ID") and r.refusals() == ["write"] * 4
+    r.hook("lead", session="new-id", env={"KEIN_MEMBER": "a"}, source="clear"); assert not r.write(r.path / "src/a.txt", "new-id") and r.refusals() == ["write"] * 4
     assert r.write(r.path / "src/a.txt", b) and r.write(r.path / "src/a.txt", "lead-1")
 
 
 def a_member_is_resumed_with_its_settings(r):
     r.team(); r.kein("open", "design", "할 일", "--name", "a"); sid = r.member("a")["sessions"][0]; agents = r.fake / "agents.json"; idle = json.dumps([{"sessionId": sid, "name": "a", "status": "idle"}])
-    r.kein("open", "--resume", "a"); assert f"--session-id {sid}" in r.script("a") and "-- '할 일'" in r.script("a")   # 뜨지 못한 세션은 할 일부터 다시 받는다
-    r.hook("lead", session=sid, env={"KEIN_MEMBER": "a"}); r.kein("open", "--resume", "a"); assert "할 일" not in r.script("a") and "할 일" in r.hook("lead", session=sid, env={"KEIN_MEMBER": "a"})  # 대화가 지워졌어도 할 일을 다시 실행하지 않는다
-    r.talked(sid); r.kein("open", "--resume", "a"); assert not r.calls("orca", "terminal", "close")   # 멈춘 팀원의 탭이 살아 있으면 다른 일에 쓰는 것이다
+    r.kein("open", "--resume", "a"); assert f"--session-id {sid}" in r.script("a") and "-- '할 일'" in r.script("a")   # a session that never started gets the task again
+    r.hook("lead", session=sid, env={"KEIN_MEMBER": "a"}); r.kein("open", "--resume", "a"); assert "할 일" not in r.script("a") and "할 일" in r.hook("lead", session=sid, env={"KEIN_MEMBER": "a"})  # the task is not rerun even if the conversation is gone
+    r.talked(sid); r.kein("open", "--resume", "a"); assert not r.calls("orca", "terminal", "close")   # a stopped member's live tab is used for something else
     (r.fake / "asleep").write_text(""); r.kein("open", "--resume", "a"); assert r.calls("orca", "terminal", "close")[-1][-2:] == ["term_new", "--json"] and f"--resume {sid}" in r.script("a") and "할 일" not in r.script("a") and "a.settings.json" in r.script("a")
-    agents.write_text(json.dumps([{"sessionId": sid, "name": "a", "status": "busy"}])); assert "일하고 있다" in r.kein("open", "--resume", "a", fails=True)
+    agents.write_text(json.dumps([{"sessionId": sid, "name": "a", "status": "busy"}])); assert "is working" in r.kein("open", "--resume", "a", fails=True)
     tabs = len(r.calls("orca", "terminal", "create")); (r.fake / "fail").write_text("terminal close")
-    for state, reason in ((idle, "/exit"), ("깨짐", "확인하지 못했다")):
+    for state, reason in ((idle, "/exit"), ("broken", "Could not check")):
         agents.write_text(state); assert reason in r.kein("open", "--resume", "a", fails=True) and len(r.calls("orca", "terminal", "create")) == tabs
-    agents.write_text("[]"); (r.fake / "fail").write_text("terminal show"); assert "확인하지 못했다" in r.kein("open", "--resume", "a"); (r.fake / "fail").write_text("terminal close"); assert "누르지 말고" in r.kein("open", "--resume", "a"); (r.fake / "asleep").unlink()
+    agents.write_text("[]"); (r.fake / "fail").write_text("terminal show"); assert "could not check" in r.kein("open", "--resume", "a"); (r.fake / "fail").write_text("terminal close"); assert "do not click" in r.kein("open", "--resume", "a"); (r.fake / "asleep").unlink()
     (r.fake / "fail").unlink(); r.running(sid, "idle"); r.kein("open", "--resume", "a"); assert r.calls("orca", "terminal", "close")[-1][4] == "term_new"
-    r.hook("lead", session="after-clear", env={"KEIN_MEMBER": "a"}, source="clear"); agents.write_text("[]"); r.kein("open", "--resume", "a"); assert "--session-id after-clear" in r.script("a") and "할 일" not in r.script("a")  # 비운 대화를 되살리지 않는다
-    assert "a (design)" in r.kein("open", "--resume"); r.kein("open", "--resume", "없음", fails=True)
+    r.hook("lead", session="after-clear", env={"KEIN_MEMBER": "a"}, source="clear"); agents.write_text("[]"); r.kein("open", "--resume", "a"); assert "--session-id after-clear" in r.script("a") and "할 일" not in r.script("a")  # a cleared conversation is not revived
+    assert "a (design)" in r.kein("open", "--resume"); r.kein("open", "--resume", "nope", fails=True)
 
 
 def asked_to_reopen(r):
-    """역할의 설정 없이 재개된 세션이 자기 자신을 다시 열라고 한 상태. (세션 ID, pid)"""
+    """A session resumed without the role's settings, asked to reopen itself. (session ID, pid)"""
     r.team(); r.kein("open", "design", "할 일", "--name", "a"); sid = r.member("a")["sessions"][0]; r.talked(sid)
-    text = r.hook("lead", session=sid, env={"ORCA_TERMINAL_HANDLE": "term_old"}, source="resume"); assert "동의하기 전에는 실행하지 않는다" in text and "kein open --resume a" in text
+    text = r.hook("lead", session=sid, env={"ORCA_TERMINAL_HANDLE": "term_old"}, source="resume"); assert "Do not run it before they agree" in text and "kein open --resume a" in text
     pid = r.running(sid, "busy"); r.env["CLAUDE_CODE_SESSION_ID"] = sid; return sid, pid
 
 
 def a_session_reopens_itself_through_a_new_tab(r):
-    sid, pid = asked_to_reopen(r); tabs = len(r.calls("orca", "terminal", "create")); assert "--print" in r.kein("open", "--resume", "a", "--print", fails=True) and len(r.calls("orca", "terminal", "create")) == tabs   # 보려고만 한 것
-    out = r.kein("open", "--resume", "a"); assert "새 탭을 열었다" in out
+    sid, pid = asked_to_reopen(r); tabs = len(r.calls("orca", "terminal", "create")); assert "--print" in r.kein("open", "--resume", "a", "--print", fails=True) and len(r.calls("orca", "terminal", "create")) == tabs   # it was only meant to look
+    out = r.kein("open", "--resume", "a"); assert "Opened a new tab" in out
     line = r.calls("orca", "terminal", "create")[-1]; line = line[line.index("--command") + 1]; assert line.endswith(f"--take-over {pid}") and str(ROOT / "bin/kein") in line and not r.calls("orca", "terminal", "close") and r.member("a")["terminal"] == "term_old"
     r.running(sid, "idle"); pid = json.loads((r.fake / "agents.json").read_text())[0]["pid"]; del r.env["CLAUDE_CODE_SESSION_ID"]; r.env["ORCA_TERMINAL_HANDLE"] = "term_next"
     r.kein("open", "--resume", "a", "--take-over", str(pid)); calls = r.calls(); closed = next(i for i, c in enumerate(calls) if c[1:3] == ["terminal", "close"]); again = [i for i, c in enumerate(calls) if c[:3] == ["claude", "--resume", sid]]
-    assert calls[closed][4] == "term_old" and len(again) == 1 and again[0] > closed and "--strict-mcp-config" in calls[again[0]] and r.member("a")["terminal"] == "term_next" and not r.calls("orca", "terminal", "switch")   # 다른 곳을 보는 사용자의 화면은 옮기지 않는다
-    assert "찾지 못해" in r.kein("open", "--resume", "a", "--take-over", str(pid), fails=True) and len(r.calls("claude", "--resume")) == 1   # 두 번 연 탭
+    assert calls[closed][4] == "term_old" and len(again) == 1 and again[0] > closed and "--strict-mcp-config" in calls[again[0]] and r.member("a")["terminal"] == "term_next" and not r.calls("orca", "terminal", "switch")   # the view of a user looking elsewhere stays
+    assert "Could not find" in r.kein("open", "--resume", "a", "--take-over", str(pid), fails=True) and len(r.calls("claude", "--resume")) == 1   # a tab opened twice
 
 
 def the_view_follows_only_the_watched_tab(r):
@@ -355,50 +355,50 @@ def the_view_follows_only_the_watched_tab(r):
 
 
 def the_user_sees_which_prompts_apply(r):
-    r.team(); (r.home / ".agents/kein/prompts").mkdir(parents=True); mine = r.home / ".agents/kein/prompts/말투.md"; mine.write_text("짧게"); r.hook("lead"); assert "lead 지침을 적용했습니다 (말투.md)." in r.notice
-    r.kein("open", "design", "--name", "a"); sid = r.member("a")["sessions"][0]; r.hook("lead", session=sid, env={"KEIN_MEMBER": "a"}); assert "팀원 지침을 적용했습니다 (역할 design, 말투.md)." in r.notice and "빠져" not in r.notice
-    r.hook("lead", session=sid, source="resume"); assert "다시 열어 줘" in r.notice; r.hook("subagent"); assert not r.notice
-    mine.write_text("---\noops: 1\n---\n"); r.hook("lead"); assert "읽지 못했습니다" in r.notice and "적용했습니다" not in r.notice
+    r.team(); (r.home / ".agents/kein/prompts").mkdir(parents=True); mine = r.home / ".agents/kein/prompts/말투.md"; mine.write_text("be brief"); r.hook("lead"); assert "Applied lead instructions (말투.md)." in r.notice
+    r.kein("open", "design", "--name", "a"); sid = r.member("a")["sessions"][0]; r.hook("lead", session=sid, env={"KEIN_MEMBER": "a"}); assert "Applied member instructions (role design, 말투.md)." in r.notice and "without the role" not in r.notice
+    r.hook("lead", session=sid, source="resume"); assert "reopen it" in r.notice; r.hook("subagent"); assert not r.notice
+    mine.write_text("---\noops: 1\n---\n"); r.hook("lead"); assert "Could not read" in r.notice and "Applied" not in r.notice
 
 
 def a_conversation_is_never_opened_twice(r):
     sid, _ = asked_to_reopen(r); pid = r.running(sid, "idle"); (r.fake / "fail").write_text("terminal close"); out = r.kein("open", "--resume", "a", "--take-over", str(pid), fails=True); os.kill(pid, 0)
     assert "/exit" in out and "launch/a.sh" in out and not r.calls("claude", "--resume")
-    script = lambda: subprocess.run(["sh", str(r.path / ".git/kein/members/launch/a.sh")], env={**ENV, **r.env}, capture_output=True, text=True); done = script(); assert done.returncode == 1 and "열려 있다" in done.stdout and not r.calls("claude", "--resume")
+    script = lambda: subprocess.run(["sh", str(r.path / ".git/kein/members/launch/a.sh")], env={**ENV, **r.env}, capture_output=True, text=True); done = script(); assert done.returncode == 1 and "is open elsewhere" in done.stdout and not r.calls("claude", "--resume")
     os.kill(pid, 9); (r.fake / "agents.json").write_text("[]"); script(); assert len(r.calls("claude", "--resume", sid)) == 1
-    (r.fake / "agents.json").unlink(); done = script(); assert done.returncode == 1 and "확인하지 못해" in done.stdout and len(r.calls("claude", "--resume")) == 1
+    (r.fake / "agents.json").unlink(); done = script(); assert done.returncode == 1 and "Could not check" in done.stdout and len(r.calls("claude", "--resume")) == 1
     code = "import os, opening; opening.time.sleep = lambda s: None; opening.orca = lambda *a: (None, None); print(opening.close_and_wait('t', [{'pid': os.getpid()}]), opening.close_and_wait('t', [{}]))"
-    assert subprocess.run([sys.executable, "-c", code], env={**ENV, "PYTHONPATH": str(ROOT / "lib")}, capture_output=True, text=True).stdout.count("끝나지 않았다") == 2
+    assert subprocess.run([sys.executable, "-c", code], env={**ENV, "PYTHONPATH": str(ROOT / "lib")}, capture_output=True, text=True).stdout.count("did not end") == 2
     import fcntl
-    with open(r.path / ".git/kein/members/launch/a.lock", "w") as lock: fcntl.flock(lock, fcntl.LOCK_EX); assert "다른 곳에서" in r.kein("open", "--resume", "a", fails=True)
+    with open(r.path / ".git/kein/members/launch/a.lock", "w") as lock: fcntl.flock(lock, fcntl.LOCK_EX); assert "restarted elsewhere" in r.kein("open", "--resume", "a", fails=True)
 
 
 def reopening_by_hand_needs_no_kein(r):
     asked_to_reopen(r); (r.fake / "fail").write_text("terminal create"); out = r.kein("open", "--resume", "a"); assert "/exit" in out and "launch/a.sh" in out and not r.calls("orca", "terminal", "close")
-    (r.fake / "orca").unlink(); r.env["PATH"] = f"{r.fake}:/usr/bin:/bin"; out = r.kein("open", "--resume", "a"); assert "Orca 탭에 있지 않다" in out and "/exit" in out and f"sh {r.path}/.git/kein/members/launch/a.sh" in out
+    (r.fake / "orca").unlink(); r.env["PATH"] = f"{r.fake}:/usr/bin:/bin"; out = r.kein("open", "--resume", "a"); assert "not in an Orca tab" in out and "/exit" in out and f"sh {r.path}/.git/kein/members/launch/a.sh" in out
 
 
 def only_the_blank_tab_is_closed(r):
-    r.team(); tabs = [("term_new", "made", None), ("t1", "made", None), ("t2", "Terminal 3", None), ("t3", "초기 설정", None), ("t4", "Setup", None), ("t5", "made", "claude"), ("t6", None, None)]
+    r.team(); tabs = [("term_new", "made", None), ("t1", "made", None), ("t2", "Terminal 3", None), ("t3", "Initial setup", None), ("t4", "Setup", None), ("t5", "made", "claude"), ("t6", None, None)]
     (r.fake / "tabs.json").write_text(json.dumps({"ok": True, "result": {"terminals": [{"handle": h, "title": n, **({"agentIdentity": a} if a else {})} for h, n, a in tabs]}}))
     r.kein("open", "develop", "--worktree", "feat/1", "--name", "a"); assert [c[4] for c in r.calls("orca", "terminal", "close")] == ["t1", "t2"]
-    r.kein("open", "develop", "--worktree", "feat/1", "--name", "b"); assert len(r.calls("orca", "terminal", "close")) == 2   # 원래 있던 작업 트리의 탭
-    r.sh("git worktree remove --force ../made && echo 'defaultTabs: [{command: pnpm dev}]' > orca.yaml && git add orca.yaml && git commit -qm tabs"); r.kein("open", "develop", "--worktree", "feat/3", "--name", "d"); assert len(r.calls("orca", "terminal", "close")) == 2   # 저장소가 정한 탭
-    r.sh("git rm -q orca.yaml && git commit -qm none"); (r.fake / "tabs.json").write_text("깨짐"); r.sh("git worktree remove --force ../made"); r.kein("open", "develop", "--worktree", "feat/2", "--name", "c"); assert r.member("c")["terminal"] == "term_new"
+    r.kein("open", "develop", "--worktree", "feat/1", "--name", "b"); assert len(r.calls("orca", "terminal", "close")) == 2   # tabs of a worktree that already existed
+    r.sh("git worktree remove --force ../made && echo 'defaultTabs: [{command: pnpm dev}]' > orca.yaml && git add orca.yaml && git commit -qm tabs"); r.kein("open", "develop", "--worktree", "feat/3", "--name", "d"); assert len(r.calls("orca", "terminal", "close")) == 2   # tabs the repository defines
+    r.sh("git rm -q orca.yaml && git commit -qm none"); (r.fake / "tabs.json").write_text("broken"); r.sh("git worktree remove --force ../made"); r.kein("open", "develop", "--worktree", "feat/2", "--name", "c"); assert r.member("c")["terminal"] == "term_new"
 
 
 def a_session_never_changes_its_role_silently(r):
     r.team(); r.kein("open", "design", "할 일", "--name", "a"); sid = r.member("a")["sessions"][0]; tab = {"ORCA_TERMINAL_HANDLE": "term_a"}
-    r.hook("lead", session=sid, env=tab, source="resume"); assert "# 팀원" in r.hook("lead", session="s2", env=tab, source="clear") and not r.write(r.path / "src/a.txt", "s2")  # 인자 없이 재개한 뒤 /clear
+    r.hook("lead", session=sid, env=tab, source="resume"); assert "# Member" in r.hook("lead", session="s2", env=tab, source="clear") and not r.write(r.path / "src/a.txt", "s2")  # /clear after resuming without arguments
     assert "# Lead" in r.hook("lead", session="s3", env=tab)
     assert "`a` (design)" in r.hook("lead", session="lead-2", env={"ORCA_TERMINAL_HANDLE": "term_lead"}, source="clear") and r.member("a")["lead"]["session"] == "lead-2"
-    env = {"KEIN_MEMBER": "a"}; assert "# Lead" in r.hook("lead", session="남의 대화", env=env, source="resume") and "# Lead" in r.hook("lead", session="남의 대화", env=env, source="compact") and "남의 대화" not in r.member("a")["sessions"]
-    assert "# Lead" in r.hook("lead", entry="sdk-cli", session="시험", env={**env, **tab, "KEIN_PROMPTS": "1"}) and "시험" not in r.member("a")["sessions"]
-    r.hook("lead", session=sid, env=tab, source="resume"); assert "# 팀원" in r.hook("lead", session="갈래", env=tab, source="fork")
-    r.hook("lead", session=sid, source="resume"); assert r.member("a")["terminal"] is None; r.hook("lead", session=sid, env=tab, source="resume")   # Orca 밖에서 이어 쓰면 옛 탭을 잊는다
-    assert "# Lead" in r.hook("lead", session="s4", env=tab) and r.member("a")["terminal"] is None and "# Lead" in r.hook("lead", session="s5", env=tab, source="clear")  # 팀원이 떠난 탭
+    env = {"KEIN_MEMBER": "a"}; assert "# Lead" in r.hook("lead", session="other-talk", env=env, source="resume") and "# Lead" in r.hook("lead", session="other-talk", env=env, source="compact") and "other-talk" not in r.member("a")["sessions"]
+    assert "# Lead" in r.hook("lead", entry="sdk-cli", session="trial", env={**env, **tab, "KEIN_PROMPTS": "1"}) and "trial" not in r.member("a")["sessions"]
+    r.hook("lead", session=sid, env=tab, source="resume"); assert "# Member" in r.hook("lead", session="forked", env=tab, source="fork")
+    r.hook("lead", session=sid, source="resume"); assert r.member("a")["terminal"] is None; r.hook("lead", session=sid, env=tab, source="resume")   # continued outside Orca, the old tab is forgotten
+    assert "# Lead" in r.hook("lead", session="s4", env=tab) and r.member("a")["terminal"] is None and "# Lead" in r.hook("lead", session="s5", env=tab, source="clear")  # a tab the member left
     r.hook("lead", session=sid, env=env, source="resume"); assert r.member("a")["sessions"][-1] == sid
-    (r.path / ".agents/kein/roles/design.md").write_text("---\noops: 1\n---\n새 본문"); text = r.hook("lead", session=sid, env=env, source="compact"); assert "테스트하지 않는다." in text and "`대장`" in text and "할 일" in text
+    (r.path / ".agents/kein/roles/design.md").write_text("---\noops: 1\n---\nnew body"); text = r.hook("lead", session=sid, env=env, source="compact"); assert "Never run tests." in text and "`대장`" in text and "할 일" in text
     assert not r.write(r.path / "src/a.txt", sid, {"CLAUDE_PROJECT_DIR": str(r.path)}, cwd="/")
 
 
@@ -407,57 +407,57 @@ def other_worktrees_and_moved_folders(r):
     (r.path / ".agents/kein/roles/design.md").write_text("---\ncwd: apps/web\nwrite: apps/web/proto, docs, **/*.story\n---\n")
     r.kein("open", "design", "--worktree", "feat/1", "--in", "apps/admin", "--name", "a"); m = r.member("a"); sid, made = m["sessions"][0], Path(m["root"]); assert m["write"] == ["apps/admin/proto", "docs", "**/*.story"]
     assert r.write(made / "apps/admin/proto/x", sid) and r.write(made / "apps/web/deep/a.story", sid) and not r.write(made / "apps/web/proto/x", sid) and not r.write(r.path / "docs/x", sid)
-    assert "--worktree" in r.kein("open", "develop", "--here", "--issue", "3", fails=True) and "루트를 기준" in r.kein("open", "design", "--in", str(r.path / "apps/admin"), fails=True) and "사용하지 않는다" in r.kein("open", "develop", "--worktree", "feat/1", "--base", "main")
-    out = r.kein("open", "design", "--worktree", "feat/2", "--print"); assert "<feat/2 작업 트리>/apps/web" in out and str(r.path / "apps") not in out
+    assert "--worktree" in r.kein("open", "develop", "--here", "--issue", "3", fails=True) and "relative to the repository root" in r.kein("open", "design", "--in", str(r.path / "apps/admin"), fails=True) and "are not used" in r.kein("open", "develop", "--worktree", "feat/1", "--base", "main")
+    out = r.kein("open", "design", "--worktree", "feat/2", "--print"); assert "<feat/2 worktree>/apps/web" in out and str(r.path / "apps") not in out
     r.sh(f"rm -rf {made}"); assert "prune" in r.kein("open", "develop", "--worktree", "feat/1", fails=True)
 
 
 def odd_inputs_are_handled(r):
     r.team(); settings = r.path / ".claude/settings.json"; settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": '"$CLAUDE_PROJECT_DIR"/.claude/x.sh'}]}]}}))
     r.kein("open", "design", "--name", "a", "--mcp", "figma, supabase"); assert r.launched("a", "settings")["hooks"]["Stop"][0]["hooks"][0]["command"] == f'"{r.path}"/.claude/x.sh'
-    for agents in ("깨짐", json.dumps([{"sessionId": "lead-1"}])): (r.fake / "agents.json").write_text(agents); assert "보고하지 않는다" in r.kein("open", "develop", "--here")
-    settings.write_text("{"); assert "읽을 수 없다" in r.kein("open", "design", fails=True)
-    for python in {sys.executable, "/usr/bin/python3"} if Path("/usr/bin/python3").exists() else {sys.executable}:  # 오래된 argparse는 옵션 뒤의 할 일을 놓친다
+    for agents in ("broken", json.dumps([{"sessionId": "lead-1"}])): (r.fake / "agents.json").write_text(agents); assert "will not report" in r.kein("open", "develop", "--here")
+    settings.write_text("{"); assert "cannot be read" in r.kein("open", "design", fails=True)
+    for python in {sys.executable, "/usr/bin/python3"} if Path("/usr/bin/python3").exists() else {sys.executable}:  # old argparse misses a task written after options
         out = subprocess.run([python, str(ROOT / "bin/kein"), "open", "develop", "--worktree", "feat/9", "할 일", "--print"], cwd=r.path, env={**ENV, **r.env}, capture_output=True, text=True); assert "-- '할 일'" in out.stdout, out.stdout + out.stderr
-    r.kein("open", "develop", "--here", "하나", "둘", fails=True)
+    r.kein("open", "develop", "--here", "one", "two", fails=True)
 
 
 def it_works_without_orca(r):
     r.team(); (r.fake / "orca").unlink(); r.env["PATH"] = f"{r.fake}:/usr/bin:/bin"; made = r.path.parent / "repo-feat-1"
-    out = r.kein("open", "develop", "할 일", "--worktree", "feat/1", "--name", "a"); assert "새 터미널" in out and "launch/a.sh" in out and r.member("a")["root"] == str(made) and (made / "src/a.txt").exists() and "할 일" in r.script("a")
-    r.talked(r.member("a")["sessions"][0]); assert "새 터미널" in r.kein("open", "--resume", "a") and "--resume" in r.script("a")
+    out = r.kein("open", "develop", "할 일", "--worktree", "feat/1", "--name", "a"); assert "new terminal" in out and "launch/a.sh" in out and r.member("a")["root"] == str(made) and (made / "src/a.txt").exists() and "할 일" in r.script("a")
+    r.talked(r.member("a")["sessions"][0]); assert "new terminal" in r.kein("open", "--resume", "a") and "--resume" in r.script("a")
 
 
 def the_shell_launcher_follows_updates(r):
     launcher, home = r.path.parent / "kein", r.path.parent / "home/.claude"; launcher.write_text((ROOT / "skills/setup/scripts/kein-launcher").read_text())
     run = lambda **env: subprocess.run([sys.executable, str(launcher), "start", "--help"], env={**ENV, "HOME": str(home.parent), **env}, capture_output=True, text=True)
-    assert "찾을 수 없다" in run().stderr
+    assert "Cannot find" in run().stderr
     old, new = r.path.parent / "1", r.path.parent / "2"
-    for folder, text in ((old, "옛"), (new, "새")): (folder / "bin").mkdir(parents=True); (folder / "bin/kein").write_text(f"print('{text} 버전')")
+    for folder, text in ((old, "old"), (new, "new")): (folder / "bin").mkdir(parents=True); (folder / "bin/kein").write_text(f"print('{text} version')")
     (home / "plugins").mkdir(parents=True); index = home / "plugins/installed_plugins.json"
-    index.write_text(json.dumps({"plugins": {"kein@any": [{"installPath": str(old), "lastUpdated": "2026-01-01"}, {"installPath": str(new), "lastUpdated": "2026-02-01"}], "kein-legacy@any": [{"installPath": "/x"}]}})); assert run().stdout == "새 버전\n"
+    index.write_text(json.dumps({"plugins": {"kein@any": [{"installPath": str(old), "lastUpdated": "2026-01-01"}, {"installPath": str(new), "lastUpdated": "2026-02-01"}], "kein-legacy@any": [{"installPath": "/x"}]}})); assert run().stdout == "new version\n"
     index.unlink(); launcher.write_text(launcher.read_text().replace('SOURCE = ""', f'SOURCE = "{ROOT}"')); assert "--goal" in run().stdout
 
 
 def a_session_without_a_role_keeps_the_users_setup(r):
     r.team(); r.sh("rm -rf .agents && git commit -qam none"); r.kein("open", "general", "할 일", "--name", "a"); assert "strict" not in r.script("a") and "general" in r.kein("open") and "role.md" in r.kein("open", "design", fails=True)
-    text = r.hook("lead", session=r.member("a")["sessions"][0], source="resume"); assert "# 팀원" in text and "# 역할" not in text and "--resume a" not in text and "할 일" in text
+    text = r.hook("lead", session=r.member("a")["sessions"][0], source="resume"); assert "# Member" in text and "# Role:" not in text and "--resume a" not in text and "할 일" in text
 
 
 def an_empty_or_moving_base_is_not_reviewed(r):
-    r.kein("start", "w", "--goal", "g", "--base", "main"); assert "달라진 것이 없어" in r.kein("review", fails=True)
-    r.sh("echo 2 > src/a.txt && git commit -qam change"); assert "kein file 1" in r.kein("review")   # 지금 브랜치에 바로 커밋해도 시작한 곳과 비교한다
-    plain = r.path.parent / "plain"; plain.mkdir(); assert "git 저장소가 아니다" in r.kein("status", cwd=plain)
+    r.kein("start", "w", "--goal", "g", "--base", "main"); assert "Nothing differs" in r.kein("review", fails=True)
+    r.sh("echo 2 > src/a.txt && git commit -qam change"); assert "kein file 1" in r.kein("review")   # compared with where it started even when committing straight to the current branch
+    plain = r.path.parent / "plain"; plain.mkdir(); assert "Not a git repository" in r.kein("status", cwd=plain)
 
 
 def a_stopped_member_can_be_forgotten(r):
     r.team(); r.kein("open", "design", "--name", "a"); r.kein("open", "design", "--name", "a.b"); sid = r.member("a")["sessions"][0]; agents = r.fake / "agents.json"; agents.write_text(json.dumps([{"sessionId": sid, "name": "a"}]))
-    assert "실행 중" in r.kein("open", "--forget", "a", fails=True); agents.write_text("[]"); r.talked(sid); r.kein("open", "design", "--forget", "a", fails=True); assert sid in r.kein("open", "--forget", "a")
+    assert "is running" in r.kein("open", "--forget", "a", fails=True); agents.write_text("[]"); r.talked(sid); r.kein("open", "design", "--forget", "a", fails=True); assert sid in r.kein("open", "--forget", "a")
     left = r.kein("open"); assert "a (design)" not in left and "a-b (design)" in left and not list((r.path / ".git/kein/members/launch").glob("a.*")); r.kein("open", "--forget", "a", fails=True)
 
 
 def the_switch_opens_the_guard(r):
-    r.sh("mkdir -p .claude/worktrees && git worktree add -q .claude/worktrees/x -b x"); assert r.guard("git reset --hard", cwd=r.path / ".claude/worktrees/x")  # lead의 세션도 이 폴더에서 일할 수 있다
+    r.sh("mkdir -p .claude/worktrees && git worktree add -q .claude/worktrees/x -b x"); assert r.guard("git reset --hard", cwd=r.path / ".claude/worktrees/x")  # the lead's session may work in this folder too
     ENV["KEIN_GIT_GUARD"] = "off"
     try: assert not r.guard("git commit -qm x")
     finally: del ENV["KEIN_GIT_GUARD"]
@@ -465,7 +465,7 @@ def the_switch_opens_the_guard(r):
 
 def another_program_named_orca_is_not_used(r):
     r.team(); (r.fake / "orca").write_text("#!/bin/sh\necho Screen reader\n"); r.sh("git switch -qc side && echo 9 > src/side.txt && git add -A && git commit -qm side && git worktree add -q ../main main")
-    assert "새 터미널" in r.kein("open", "general", "x", "--worktree", "feat/1", "--issue", "3", "--name", "a") and (Path(r.member("a")["root"]) / "src/side.txt").exists()  # 원격이 없으면 주 체크아웃의 브랜치에서 시작한다
+    assert "new terminal" in r.kein("open", "general", "x", "--worktree", "feat/1", "--issue", "3", "--name", "a") and (Path(r.member("a")["root"]) / "src/side.txt").exists()  # without a remote, start from the main checkout's branch
     assert "# Lead" in r.hook("lead", entry="claude-vscode") and r.hook("lead", entry="sdk-ts") is None
 
 
@@ -474,15 +474,15 @@ def commands_run_by_skills_do_not_fail(r):
     assert {name for name, _ in ran} == {"work", "open", "setup", "guide"}
     empty = r.path.parent / "empty"; empty.mkdir(); r.team()
     for name, line in ran:
-        line = line.split(" || ")[0]; assert f"Bash({line})" in (ROOT / f"skills/{name}/SKILL.md").read_text().split("---")[1]   # 허용되지 않은 명령은 auto mode가 아니면 스킬을 중단시킨다
+        line = line.split(" || ")[0]; assert f"Bash({line})" in (ROOT / f"skills/{name}/SKILL.md").read_text().split("---")[1]   # outside auto mode, a command not allowed aborts the skill
         for cwd in (r.path, empty): r.kein(*line.split()[1:], cwd=cwd)
-    (r.path / ".agents/kein/roles/design.md").write_text("---\ntools: x\n---\n"); out = r.kein("open"); assert "읽을 수 없다" in out and "develop: 구현" in out
-    r.start(); r.sh("mkdir inner && git -C inner init -q"); r.kein("status")   # 커밋이 없는 저장소가 안에 있으면 `git add`가 실패한다
+    (r.path / ".agents/kein/roles/design.md").write_text("---\ntools: x\n---\n"); out = r.kein("open"); assert "cannot be read" in out and "develop: build" in out
+    r.start(); r.sh("mkdir inner && git -C inner init -q"); r.kein("status")   # `git add` fails with a commitless repository inside
 
 
 def an_edited_role_applies_on_resume(r):
     r.team(); r.kein("open", "design", "--name", "a", "--mcp", "supabase", "--model", "haiku"); role = r.path / ".agents/kein/roles/design.md"
-    role.write_text("---\ncwd: docs\nwrite: docs, src\nmodel: opus\n---\n새 본문"); r.kein("open", "--resume", "a"); m = r.member("a")
+    role.write_text("---\ncwd: docs\nwrite: docs, src\nmodel: opus\n---\nnew body"); r.kein("open", "--resume", "a"); m = r.member("a")
     assert m["write"] == ["docs", "src"] and m["model"] == "haiku" and m["cwd"].endswith("apps/web") and set(r.launched("a", "mcp")["mcpServers"]) == {"supabase"} and r.launched("a", "settings")["skillOverrides"] == {}
     r.kein("open", "general", "x", "--no-lead", "--name", "b"); assert r.member("b")["lead"] is None; r.kein("open", "--resume", "b")
 
@@ -490,45 +490,45 @@ def an_edited_role_applies_on_resume(r):
 def new_worktrees_start_from_the_right_branch(r):
     origin = r.path.parent / "origin.git"; r.team(); (r.fake / "orca").unlink(); r.env["PATH"] = f"{r.fake}:/usr/bin:/bin"
     r.sh(f"git init -q --bare -b main {origin} && git remote add origin {origin} && git switch -qc feat/12 && echo 1 > src/done.txt && git add -A && git commit -qm done && git push -q origin main feat/12 && git switch -q main && git branch -qD feat/12 && git remote set-head origin main")
-    out = r.kein("open", "general", "x", "--worktree", "feat/12", "--name", "a"); made = Path(r.member("a")["root"]); assert (made / "src/done.txt").exists() and "origin/feat/12에서 시작" in out
+    out = r.kein("open", "general", "x", "--worktree", "feat/12", "--name", "a"); made = Path(r.member("a")["root"]); assert (made / "src/done.txt").exists() and "starting from origin/feat/12" in out
     r.kein("open", "general", "x", "--worktree", "feat/13", "--name", "b"); assert subprocess.run(["git", "rev-parse", "@{u}"], cwd=r.member("b")["root"], capture_output=True).returncode
 
 
 def every_agent_names_its_model(_):
-    """모델을 적지 않으면 lead의 모델을 따라가, 같은 일이 세션마다 다른 모델로 돈다. 스킬이 부르는 에이전트는 이름으로 부른다."""
+    """Without a model an agent follows the lead's, so the same work runs on a different model per session. Skills call agents by name."""
     for path in ROOT.glob("agents/*.md"):
         head = path.read_text().split("---")[1]; assert re.search(r"(?m)^model: \w", head) and re.search(r"(?m)^effort: \w", head), path
     called = "".join(p.read_text() for p in ROOT.glob("skills/*/SKILL.md")); assert "kein:plan-reviewer" in called and "kein:reviewer" in called
 
 
 def leftovers_of_1x_are_told_once(r):
-    r.team(); home, data = r.home, r.path.parent / "data"; config = home / ".claude"; say = lambda **e: (r.hook("lead", env={"CLAUDE_PLUGIN_DATA": str(data)}, **e), "1.x에서" in r.notice)[1]
+    r.team(); home, data = r.home, r.path.parent / "data"; config = home / ".claude"; say = lambda **e: (r.hook("lead", env={"CLAUDE_PLUGIN_DATA": str(data)}, **e), "from 1.x" in r.notice)[1]
     assert not say() and "1.x" not in r.kein("doctor")
     mine, repo = home / ".agents/kein/prompts", r.path / ".agents/kein/prompts"; mine.mkdir(parents=True); repo.mkdir()
-    (mine / "worker.md").write_text(""); (mine / "lead.md").write_text("---\nfor: lead\n---\nx"); (mine / "talking.md").write_text("x"); assert not say()  # 빈 파일, `for`가 있는 파일, 이름이 다른 파일은 1.x의 것이 아니다
+    (mine / "worker.md").write_text(""); (mine / "lead.md").write_text("---\nfor: lead\n---\nx"); (mine / "talking.md").write_text("x"); assert not say()  # an empty file, one with `for`, or another name is not from 1.x
     (config / "rules").mkdir(); (config / "rules/kein-standing-prompt.md").symlink_to("/gone/prompts/standing-prompt.md"); (config / "rules/kein").symlink_to("/mine/other"); (config / "kein/onboard").mkdir(parents=True)
-    assert not say(source="resume") and not (r.hook("lead", entry="sdk-cli", env={"KEIN_PROMPTS": "1"}), "1.x에서" in r.notice)[1]
+    assert not say(source="resume") and not (r.hook("lead", entry="sdk-cli", env={"KEIN_PROMPTS": "1"}), "from 1.x" in r.notice)[1]
     assert say() and "kein-standing-prompt.md" in r.notice and "rules/kein," not in r.notice and "/kein:setup" in r.notice and not say()
-    (repo / "worker.md").write_text("W규칙"); assert say() and str(repo / "worker.md") in r.notice and not say()
-    orca = home / ".orca/agent-hooks"; orca.mkdir(parents=True); (orca / "claude-statusline.sh").write_text("#!/bin/sh\n# >>> kein hud wrapper >>>\n"); out = r.kein("doctor"); assert out.count("1.x에서 남은 것") == 4, out
-    (config / "skills/kein-legacy").mkdir(); out = r.kein("doctor"); assert out.count("1.x에서 남은 것") == 1 and "worker.md" in out  # 1.x를 쓰는 컴퓨터의 상태줄과 링크는 남은 것이 아니다
-    r.kein("open", "design", "x", "--name", "a"); (repo / "lead.md").write_text("L규칙"); assert not (r.hook("lead", session=r.member("a")["sessions"][-1], env={"KEIN_MEMBER": "a"}), "1.x에서" in r.notice)[1]
+    (repo / "worker.md").write_text("W-rule"); assert say() and str(repo / "worker.md") in r.notice and not say()
+    orca = home / ".orca/agent-hooks"; orca.mkdir(parents=True); (orca / "claude-statusline.sh").write_text("#!/bin/sh\n# >>> kein hud wrapper >>>\n"); out = r.kein("doctor"); assert out.count("Left over from 1.x") == 4, out
+    (config / "skills/kein-legacy").mkdir(); out = r.kein("doctor"); assert out.count("Left over from 1.x") == 1 and "worker.md" in out  # on a computer using 1.x, the status line and links are not leftovers
+    r.kein("open", "design", "x", "--name", "a"); (repo / "lead.md").write_text("L-rule"); assert not (r.hook("lead", session=r.member("a")["sessions"][-1], env={"KEIN_MEMBER": "a"}), "from 1.x" in r.notice)[1]
 
 
 def names_agree_everywhere(_):
-    """플러그인의 이름을 바꿨을 때 옛 이름이 남거나, 가이드에서 스킬이 빠지는 것을 잡는다."""
+    """Catch an old name left after renaming the plugin, or a skill missing from the guide."""
     name, skills = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())["name"], {p.parent.name for p in ROOT.glob("skills/*/SKILL.md")}
     known = skills | {p.stem for p in ROOT.glob("agents/*.md")}
     for path in [p for p in ROOT.rglob("*") if p.is_file() and "__pycache__" not in p.parts and ".claude-plugin/types" not in str(p)]:
         for plugin, part in re.findall(r"\b(kein[\w-]*):([a-z]+)\b", path.read_text()): assert plugin == name and part in known, f"{path}: {plugin}:{part}"
-        assert not re.search(r"\bkw\b|kein2", path.read_text()), f"{path}: 옛 이름"
+        assert not re.search(r"\bkw\b|kein2", path.read_text()), f"{path}: old name"
     assert f'== "{name}"' in (ROOT / "skills/setup/scripts/kein-launcher").read_text()
     guide = (ROOT / "skills/guide/SKILL.md").read_text(); assert not [x for x in skills - {"guide"} if f"| `{x}` |" not in guide]
 
 
 def size_is_printed(_):
     prose = [*ROOT.glob("prompts/*.md"), *ROOT.glob("agents/*.md"), *ROOT.glob("skills/**/*.md")]; code = [ROOT / "bin/kein", *ROOT.glob("hooks/*.py"), *ROOT.glob("lib/*.py")]
-    print(f"글 {sum(len(p.read_text().split()) for p in prose)}단어, 코드 {sum(len(p.read_text().splitlines()) for p in code)}줄")
+    print(f"prose {sum(len(p.read_text().split()) for p in prose)} words, code {sum(len(p.read_text().splitlines()) for p in code)} lines")
 
 
 CASES = [f for f in list(globals().values()) if callable(f) and getattr(f, "__module__", "") == "__main__" and not isinstance(f, type)]
@@ -537,10 +537,10 @@ CASES = [f for f in list(globals().values()) if callable(f) and getattr(f, "__mo
 def one(case):
     with tempfile.TemporaryDirectory() as folder:
         try: case(Repo(folder)); return None
-        except Exception: return f"실패 {case.__name__}\n{traceback.format_exc(limit=-2)}"
+        except Exception: return f"FAIL {case.__name__}\n{traceback.format_exc(limit=-2)}"
 
 
 wanted = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else ""
 chosen = [c for c in CASES if wanted in c.__name__]
 with ThreadPoolExecutor(6) as pool: failed = [x for x in pool.map(one, chosen) if x]
-print("\n".join(failed + [f"check-kein: {len(chosen) - len(failed)}/{len(chosen)} 통과"])); sys.exit(bool(failed) or not chosen)
+print("\n".join(failed + [f"check-kein: {len(chosen) - len(failed)}/{len(chosen)} passed"])); sys.exit(bool(failed) or not chosen)

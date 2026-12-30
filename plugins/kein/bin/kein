@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""작업 하나의 목표, 검증, 리뷰를 기록하고 요약한다. `kein open`은 역할을 가진 새 세션을 띄운다.
+"""Record and summarise one task's goal, checks and review. `kein open` starts a new session with a role.
 
-기록은 저장소의 공용 git 폴더 아래 `kein/<이름>.jsonl`에 한 줄씩 추가하고, 이미 작성한 줄은 수정하지 않는다. 현재 상태는 기록을 읽어 계산한다.
+Records go line by line into `kein/<name>.jsonl` under the repository's shared git folder; written lines are never changed. The current state is computed from the records.
 """
 import argparse
 import fcntl
@@ -22,14 +22,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
 import doctor as checkup
 import opening
 
-SEVERITY = {"blocking": "차단", "major": "주요", "minor": "경미"}
-SETTLED = {"fixed": "수정", "dismissed": "기각", "deferred": "보류"}
+SEVERITY = ("blocking", "major", "minor")
+SETTLED = ("fixed", "dismissed", "deferred")
 
 
 def git(*args, env=None):
     done = subprocess.run(["git", *args], capture_output=True, text=True, env=env)
     if done.returncode:
-        raise SystemExit(f"kein: git {args[0]} 실패: {done.stderr.strip()}")
+        raise SystemExit(f"kein: git {args[0]} failed: {done.stderr.strip()}")
     return done.stdout.strip()
 
 
@@ -40,24 +40,24 @@ def is_document(path):
 class Run:
     def __init__(self, name=None, new=False):
         if subprocess.run(["git", "rev-parse", "--git-dir"], capture_output=True).returncode:
-            raise SystemExit("kein: git 저장소가 아니다. 기록 없이 진행하고, 실행한 검증은 보고에 직접 적는다.")
+            raise SystemExit("kein: Not a git repository. Go on without records, and list the checks you ran in your report yourself.")
         self.top = Path(git("rev-parse", "--show-toplevel"))
         self.folder = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "kein"
         self.folder.mkdir(exist_ok=True)
         self.path = self.folder / f"{name}.jsonl" if name else self.latest()
         if not new and not (self.path and self.path.exists()):
             if name:
-                raise SystemExit(f"kein: `{name}`이라는 작업이 없다. 있는 작업: {', '.join(sorted(n for n, _ in self.started())) or '없음'}")
+                raise SystemExit(f"kein: No task named `{name}`. Existing tasks: {', '.join(sorted(n for n, _ in self.started())) or 'none'}")
             others = "".join(f"\n  {n}: cd {shlex.quote(w)}" for n, w in sorted(self.started()) if Path(w).is_dir())
-            raise SystemExit("kein: 이 워크트리에 시작한 작업이 없다. `kein start`로 시작한다." + (f" 다른 워크트리의 작업은 그 폴더에서 이어서 한다.{others}" if others else ""))
+            raise SystemExit("kein: No task has been started in this worktree. Start one with `kein start`." + (f" Continue another worktree's task from its folder.{others}" if others else ""))
         self.note = ""
         if not new:
             home = self.events("start")[0]["worktree"]
             if home != str(self.top) and Path(home).is_dir():
-                self.note = f"주의: 이 작업은 {home}에서 시작했는데 지금 확인한 폴더는 {self.top}이다."
+                self.note = f"Warning: this task was started in {home}, but the folder being checked is {self.top}."
 
     def latest(self):
-        """이 워크트리에서 마지막으로 시작한 작업."""
+        """The task last started in this worktree."""
         found = []
         for path in self.folder.glob("*.jsonl"):
             with open(path, encoding="utf-8") as lines:
@@ -93,39 +93,39 @@ class Run:
         raise SystemExit(f"kein: {message}")
 
     def tree(self):
-        """커밋하지 않은 파일과 새 파일까지 포함한 작업 트리의 git tree."""
+        """Git tree of the worktree, including uncommitted and new files."""
         with tempfile.TemporaryDirectory() as tmp:
             index = Path(tmp) / "index"
             current = Path(git("rev-parse", "--path-format=absolute", "--git-path", "index"))
             if current.exists():
-                shutil.copy2(current, index)  # 수정 시각이 달라지면 git이 같은 초에 바뀐 파일을 놓친다
+                shutil.copy2(current, index)  # a new mtime makes git miss files changed in the same second
             env = {**os.environ, "GIT_INDEX_FILE": str(index)}
             git("-C", str(self.top), "add", "-A", env=env)
             return git("write-tree", env=env)
 
     def since(self, old, new):
-        """두 트리 사이에 바뀐 파일을 요약에 붙일 말로 나타낸다."""
+        """The files changed between two trees, worded for the summary."""
         done = subprocess.run(["git", "-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", old, new], capture_output=True, text=True)
         if done.returncode:
-            return " — 이후에 바뀐 파일을 비교할 수 없음"
+            return " — cannot compare the files changed since"
         paths = done.stdout.splitlines()
         documents = sum(map(is_document, paths))
-        counts = [f"{kind} 파일 {n}개" for kind, n in (("코드", len(paths) - documents), ("문서", documents)) if n]
-        return f" — 이후 {', '.join(counts)}가 바뀜" if counts else ""
+        counts = [f"{kind} files: {n}" for kind, n in (("code", len(paths) - documents), ("document", documents)) if n]
+        return f" — changed since: {', '.join(counts)}" if counts else ""
 
     def checks(self):
-        """명령마다 마지막 기록."""
+        """The last record of each command."""
         return list({(e["cwd"], e["command"]): e for e in self.events("check")}.values())
 
     def red(self):
-        """실패했거나 끝나지 않은 검증."""
+        """Checks that failed or did not finish."""
         return [c for c in self.checks() if c.get("exit") != 0 and "aside" not in c]
 
     def outcomes(self, tree):
         return "\n".join("- " + outcome(c) + (self.since(c["tree"], tree) if "tree" in c else "") for c in self.checks())
 
     def findings(self):
-        """제출된 순서대로 번호를 매긴 지적과 마지막 처리."""
+        """Findings numbered in submission order, with their last settlement."""
         found, count = {}, {}
         for event in self.events():
             if event["kind"] == "file":
@@ -143,16 +143,16 @@ def label(check):
 
 def start(o):
     if not re.fullmatch(r"[\w.-]+", o.name) or o.name == "refusals":
-        raise SystemExit("kein: 이름에는 글자, 숫자, `-`, `_`, `.`만 사용한다.")
+        raise SystemExit("kein: A name may use only letters, digits, `-`, `_` and `.`.")
     run = Run(o.name, new=True)
     if run.path.exists():
-        raise SystemExit(f"kein: `{o.name}`은 이미 있다. 이어서 하려면 `kein status --run {o.name}`을 본다.")
+        raise SystemExit(f"kein: `{o.name}` already exists. To continue it, see `kein status --run {o.name}`.")
     if subprocess.run(["git", "rev-parse", "-q", "--verify", f"{o.base}^{{commit}}"], capture_output=True).returncode:
-        raise SystemExit(f"kein: `{o.base}`에 해당하는 커밋이 없다. 새 저장소라면 첫 커밋을 먼저 만든다.")
+        raise SystemExit(f"kein: No commit matches `{o.base}`. In a new repository, make the first commit first.")
     here = subprocess.run(["git", "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
-    base = git("rev-parse", o.base) if o.base in ("HEAD", here) else o.base  # 지금 브랜치에 바로 커밋하면 브랜치 이름은 변경과 함께 움직인다
+    base = git("rev-parse", o.base) if o.base in ("HEAD", here) else o.base  # committing straight to the current branch moves its name along with the change
     run.add("start", name=o.name, worktree=str(run.top), base=base, goal=o.goal, done=o.done, keep=o.keep, spec=o.spec)
-    print(f"{o.name} 시작. 기록: {run.path}")
+    print(f"Started {o.name}. Record: {run.path}")
 
 
 def task(o):
@@ -163,7 +163,7 @@ def task(o):
             state[event["name"]] = event
         if o.action == "done":
             if state.get(o.name, {}).get("action") != "open":
-                raise SystemExit(f"kein: 열려 있는 작업 `{o.name}`이 없다.")
+                raise SystemExit(f"kein: No open task `{o.name}`.")
             return run.add("task", name=o.name, action="done")
         mine = [os.path.relpath(os.path.realpath(p), os.path.realpath(run.top)) if os.path.isabs(p) else os.path.normpath(p) for p in o.paths]
         mine = [p for p in mine if not is_document(p)]
@@ -172,7 +172,7 @@ def task(o):
                 continue
             shared = [p for p in mine for q in other["paths"] if "." in (p, q) or p == q or p.startswith(q + "/") or q.startswith(p + "/")]
             if shared:
-                run.refuse("overlap", f"`{other['name']}`이 같은 경로를 수정하고 있다: {', '.join(shared)}." + (" 경로를 적지 않고 등록한 작업은 저장소 전체를 맡은 것으로 본다." if "." in shared else "") + f" 그 작업이 끝난 뒤 시작하거나 경로를 나눈다.")
+                run.refuse("overlap", f"`{other['name']}` is changing the same paths: {', '.join(shared)}." + (" A task registered without paths holds the whole repository." if "." in shared else "") + f" Start after that task ends, or split the paths.")
         run.add("task", name=o.name, action="open", by=o.by, paths=mine)
 
 
@@ -180,22 +180,22 @@ def check(o):
     run = Run(o.run)
     words = o.command[1:] if o.command[:1] == ["--"] else o.command
     if not words:
-        raise SystemExit("kein: `kein check -- <명령>`으로 실행할 명령을 적는다.")
+        raise SystemExit("kein: Give the command to run: `kein check -- <command>`.")
     command = words[0] if len(words) == 1 else shlex.join(words)
     cwd = os.path.relpath(os.getcwd(), run.top)
     if o.set_aside:
         run.add("check", command=command, cwd=cwd, aside=o.set_aside)
-        return print(f"제외함: {command}")
+        return print(f"Set aside: {command}")
     if run.note:
         print(f"kein: {run.note}", file=sys.stderr)
     tree, began = run.tree(), time.time()
-    run.add("check", command=command, cwd=cwd, tree=tree)  # 도중에 중단되면 이 줄이 남아 이전의 통과를 대신한다
+    run.add("check", command=command, cwd=cwd, tree=tree)  # if interrupted, this line stays and replaces an earlier pass
     try:
         code = subprocess.run(["/bin/bash", "-o", "pipefail", "-c", command]).returncode
     except KeyboardInterrupt:
         sys.exit(130)
     run.add("check", command=command, cwd=cwd, exit=code, seconds=round(time.time() - began, 1), tree=tree)
-    print(f"kein: {'통과' if code == 0 else f'실패({code})'}: {command}", file=sys.stderr)
+    print(f"kein: {'passed' if code == 0 else f'failed({code})'}: {command}", file=sys.stderr)
     sys.exit(code if 0 <= code < 256 else 1)
 
 
@@ -203,41 +203,41 @@ def review(o):
     run = Run(o.run)
     red = run.red()
     if red:
-        run.refuse("red", "실패하거나 끝나지 않은 검증이 있다: " + "; ".join(label(c) for c in red) + ". 수정하고 다시 실행한다. 실행 중이면 끝날 때까지 기다린다. 이번 변경과 무관하거나 잘못 입력한 명령이면 같은 폴더에서 `kein check --set-aside <이유> -- <명령>`으로 제외한다.")
+        run.refuse("red", "Some checks failed or did not finish: " + "; ".join(label(c) for c in red) + ". Fix and run them again. If one is still running, wait for it to finish. If one is unrelated to this change or was mistyped, set it aside from the same folder with `kein check --set-aside <reason> -- <command>`.")
     first = run.events("start")[0]
     base = git("merge-base", o.base or first["base"], "HEAD")
     tree = run.tree()
     if git("rev-parse", f"{base}^{{tree}}") == tree:
-        raise SystemExit(f"kein: {base[:10]}과 달라진 것이 없어 리뷰할 변경이 없다. 비교할 커밋이 다르면 `--base <커밋>`을 적는다.")
+        raise SystemExit(f"kein: Nothing differs from {base[:10]}, so there is no change to review. To compare with another commit, give `--base <commit>`.")
     with run.locked():
         number = len(run.events("review")) + 1
         run.add("review", review=number, base=base, tree=tree)
-    lines = [f"목표: {first['goal']}"]
-    lines += [f"{title}:\n" + "\n".join(f"- {x}" for x in first[key]) for title, key in (("완료 기준", "done"), ("건드리면 안 되는 것", "keep"), ("요구사항과 계획", "spec")) if first[key]]
-    lines.append(f"변경 전체: `git diff {base} {tree}`. 커밋하지 않은 변경도 들어 있다. `{run.top}`은 이 diff를 적용한 상태이므로 코드는 이 폴더에서 읽는다.")
+    lines = [f"Goal: {first['goal']}"]
+    lines += [f"{title}:\n" + "\n".join(f"- {x}" for x in first[key]) for title, key in (("Done when", "done"), ("Do not touch", "keep"), ("Requirements and plans", "spec")) if first[key]]
+    lines.append(f"The whole change: `git diff {base} {tree}`. It includes uncommitted changes. `{run.top}` has this diff applied, so read the code in that folder.")
     lines += [run.note] if run.note else []
-    lines.append("실행한 검증:\n" + (run.outcomes(tree) or "- 없음"))
-    lines.append(f"""저장소의 지침은 루트의 AGENTS.md나 CLAUDE.md에 있다.
+    lines.append("Checks run:\n" + (run.outcomes(tree) or "- none"))
+    lines.append(f"""The repository's instructions are in AGENTS.md or CLAUDE.md at the root.
 
-병합 전에 수정해야 할 결함을 하나씩 나누어 모두 제출한다. 결함이 없으면 `[]`를 제출한다. 제출하지 않으면 리뷰하지 않은 것으로 기록된다.
+Submit every defect that must be fixed before merging, one item each. If there is none, submit `[]`. Without a submission the change is recorded as not reviewed.
 
 cd {shlex.quote(str(run.top))} && kein file {number} --run {run.path.stem} <<'JSON'
-[{{"file": "경로", "lines": "10-14", "claim": "무엇이 잘못됐고 언제 드러나는지", "impact": "사용자나 시스템에 미치는 영향", "severity": "blocking | major | minor"}}]
+[{{"file": "path", "lines": "10-14", "claim": "what is wrong and when it shows", "impact": "effect on users or the system", "severity": "blocking | major | minor"}}]
 JSON
 
-blocking은 병합하면 안 되는 결함, major는 이번에 수정해야 하는 결함, minor는 나중에 수정해도 되는 결함이다.""")
+blocking: a defect that must not be merged. major: one to fix now. minor: one that can be fixed later.""")
     print("\n\n".join(lines))
 
 
 def file(o):
     run, text = Run(o.run), sys.stdin.read()
     if o.review not in [e["review"] for e in run.events("review")]:
-        raise SystemExit(f"kein: 리뷰 {o.review}는 없다.")
+        raise SystemExit(f"kein: There is no review {o.review}.")
     body = re.sub(r"\A\s*```\w*\n|\n```\s*\Z", "", text).strip()
     try:
         data = json.loads(body)
     except ValueError as error:
-        run.refuse("format", f"JSON으로 읽을 수 없다({error}). 지적 목록을 `[{{\"claim\": \"...\", \"severity\": \"major\"}}]` 형식으로 다시 제출한다.")
+        run.refuse("format", f"Cannot read it as JSON ({error}). Submit the findings again in the form `[{{\"claim\": \"...\", \"severity\": \"major\"}}]`.")
     if isinstance(data, dict):
         data = data["findings"] if isinstance(data.get("findings"), list) else [data]
     findings = []
@@ -249,29 +249,29 @@ def file(o):
         findings.append(item)
     with run.locked():
         run.add("file", review=o.review, findings=findings)
-    print(f"리뷰 {o.review}에 지적 {len(findings)}개를 제출했다.")
+    print(f"Findings submitted to review {o.review}: {len(findings)}.")
 
 
 def settle(o):
     run = Run(o.run)
     known = run.findings()
     if o.finding not in known:
-        raise SystemExit(f"kein: 지적 `{o.finding}`이 없다. 있는 번호: {', '.join(known) or '없음'}")
+        raise SystemExit(f"kein: No finding `{o.finding}`. Existing numbers: {', '.join(known) or 'none'}")
     if o.how != "fixed" and not o.reason:
-        raise SystemExit(f"kein: {SETTLED[o.how]}한 이유를 적는다. 예: kein settle {o.finding} {o.how} \"<이유>\"")
+        raise SystemExit(f"kein: Give the reason it was {o.how}. Example: kein settle {o.finding} {o.how} \"<reason>\"")
     run.add("settle", finding=o.finding, how=o.how, reason=o.reason)
 
 
 def outcome(check):
     if "aside" in check:
-        return f"제외: {label(check)} — {check['aside']}"
+        return f"set aside: {label(check)} — {check['aside']}"
     if "exit" not in check:
-        return f"끝나지 않음: {label(check)}"
-    return f"{'통과' if check['exit'] == 0 else '실패'}: {label(check)} ({check['seconds']}초)"
+        return f"not finished: {label(check)}"
+    return f"{'passed' if check['exit'] == 0 else 'failed'}: {label(check)} ({check['seconds']}s)"
 
 
 def status(o):
-    if not o.run:  # 스킬이 열릴 때 미리 실행하는 명령이라, 볼 것이 없는 것을 실패로 끝내면 스킬이 열리지 않는다
+    if not o.run:  # run as a skill opens: failing when there is nothing to show would stop the skill from opening
         try:
             return summary(Run())
         except SystemExit as reason:
@@ -282,23 +282,23 @@ def status(o):
 def summary(run):
     first, tree = run.events("start")[0], run.tree()
     out = [f"# {first['name']}", first["goal"]] + ([run.note] if run.note else [])
-    out += [f"{title}\n" + "\n".join(f"- {x}" for x in first[key]) for title, key in (("완료 기준", "done"), ("건드리면 안 되는 것", "keep"), ("요구사항과 계획", "spec")) if first[key]]
-    out.append("## 검증\n" + (run.outcomes(tree) or "- 실행한 검증 없음"))
+    out += [f"{title}\n" + "\n".join(f"- {x}" for x in first[key]) for title, key in (("Done when", "done"), ("Do not touch", "keep"), ("Requirements and plans", "spec")) if first[key]]
+    out.append("## Checks\n" + (run.outcomes(tree) or "- no checks run"))
     filed = {e["review"] for e in run.events("file")}
     done = [r for r in run.events("review") if r["review"] in filed]
     if done:
-        rows = [f"- {len(done)}회 제출됨{run.since(done[-1]['tree'], tree)}"]
+        rows = [f"- reviews submitted: {len(done)}{run.since(done[-1]['tree'], tree)}"]
     else:
-        rows = ["- 리뷰하지 않음" + (" (요청했지만 제출되지 않음)" if run.events("review") else "")]
+        rows = ["- not reviewed" + (" (requested but not submitted)" if run.events("review") else "")]
     for number, f in run.findings().items():
         s = f["settled"]
-        how = SETTLED[s["how"]] + (f": {s['reason']}" if s["reason"] else "") if s else "처리하지 않음"
-        rows.append(f"- {number} [{SEVERITY[f['severity']]}] {f['claim']}" + (f" ({f['file']})" if f.get("file") else "") + f" → {how}")
-    out.append("## 리뷰\n" + "\n".join(rows))
+        how = s["how"] + (f": {s['reason']}" if s["reason"] else "") if s else "not settled"
+        rows.append(f"- {number} [{f['severity']}] {f['claim']}" + (f" ({f['file']})" if f.get("file") else "") + f" → {how}")
+    out.append("## Review\n" + "\n".join(rows))
     tasks = {e["name"]: e for e in run.events("task")}
-    still = [f"- {t['name']} ({t['by']}): {', '.join(t['paths']) or '문서'}" for t in tasks.values() if t["action"] == "open"]
+    still = [f"- {t['name']} ({t['by']}): {', '.join(t['paths']) or 'documents only'}" for t in tasks.values() if t["action"] == "open"]
     if still:
-        out.append("## 진행 중인 작업\n" + "\n".join(still))
+        out.append("## Tasks in progress\n" + "\n".join(still))
     print("\n\n".join(out))
 
 
@@ -311,67 +311,67 @@ def open_(o):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="kein", description="작업 하나의 목표, 검증, 리뷰를 기록하고 요약한다.")
+    parser = argparse.ArgumentParser(prog="kein", description="Record and summarise one task's goal, checks and review.")
     names = lambda text: [name.strip() for name in text.split(",") if name.strip()]
-    commands = parser.add_subparsers(dest="name_of_command", required=True, metavar="명령")
+    commands = parser.add_subparsers(dest="name_of_command", required=True, metavar="command")
 
     def command(function, text, run=True):
         sub = commands.add_parser(function.__name__.strip("_"), help=text, description=text)
         sub.set_defaults(call=function)
         if run:
-            sub.add_argument("--run", help="다른 작업을 지정한다. 기본값은 이 워크트리에서 마지막으로 시작한 작업")
+            sub.add_argument("--run", help="another task; the default is the one last started in this worktree")
         return sub
 
-    s = command(start, "작업을 시작한다", run=False)
+    s = command(start, "Start a task", run=False)
     s.add_argument("name")
-    s.add_argument("--goal", required=True, help="끝나면 무엇이 달라지는지")
-    s.add_argument("--done", action="append", default=[], help="완료 기준. 여러 번 적을 수 있다")
-    s.add_argument("--keep", action="append", default=[], help="건드리면 안 되는 것. 여러 번 적을 수 있다")
-    s.add_argument("--spec", action="append", default=[], help="이슈 주소나 계획 파일. 여러 번 적을 수 있다")
-    s.add_argument("--base", default="HEAD", help="병합할 대상 브랜치. 예: origin/develop")
-    s = command(task, "동시에 진행하는 일을 등록하고 닫는다")
+    s.add_argument("--goal", required=True, help="what is different when it is done")
+    s.add_argument("--done", action="append", default=[], help="a done criterion; may be repeated")
+    s.add_argument("--keep", action="append", default=[], help="something not to touch; may be repeated")
+    s.add_argument("--spec", action="append", default=[], help="an issue URL or a plan file; may be repeated")
+    s.add_argument("--base", default="HEAD", help="the branch to merge into, e.g. origin/develop")
+    s = command(task, "Register and close work that runs at the same time")
     s.add_argument("action", choices=["open", "done"])
     s.add_argument("name")
-    s.add_argument("--by", default="subagent", help="맡은 쪽: subagent 또는 lead")
-    s.add_argument("--paths", nargs="+", default=["."], help="수정할 파일이나 폴더. 저장소 루트 기준")
-    s = command(check, "검증 명령을 실행하고 결과를 기록한다")
-    s.add_argument("--set-aside", metavar="이유", help="실행하지 않고 이 명령을 검증에서 제외한다")
-    s.add_argument("command", nargs=argparse.REMAINDER, help="`--` 뒤에 적는다")
-    s = command(review, "리뷰를 열고 리뷰어에게 줄 내용을 출력한다")
-    s.add_argument("--base", help="병합할 대상 브랜치가 바뀌었을 때 지정한다")
-    s = command(file, "리뷰어가 지적 목록을 표준 입력의 JSON으로 제출한다")
+    s.add_argument("--by", default="subagent", help="who has it: subagent or lead")
+    s.add_argument("--paths", nargs="+", default=["."], help="files or folders to change, relative to the repository root")
+    s = command(check, "Run a check command and record the result")
+    s.add_argument("--set-aside", metavar="reason", help="do not run it; set this command aside from the checks")
+    s.add_argument("command", nargs=argparse.REMAINDER, help="written after `--`")
+    s = command(review, "Open a review and print what to give the reviewer")
+    s.add_argument("--base", help="give it when the branch to merge into has changed")
+    s = command(file, "The reviewer submits its findings as JSON on standard input")
     s.add_argument("review", type=int)
-    s = command(settle, "지적 하나를 어떻게 처리했는지 기록한다")
-    s.add_argument("finding", help="`kein status`에 나온 번호. 예: 1.2")
+    s = command(settle, "Record how one finding was settled")
+    s.add_argument("finding", help="the number shown by `kein status`, e.g. 1.2")
     s.add_argument("how", choices=list(SETTLED))
     s.add_argument("reason", nargs="?", default="")
-    command(status, "지금까지의 기록을 요약한다. PR 본문에 사용할 수 있다")
-    command(doctor, "kein이 사용하는 것이 갖춰졌는지 보여 준다", run=False)
-    s = command(open_, "역할을 가진 새 세션을 띄운다. 인자 없이 실행하면 역할과 띄운 세션의 목록을 출력한다", run=False)
-    s.add_argument("role", nargs="?", help="`.agents/kein/roles/`에 있는 역할")
-    s.add_argument("task", nargs="?", default="", help="할 일. `-`를 적으면 표준 입력에서 읽는다")
-    s.add_argument("--name", help="세션과 탭의 이름")
-    s.add_argument("--worktree", metavar="브랜치", help="이 브랜치의 작업 트리에서 시작한다. 없으면 만든다")
-    s.add_argument("--here", action="store_true", help="역할의 기본값이 작업 트리여도 지금 체크아웃에서 시작한다")
-    s.add_argument("--base", help="새 작업 트리의 시작 브랜치")
-    s.add_argument("--issue", help="새 작업 트리에 연결할 GitHub 이슈 번호")
-    s.add_argument("--in", dest="folder", metavar="폴더", help="역할의 `cwd` 대신 시작할 폴더. 저장소 루트 기준")
-    s.add_argument("--mcp", type=names, default=[], metavar="이름,이름", help="이번만 추가할 MCP")
-    s.add_argument("--skills", type=names, default=[], metavar="이름,이름", help="이번만 켤 스킬")
-    s.add_argument("--forget", metavar="이름", help="멈춘 세션의 기록을 목록에서 지운다. 대화는 Claude Code에 남는다")
-    s.add_argument("--no-lead", action="store_true", help="이 세션에 보고하지 않게 한다. 하던 일을 넘기고 이 세션을 끝낼 때 사용한다")
+    command(status, "Summarise the records so far; usable as a PR body")
+    command(doctor, "Show whether what kein uses is in place", run=False)
+    s = command(open_, "Start a new session with a role. Without arguments, list the roles and the started sessions", run=False)
+    s.add_argument("role", nargs="?", help="a role in `.agents/kein/roles/`")
+    s.add_argument("task", nargs="?", default="", help="the task; `-` reads it from standard input")
+    s.add_argument("--name", help="name of the session and tab")
+    s.add_argument("--worktree", metavar="branch", help="start in this branch's worktree; create it if there is none")
+    s.add_argument("--here", action="store_true", help="start in the current checkout even if the role defaults to a worktree")
+    s.add_argument("--base", help="start branch of a new worktree")
+    s.add_argument("--issue", help="GitHub issue number to link to a new worktree")
+    s.add_argument("--in", dest="folder", metavar="folder", help="start folder instead of the role's `cwd`, relative to the repository root")
+    s.add_argument("--mcp", type=names, default=[], metavar="name,name", help="MCP servers to add this time only")
+    s.add_argument("--skills", type=names, default=[], metavar="name,name", help="skills to turn on this time only")
+    s.add_argument("--forget", metavar="name", help="remove a stopped session's record from the list; the conversation stays in Claude Code")
+    s.add_argument("--no-lead", action="store_true", help="do not have it report to this session; for handing over your work and ending this session")
     s.add_argument("--model")
     s.add_argument("--effort")
-    s.add_argument("--print", action="store_true", help="띄우지 않고 적용할 설정을 출력한다")
-    s.add_argument("--resume", nargs="?", const="", metavar="이름", help="띄운 세션의 탭을 닫고 역할의 설정으로 다시 띄운다. 자기 세션이면 턴이 끝난 뒤 새 탭에서 이어진다. 이름을 생략하면 목록을 출력한다")
-    s.add_argument("--take-over", type=int, metavar="pid", help=argparse.SUPPRESS)  # 자기 세션을 다시 열 때 새 탭에서 실행된다
+    s.add_argument("--print", action="store_true", help="print the settings it would get without starting it")
+    s.add_argument("--resume", nargs="?", const="", metavar="name", help="close a started session's tab and start it again with the role's settings. Your own session continues in a new tab after the turn ends. Without a name, print the list")
+    s.add_argument("--take-over", type=int, metavar="pid", help=argparse.SUPPRESS)  # run in the new tab when a session reopens itself
     o, rest = parser.parse_known_args()
-    if o.call is open_:  # Python 3.11까지는 옵션 뒤에 적은 역할과 할 일이 여기로 온다
+    if o.call is open_:  # up to Python 3.11, a role and task written after options land here
         for field in ("role", "task"):
             if rest and not getattr(o, field) and (rest[0] == "-" or not rest[0].startswith("-")):
                 setattr(o, field, rest.pop(0))
     if rest:
-        parser.error(f"알 수 없는 인자: {' '.join(rest)}")
+        parser.error(f"unknown arguments: {' '.join(rest)}")
     o.call(o)
 
 

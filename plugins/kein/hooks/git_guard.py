@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""서브에이전트가 이 저장소의 상태를 바꾸는 git 명령을 실행하지 못하게 한다. lead의 명령은 확인하지 않는다.
+"""Stop subagents from running git commands that change this repository's state. The lead's commands are not checked.
 
-실수를 막는 장치이고 우회를 막는 장치가 아니다. 다른 저장소를 대상으로 한 명령, 따옴표나 heredoc 안의 글자, 대상 폴더를 알 수 없는 명령은 통과시킨다. `KEIN_GIT_GUARD=off`이면 확인하지 않는다.
+A guard against mistakes, not against getting around it. Commands aimed at another repository, text inside quotes or heredocs, and commands whose target folder cannot be known pass. `KEIN_GIT_GUARD=off` turns the check off.
 """
 import json
 import os
@@ -13,21 +13,21 @@ import sys
 import time
 from pathlib import Path
 
-# 커밋을 만드는 것, 이미 있는 브랜치와 태그를 옮기거나 지우는 것, 변경을 버리는 것, 다른 작업 트리와 원격에 영향을 주는 것. `branch`와 `tag`로 새 이름을 만드는 것은 잃을 것이 없어 막지 않는다. `checkout -b`와 `switch -c`는 함께 쓰는 작업 트리의 브랜치를 바꾸므로 막는다. 파일과 인덱스만 바꾸는 `add`, `rm`, `mv`, `apply`는 맡은 파일을 고치는 일과 같아 막지 않는다.
+# Makes commits, moves or deletes existing branches and tags, discards changes, or affects other worktrees and remotes. A new name via `branch` or `tag` loses nothing, so it passes. `checkout -b` and `switch -c` are refused: they change the branch of a shared worktree. `add`, `rm`, `mv`, `apply` change only files and the index, like editing one's own files, so they pass.
 DENY = {"commit", "merge", "rebase", "cherry-pick", "revert", "am", "pull", "push", "checkout", "switch", "restore", "reset", "clean", "stash", "worktree", "update-ref", "filter-branch"}
-REFS = {"branch": re.compile(r"-[dDmMcCf]\w*|--(delete|move|copy|force)"), "tag": re.compile(r"-[df]\w*|--(delete|force)")}  # 목록을 보는 것은 막지 않는다
+REFS = {"branch": re.compile(r"-[dDmMcCf]\w*|--(delete|move|copy|force)"), "tag": re.compile(r"-[df]\w*|--(delete|force)")}  # listing passes
 READ = {("stash", "list"), ("stash", "show"), ("worktree", "list")}
 WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 WRAPPERS = {"sudo", "env", "command", "time", "nohup", "exec", "then", "do", "else", "if", "!", "{"}
 
 
 def commands(text):
-    """셸 명령을 단순 명령의 토큰 목록으로 나눈다."""
+    """Split a shell command into token lists of simple commands."""
     text = re.sub(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n.*?^\s*\2\s*$", r"\3", text, flags=re.S | re.M)
     text = text.replace("\\\n", " ")
     try:
         yield from split(text)
-    except ValueError:  # 주석의 아포스트로피처럼 짝이 맞지 않는 따옴표
+    except ValueError:  # an unmatched quote, such as an apostrophe in a comment
         for line in text.split("\n"):
             try:
                 yield from split(line)
@@ -49,7 +49,7 @@ def split(text):
 
 
 def common(folder):
-    """폴더가 속한 저장소의 공용 git 폴더. 아직 없는 폴더는 그 명령이 새로 만드는 저장소일 수 있어 판단하지 않는다."""
+    """Shared git folder of the folder's repository. A folder that does not exist yet may be a repository the command creates, so it is not judged."""
     folder = Path(folder)
     if not folder.is_dir():
         return None
@@ -58,7 +58,7 @@ def common(folder):
 
 
 def refused(text, cwd, ours):
-    """막아야 할 첫 git 명령의 이름과 그 저장소의 공용 git 폴더, 없으면 None. `ours`는 이 프로젝트의 저장소인지 판단한다."""
+    """First git command to refuse and its repository's shared git folder, or None. `ours` says whether a repository is this project's."""
     where = Path(cwd)
     for words in commands(text):
         while words and (words[0] in WRAPPERS or re.match(r"\w+=", words[0])):
@@ -101,7 +101,7 @@ def main():
         return 0
     root = Path(os.environ.get("CLAUDE_PROJECT_DIR") or event["cwd"]).resolve()
     project = common(root)
-    # 저장소 여러 개를 담은 상위 폴더에서 시작한 세션은 그 아래의 모든 저장소를 프로젝트로 본다.
+    # A session started in a parent folder of several repositories treats all below it as the project.
     found = refused(text, event["cwd"], lambda store: store == project if project else root in store.parents)
     if not found:
         return 0
@@ -112,7 +112,7 @@ def main():
             log.write(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "rule": "git", "detail": text[:300]}, ensure_ascii=False) + "\n")
     except OSError:
         pass
-    print(f"kein의 훅이 막았다. `git {name}`은 다른 작업을 지우거나 섞을 수 있어 서브에이전트는 실행하지 않는다. 필요하면 실행할 명령을 최종 보고에 적는다. 이 저장소에서 서브에이전트가 커밋까지 해야 하면 사용자가 `KEIN_GIT_GUARD=off`로 끌 수 있다.", file=sys.stderr)
+    print(f"Blocked by the kein hook. `git {name}` can erase or mix up other work, so subagents do not run it. If it is needed, put the command to run in your final report. If subagents in this repository must commit, the user can turn this off with `KEIN_GIT_GUARD=off`.", file=sys.stderr)
     return 2
 
 

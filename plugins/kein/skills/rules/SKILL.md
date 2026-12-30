@@ -1,64 +1,64 @@
 ---
 name: rules
-description: 에이전트가 읽는 규칙 파일(AGENTS.md, CLAUDE.md, SKILL.md, `.agents/kein/`의 prompts와 roles)을 작성하거나 고치거나 줄인다. 이런 파일을 수정하기 전에, 규칙을 넣을지 뺄지 정할 때, 파일이 길거나 지켜지지 않는다고 느낄 때 사용한다. 다른 스킬의 절차로 새로 만드는 파일에는 사용하지 않는다.
-argument-hint: "[파일이나 규칙] [추가할 내용 | 줄이기]"
+description: Writes, edits or shortens rule files agents read (AGENTS.md, CLAUDE.md, SKILL.md, prompts and roles in `.agents/kein/`). Use before editing such a file, when deciding whether a rule goes in or out, or when a file feels too long or isn't followed. Not while another skill's procedure is creating the file.
+argument-hint: "[file or rule] [what to add | shorten]"
 ---
 
-# 에이전트의 규칙 다루기
+# Working on agents' rules
 
-필요 없어진 규칙도 계속 지켜지므로 겉으로는 쓸모 있어 보인다. 그래서 **빼 보고 달라지는지로 정한다.**
+A rule nobody needs any more is still followed, so it looks useful. **Decide by taking it out and seeing whether anything changes.**
 
-먼저 이 파일을 누가 읽고 누가 정하는지 확인한다. 여러 사람이 사용하거나 다른 회사의 에이전트도 읽는 파일이면, 혼자 지우지 않고 바꿀 내용과 근거를 PR이나 제안으로 만든다. 시험 결과는 시험한 모델에만 해당한다고 적는다.
+First find out who reads the file and who decides on it. If several people use it, or another company's agent reads it too, don't delete on your own: make a PR or proposal with the change and its grounds. Say that test results hold only for the model tested.
 
-## 어디에 둘지
+## Where it goes
 
-| 내용 | 위치 |
+| Content | Place |
 |---|---|
-| 반드시 막아야 하고 기계로 확인할 수 있는 것 | 훅, 권한 설정, 린터, CI |
-| 누구도 하면 안 되는 것과 저장소의 개요 | 루트 `AGENTS.md` |
-| 어떤 폴더의 코드에 대한 사실 | 그 폴더의 `AGENTS.md` |
-| 도구, 폴더, 테스트와 git 방법이 다른 일의 규칙 | `.agents/kein/roles/<역할>.md` |
-| 세션의 종류나 여러 역할이 함께 지키는 규칙 | `.agents/kein/prompts/`의 파일. 받을 세션을 머리말의 `for`에 적는다. 예: `for: lead, develop` |
-| 가끔 하는 일의 절차 | 스킬 |
+| Must be stopped, and a machine can check it | hook, permission settings, linter, CI |
+| What nobody may do, and an overview of the repository | root `AGENTS.md` |
+| Facts about one folder's code | that folder's `AGENTS.md` |
+| Rules for work with its own tools, folders, tests or git habits | `.agents/kein/roles/<role>.md` |
+| Rules shared by a kind of session or several roles | a file in `.agents/kein/prompts/`, with the sessions that get it in its `for` header, e.g. `for: lead, develop` |
+| Procedure for something done now and then | skill |
 
-같은 내용은 한 곳에만 둔다. 개인의 취향은 저장소가 아니라 `~/.agents/kein/prompts/`에 둔다.
+Keep each thing in one place. Personal taste goes in `~/.agents/kein/prompts/`, not the repository.
 
-## 작성하기
+## Writing
 
-- **항상 읽히는 파일에는 읽어서 알 수 없는 것만 적는다.** 폴더 구조, 사용하는 프레임워크, 흔한 명령은 에이전트가 직접 본다. 필요할 때만 읽히는 스킬에는 그대로 실행할 명령을 적어도 된다. 보이지 않는 이유, 겪어 본 함정, 사람만 아는 약속을 적는다.
-- **모델이 원래 하는 일은 적지 않는다.** "꼼꼼히 확인한다", "테스트를 실행한다" 같은 말이다.
-- **할 행동을 적는다.** 하지 말라는 말만 있으면 대신 무엇을 할지 함께 적는다.
-- **이유를 한 구절 붙인다.** 처음 보는 경우에 판단할 수 있고, 이유가 사라졌을 때 지울 수 있다. 사건의 경위는 커밋 메시지에 적는다.
-- **사례를 늘리지 않고 원칙을 적는다.** 새 사례가 나오면 문장을 추가하기 전에 있는 문장을 고칠 수 있는지 본다.
-- **다른 규칙과 부딪히는 곳을 찾는다.** 부딪히면 어느 쪽이 우선하는지 적는다.
+- **In files that are always read, write only what reading the code can't tell.** An agent sees folder layout, frameworks and common commands by itself. A skill, read only when needed, may hold commands to run as written. Write invisible reasons, pitfalls you've hit, conventions only people know.
+- **Leave out what the model does anyway:** "check carefully", "run the tests".
+- **Write the action to take.** If a rule only forbids, add what to do instead.
+- **Add a clause of reason.** It lets the reader judge cases you didn't foresee, and delete the rule when the reason is gone. The story behind it goes in the commit message.
+- **Write the principle, don't pile up cases.** For a new case, see whether an existing sentence can be changed before adding one.
+- **Look for clashes with other rules.** Where they clash, write which one wins.
 
-## 추가할지 정하기
+## Deciding whether to add
 
-한 번 일어난 실수로 규칙을 만들지 않는다. 같은 실수가 반복됐거나, 한 번이라도 되돌릴 수 없는 피해가 생기는 일일 때 넣는다. 사용자가 정한 취향이나 결정은 이유를 따지지 않고 넣는다.
+Don't make a rule from a mistake that happened once. Add it if the mistake repeats, or if even one would do harm that can't be undone. The user's own preferences and decisions go in without asking for grounds.
 
-넣을 때 **무엇이 관찰되면 지울지**를 생각해 보고, 떠오르지 않으면 넣지 않는 쪽을 먼저 생각한다. 저장소의 커밋 양식이 허용하면 커밋 메시지에 적어 둔다.
+When adding, think of **what you would have to see to delete it**. If nothing comes to mind, lean towards leaving it out. If the repository's commit style allows, put that in the commit message.
 
-## 줄이기
+## Shortening
 
-규칙마다 다음 가운데 하나로 나눈다.
+Sort every rule into one of these.
 
-1. **바로 지운다.** 저장소에서 바로 보이는 것, 사실과 다른 것, 이미 훅이나 CI가 막는 것, 다른 곳과 겹치는 것, 원인이 사라진 것. 적힌 명령과 경로가 실제로 있는지 확인한다.
-2. **옮긴다.** 일부 세션에만 필요한 것.
-3. **남긴다.** 사용자의 취향과 결정, 되돌릴 수 없는 피해를 막는 것.
-4. **시험한다.** 나머지. 필요해 보인다거나 잘 지켜지고 있다는 것은 남길 근거가 아니다.
+1. **Delete now.** Obvious at a glance in the repository, untrue, already stopped by a hook or CI, duplicated elsewhere, or its cause is gone. Check that the commands and paths it names exist.
+2. **Move.** Only some sessions need it.
+3. **Keep.** The user's preferences and decisions, and what prevents harm that can't be undone.
+4. **Test.** Everything else. That it seems needed, or is being followed, is no ground for keeping it.
 
-나눈 목록을 근거와 함께 사용자에게 보여 준다. 시험할 규칙은 과제와 실행 횟수를 함께 제안하고, 동의를 받은 뒤 실행한다. 시험하지 않기로 하면 지울지 남길지 사용자가 정한다.
+Show the user the sorted list with grounds. For rules to test, propose tasks and number of runs, and start only after they agree. If they'd rather not test, the user decides whether to delete or keep.
 
-### 시험하는 방법
+### How to test
 
-1. 그 규칙이 없으면 틀릴 만한 실제 과제를 고르고(배포, 데이터베이스, 외부 서비스에 영향을 주는 과제는 제외한다), **실행하기 전에** 무엇을 실패로 볼지 정한다. 규칙을 지켰는지가 아니라 결과가 나빠졌는지로 정한다. 채점할 때는 어느 쪽 결과인지 가린다.
-2. `git clone`으로 두 벌을 만들고 `origin`을 지운다. 폴더를 그대로 복사하면 워크트리에서는 원래 저장소의 브랜치를 바꾸게 된다. 커밋하지 않은 규칙이 있으면 옮긴다. 한쪽에서만 규칙을 지운다. 시험할 규칙이 여럿이면 한꺼번에 지우고, 나빠졌을 때만 나눠서 찾는다.
-3. 같은 과제를 양쪽에서 세 번 이상 새 세션으로 실행한다. `env -u KEIN_MEMBER -u ORCA_TERMINAL_HANDLE claude -p "<과제>" --model <평소 모델>`을 사용하고, 과제에 필요한 권한을 준다.
-4. 규칙이 실제로 읽혔는지 확인한다. 규칙이 있는 쪽 세션에 그 내용을 물어본다. Claude Code의 세션 임시 폴더에서는 `CLAUDE.md`가 읽히지 않으므로 다른 곳에 복사한다. `.agents/kein/`의 프롬프트는 kein을 켜고 `KEIN_PROMPTS=1`을 주어야 `claude -p`에 들어간다.
-5. 양쪽 모두 과제를 끝냈고 결과가 같으면 지운다. 과제 자체를 끝내지 못했으면 시험이 되지 않은 것이다. 규칙이 있는 쪽도 정한 실패를 하면 규칙이 동작하지 않는 것이므로 훅으로 옮기거나 다시 쓴다.
+1. Pick real tasks likely to go wrong without the rule (not ones that touch deployment, databases or outside services), and decide **before running** what counts as failure: a worse result, not whether the rule was followed. Hide which side a result came from when grading.
+2. Make two copies with `git clone` and remove `origin`. Copying the folder of a worktree would change branches in the original repository. Carry over uncommitted rules. Delete the rule on one side only. Several rules: delete them all at once, and split only if the result got worse.
+3. Run the same task on both sides at least three times, each in a new session: `env -u KEIN_MEMBER -u ORCA_TERMINAL_HANDLE claude -p "<task>" --model <usual model>`, with the permissions the task needs.
+4. Check that the rule was really read: ask the session that has it about its content. Claude Code doesn't read `CLAUDE.md` in a session's temporary folder, so copy elsewhere. Prompts in `.agents/kein/` reach `claude -p` only with kein on and `KEIN_PROMPTS=1`.
+5. Both sides finished the task with the same result: delete. If the task itself wasn't finished, nothing was tested. If the side with the rule fails in the way you defined too, the rule doesn't work: move it to a hook or rewrite it.
 
-규칙이 없는 쪽이 한 번도 실패하지 않았어도 과제가 쉬웠을 수 있다. 지울 때 어떤 문제가 다시 보이면 되돌릴지를 함께 알린다. 시험하기에 너무 드문 상황이면 피해가 되돌릴 수 있는 것은 지우고, 되돌릴 수 없는 것은 남긴다.
+Even if the side without the rule never failed, the task may have been easy. When deleting, say what would have to reappear to bring it back. If the situation is too rare to test, delete when the harm can be undone and keep when it can't.
 
-## 확인받기
+## Confirming
 
-바꿀 내용을 보여 주고 승인받은 것만 수정한다. 사용자가 이미 정확히 무엇을 바꿀지 말했으면 바로 수정한다.
+Show the change and edit only what is approved. If the user already said exactly what to change, edit right away.

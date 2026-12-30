@@ -6,7 +6,7 @@ const LINE = { plugin: 'kein', surface: 'terminal', component: 'StatusLine', pro
 const LIMITS = [{ kind: 'five_hour', percentUsed: 41.2, resetsAt: '2026-12-24T14:30:00Z' }, { kind: 'seven_day', percentUsed: 91, resetsAt: '2026-12-26T20:00:00Z' }]
 const plain = (text: unknown) => String(text).replace(/\x1b\[\d+m/g, '')
 
-/** 엔진을 대신하는 답. `git`은 status의 출력이다. */
+/** Answers standing in for the engine. `git` is the output of status. */
 function engine(on: On, git = '# branch.oid abcdef1234\n# branch.head main\n1 .M N... a\n') {
   const drawn: unknown[] = [], ran: { argv: readonly string[]; stdin?: string }[] = [], files: Record<string, string> = {}
   mock.clock(on, { now: NOW })
@@ -31,14 +31,14 @@ function engine(on: On, git = '# branch.oid abcdef1234\n# branch.head main\n1 .M
   on('ui.render', { component: 'StatusLine' }, ($, e) => {
     drawn.push(e.props.text)
     const { Text } = $.ui.resolve(e)
-    return <Text>{plain(e.props.text ?? '(없음)')}</Text>
+    return <Text>{plain(e.props.text ?? '(none)')}</Text>
   })
   return { drawn, ran, files }
 }
 
 const START = { cwd: '/work/shop', surface: 'terminal', isInteractive: true } as const
 
-test('한 줄에 모두 보여 준다', { options: { hud: true } }, async ($, on) => {
+test('shows everything on one line', { options: { hud: true } }, async ($, on) => {
   const { drawn } = engine(on)
   await $.session.start(START)
   const ui = await $.ui.mount(LINE)
@@ -46,31 +46,31 @@ test('한 줄에 모두 보여 준다', { options: { hud: true } }, async ($, on
   await ui.unmount()
 })
 
-test('다른 상태줄을 지우지 않고 그 위에 더한다', { options: { hud: true } }, async ($, on) => {
+test('adds above another status line without removing it', { options: { hud: true } }, async ($, on) => {
   const { drawn } = engine(on, '')
   await $.session.start(START)
-  const ui = await $.ui.mount({ ...LINE, props: { ...LINE.props, text: '내 상태줄' } })
-  expect(plain(drawn.at(-1)).split('\n')).toEqual(['[Opus 5.6 1m] | shop | ctx 72% | 5h 41% (2h 30m) | wk 91% (2d 8h)', '내 상태줄'])
+  const ui = await $.ui.mount({ ...LINE, props: { ...LINE.props, text: 'my status line' } })
+  expect(plain(drawn.at(-1)).split('\n')).toEqual(['[Opus 5.6 1m] | shop | ctx 72% | 5h 41% (2h 30m) | wk 91% (2d 8h)', 'my status line'])
   await ui.unmount()
 })
 
-test('켜지 않으면 아무것도 바꾸지 않는다', async ($, on) => {
+test('changes nothing unless turned on', async ($, on) => {
   const { drawn, ran } = engine(on)
   await $.session.start(START)
-  const ui = await $.ui.mount({ ...LINE, props: { ...LINE.props, text: '내 상태줄' } })
-  expect(drawn).toEqual(['내 상태줄'])
+  const ui = await $.ui.mount({ ...LINE, props: { ...LINE.props, text: 'my status line' } })
+  expect(drawn).toEqual(['my status line'])
   expect(ran.length).toBe(0)
   await ui.unmount()
 })
 
-test('사용량은 오른 것만 기록한다', { options: { usage_log: '~/usage.jsonl' } }, async ($, on) => {
+test('records usage only when it rises', { options: { usage_log: '~/usage.jsonl' } }, async ($, on) => {
   const { ran, files } = engine(on)
   on('session.measure', (_, e) => ({ changed: e.changed }))
   const measure = (rateLimits: typeof LIMITS) => $.session.measure({ context: { window: 100 }, rateLimits, changed: ['rateLimits'] })
   await measure(LIMITS)
-  await measure(LIMITS.map(w => ({ ...w, percentUsed: w.percentUsed - 5 }))) // 조용하던 세션의 옛 값
+  await measure(LIMITS.map(w => ({ ...w, percentUsed: w.percentUsed - 5 }))) // old values of a quiet session
   await measure(LIMITS.map(w => (w.kind === 'seven_day' ? { ...w, percentUsed: 92 } : w)))
-  await measure([{ kind: 'five_hour', percentUsed: 1, resetsAt: '2026-12-24T19:30:00Z' }]) // 새 창
+  await measure([{ kind: 'five_hour', percentUsed: 1, resetsAt: '2026-12-24T19:30:00Z' }]) // a new window
   expect(ran.map(r => JSON.parse(r.stdin!).windows)).toEqual([
     { five_hour: { used_percentage: 41.2, resets_at: 1798122600 }, seven_day: { used_percentage: 91, resets_at: 1798315200 } },
     { seven_day: { used_percentage: 92, resets_at: 1798315200 } },

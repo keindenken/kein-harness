@@ -1,36 +1,36 @@
 ---
 name: open
-description: 할 일을 정리해 새 세션에 맡긴다. 사용자가 새 세션이나 탭에 맡기라고 하거나, 지금 대화를 다른 세션에서 이어 가려고 하거나, 이 세션에 없는 도구가 필요한 일을 나눌 때 사용한다. 결과만 받으면 되는 일은 서브에이전트에게 맡긴다.
-argument-hint: "[역할] [할 일]"
+description: Writes up a task and hands it to a new session. Use when the user asks to hand work to a new session or tab, wants to continue this conversation in another session, or part of the work needs a tool this session lacks. When only the result is needed, use a subagent instead.
+argument-hint: "[role] [task]"
 allowed-tools: Bash(kein open)
 ---
 
-# 새 세션에 맡기기
+# Hand work to a new session
 
-`kein open`으로 띄운다. 옵션은 `kein open --help`에 있다. 지금 있는 역할과 이미 띄운 세션이다.
+Start it with `kein open`; options are in `kein open --help`. Current roles and sessions already started:
 
 ```!
 kein open
 ```
 
-1. **역할을 고른다.** 사용자가 말하지 않았으면 역할 설명을 보고 고른다. 저장소에 역할이 없거나 맞는 것이 없으면 `general`을 사용한다. 지금 설정을 그대로 가진 세션이 뜬다. 그래서 이 세션에 없는 도구는 `general`에도 없다. 도구가 필요하면 `.agents/kein/mcp.json`에 등록된 서버를 `--mcp <이름>`으로 추가하고, 등록되지 않았으면 사용자에게 알린다. 이미 같은 일을 하는 세션이 있으면 새로 띄우지 않고 그 세션에 `SendMessage`를 보낸다. 멈춰 있으면 `kein open --resume <이름>`으로 다시 띄운 뒤 보낸다.
-2. **할 일을 적는다.** 새 세션은 이 대화를 볼 수 없다. 목표, 완료 기준, 건드리면 안 되는 것, **대화에서 정한 것과 버린 방법**을 적는다. 문서, 이슈, 커밋에 이미 있는 내용은 옮기지 않고 위치를 적는다. 비밀 값은 적지 않는다. 구현을 끝까지 맡길 때는 할 일의 맨 앞에 `/kein:work`를 적는다. 그 세션이 스킬을 부를지 스스로 판단하지 않고 그 절차로 시작한다.
-3. **띄운다.** 여러 줄이면 표준 입력으로 준다.
+1. **Pick a role.** If the user didn't name one, choose by the role descriptions. No roles in the repository, or none that fits: use `general`, a session with your current settings as they are. So a tool this session lacks, `general` lacks too. If a tool is needed, add a server registered in `.agents/kein/mcp.json` with `--mcp <name>`; if it isn't registered, tell the user. If a session is already on the same work, don't start another: send it a `SendMessage`. If that session has stopped, start it again with `kein open --resume <name>`, then send.
+2. **Write the task.** The new session can't see this conversation. Give the goal, done criteria, what to leave alone, and **what this conversation decided and rejected**. For anything already in documents, issues or commits, give the location instead of copying. No secrets. When it should implement all the way through, put `/kein:work` at the very start of the task, so the session begins with that procedure instead of judging whether to call it.
+3. **Start it.** Pass several lines on standard input.
 
    ```sh
-   kein open general - --name <알아볼 이름> <<'TASK'
-   할 일
+   kein open general - --name <recognisable name> <<'TASK'
+   task
    TASK
    ```
 
-4. **세션의 이름과 맡긴 일, 모델, `kein open`이 출력한 주의를 알리고 턴을 끝낸다.** 탭을 열 수 없어 명령이 출력됐으면, 새 터미널에서 실행해 달라고 전한다. 기다리거나 상태를 반복해서 확인하지 않는다. 끝나거나 막히면 그 세션이 메시지를 보낸다.
+4. **Tell the user the session's name, the task, the model and any warnings `kein open` printed, then end your turn.** If no tab could be opened and it printed a command, ask the user to run it in a new terminal. Don't wait or keep checking its state. The session messages you when it finishes or gets stuck.
 
-이 체크아웃과 동시에 코드를 수정할 일이면 `--worktree <브랜치>`를 붙인다. 조사나 문서처럼 겹치지 않는 일에는 필요 없다.
+If it will edit code at the same time as this checkout, add `--worktree <branch>`. Not needed for work that doesn't overlap, such as research or documents.
 
-이슈가 있으면 할 일에 주소를 적는다. GitHub 이슈는 `--issue <번호>`로 연결할 수도 있다.
+If there is an issue, put its address in the task. A GitHub issue can also be linked with `--issue <number>`.
 
-새 작업 트리는 저장소의 기본 브랜치에서 시작하고, 커밋하지 않은 파일과 설치한 의존성은 없다. 지금 브랜치의 내용이 필요하면 `--base <지금 브랜치>`를 붙인다. 커밋하지 않은 문서가 필요하면 내용을 할 일에 넣는다.
+A new worktree starts from the repository's default branch, without uncommitted files or installed dependencies. Needs what's on the current branch: add `--base <current branch>`. Needs an uncommitted document: put its content in the task.
 
-## 지금 대화를 이어 가게 할 때
+## Continuing this conversation elsewhere
 
-하던 일을 넘기고 이 세션은 끝내는 경우다. 커밋하지 않은 변경이 있으면 새 작업 트리가 아니라 `--here`로 같은 체크아웃에서 띄운다. 할 일에는 어디까지 했는지와 다음에 할 일을 적고, `kein`으로 기록하던 일이면 `kein status --run <이름>`을 적는다. `--no-lead`를 붙여 이 세션이 아니라 사용자에게 보고하게 한다. 띄운 뒤에는 이 세션에서 파일을 수정하지 않는다.
+This is for handing over the work and ending this session. With uncommitted changes, start it in the same checkout with `--here`, not in a new worktree. In the task, write how far you got and what comes next; if `kein` was recording the work, include `kein status --run <name>`. Add `--no-lead` so it reports to the user instead of this session. After starting it, don't edit files in this session.

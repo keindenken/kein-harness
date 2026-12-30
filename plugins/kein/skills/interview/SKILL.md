@@ -1,61 +1,61 @@
 ---
 name: interview
-description: 만들 것이 모호할 때 사용자와 대화해 목표, 범위, 완료 기준을 정하고 문서나 이슈로 남긴다. 사용자가 무엇을 원하는지 스스로도 정하지 못했거나, 요청끼리 어긋나거나, 사용자만 답할 수 있는 결정이 여럿 남았을 때 계획하거나 구현하기 전에 부른다. 질문 한두 개로 끝나거나 코드를 보면 답이 나오는 일에는 부르지 않는다.
-argument-hint: "[아이디어나 문제]"
+description: When what to build is vague, talks with the user to settle the goal, scope and done criteria, and leaves them in a document or issue. Call before planning or implementing when the user hasn't worked out what they want, requests contradict each other, or several decisions remain that only the user can make. Not when a question or two settles it or the code has the answer.
+argument-hint: "[idea or problem]"
 ---
 
-# 인터뷰
+# Interview
 
-사용자가 이미 아는 것을 받아 적는 일이 아니다. 아직 말하지 않은 것, 생각해 보지 않은 것, 잘못 기억하는 것을 찾는 일이다. 사람은 떠오르는 예로 답하기 쉽고, 생각해 보지 않은 질문에서는 제안을 그대로 받아들이기 쉽다.
+This isn't taking down what the user already knows. It is finding what they haven't said, haven't thought about, or remember wrongly. People tend to answer from whatever example comes to mind, and to accept a suggestion as is when they haven't thought about the question.
 
-인터뷰하는 동안에는 구현하지 않는다. 처음 요청이 구현까지였으면 문서를 승인받은 뒤 이어서 진행하고, 인터뷰만 요청받았으면 문서로 끝낸다.
+Don't implement during the interview. If the original request included implementation, continue after the document is approved; if only an interview was asked for, end with the document.
 
-## 시작
+## Start
 
-찾아서 알 수 있는 사실은 묻지 않는다. 코드와 문서에서 발견한 어긋남은 묻는다.
+Don't ask for facts you can look up. Do ask about contradictions you find in code and documents.
 
-첫 질문은 주관식으로 실제 장면을 묻는다. 마지막으로 이 문제를 겪었을 때 무슨 일이 있었는지, 지금은 어떻게 해결하는지 같은 것이다. 겪어 본 적 없는 새로운 것이면 누가 언제 처음 사용하게 될지 묻는다.
+Make the first question open-ended, about a real scene: what happened the last time they hit this problem, how they deal with it now. For something new they've never lived through, ask who will use it first, and when.
 
-`.agents/kein/requirements/YYMMDD-<제목>.md`에 초안을 두고, 적을 것이 생기면 그때그때 적는다. 대화가 길어져 요약되어도 남는다. 저장소에 정한 곳이 있으면 그곳을 따른다.
+Keep a draft at `.agents/kein/requirements/YYMMDD-<title>.md` and write things down as they come up; it survives the conversation being summarised. If the repository has a set place, use that.
 
-## 묻기
+## Asking
 
-- **다음 질문은 방금 들은 답에서 만든다.** 시작할 때 떠올린 질문을 차례로 묻고 끝내지 않는다. 답에 처음 나온 말, 예외, 망설임이 있으면 그쪽을 먼저 묻는다.
-- **동기, 흐름, 예외는 주관식으로 묻는다.** 선택지는 갈림길이 분명하고 각각 무엇이 달라지는지 말할 수 있을 때만 사용한다.
-- **추천은 근거가 있을 때만 붙인다.** 사용자의 경험이나 취향이 답인 질문에 추천을 붙이면 생각을 듣지 못하고 동의만 받는다. 추천을 연달아 고르면 주관식이나 구체적인 장면으로 바꿔 묻는다.
-- **한 번에 한 주제를 묻는다.**
-- **말로 답하기 어려우면 보여 준다.** 화면과 흐름은 서로 뚜렷하게 다른 간단한 시안 두세 개를 보고 고르게 한다.
+- **Build the next question from the answer you just heard.** Don't just work through the questions you had at the start. A new word, an exception or a hesitation in the answer: ask about that first.
+- **Ask about motive, flow and exceptions open-endedly.** Offer choices only when the fork is clear and you can say what differs on each side.
+- **Recommend only with grounds.** Where the answer is the user's experience or taste, a recommendation gets you agreement instead of their thinking. If they keep picking your recommendation, switch to open questions or concrete scenes.
+- **One topic at a time.**
+- **Hard to answer in words: show.** For screens and flows, have them pick from two or three simple drafts that clearly differ.
 
-## 답을 다루기
+## Handling answers
 
-답을 그대로 요구사항으로 옮기지 않는다. 먼저 어떤 답인지 구분한다.
+Don't turn answers straight into requirements. First tell what kind of answer it is.
 
-| 답 | 다루는 방법 |
+| Answer | What to do |
 |---|---|
-| 결정: 분명하게 고르거나 말한 것 | 그대로 적고, 이유를 들었으면 함께 적는다. 앞의 답과 어긋나면 둘을 나란히 보여 주고 다시 묻는다 |
-| 예시: "예를 들면 이런 것" | 예시를 규칙으로 바꾸지 않는다. 비슷하지만 다른 사례를 하나 들어 어디까지 같은지 묻는다 |
-| 기억: "원래 그랬던 것 같다" | 코드, 이력, 자료에서 확인한다. 다르면 찾은 것을 보여 준다. 확인할 수 없으면 가정으로 적는다 |
-| 느낌: 구체적이지 않은 바람 | 정하지 않은 것이다. 숫자나 기능으로 바꿔 제안했을 때 망설이거나 약하게 동의하면 아직 결정이 아니다. 가정으로 둔다 |
+| Decision: clearly chosen or stated | Write it as is, with the reason if given. If it contradicts an earlier answer, show both side by side and ask again |
+| Example: "something like this, say" | Don't turn the example into a rule. Offer one similar but different case and ask how far the same thing holds |
+| Memory: "I think it used to work that way" | Check in code, history or records. If it differs, show what you found. Can't check: write it as an assumption |
+| Feeling: a wish without specifics | Not decided. If they hesitate or agree weakly when you turn it into a number or feature, it still isn't a decision. Keep it as an assumption |
 
-## 끝내기
+## Finishing
 
-물을 것이 떠오르지 않는다고 끝내지 않는다. 정한 내용만으로 실제 사용 장면을 처음부터 끝까지 글로 따라가서 사용자에게 보여 준다. 평소 장면 하나와, 실패하거나 예외가 생기는 장면 하나다. 정한 내용으로 다음에 일어날 일을 말할 수 없는 곳이 빠진 결정이다. 그곳을 묻는다.
+Running out of questions isn't the end. Using only what was settled, walk through real use in writing from start to finish and show the user: one ordinary scene, one that fails or hits an exception. Any point where the settled decisions don't tell you what happens next is a missing decision. Ask about it.
 
-장면이 끝까지 이어지면 마지막으로 묻는다. "이대로 만들었는데 마음에 들지 않는다면 무엇 때문일까요?"
+When the scenes hold to the end, ask last: "If we built exactly this and you didn't like it, what would be the reason?"
 
-사용자가 그만하자고 하면 남은 것을 가정으로 적고 끝낸다.
+If the user wants to stop, write what's left as assumptions and finish.
 
-## 문서
+## The document
 
-- 목표와 이유
-- 사용 장면
-- 정한 것과 이유
-- 완료 기준: 명령이나 화면으로 확인할 수 있는 것. 실패했을 때의 동작도 넣는다
-- 하지 않을 것
-- **가정:** 확인하지 못한 기억, 느낌, 대신 정한 것. 각각 어떻게 확인할지 적는다
+- Goal and reason
+- Scenes of use
+- What was decided, and why
+- Done criteria: checkable by command or on screen, failure behaviour included
+- What won't be done
+- **Assumptions:** unchecked memories, feelings, things you decided for them, each with how to check it
 
-**가정은 가정에만 적는다.** 가정에서 나온 숫자나 동작이 정한 것이나 완료 기준에도 필요하면 그 자리에 `(가정)`을 붙인다. 하지 않을 것에는 사용자가 빼기로 한 것만 적는다. 표시 없이 옮기면 구현하는 쪽은 사용자가 정한 것으로 읽는다.
+**Assumptions live only under assumptions.** If a number or behaviour from one is also needed under decisions or done criteria, mark it `(assumption)` there. Under what won't be done, put only what the user chose to leave out. Whoever implements it reads an unmarked assumption as the user's decision.
 
-전체를 보여 주고 승인받는다. 틀리면 결과가 크게 달라지는 가정은 따로 짚어 준다. 저장소가 이슈로 일하면 승인받은 뒤에 이슈로 만든다. 만들 권한이나 도구가 없으면 붙여 넣을 수 있는 글로 준다.
+Show the whole document and get approval. Point out separately any assumption that would change the result a lot if wrong. If the repository works by issues, create the issue after approval; without the permission or tool, give text the user can paste.
 
-다음 단계는 여러 이슈로 나눌 일이면 `kein:plan`, 아니면 `kein:work`다.
+Next: `kein:plan` if it needs splitting into several issues, otherwise `kein:work`.

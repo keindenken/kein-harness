@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""역할 파일과, 역할을 갖고 띄운 세션(팀원)의 기록.
+"""Role files, and the records of sessions started with a role (members).
 
-역할은 프로젝트의 `.agents/kein/roles/<역할>.md`에 있다. 팀원의 기록은 공용 git 폴더의 `kein/members/<이름>.json`에 있고, `kein open`이 만들고 훅이 세션 ID로 찾는다.
+Roles are in the project's `.agents/kein/roles/<role>.md`. A member's record is `kein/members/<name>.json` in the shared git folder; `kein open` makes it and the hooks find it by session ID.
 """
 import fcntl
 import fnmatch
@@ -13,7 +13,7 @@ from pathlib import Path
 
 FIELDS = {"description", "cwd", "write", "mcp", "skills", "model", "effort", "worktree"}
 LISTS = {"write", "mcp", "skills"}
-KINDS = ("lead", "member", "subagent")  # 역할과 상관없이 정해진 세션의 종류. 역할 이름으로 쓰지 않는다
+KINDS = ("lead", "member", "subagent")  # session kinds fixed regardless of role; not used as role names
 EMPTY = {"write": [], "mcp": [], "skills": [], "worktree": False, "body": ""}
 
 
@@ -23,7 +23,7 @@ def git(folder, *args):
 
 
 def top(folder):
-    """폴더가 속한 작업 트리의 루트. 저장소가 아니면 그 폴더."""
+    """Root of the worktree the folder is in; the folder itself if not a repository."""
     return Path(git(folder, "rev-parse", "--show-toplevel") or folder)
 
 
@@ -33,7 +33,7 @@ def store(folder):
 
 
 def split(path, fields, lists):
-    """파일을 머리말의 항목과 본문으로 나눈다."""
+    """Split a file into its front matter entries and body."""
     text = path.read_text(encoding="utf-8")
     found = re.match(r"\A---\n(.*?)\n---\n?(.*)\Z", text, re.S)
     head, body = found.groups() if found else ("", text)
@@ -44,13 +44,13 @@ def split(path, fields, lists):
         name, colon, value = line.partition(":")
         name, value = name.strip(), value.strip()
         if not colon or name not in fields:
-            raise ValueError(f"{path}: `{line.strip()}`을 알 수 없다. 사용할 수 있는 항목: {', '.join(sorted(fields))}")
+            raise ValueError(f"{path}: unknown entry `{line.strip()}`. Allowed: {', '.join(sorted(fields))}")
         out[name] = [v.strip() for v in value.split(",") if v.strip()] if name in lists else value
     return out, body
 
 
 def prompts(base):
-    """`.agents/kein/prompts/`의 지침마다 (경로, 받는 세션, 본문이나 읽지 못한 이유). 파일 이름에는 뜻이 없다. `for`가 없으면 lead와 모든 팀원이 받는다."""
+    """(path, receiving sessions, body or why unreadable) for each file in `.agents/kein/prompts/`. File names carry no meaning. Without `for`, the lead and every member get it."""
     for path in sorted((Path(base) / ".agents" / "kein" / "prompts").glob("*.md")):
         try:
             head, body = split(path, {"for"}, {"for"})
@@ -60,11 +60,11 @@ def prompts(base):
 
 
 def read_role(path):
-    """역할 파일을 설정과 본문으로 나눈다."""
+    """Split a role file into settings and body."""
     head, body = split(path, FIELDS, LISTS)
     role = {**{name: [] for name in LISTS}, **head}
     if role.get("worktree", "no") not in ("yes", "no"):
-        raise ValueError(f"{path}: `worktree`는 yes 또는 no로 적는다.")
+        raise ValueError(f"{path}: `worktree` must be yes or no.")
     return {**role, "worktree": role.get("worktree") == "yes", "body": body.strip()}
 
 
@@ -81,7 +81,7 @@ def save(folder, member):
 
 
 def update(folder, name, **changes):
-    """기록 하나를 다시 읽어 바꾼다. 앱을 재시작하면 여러 세션의 훅이 동시에 같은 기록을 바꾼다."""
+    """Re-read one record and change it. When the app restarts, hooks of several sessions change the same record at once."""
     with open(folder / "lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         member = {**next(m for m in load(folder) if m["name"] == name), **changes}
@@ -100,10 +100,10 @@ def load(folder):
 
 
 def current(folder, session, source="recorded"):
-    """이 세션의 팀원 기록.
+    """The member record of this session.
 
-    `/clear`와 `/branch`는 세션 ID를 바꾸므로 환경변수에 적힌 이름으로도 찾는다. 인자 없이 재개한 세션에는 환경변수도 없으므로 탭으로 찾는다.
-    팀원의 탭에서 `/resume`으로 다른 대화를 열 수 있으므로, 그 밖의 경우에는 기록에 있는 세션만 팀원이다.
+    `/clear` and `/branch` change the session ID, so also look by the name in the environment. A session resumed without arguments has no environment variable either, so look by tab.
+    `/resume` in a member's tab can open another conversation, so otherwise only sessions in a record are members.
     """
     found, name, tab = load(folder), os.environ.get("KEIN_MEMBER"), os.environ.get("ORCA_TERMINAL_HANDLE")
     known = next((m for m in found if session in m["sessions"]), None)
@@ -113,7 +113,7 @@ def current(folder, session, source="recorded"):
 
 
 def matches(wanted, parts):
-    """경로의 앞부분이 패턴과 맞는지. `**`는 폴더 여러 개와 맞는다."""
+    """Whether the start of the path matches the pattern. `**` matches several folders."""
     if not wanted:
         return True
     if wanted[0] == "**":
@@ -122,7 +122,7 @@ def matches(wanted, parts):
 
 
 def allowed(patterns, root, target):
-    """팀원이 이 파일을 수정해도 되는지. 저장소 밖의 파일은 막지 않고, 같은 저장소의 다른 작업 트리는 막는다."""
+    """Whether the member may change this file. Files outside the repository are not blocked; other worktrees of the same repository are."""
     if not patterns:
         return True
     target = Path(os.path.realpath(target))

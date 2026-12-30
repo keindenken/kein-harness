@@ -1,131 +1,131 @@
 ---
 name: guide
-description: kein 플러그인의 개념과 사용법을 설명한다. 사용자가 이 플러그인이 무엇인지, lead·팀원·서브에이전트·역할이 무엇이고 어떻게 쓰는지, 어느 스킬을 언제 쓰는지, `kein` 명령이나 개인 지침이 어떻게 동작하는지, 훅이 왜 막았는지 물으면 답하기 전에 사용한다.
-argument-hint: "[질문]"
+description: Explains the kein plugin's concepts and use. Use before answering when the user asks what this plugin is, what the lead, members, subagents and roles are and how to use them, which skill to use when, how the `kein` command or personal instructions work, or why a hook blocked something.
+argument-hint: "[question]"
 allowed-tools: Bash(kein doctor)
 ---
 
-# kein 이해하기
+# Understanding kein
 
-사용자는 이 플러그인의 말을 모를 수 있다. 물은 것에 먼저 답하고, 처음 나오는 말은 풀어 쓰고, 사용자의 저장소에 맞는 예를 하나 든다. 이 글을 그대로 옮기지 않는다. 여기에 없는 기능은 있다고 짐작하지 않고 마지막 절의 파일에서 확인한다.
+The user may not know this plugin's words. Answer what was asked first, explain each term as it first comes up, and give one example that fits their repository. Don't recite this text. If a feature isn't described here, don't assume it exists; check the files named in the last section.
 
-지금 이 컴퓨터와 저장소의 상태다.
+State of this computer and repository:
 
 ```!
 kein doctor
 ```
 
-## 무엇을 하는 플러그인인가
+## What the plugin does
 
-Claude Code는 그대로 두고 세 가지를 더한다.
+It leaves Claude Code as it is and adds three things.
 
-1. **일의 단계마다 쓰는 스킬.** 정하기, 나누기, 구현과 리뷰, 원인 찾기처럼 모델이 혼자 하면 자주 틀리는 일의 방법이다.
-2. **역할을 가진 세션.** 디자인과 개발처럼 도구와 규칙이 다른 일을 한 저장소에서 따로 띄운 세션에 나눠 맡긴다.
-3. **되돌릴 수 없는 실수를 막는 훅.** 막는 것은 아래의 두 가지뿐이다.
+1. **Skills for stages of the work.** Ways of doing what a model often gets wrong alone: settling what to build, splitting, implementing and reviewing, finding causes.
+2. **Sessions with a role.** Work with different tools and rules, such as design and development, goes to separate sessions in one repository.
+3. **Hooks against mistakes that can't be undone.** They block only the two things below.
 
-작고 분명한 일은 아무 스킬 없이 평소처럼 요청하면 된다. 스킬의 순서를 강제하는 장치는 없고, 사용자가 언제든 건너뛰거나 바꿀 수 있다.
+For small, clear work the user just asks as usual; no skill needed. Nothing enforces an order of skills, and the user can skip or change steps at any time.
 
-## 세션의 종류
+## Kinds of session
 
-| | 누구인가 | 언제 쓰나 |
+| | What it is | When |
 |---|---|---|
-| **lead** | 사용자가 직접 연 세션. 따로 정하지 않아도 된다 | 기본. 대화하고, 직접 구현하고, 결과를 책임진다 |
-| **팀원** | `kein open`으로 띄운 별도의 세션. 자기 탭과 컨텍스트가 있어 사용자가 직접 대화할 수 있다 | 오래 이어 갈 일, 다른 도구나 규칙이 필요한 일, 지금 대화와 섞고 싶지 않은 일 |
-| **서브에이전트** | lead 안에서 일을 받아 결과만 돌려주는 에이전트. 사용자와 대화하지 않는다 | 넓은 조사, 동시에 진행할 구현, 독립 리뷰 |
+| **lead** | the session the user opened; nothing to set up | the default. Talks, implements, answers for the result |
+| **member** | a separate session started with `kein open`, with its own tab and context, so the user can talk to it directly | long-running work, work needing other tools or rules, work to keep out of this conversation |
+| **subagent** | an agent inside the lead that takes a task and returns only the result; doesn't talk to the user | wide research, parallel implementation, independent review |
 
-팀원과 서브에이전트는 lead의 대화를 보지 못하고 맡길 때 적어 준 것만 안다. 팀원은 끝나거나 막히면 lead에게 메시지를 보낸다. 지금 팀원으로 띄울 수 있는 것은 Claude Code 세션뿐이다.
+Members and subagents can't see the lead's conversation; they know only what they were given. A member messages the lead when it finishes or gets stuck. For now only Claude Code sessions can be members.
 
-## 역할
+## Roles
 
-역할은 **"이 종류의 일을 하는 세션은 이렇게 시작한다"를 적은 파일**이다. 저장소의 `.agents/kein/roles/<이름>.md` 하나가 역할 하나다. 커밋하면 플러그인을 쓰는 팀이 같은 역할을 쓴다.
+A role is **a file that says "a session doing this kind of work starts like this"**. One file, `.agents/kein/roles/<name>.md`, is one role. Commit it, and everyone on the team who uses the plugin has the same role.
 
-모든 규칙을 루트 `AGENTS.md`에 두면 디자인 세션도 백엔드의 테스트 규칙을 읽고, 모든 세션이 모든 MCP를 들고 있게 된다. 역할로 나누면 그 일을 하는 세션만 그 규칙과 도구를 가진다.
+With every rule in the root `AGENTS.md`, a design session reads the backend's test rules and every session carries every MCP server. With roles, only the session doing that work has those rules and tools.
 
 ```markdown
 ---
-description: 화면과 사용 흐름을 만들고 다듬는다
+description: Builds and refines screens and user flows
 cwd: apps/web
 write: apps/web, docs/design
 mcp: figma, chrome-devtools
 ---
 
-화면을 좁은 폭과 넓은 폭에서 확인하면 완료다. 테스트는 작성하지 않는다. API를 바꿔야 하면 직접 고치지 않고 알린다.
+Done means checked at a narrow and a wide width. Don't write tests. If the API must change, don't change it yourself; report it.
 ```
 
-이 파일을 `design.md`로 두고 `kein open design "로그인 화면의 오류 문구 다듬기"`를 실행하면, `apps/web`에서 시작하고 두 MCP만 연결된 세션이 새 탭에 뜬다. lead에게 "디자인 세션에 맡겨 줘"라고 말해도 같다.
+Save this as `design.md` and run `kein open design "tidy the login error messages"`: a session opens in a new tab, starting in `apps/web` with only those two MCP servers. Telling the lead "give this to a design session" does the same.
 
-- **머리말**은 도구와 범위를 정한다. 시작 폴더, 수정할 수 있는 경로, MCP, 켤 스킬, 모델, 새 작업 트리를 쓸지다. 모두 생략할 수 있다.
-- **본문**은 그 역할에게만 주는 지침이다. 테스트와 git을 다루는 방법처럼 다른 역할과 다른 것만 적는다.
-- **MCP**는 `.agents/kein/mcp.json`에 등록한 것 가운데 역할에 적은 것만 연결된다. 개인 설정이나 플러그인의 MCP는 빠진다.
-- **역할이 없어도** `kein open general "할 일"`로 지금 설정을 그대로 가진 세션을 띄울 수 있다.
+- **The header** sets tools and scope: starting folder, editable paths, MCP servers, skills to turn on, model, whether to use a new worktree. All optional.
+- **The body** is instructions only this role gets. Write only what differs from other roles, such as how to handle tests and git.
+- **MCP:** only servers registered in `.agents/kein/mcp.json` and named in the role are connected. Those from personal settings and plugins are left out.
+- **Without a role**, `kein open general "task"` starts a session with your current settings as they are.
 
-일의 종류가 하나뿐인 저장소에는 역할이 필요 없다. 필요해지면 두 개쯤으로 시작한다. 직접 연 lead에는 역할이 적용되지 않는다.
+A repository with only one kind of work needs no roles. When you need them, start with about two. A role doesn't apply to the lead, the session the user opened.
 
-## 지침이 들어가는 순서
+## How instructions are added
 
-세션이 시작될 때 플러그인의 지침, 개인 지침(`~/.agents/kein/prompts/`), 저장소의 지침(`.agents/kein/prompts/`), 팀원이면 역할의 본문이 차례로 들어간다. 적용한 지침은 화면에 한 줄로 나온다.
+When a session starts it gets, in order: the plugin's instructions, personal instructions (`~/.agents/kein/prompts/`), the repository's (`.agents/kein/prompts/`), and for a member the role's body. One line on screen shows which were applied.
 
-지침 파일의 이름은 자유롭게 정한다. 누가 받을지는 머리말의 `for`가 정한다. 그래서 여러 세션이 함께 지키는 규칙을 한 파일에 둘 수 있다.
+Instruction files can have any name; `for` in the header decides who gets them. So a rule several sessions share can live in one file.
 
 ```markdown
 ---
 for: lead, develop
 ---
-브랜치는 이슈마다 만들고, 커밋은 ...
+Make a branch per issue; commits ...
 ```
 
-이 `git.md`는 직접 연 세션과 `develop` 역할의 팀원만 받는다. 디자인 세션에는 들어가지 않는다. `for`에는 `lead`, `member`(모든 팀원), `subagent`(모든 서브에이전트), 역할 이름을 적는다. 생략하면 lead와 모든 팀원이 받고, 서브에이전트는 받지 않는다. 한 역할만 지키는 규칙은 그 역할 파일의 본문에 둔다. 지금 어느 파일을 누가 받는지는 `kein doctor`가 보여 준다.
+This `git.md` reaches only sessions the user opened and members with the `develop` role, not design sessions. `for` takes `lead`, `member` (all members), `subagent` (all subagents) and role names. Without it, the lead and all members get the file; subagents don't. A rule for one role only goes in that role's body. `kein doctor` shows who gets which file now.
 
-서로 다르면 사용자와 저장소의 것이 플러그인보다 우선한다. `/clear`와 대화 요약 뒤에도 다시 들어간다. 고친 지침은 새 세션이나 `/clear` 뒤에 적용된다. 스크립트에서 쓰는 `claude -p`에는 들어가지 않는다.
+Where they differ, the user's and the repository's win over the plugin's. All instructions are added again after `/clear` and after the conversation is summarised. Edits take effect in a new session or after `/clear`. `claude -p`, used by scripts, doesn't get them.
 
-`AGENTS.md`와 `CLAUDE.md`는 Claude Code가 따로 읽는다. 누구에게나 해당하는 규칙은 그쪽에, 세션의 종류나 역할에 따라 다른 규칙은 이쪽에 둔다.
+Claude Code reads `AGENTS.md` and `CLAUDE.md` separately. Rules for everyone go there; rules that differ by kind of session or role go here.
 
-## 스킬 고르기
+## Choosing a skill
 
-이름 앞에 `/kein:`을 붙여 부른다. 말로 요청해도 맞는 스킬이 열린다. `setup`만 직접 입력해야 한다.
+Call one with `/kein:` before its name, or just describe the situation and the right one opens. Only `setup` has to be typed.
 
-| 지금 상황 | 스킬 | 끝나면 남는 것 |
+| Situation | Skill | What's left at the end |
 |---|---|---|
-| 무엇을 만들지 아직 흐릿하다 | `interview` | 정한 것과 가정을 나눠 적은 요구사항 문서 |
-| 만들 것은 정했지만 한 번에 하기에 크다 | `plan` | 결정이 적힌 문서 하나와, 따로 병합할 수 있는 일 몇 개 |
-| 할 일 하나가 정해졌고 틀리면 영향이 크다 | `work` | 검증과 독립 리뷰를 거쳐 병합할 수 있는 변경 |
-| 고장인데 원인이 보이지 않는다 | `diagnose` | 버그를 재현하는 명령, 확인한 원인, 수정 |
-| 화면을 확인할 때마다 실행 방법을 새로 찾는다 | `verify` | 그 저장소의 앱을 띄우고 확인하는 스킬 `verify-<앱>` |
-| 다른 세션에 맡기거나 대화를 넘기고 싶다 | `open` | 할 일을 받은 새 세션 |
-| `AGENTS.md`가 길거나 지켜지지 않는다 | `rules` | 근거를 갖고 줄이거나 옮긴 규칙 |
-| 설치한 뒤 갖출 것을 정하거나 지운다 | `setup` | 셸용 명령, 상태줄, 개인 지침, 역할, MCP 설정 |
+| What to build is still vague | `interview` | requirements document that separates decisions from assumptions |
+| It's clear, but too big for one go | `plan` | one document of decisions, and a few pieces that can be merged separately |
+| One task is settled and a mistake would be costly | `work` | a change ready to merge, checked and independently reviewed |
+| Something is broken and the cause isn't visible | `diagnose` | a command that reproduces it, the confirmed cause, the fix |
+| How to run the app is worked out anew for every check | `verify` | a skill `verify-<app>` that runs and checks this repository's app |
+| Hand work, or this conversation, to another session | `open` | a new session with the task |
+| `AGENTS.md` is long or isn't followed | `rules` | rules shortened or moved, with grounds |
+| Choose or remove what to set up after installing | `setup` | shell command, status line, personal instructions, roles, MCP servers |
 
-큰 일은 `interview` → `plan` → 나눈 일마다 `work`로 이어진다. 매번 처음부터 할 필요는 없고, 이미 정해진 곳부터 시작한다.
+Large work goes `interview` → `plan` → `work` for each piece. No need to start from the beginning each time; begin where things are still open.
 
-- **`interview`와 `plan`:** 앞은 사용자만 아는 것을 묻고, 뒤는 코드를 보고 방법을 정한다. 둘 다 구현하지 않는다.
-- **`work`:** 완료 기준을 먼저 정하고, 구현하고, 기준마다 명령으로 확인한 뒤, 구현한 이유를 모르는 새 에이전트에게 리뷰를 받는다. 지적은 고치거나 이유를 적고 넘긴다. 리뷰에 시간과 비용이 더 들어 작은 수정에는 맞지 않는다. push나 병합은 저장소의 방식을 따르고, 스킬을 불렀다는 이유로 하지 않는다.
-- **`diagnose`:** 추측으로 고치기 전에 실패를 재현한다. 원인이 이미 보이면 필요 없다.
+- **`interview` and `plan`:** the first asks what only the user knows; the second reads the code and settles how. Neither implements.
+- **`work`:** settles done criteria first, implements, checks each with a command, then gets a review from a new agent that doesn't know why it was built that way. Findings are fixed, or passed over with a reason. Review costs time and money, so it doesn't suit small edits. Push and merge follow the repository's ways; calling the skill isn't permission for them.
+- **`diagnose`:** reproduces the failure before fixing on a guess. Not needed when the cause is already visible.
 
-## `kein` 명령
+## The `kein` command
 
-Claude Code의 Bash에서 실행된다. 사용자의 터미널에서 쓰려면 `setup`이 필요하다. 사용자가 직접 쓸 일이 있는 것은 셋이다.
+Runs in Claude Code's Bash. The user's own terminal needs `setup` first. Three are for the user to run directly:
 
-- `kein open`: 역할과 팀원의 목록. 역할과 할 일을 붙이면 새 세션을 띄운다. 멈춘 팀원은 `kein open --resume <이름>`으로 잇는다. 그 사이 고친 역할의 설정도 함께 적용된다(시작 폴더는 제외). `claude --resume`으로 열거나 Orca가 재시작하면서 다시 열면 역할의 MCP와 스킬이 빠진다. 그러면 그 세션이 알리고 다시 열지 묻는다. 동의하면 답을 마친 뒤 탭이 닫히고 새 탭에서 같은 대화가 이어진다. Orca가 없으면 세션을 끝낸 뒤 실행할 명령을 알려 준다.
-- `kein status`: `work`로 진행하는 일의 목표, 검증, 리뷰, 남은 일.
-- `kein doctor`: 위에 나온 설정 상태와 1.x에서 남은 설정.
+- `kein open`: lists roles and members. With a role and a task, starts a new session. `kein open --resume <name>` continues a stopped member, with any changes made to its role since (except the starting folder). Reopened with `claude --resume`, or by Orca restarting, a member loses its role's MCP servers and skills. It then says so and asks whether to reopen; if the user agrees, the tab closes after it answers and the same conversation continues in a new tab. Without Orca, it gives a command to run after ending the session.
+- `kein status`: goal, checks, review and what's left of the work done with `work`.
+- `kein doctor`: the setup state shown above, and anything left over from 1.x.
 
-나머지(`start`, `check`, `review`, `settle` 등)는 `work`가 기록하는 데 쓴다. 기록은 `$(git rev-parse --git-common-dir)/kein/`에 있고 커밋되지 않는다. 검증이 실패한 채로는 리뷰를 열 수 없다.
+The rest (`start`, `check`, `review`, `settle` and so on) are for `work` to keep its record, stored in `$(git rev-parse --git-common-dir)/kein/` and never committed. A review can't be opened while a check is failing.
 
-Orca(여러 에이전트의 탭과 작업 트리를 관리하는 별도의 앱)가 있으면 새 탭이 열리고, 없으면 터미널에서 실행할 명령이 출력된다. 새 작업 트리에서 Orca의 설정 훅(`pnpm install` 등)이 돈 탭은 실패한 출력이 남도록 닫지 않는다. 성공했을 때 닫으려면 훅의 마지막 줄을 `<명령> && orca terminal close --terminal "$ORCA_TERMINAL_HANDLE" --tab`으로 적는다. macOS와 Linux에서 동작하고 `python3` 3.9 이상이 필요하다. Windows에서는 WSL 안에서만 된다.
+With Orca (a separate app that manages tabs and worktrees for many agents) a new tab opens; without it, the command to run in a terminal is printed. A tab where Orca's setup hook (`pnpm install` and the like) ran in a new worktree isn't closed, so that failed output stays. To close it on success, make the hook's last line `<command> && orca terminal close --terminal "$ORCA_TERMINAL_HANDLE" --tab`. Works on macOS and Linux with `python3` 3.9 or newer; on Windows, only inside WSL.
 
-## 훅이 막는 것
+## What the hooks block
 
-- **서브에이전트의 git:** 커밋, 되돌리기, 브랜치 전환처럼 함께 쓰는 작업 트리나 이력을 바꾸는 명령. 다른 에이전트가 하던 일이 섞이거나 사라지기 때문이다. lead와 팀원은 막지 않는다. 저장소 설정의 `env`에 `KEIN_GIT_GUARD=off`를 넣으면 꺼진다.
-- **팀원의 파일 수정:** 역할의 `write` 밖을 파일 수정 도구로 고치는 것. 역할이 실수로 남의 영역을 건드리지 않게 한다. 범위가 틀렸으면 역할 파일을 고치고 `kein open --resume`으로 다시 띄운다.
+- **Git in subagents:** commands that change the shared worktree or history, such as commit, revert and switching branches, because another agent's work could be mixed up or lost. The lead and members aren't blocked. `KEIN_GIT_GUARD=off` under `env` in the repository's settings turns it off.
+- **File edits by members:** editing outside the role's `write` paths with the edit tools, so a role doesn't touch someone else's area by accident. If the scope is wrong, fix the role file and start it again with `kein open --resume`.
 
-둘 다 실수를 막는 장치이고 보안 장치가 아니다. Bash로 파일을 쓰는 것까지 막지는 않는다. 메시지에 `kein`이 없으면 이 플러그인이 막은 것이 아니다. Claude Code의 권한 설정이나 저장소의 git 훅을 확인한다.
+Both catch accidents; neither is a security boundary, and writes through Bash aren't stopped. If a message doesn't mention `kein`, this plugin didn't block it: look at Claude Code's permission settings or the repository's git hooks.
 
-## 더 자세한 것
+## More detail
 
-옵션, 형식, 예외를 물으면 추측하지 말고 확인한다. 플러그인 폴더는 `${CLAUDE_PLUGIN_ROOT}`다.
+For options, formats and exceptions, check instead of guessing. The plugin folder is `${CLAUDE_PLUGIN_ROOT}`.
 
-- 명령의 옵션: `kein <명령> --help`
-- 역할 파일의 모든 항목: `skills/setup/role.md`
-- 스킬의 정확한 절차: `skills/<이름>/SKILL.md`
-- 설치와 지우기: `skills/setup/SKILL.md`
-- 지침과 훅의 동작: `hooks/`, 세션을 띄우고 잇는 동작: `lib/opening.py`
+- Command options: `kein <command> --help`
+- Every field of a role file: `skills/setup/role.md`
+- A skill's exact procedure: `skills/<name>/SKILL.md`
+- Installing and removing: `skills/setup/SKILL.md`
+- How instructions and hooks work: `hooks/`; starting and continuing sessions: `lib/opening.py`

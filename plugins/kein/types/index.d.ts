@@ -5,7 +5,7 @@ export type Hud = {
   branch: string
   context: number | null
   windows: { label: string; percent: number; resetsAt: number | null }[]
-  /** 남은 시간을 다시 그리기 위한 분 단위 시각 */
+  /** Time in minutes, to redraw the time left */
   minute: number
 }
 

@@ -1,46 +1,46 @@
 ---
 name: diagnose
-description: 고장, 간헐적인 실패, 느려짐의 원인이 오류 메시지나 방금 한 변경에서 바로 보이지 않을 때 사용한다. 원인을 말하거나 수정하기 전에 시작한다. 고쳤는데 다시 나타난 문제에도 사용한다. 원인이 이미 분명한 실패에는 사용하지 않는다.
-argument-hint: "[증상]"
+description: Use when the cause of a breakage, an intermittent failure or a slowdown isn't visible from the error message or the change just made. Start before naming a cause or fixing anything. Also for a problem that came back after a fix. Not for a failure whose cause is already clear.
+argument-hint: "[symptom]"
 ---
 
-# 원인 찾기
+# Find the cause
 
-원인을 추측하기 전에 **그 버그일 때만 실패하는 명령 하나**를 만든다. 이것이 있으면 나머지는 확인하는 일이 되고, 없으면 그럴듯한 원인과 실제 원인을 구별할 수 없다.
+Before guessing causes, build **one command that fails only when this bug is present**. With it, the rest is checking; without it, a plausible cause can't be told from the real one.
 
-운영 중인 서비스가 멈춘 상황이면 되돌리기처럼 피해를 줄이는 방법을 먼저 제안한다. 그것은 원인을 찾은 것이 아니므로 따로 적는다.
+Production is down: first propose a way to limit the damage, such as a rollback. That isn't finding the cause; report it separately.
 
-## 1. 실패하는 명령 만들기
+## 1. Build the failing command
 
-사용자가 말한 증상을 그대로 확인하는 명령을 만들고 실제로 실패하는 것을 본다. 테스트, 요청 재생, 브라우저 스크립트, 임시 프로그램 가운데 가장 빨리 되는 것을 사용한다. "오류 없이 실행된다"는 확인이 아니다.
+Make a command that checks the symptom exactly as the user described it, and see it really fail. Use whatever is quickest: a test, a replayed request, a browser script, a throwaway program. "Runs without errors" is not a check.
 
-- **가끔 실패하면** 반복 실행, 병렬 실행, 시각과 순서 고정으로 재현율을 높이고 숫자로 적는다. 재현율이 p이면 고친 뒤 약 3/p번 연속으로 성공해야 고친 것으로 본다. 프로세스마다 달라지는 문제는 매번 새 프로세스로 실행한다.
-- **느려졌으면** 먼저 측정하고, 통과할 시간과 측정 오차를 정한다.
-- **만들 수 없으면** 시도한 것을 적고, 재현되는 환경이나 기록을 사용자에게 요청한다. 로그나 덤프만으로 원인이 증명되면 그것으로 진행하고, 재현하지 못했다고 적는다.
+- **Fails sometimes:** raise the reproduction rate with repetition, parallel runs, fixed time and order, and write the rate as a number. At rate p, count it fixed after about 3/p passes in a row. If the behaviour varies per process, use a new process each run.
+- **Got slower:** measure first; set the time that counts as passing and the measurement error.
+- **Can't build one:** write what you tried, and ask the user for an environment that reproduces it or for records. If logs or a dump alone prove the cause, go on with that and say you didn't reproduce it.
 
-그 뒤 입력, 설정, 단계를 하나씩 빼면서 실패가 유지되는 가장 작은 경우로 줄인다.
+Then remove inputs, settings and steps one at a time, down to the smallest case that still fails.
 
-## 2. 원인 확인하기
+## 2. Confirm the cause
 
-가능한 원인을 여러 개 적고, 각각 "이것이 원인이면 무엇을 바꿨을 때 어떻게 된다"를 붙인다. 처음 떠오른 원인이 예측대로 확인되면 나머지는 확인하지 않아도 된다.
+List several possible causes, each with "if this is it, changing X does Y". If the first one is confirmed as predicted, the others needn't be checked.
 
-확인용 로그에는 이번에만 쓰는 고유한 표시를 붙이고, 끝나면 그 표시를 검색해 모두 지운다. 출력을 보여 줄 때는 비밀 값을 가린다.
+Give debugging logs a unique mark used only this time; when done, search for it and delete them all. Mask secrets in any output you show.
 
-**원인을 확인했으면 같은 원인이 닿는 다른 곳을 찾는다.** 같은 함수, 계약, 값을 사용하는 곳과 복사된 코드다. 거기서도 실패하는 것을 확인했으면 사용자가 말하지 않았어도 같은 버그다. 모양만 비슷하고 실패를 확인하지 못한 곳은 따로 적어 둔다.
+**Cause confirmed: look for other places it reaches.** Uses of the same function, contract or value, and copied code. A place you have seen fail is the same bug even if the user didn't mention it. Note separately places that only look alike and weren't seen to fail.
 
-원인만 물었으면 여기서 멈추고 보고한다.
+Asked only for the cause: stop here and report.
 
-## 3. 고치기
+## 3. Fix
 
-`kein:work`로 진행하던 일이면 그 안에서 고친다. 아니면, 틀렸을 때 영향이 크거나 여러 곳을 바꾸는 수정일 때만 `kein:work`를 먼저 시작한다. 어느 쪽이든 다음을 지킨다.
+Already inside `kein:work`: fix it there. Otherwise start `kein:work` first only if the fix is costly to get wrong or changes several places. Either way:
 
-- **같은 원인의 다른 곳을 어떻게 할지 판단한다.** 단순한 버그면 함께 고친다. 고치면 사용자가 알고 의존하던 결과가 달라지거나, 이미 나간 결과를 바로잡아야 하거나, 다른 작업이 맡은 경로이면 고치지 않고 알리는 편이 나을 수 있다. 어느 쪽이든 보고에 적는다.
-- **소스를 고치기 전에** 회귀 테스트를 작성하고 실패하는 것을 본다. 버그가 실제로 생기는 호출 경로에서 확인할 수 있어야 한다. 그런 위치가 없으면 테스트를 억지로 만들지 않고 그 사실을 보고한다.
-- 이미 고쳤으면 수정 전 코드를 임시 폴더나 별도의 작업 트리에 꺼내고 새 테스트를 넣어 실패를 확인한다. `git stash`는 같은 저장소의 다른 작업 트리와 공유되므로 피한다.
-- 고친 뒤에는 줄이기 전의 원래 상황으로 다시 확인한다.
+- **Decide what to do about other places with the same cause.** A plain bug: fix them together. Reporting instead of fixing may be better when a fix would change results users know and rely on, when results already sent out need correcting, or when another piece of work owns that path. Report it either way.
+- **Before editing the source**, write a regression test and see it fail. It must exercise the call path where the bug really happens. No such place: don't force a test; report that.
+- Already fixed it: check out the old code in a temporary folder or separate worktree, add the new test, see it fail. Avoid `git stash`; worktrees of one repository share it.
+- After the fix, check again in the original situation, before you narrowed it down.
 
-`kein`으로 기록하는 일이면 **같은 명령**을 고치기 전과 후에 `kein check`로 실행한다. 명령이 다르면 앞의 실패가 남아 리뷰를 열 수 없다.
+If `kein` is recording the work, run **the same command** with `kein check` before and after the fix. A different command leaves the earlier failure open, and the review can't start.
 
-## 보고
+## Report
 
-증상을 보여 주는 명령과 결과, 원인과 그것을 확인한 방법, 고친 곳(같은 원인의 다른 곳 포함), 회귀 테스트가 고치기 전에 실패했는지를 적는다.
+The command that shows the symptom and its result; the cause and how you confirmed it; what you fixed, including other places with the same cause; whether the regression test failed before the fix.

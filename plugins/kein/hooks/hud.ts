@@ -1,7 +1,7 @@
-// 상태줄에 모델, 폴더와 브랜치, 컨텍스트, 사용량을 한 줄로 보여 준다. 기본은 꺼져 있고 설정의 `hud`로 켠다.
+// One status line with model, folder and branch, context and usage. Off by default; the `hud` setting turns it on.
 //
-// 설정의 `statusLine`은 프로그램 하나만 가질 수 있어 터미널 앱이 가져가기도 한다. 그 자리를 다투지 않고 Claude Code의 상태줄에 직접 그린다.
-// 다른 프로그램이 이미 출력하는 줄이 있으면 지우지 않고 그 위에 더한다.
+// The `statusLine` setting holds only one program, and terminal apps sometimes take it. Instead of competing for it, draw on Claude Code's status line directly.
+// A line another program already prints is kept, with this one added above it.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
 
@@ -14,7 +14,7 @@ const LABELS: Record<string, string> = { five_hour: '5h', seven_day: 'wk' }
 const COLORS = { dim: 2, red: 31, green: 32, yellow: 33, magenta: 35, cyan: 36, blue: 94, pink: 95 }
 const paint = (text: string, color: keyof typeof COLORS) => `\x1b[${COLORS[color]}m${text}\x1b[0m`
 
-/** `claude-opus-5-6[1m]`은 `Opus 5.6 1m`. 모르는 형식은 그대로 둔다. */
+/** `claude-opus-5-6[1m]` is `Opus 5.6 1m`. Unknown formats stay as they are. */
 function named(id: string) {
   const [, family, major, minor, size] = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(?:\[(\w+)\])?$/.exec(id) ?? []
   return family ? `${family[0]!.toUpperCase()}${family.slice(1)} ${[major, minor].filter(Boolean).join('.')}${size ? ` ${size}` : ''}` : id
@@ -40,7 +40,7 @@ export function line(h: Hud) {
   return parts.join(' | ')
 }
 
-/** `main`, 바뀐 파일이 있으면 `main*`, 저장소가 아니거나 느리면 빈 문자열. */
+/** `main`, `main*` with changed files, empty if not a repository or slow. */
 async function branch($: EngineInterface, cwd: string) {
   try {
     const { exitCode, stdout } = await $.process.run(['git', '--no-optional-locks', 'status', '--porcelain=v2', '--branch'], { cwd, timeoutMs: 1500 })
@@ -57,17 +57,17 @@ async function refresh($: EngineInterface) {
   const [cwd, usage, model, now, level] = await Promise.all([$.session.cwd(), $.session.usage(), $.session.model(), $.clock.now(), read($, effort)])
   const next: Hud = {
     model: named(model),
-    effort: level, // 첫 요청 전에는 실제 값을 알 수 없어 비워 둔다
+    effort: level, // the real value is unknown before the first request, so left empty
     folder: cwd.split(/[\\/]/).filter(Boolean).pop() ?? cwd,
     branch: await branch($, cwd),
     context: usage.context.percent ?? null,
     windows: usage.rateLimits.filter(w => w.kind in LABELS).map(w => ({ label: LABELS[w.kind]!, percent: Math.round(w.percentUsed), resetsAt: w.resetsAt ? Date.parse(w.resetsAt) : null })),
     minute: Math.floor(now / 60_000),
   }
-  if (JSON.stringify(await read($, hud)) !== JSON.stringify(next)) await update($, hud, () => next) // 같으면 다시 그리지 않는다
+  if (JSON.stringify(await read($, hud)) !== JSON.stringify(next)) await update($, hud, () => next) // no redraw if unchanged
 }
 
-/** 사용량이 오를 때마다 한 줄을 남긴다. 조용하던 세션은 옛 값을 들고 있으므로, 마지막으로 남긴 값보다 오른 것만 쓴다. */
+/** Append a line each time usage rises. A quiet session holds old values, so only values above the last written one are recorded. */
 async function log($: EngineInterface, file: string, limits: readonly SessionRateLimit[]) {
   const path = file.startsWith('~/') ? `${await $.env.get('HOME')}${file.slice(1)}` : file
   if (!path.startsWith('/')) return
@@ -93,7 +93,7 @@ export const register: Register = (on, options) => {
   if (!isShown && !file) return
 
   on('session.measure', async ($, e, next) => {
-    if (file && e.changed.includes('rateLimits')) await log($, file, e.rateLimits).catch(() => undefined) // 기록을 못 해도 상태줄은 그린다
+    if (file && e.changed.includes('rateLimits')) await log($, file, e.rateLimits).catch(() => undefined) // draw the status line even if logging fails
     if (isShown) await refresh($)
     return next(e)
   })
@@ -102,7 +102,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     if (e.isInteractive) {
       await refresh($)
-      $.clock.every(15_000, () => void refresh($)) // 다른 곳에서 바꾼 브랜치와 남은 시간
+      $.clock.every(15_000, () => void refresh($)) // branch changed elsewhere, and time left
     }
     return next(e)
   })

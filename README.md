@@ -5,7 +5,7 @@
 **English** | [한국어](README.ko.md)
 
 > [!NOTE]
-> This describes 2.0, in beta. Its skills and prompts are written in Korean for now. The previous version is still here as `kein-legacy`; see [Coming from 1.x](#coming-from-1x).
+> This describes 2.0, in beta. The previous version is still here as `kein-legacy`; see [Coming from 1.x](#coming-from-1x).
 
 ## Install
 

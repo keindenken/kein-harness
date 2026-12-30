@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 # kein launcher
-"""설치된 kein 플러그인의 명령을 찾아 실행한다. 플러그인을 업데이트하면 폴더가 바뀌므로 실행할 때마다 찾는다."""
+"""Find and run the command of the installed kein plugin. An update moves its folder, so look on every run."""
 import json
 import os
 import sys
 from pathlib import Path
 
 HOME = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-SOURCE = ""  # marketplace로 설치하지 않았을 때 사용할 플러그인 폴더
+SOURCE = ""  # plugin folder to use when not installed from a marketplace
 
 
 def roots():
@@ -26,4 +26,4 @@ def roots():
 for root in roots():
     if (root / "bin" / "kein").is_file():
         os.execv(sys.executable, [sys.executable, str(root / "bin" / "kein"), *sys.argv[1:]])
-sys.exit("kein: 설치된 kein 플러그인을 찾을 수 없다. 플러그인을 지웠으면 이 파일도 지운다: " + os.path.abspath(__file__))
+sys.exit("kein: Cannot find an installed kein plugin. If you removed the plugin, remove this file too: " + os.path.abspath(__file__))

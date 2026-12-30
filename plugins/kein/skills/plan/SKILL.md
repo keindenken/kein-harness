@@ -1,58 +1,58 @@
 ---
 name: plan
-description: 원하는 것은 분명하지만 한 번에 병합하기 어려운 큰 일의 접근 방법을 정하고, 따로 확인하고 병합할 수 있는 이슈나 문서로 나눈다. 되돌리기 어려운 결정이 여럿이거나, 여러 이슈로 나눠야 하거나, 구현 없이 계획만 요청받았을 때 계획을 답하기 전에 부른다. 이슈 하나를 구현까지 할 때는 부르지 않는다. `kein:work`가 그 안에서 정한다.
-argument-hint: "[요구사항 문서, 이슈, 할 일]"
+description: For large work where what's wanted is clear but merging it in one go is hard, settles the approach and splits it into issues or documents that can be checked and merged separately. Call before answering with a plan when several decisions are hard to undo, the work must become several issues, or only a plan was asked for. Not for taking a single issue through implementation; `kein:work` settles that itself.
+argument-hint: "[requirements document, issue or task]"
 ---
 
-# 큰 일을 정하고 나누기
+# Decide and split large work
 
-되돌리기 어려운 결정도 나눌 일도 없으면 문서와 검토 없이 대화에서 답한다.
+No hard-to-undo decisions and nothing to split: answer in the conversation, no document or review.
 
-끝나면 결정이 적힌 상위 문서 하나와, 바로 시작할 수 있는 일 몇 개가 남는다. 구현은 하지 않는다.
+The result is one parent document with the decisions, plus a few pieces of work ready to start. Don't implement.
 
-목표나 완료 기준이 모호하면 계획으로 메우지 않는다. 사용자에게 묻거나 `kein:interview`를 권한다.
+If the goal or done criteria are vague, don't fill them in with a plan. Ask the user, or suggest `kein:interview`.
 
-## 1. 결정하기
+## 1. Decide
 
-선택에 따라 결과가 달라지는 결정만 고른다. 다음을 적는다.
+Take only decisions where the choice changes the result. For each, write:
 
-- 무엇으로 정했고, 버린 방법은 무엇이며, 이유는 무엇인지
-- 무엇이 관찰되면 이 결정을 바꿀지
+- what you chose, what you rejected, and why
+- what you would have to observe to change it
 
-확인하면 결정이 바뀔 수 있는 사실은 추측하지 않고 지금 실행해 본다. 읽어서 알 수 없으면 임시 폴더에 작게 만들어 보고 지운다. 되돌리기 어렵고 근거로 가를 수 없는 결정은 사용자에게 묻는다.
+If checking a fact could change a decision, don't guess: run something now that shows it. If reading can't tell, build a small version in a temporary folder, then delete it. A decision that is hard to undo and that evidence can't settle goes to the user.
 
-## 2. 나누기
+## 2. Split
 
-- **각각이 처음부터 끝까지 동작한다.** 화면, API, 저장소로 층을 나누지 않고, 좁더라도 끝까지 이어져 혼자 확인하고 병합할 수 있게 나눈다. 담당하는 팀이나 배포 순서 때문에 층을 나눠야 하면 그 이유를 적는다.
-- **가장 불확실한 것을 먼저 한다.** 틀리면 계획 전체가 바뀌는 일이 앞에 온다.
-- **앞의 일이 끝나야 시작할 수 있는 경우에만 순서를 정한다.** 나머지는 동시에 할 수 있다고 적는다.
-- **한꺼번에 바꾸면 모두 깨지는 변경은 세 단계로 나눈다.** 새 형태를 옛 형태 옆에 추가하고, 사용하는 곳을 조금씩 옮기고, 마지막에 옛 형태를 지운다.
-- **먼 일은 자세히 쓰지 않는다.** 앞의 일을 하면 달라질 것은 목표와 순서만 적고, 시작할 때 자세히 정한다.
+- **Each piece works end to end.** Don't split by layer (screen, API, storage). Even if narrow, each should run all the way through so it can be checked and merged alone. If owning teams or deployment order force a split by layer, write the reason.
+- **Most uncertain first.** Work that would change the whole plan if it turned out wrong comes early.
+- **Set an order only where one piece can't start until another is done.** Say the rest can run in parallel.
+- **A change that would break everything at once takes three steps:** add the new form beside the old, move the code that uses it over bit by bit, delete the old form last.
+- **Don't detail distant work.** For what earlier work will change, write only goal and order; settle details when it starts.
 
-나눌 곳이 보이지 않으면 억지로 나누지 않는다. 하나로 두고 이유를 적는다.
+No natural place to split: don't force it. Keep it as one and write why.
 
-## 3. 작성하기
+## 3. Write
 
-상위 문서나 이슈에는 목표, 결정, 나눈 일의 목록과 순서, 하지 않을 것을 적는다. 바로 시작할 일에는 각각 다음을 적는다.
+The parent document or issue has the goal, decisions, list and order of the pieces, and what won't be done. Each piece ready to start has:
 
-- **목표:** 끝나면 무엇이 달라지는지
-- **완료 기준:** 끝났는지 가를 수 있는 몇 가지와 확인할 명령이나 화면. 떠오르는 결함을 모두 적지 않는다. 구현 뒤의 리뷰를 대신하지 못하고 핵심 기준만 묻힌다
-- **건드리면 안 되는 것**과 먼저 끝나야 하는 일
+- **Goal:** what will be different
+- **Done means:** the few things that decide whether it's finished, with the command or screen that checks them. Don't list every defect you can think of; that doesn't replace review after implementation and buries the main criteria
+- **Leave alone**, and work that must finish first
 
-구현 순서와 수정할 줄은 적지 않는다. 시작할 때의 코드를 보고 정하는 편이 정확하다. 위치 자체가 결정일 때만 경로를 적는다.
+Leave out implementation order and lines to edit; those are better decided from the code at the time. Give a path only when the location itself is a decision.
 
-저장소에 계획을 두는 곳이 있으면 그곳에, 없으면 `.agents/kein/plans/`에 작성한다. 바로 시작할 일은 하나에 한 파일로 둔다. `kein:work`는 받은 파일 전체를 한 번에 구현한다.
+Write it where the repository keeps plans, else in `.agents/kein/plans/`. One file per piece ready to start: `kein:work` implements everything in the file it is given at once.
 
-## 4. 검토받기
+## 4. Get it reviewed
 
-새 `kein:plan-reviewer`에게 문서와 요구사항, 저장소의 위치만 준다. 정한 이유나 걱정되는 부분을 덧붙이지 않는다.
+Give a new `kein:plan-reviewer` only the locations of the document, requirements and repository. Don't add your reasons or worries.
 
-지적은 코드에서 확인하고 고치거나, 이유를 적고 넘긴다.
+Check findings against the code; fix them, or write why not.
 
-검토는 한 번이 기본이다. 구현 전에 고쳐야 하는 지적 때문에 접근 방법이 바뀌었으면 한 번 더 받는다. 그 뒤에도 접근 방법이 흔들리면 검토를 반복하지 않는다. 한 번에 정하기에 너무 크거나 사용자가 정할 것이 남았다는 뜻이므로, 더 작게 나누거나 묻는다.
+One review by default. Once more if a finding that must be fixed before implementation changed the approach. If the approach still wavers after that, don't keep reviewing: it is too big to settle at once, or something is left for the user to decide. Split it smaller or ask.
 
-## 5. 확인받기
+## 5. Get it confirmed
 
-결정과 나눈 목록을 사용자에게 보여 주고 확인받는다. 저장소가 이슈로 일하면 그 뒤에 이슈를 만든다. 만들 권한이나 도구가 없으면 붙여 넣을 수 있는 글로 준다. 검토 전에 만들면 다른 사람이 바뀔 계획으로 시작할 수 있다.
+Show the user the decisions and the pieces, and get confirmation. If the repository works by issues, create them after that; without the permission or tool, give text the user can paste. Issues created before review may have someone starting on a plan that will change.
 
-먼저 시작할 일을 `kein:work <파일이나 이슈>`로 알린다.
+Name what to start first as `kein:work <file or issue>`.

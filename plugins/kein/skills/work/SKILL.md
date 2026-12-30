@@ -1,68 +1,68 @@
 ---
 name: work
-description: 코드를 바꾸는 일 하나를 병합할 수 있을 때까지 진행한다. 이슈나 계획을 구현할 때, 여러 곳을 함께 바꿀 때, 짧은 요청이라도 권한·데이터·로그인·결제·공용 모듈처럼 틀리면 영향이 큰 곳을 바꿀 때 첫 파일을 고치기 전에 부른다. 요청에 목표와 완료 기준, 리뷰 지시가 이미 자세히 적혀 있어도 부른다. 검증을 기록하고, 구현한 이유를 모르는 리뷰어에게 넘기고, 지적을 처리하는 절차가 여기에만 있다. 질문, 조사, 남의 변경 리뷰, 한 곳만 바꿔 바로 확인되는 수정에는 부르지 않는다.
-argument-hint: "[이슈 번호나 주소 | 계획 파일 | 할 일]"
+description: Takes one code change to the point where it can be merged. Call it before editing the first file when implementing an issue or a plan, when several places change together, or when even a short request touches something where a mistake costs a lot, such as permissions, data, login, payment or a shared module. Call it even if the request already spells out the goal, what done means and how to review. Only this skill holds the procedure for recording checks, handing the change to a reviewer who does not know why it was made, and settling the findings. Do not call it for questions, research, reviewing someone else's change, or an edit in one place that can be checked at once.
+argument-hint: "[issue number or URL | plan file | task]"
 allowed-tools: Bash(kein status)
 ---
 
-# 작업 하나를 끝까지 진행하기
+# Take one piece of work to the end
 
-받은 크기 그대로 진행한다. 나누는 편이 나으면 시작하기 전에 어떻게 나눌지 제안하고 답을 받는다.
+Work at the size given. Better split? Propose the split first, wait for an answer.
 
-기록은 `kein`이 관리한다. `kein`은 작업하는 워크트리 안에서 실행한다. 사용법은 `kein <명령> --help`에 있다.
+`kein` keeps the record. Run it inside your worktree. Usage: `kein <command> --help`.
 
-지금 폴더의 `kein status`다. 받은 일의 기록이면 남은 일부터 이어서 한다. 다른 일의 기록이면 무시하고 새로 시작한다.
+`kein status` for this folder. If the record is for this work, continue from what's left. If it's for other work, ignore the record and start fresh.
 
 ```!
 kein status
 ```
 
-## 1. 시작
+## 1. Start
 
-다음 세 가지를 정한다.
+Settle:
 
-- **목표:** 끝나면 무엇이 달라지는지
-- **완료 기준:** 명령이나 화면으로 확인할 수 있는 결과. 실패했을 때의 동작도 넣는다
-- **건드리면 안 되는 것:** 유지해야 하는 동작, 다른 작업이 수정하고 있는 경로
+- **Goal:** what will be different
+- **Done means:** results checkable by command or on screen, failure behaviour included
+- **Leave alone:** behaviour to keep, paths other work is editing
 
-사용자만 답할 수 있고 답에 따라 결과가 달라지는 것만 질문한다. 나머지는 직접 정하고 최종 보고에 적는다.
+Ask only what the user alone can answer and would change the result. Decide the rest; list it in the final report.
 
-시작하기 전부터 있던 커밋하지 않은 변경은 이번 일과 섞지 않는다. 섞일 것 같으면 어떻게 할지 묻는다.
+Keep pre-existing uncommitted changes out of this work. Might mix? Ask.
 
-저장소의 규칙대로 브랜치나 워크트리를 만든다. 규칙이 없으면 이력을 따른다. 브랜치를 병합해 온 저장소면 새 브랜치를 만들고, 한 브랜치에 바로 커밋해 온 저장소면 그대로 한다. 그 뒤 `kein start`로 기록한다. 새 브랜치를 만들었으면 `--base`에 병합할 대상 브랜치를 적고, 원격 저장소가 있으면 원격 브랜치를 적는다. 지금 브랜치에 바로 커밋할 때는 `--base`를 생략한다. 계획을 작성할 일이면 작성할 파일의 경로도 `--spec`에 미리 적는다.
+Create a branch or worktree per repository rules. No rule: follow history (merges branches → new branch; commits to one branch → commit there). Then `kein start`. New branch: `--base` is the branch it merges into, the remote one if there is a remote. Committing to the current branch: omit `--base`. Writing a plan: put its path in `--spec` now.
 
-## 2. 계획
+## 2. Plan
 
-접근 방법이 이미 정해졌으면 생략한다. 여러 방법 가운데 하나를 선택해야 하거나 되돌리기 어려운 결정이 있으면, 결정과 이유, 바꿀 부분, 순서를 짧은 문서로 작성한다.
+Skip if the approach is settled. If you must choose among approaches, or a decision is hard to undo, write a short document: decision, reason, what changes, order.
 
-작성한 계획은 새 `kein:plan-reviewer`에게 문서와 요구사항의 위치만 주고 한 번 검토받는다. 접근 방법이 바뀌었으면 한 번 더 받고, 그 뒤에는 남은 의견을 직접 판단한다.
+Have a new `kein:plan-reviewer` review it once, given only the locations of the document and requirements. Once more if the approach changes; after that, judge remaining comments yourself.
 
-## 3. 구현과 검증
+## 3. Implement and check
 
-완료 기준마다 확인하는 명령을 `kein check -- <명령>`으로 실행한다. 버그를 수정할 때는 수정하기 전에 실패하는 것을 먼저 확인한다. 사용자가 보는 화면이 바뀌었으면 실제로 띄워서도 확인하고, 그럴 수단이 없으면 확인하지 못했다고 보고한다. 띄우는 방법을 매번 새로 알아내야 하는 저장소면 `kein:verify`로 만들어 둘지 최종 보고에서 제안한다.
+Run the check for each done criterion with `kein check -- <command>`. Bug fix: see it fail before fixing. User-visible screen changed: also run the app and look; no way to look → report it unchecked. Repository makes you rediscover how to run the app each time: suggest `kein:verify` in the final report.
 
-이번 변경과 무관한 실패와 잘못 입력한 명령은 `kein check --set-aside <이유> -- <명령>`으로 제외한다. 이 이유는 요약에 나온다.
+Failures unrelated to this change, and mistyped commands: `kein check --set-aside <reason> -- <command>`. The reason appears in the summary.
 
-서브에이전트와 동시에 진행할 때는 자신과 서브에이전트의 수정 경로를 모두 `kein task open`으로 등록하고, 끝난 일은 `kein task done`으로 닫는다.
+Working alongside a subagent: register your paths and its paths with `kein task open`, close finished ones with `kein task done`.
 
-## 4. 리뷰
+## 4. Review
 
-구현이 모두 끝나면 `kein review`의 출력을 새 `kein:reviewer`에게 그대로 전달한다. 구현한 이유나 걱정되는 부분을 덧붙이지 않는다. 리뷰어가 설명에 맞춰 읽게 된다.
+Implementation all done: pass `kein review` output unchanged to a new `kein:reviewer`. Don't add your reasons or worries; the reviewer would read the code to fit them.
 
-지적마다 코드를 확인하고 `kein settle`로 기록한다.
+Check each finding against the code, record with `kein settle`:
 
-- `fixed`: 수정했다. 영향을 받는 검증을 다시 실행한다.
-- `dismissed`: 사실이 아니거나 수정할 가치가 없다.
-- `deferred`: 사실이지만 이번 범위가 아니다. 저장소가 정한 곳에 남기고, 정한 곳이 없으면 최종 보고에 적는다.
+- `fixed`: fixed. Rerun affected checks.
+- `dismissed`: untrue, or not worth fixing.
+- `deferred`: true, out of scope. Put it where the repository keeps such things, else in the final report.
 
-리뷰는 한 번이 기본이다. 지적을 수정하면서 접근 방법이 바뀌었을 때만 새 리뷰어에게 다시 받는다. 문서나 주석처럼 동작이 바뀌지 않는 변경은 리뷰를 생략할 수 있다.
+One review by default. A new reviewer only if fixes changed the approach. Changes that don't alter behaviour (docs, comments) may skip review.
 
-## 5. 반영
+## 5. Deliver
 
-`kein status`를 확인한다. 리뷰를 생략하기로 한 변경이 아닌데 제출된 리뷰가 없으면 `kein review`부터 다시 한다. 처리하지 않은 지적을 처리하고, 검증 이후에 바뀐 코드가 결과에 영향을 주는 검증은 다시 실행한다.
+Read `kein status`. No review submitted, and not deliberately skipped: back to `kein review`. Settle open findings. Rerun checks whose result later code changes could affect.
 
-커밋, PR, 병합은 저장소의 방식대로 한다. 이 스킬로 시작했다는 것이 push나 병합을 허락받았다는 뜻은 아니다.
+Commit, PR, merge the repository's way. Starting with this skill is not permission to push or merge.
 
-PR 본문에는 변경한 이유와, `kein status`에 나온 검증과 리뷰를 저장소의 언어와 양식으로 적는다. CI가 실패하면 수정하고 `kein check`로 다시 검증한 뒤 본문도 갱신한다.
+PR body: reason for the change, plus checks and review from `kein status`, in the repository's language and format. CI fails: fix, `kein check` again, update the body.
 
-최종 보고에는 달라진 것, 확인한 방법, 직접 정한 것, 기각하거나 보류한 지적을 적는다.
+Final report: what changed, how you checked it, what you decided yourself, findings dismissed or deferred.
