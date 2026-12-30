@@ -60,3 +60,11 @@ Written before running. The 12 narrow cases, three runs each for `ko`, `terse` a
 - If `terse` calls `work` at least 5 times more than `ko` out of 36, the calls are not chance, and `terse2` replaces it when it stays within 4 of `ko`.
 - Otherwise `terse` stays as it is.
 - `terse2` also has to call `work` on at least 11 of the 12 requests in `trigger.json` that need it.
+
+`ko` called `work` 6 times of 36, `terse` 16, `terse2` 12, `plain` 10; `terse2` called it on 12 of 12 requests that need it. The extra calls of `terse` are not chance. `terse2` misses its line by 2. All of `terse`'s calls on the plainly small cases (removing one endpoint, rewording a label) are gone from it, and what separates it from `plain` is one case, a quote whose price rules change.
+
+## Last round
+
+Written before running. One case decides too much there, so the 10 narrow cases of `expand` and `expand2`, which played no part in this wording, are added: three runs each for `ko`, `terse2` and `plain`. Over all 22 cases the line stays the same share, 4 of 36: an arm may call `work` in at most 11 points more of the runs than `ko`.
+
+`terse2` is adopted if it holds the line. If it does not, `lead.md` and the `work` description come from `plain` and the rest stays terse, provided `plain` holds it. There is no further round.
