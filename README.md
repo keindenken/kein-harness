@@ -1,6 +1,8 @@
 # kein-harness
 
-**A light harness for Claude Code.** It helps with the parts of the work a model tends to get wrong alone, gives a session the tools and rules of its role, and stops two kinds of accident that are hard to undo.
+**A light harness for Claude Code.** It helps with the parts of the work a model tends to get wrong alone, gives a session the tools and rules of its role, and stops two kinds of accident.
+
+Use it when a mistake in a change would cost you, when jobs are too big or vague to start on, or when one repository holds work that needs different tools. For small edits, plain Claude Code is enough.
 
 **English** | [한국어](README.ko.md)
 
@@ -57,7 +59,7 @@ Ask for small, clear work as usual. When a situation below matches, call the ski
 | What to build is still vague | `/kein:interview` | Requirements that keep decisions apart from assumptions |
 | It is clear, but too big to merge at once | `/kein:plan` | Decisions, and pieces that can each be merged alone |
 | One change where a mistake would cost a lot | `/kein:work` | A checked and reviewed change |
-| Something is broken and the cause is not visible | `/kein:diagnose` | A way to reproduce it, the cause, and the fix |
+| Something is broken or fails now and then, and the cause is not visible | `/kein:diagnose` | A way to reproduce it, the cause, and the fix |
 | Every check of the app starts with finding out how to run it | `/kein:verify` | A skill that runs and checks your app |
 | Another session should take this | `/kein:open` | A new session that has the task |
 | `AGENTS.md` is too long, or is not followed | `/kein:rules` | Fewer rules, each with a reason |
@@ -79,12 +81,12 @@ mcp: figma, chrome-devtools
 Done means checked at a narrow and a wide width. Do not change the API; report what it needs.
 ```
 
-Then tell Claude "give this to a design session". A separate session starts in that folder with only those MCP servers and those extra rules. With [Orca](https://github.com/stablyai/orca) it opens in a new tab; without it, you get a command to run. [Sessions and roles](docs/en/sessions-and-roles.md) explains the rest.
+Register the servers named in `mcp` in `.agents/kein/mcp.json` ([how](docs/en/sessions-and-roles.md#register-its-mcp-servers)), or leave the line out. Then tell Claude "give this to a design session". A separate session starts in that folder with only those MCP servers and those extra rules. With [Orca](https://github.com/stablyai/orca) it opens in a new tab; without it, you get a command to run. [Sessions and roles](docs/en/sessions-and-roles.md) explains the rest.
 
 ## What the hooks stop
 
-- A subagent changing git state in a checkout it shares with others
-- A role session editing files outside its `write` folders with the edit tools
+- A subagent changing this repository's git state, for example by committing, reverting or switching branches
+- A role session editing files in the repository outside its `write` folders with the edit tools
 
 They catch accidents and are not a security boundary.
 
@@ -99,7 +101,7 @@ They catch accidents and are not a security boundary.
 
 ## Coming from 1.x
 
-1.x was also called `kein`, so updating it brings you 2.0, a rewrite. Its first session names what 1.x left behind, and `/kein:setup` helps you clean it up. Instruction files need a `for:` line now; [Move from 1.x](docs/en/getting-started.md#move-from-1x) shows how, and how to stay on 1.x as `kein-legacy`.
+1.x was also called `kein`, so updating it brings you 2.0, a rewrite. Its first session names what 1.x left behind, and `/kein:setup` helps you clean it up. A `for:` line now decides who gets an instruction file; [Move from 1.x](docs/en/getting-started.md#move-from-1x) shows how, and how to stay on 1.x as `kein-legacy`.
 
 ## License
 

@@ -48,7 +48,7 @@ A role gets only the servers it names, and only from `.agents/kein/mcp.json`. Th
 }
 ```
 
-Write secrets as `${ENVIRONMENT_VARIABLE}`. Servers from your personal settings, plugins and the root `.mcp.json` are left out of role sessions, which keeps each session's tools few.
+Write secrets as `${ENVIRONMENT_VARIABLE}` and set the variable where Claude Code starts; kein does not warn when it is missing. Servers from your personal settings, plugins and the root `.mcp.json` are left out of role sessions, which keeps each session's tools few.
 
 ## Start a session
 
@@ -58,14 +58,16 @@ Tell Claude "give this to a design session", or run the command yourself:
 kein open design "Tidy the login error messages"
 ```
 
-Typing it in your own terminal needs `/kein:setup` first. Some variations:
+Typing it in your own terminal needs `/kein:setup` first. A session started that way has no lead, so it reports to you in its own conversation. Some variations:
 
 ```sh
 kein open                                         # list roles and started sessions
 kein open general "Look into the slow test suite" # no role, your current settings
 kein open design --worktree login-errors "..."    # in a separate worktree and branch
-kein open design --here --print                   # show the settings without starting
+kein open design --print                          # show the settings without starting
 ```
+
+Run `--print` after writing a role: it reports a missing server, skill or folder. Do not run the command it shows, because its settings files are written only when the session really starts.
 
 Use `--worktree` when the new session will edit code at the same time as another. A new worktree starts from the default branch and has no uncommitted files or installed dependencies.
 
@@ -90,7 +92,7 @@ Name the file after its content. The `for` line decides who gets it:
 
 ```markdown
 ---
-for: lead, develop
+for: lead, design
 ---
 Make a branch per issue, and put the issue number in the commit message.
 ```
@@ -100,7 +102,7 @@ Make a branch per issue, and put the issue number in the commit message.
 | `lead` | Sessions you open |
 | `member` | Every session started with `kein open` |
 | a role name | Sessions with that role |
-| `subagent` | Every subagent, except the plugin's reviewer |
+| `subagent` | Every subagent, including the plugin's reviewers |
 | nothing | The lead and every member |
 
 Edits take effect in a new session or after `/clear`. When rules disagree, yours and your repository's win over the plugin's. `kein doctor` shows who gets which file.
@@ -109,6 +111,6 @@ These files do not reach `claude -p`, because a script reads its output.
 
 ## What the write paths do
 
-A member that tries to edit a file outside `write` with an edit tool is stopped and told to raise it with you or the lead. If the paths are wrong, fix the role file and run `kein open --resume <name>`.
+A member that tries to edit a file in this repository outside `write` with an edit tool is stopped and told to raise it with you or the lead. If the paths are wrong, fix the role file and run `kein open --resume <name>`.
 
 This prevents accidents. It does not stop a write made through Bash, so do not rely on it for security.

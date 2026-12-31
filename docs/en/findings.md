@@ -32,7 +32,7 @@ ln -s <repo>/plugins/kein-findings ~/.claude/skills/kein-findings
 
 ## The store
 
-The store is a flat directory of Markdown files. Its location is `KEIN_FINDINGS_DIR` when that is set, otherwise `~/.agents/findings`. With neither present, `findings where` exits with status 3, `findings list` prints nothing and the skill says nothing, so installing the plugin without a store is harmless.
+The store is a flat directory of Markdown files. Its location is `KEIN_FINDINGS_DIR` when that is set, otherwise `~/.agents/findings`. With neither present, `findings where` and `findings list` print no findings and exit with status 3, and the skill says nothing, so installing the plugin without a store is harmless.
 
 To start one:
 

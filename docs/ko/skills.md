@@ -13,7 +13,7 @@
 | 무엇을 만들지 아직 흐릿하다 | [`interview`](../../plugins/kein/skills/interview/SKILL.md) | 결정과 가정을 나누어 적은 요구사항 문서 |
 | 만들 것은 분명하지만 한 번에 병합하기에 크다 | [`plan`](../../plugins/kein/skills/plan/SKILL.md) | 결정한 내용과, 따로 병합할 수 있는 작업들 |
 | 변경 하나인데 틀리면 영향이 크다 | [`work`](../../plugins/kein/skills/work/SKILL.md) | 확인과 리뷰를 거쳐 병합할 수 있는 변경 |
-| 고장인데 원인이 보이지 않는다 | [`diagnose`](../../plugins/kein/skills/diagnose/SKILL.md) | 재현하는 명령, 확인된 원인, 수정 |
+| 고장이거나 가끔 실패하는데 원인이 보이지 않는다 | [`diagnose`](../../plugins/kein/skills/diagnose/SKILL.md) | 재현하는 명령, 확인된 원인, 수정 |
 | 앱을 확인할 때마다 실행 방법을 새로 찾는다 | [`verify`](../../plugins/kein/skills/verify/SKILL.md) | 앱을 실행하고 확인하는 저장소 스킬 |
 | 다른 세션에 맡기고 싶다 | [`open`](../../plugins/kein/skills/open/SKILL.md) | 할 일을 받은 새 세션 |
 | `AGENTS.md`가 너무 길거나 지켜지지 않는다 | [`rules`](../../plugins/kein/skills/rules/SKILL.md) | 이유가 있는 규칙만 남은 파일 |
@@ -38,7 +38,7 @@
 
 Claude는 이 기능이 필요했던 최근 상황을 묻고, 답을 바탕으로 다음 질문을 합니다. 그다음 실제 사용 과정을 따라가며, 만료된 링크를 열면 무엇이 보이는지처럼 아직 정하지 않은 것을 찾습니다. 마지막에 결정과 가정이 나뉜 문서를 확인하고 승인합니다. 가정이 결정처럼 적혀 있으면 아무도 묻지 않고 그대로 만들기 때문에 나누어 적습니다.
 
-**2. 계획.** 할 일은 분명해졌지만 저장소, 권한, 화면 두 개를 함께 변경해야 합니다.
+**2. 계획.** 할 일은 분명해졌지만 데이터 저장, 권한, 화면 두 개를 함께 변경해야 합니다.
 
 ```text
 /kein:plan .agents/kein/requirements/261231-share-reports.md
@@ -66,8 +66,8 @@ Claude는 되돌리기 어려운 선택을 먼저 정하고, 처음부터 끝까
 - **dismissed:** 사실이 아니거나 수정할 가치가 없습니다. 이유를 기록합니다.
 - **deferred:** 사실이지만 다른 변경에서 다룰 일입니다.
 
-실패한 검사가 있으면 리뷰를 시작할 수 없습니다. `work`를 시작했다고 push나 병합까지 허락한 것은 아니며, 이는 저장소의 규칙을 따릅니다.
+아직 통과하지 못한 검사가 있으면 리뷰를 시작할 수 없습니다. 이번 변경과 무관한 실패는 이유를 적고 제외할 수 있으며, 그 이유는 기록에 남습니다. `work`를 시작했다고 push나 병합까지 허락한 것은 아니며, 이는 저장소의 규칙을 따릅니다.
 
 ## 모델
 
-리뷰어 둘은 Opus의 medium effort로, 동시에 구현하는 `implementer`는 Sonnet의 high effort로 실행됩니다. 나머지는 세션의 모델을 사용합니다.
+`work`의 변경과 `plan`의 계획을 리뷰하는 에이전트는 Opus의 medium effort로 실행됩니다. 일부를 동시에 구현하는 에이전트는 Sonnet의 high effort로 실행됩니다. 스킬 자체는 지금 세션의 모델을 사용합니다. `kein open`으로 시작한 세션은 역할에 적은 모델이나 Claude Code의 기본 모델을 사용합니다.

@@ -9,6 +9,7 @@ kein을 설치하고 변경 하나를 끝내는 방법을 설명합니다. 업�
 - Claude Code
 - `python3` 3.9 이상
 - macOS 또는 Linux. Windows에서는 WSL 안에서 사용합니다.
+- git 저장소. 새 세션을 시작하고 작업을 기록할 때 필요합니다.
 
 에이전트의 터미널 탭과 작업 트리를 관리하는 앱인 [Orca](https://github.com/stablyai/orca)는 없어도 됩니다. 있으면 새 세션이 별도의 탭에서 열리고, 없으면 다른 터미널에서 실행할 명령을 출력합니다.
 
@@ -19,13 +20,17 @@ claude plugin marketplace add keindenken/kein-harness
 claude plugin install kein@kein --scope user
 ```
 
-`--scope user`는 모든 저장소에서 플러그인을 켭니다. 저장소 하나에서만 사용하려면 그 저장소에서 두 번째 명령을 다른 스코프로 실행합니다. `--scope project`는 팀이 공유하는 설정에 기록하고, `--scope local`은 내 컴퓨터에만 기록합니다.
+`--scope user`는 모든 저장소에서 플러그인을 켭니다. 저장소 하나에서만 사용하려면 그 저장소에서 두 번째 명령을 다른 스코프로 실행합니다. `--scope project`는 팀이 공유하는 설정에 기록하고, `--scope local`은 내 컴퓨터에만 기록합니다. 팀과 함께 사용하려면 첫 번째 명령도 `--scope project`로 실행해, 플러그인을 받을 위치가 공유 설정에 남게 합니다.
+
+설치할 때 아직 설정하지 않은 옵션이 있다는 안내가 나올 수 있습니다. 둘 다 설정하지 않아도 됩니다.
 
 Claude Code 세션을 새로 열면 다음 줄이 나옵니다.
 
 ```text
 kein: Applied lead instructions.
 ```
+
+지침 파일이 있으면 그 이름이 괄호 안에 나옵니다.
 
 ## 변경 하나 끝내기
 
@@ -82,7 +87,7 @@ for: lead
 ---
 ```
 
-`worker.md`에는 `for: subagent`를 적습니다. `~/.agents/kein/prompts/`와 저장소의 `.agents/kein/prompts/`에 모두 해당합니다.
+`worker.md`에는 `for: subagent`를 적습니다. `lead.local.md`나 `worker.rust.md` 같은 추가 파일도 똑같이 수정합니다. `~/.agents/kein/prompts/`와 저장소의 `.agents/kein/prompts/`에 모두 해당합니다. 1.x 머리말(`disable-in-toss`)이 있는 파일은 그 머리말을 교체합니다. 2.0은 모르는 필드가 있는 파일을 읽지 않습니다. 모든 파일과 받는 세션은 `kein doctor`로 확인합니다.
 
 1.x를 계속 사용하려면 다음을 실행합니다.
 
@@ -92,7 +97,7 @@ claude plugin uninstall kein@kein --scope user
 claude plugin install kein-legacy@kein --scope user
 ```
 
-스킬은 `/kein-legacy:<이름>`으로 부르고, [1.x의 문서](../../plugins/kein-legacy/docs/README.md)는 플러그인과 함께 있습니다. 한 저장소에서는 둘 중 하나만 켜 두세요.
+스킬은 `/kein-legacy:<이름>`으로 부르고, [1.x의 문서](../../plugins/kein-legacy/docs/README.md)는 플러그인과 함께 있습니다. 한 저장소에서는 둘 중 하나만 켜 두세요. 이미 `for:` 머리말을 넣었다면 지우세요. 1.x는 이 머리말이 있는 파일을 읽지 않습니다.
 
 ## 제거
 
@@ -102,4 +107,6 @@ claude plugin install kein-legacy@kein --scope user
 claude plugin uninstall kein@kein --scope user
 ```
 
-이미 열려 있던 세션은 제거한 훅을 계속 실행하려고 할 수 있으므로, 세션을 새로 여세요.
+설치할 때와 같은 스코프를 적습니다. 이미 열려 있던 세션은 제거한 훅을 계속 실행하려고 할 수 있으므로, 세션을 새로 여세요.
+
+직접 작성한 파일은 남습니다. `.agents/kein/`의 역할과 지침, `~/.agents/kein/`의 개인 지침, `.git/kein/`의 기록이며, 필요 없으면 직접 지웁니다. `claude plugin marketplace remove kein`은 마켓플레이스 등록을 지웁니다. `kein-legacy`와 `kein-findings`도 이 마켓플레이스에서 설치합니다.

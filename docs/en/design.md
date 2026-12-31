@@ -17,7 +17,7 @@ A hook cannot weigh the situation, so it is right only where the mistake is hard
 - **A subagent changing shared git state.** Several agents can work in one checkout. A commit, revert or branch switch by one can mix up or lose what another is doing.
 - **A member editing outside its role's paths.** Another session may be responsible for those files.
 
-Everything else is an instruction that the model can set aside when the situation calls for it. Neither hook is a security boundary. For that, use Claude Code's permission settings.
+The `kein` record also refuses two things: a review while a check is failing, and parallel tasks whose paths overlap. Everything else is an instruction that the model can set aside when the situation calls for it. Neither hook is a security boundary. For that, use Claude Code's permission settings.
 
 ## The reviewer is not told why
 
@@ -35,4 +35,4 @@ People answer from the example that comes to mind, and agree easily to suggestio
 
 ## The instructions are in English
 
-They are read in every session, so their length matters. The first version was in Korean; the English one uses about half the tokens and gave comparable results on the same tasks. Claude still answers in your language and writes documents in it.
+They are read in every session, so their length matters. The first version was in Korean; the English one uses about half the tokens and gave comparable results on the same tasks. Claude still answers in your language. The session you open writes documents in it too; members and subagents follow the repository's language.

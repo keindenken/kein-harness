@@ -32,7 +32,7 @@ ln -s <repo>/plugins/kein-findings ~/.claude/skills/kein-findings
 
 ## 저장소
 
-저장소는 Markdown 파일이 든 평평한 디렉터리입니다. 위치는 `KEIN_FINDINGS_DIR`이 설정되어 있으면 그것이고, 아니면 `~/.agents/findings`입니다. 둘 다 없으면 `findings where`는 상태 3으로 종료하고, `findings list`는 아무것도 출력하지 않으며, 스킬은 아무 말도 하지 않으므로, 저장소 없이 플러그인을 설치해도 해가 없습니다.
+저장소는 Markdown 파일이 든 평평한 디렉터리입니다. 위치는 `KEIN_FINDINGS_DIR`이 설정되어 있으면 그것이고, 아니면 `~/.agents/findings`입니다. 둘 다 없으면 `findings where`와 `findings list`는 기록을 출력하지 않고 상태 3으로 종료하며, 스킬은 아무 말도 하지 않으므로, 저장소 없이 플러그인을 설치해도 해가 없습니다.
 
 저장소를 시작하려면 다음과 같이 합니다.
 

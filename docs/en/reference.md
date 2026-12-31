@@ -34,7 +34,7 @@ These three are useful to run yourself:
 | :--- | :--- |
 | `kein open [role] [task]` | Starts a session. Without arguments, lists roles and started sessions |
 | `kein status` | Summarises the goal, checks and review of the work in this worktree. The text works as a pull request body |
-| `kein doctor` | Shows what is set up, who gets which instructions, and what 1.x left behind |
+| `kein doctor` | Shows what is set up, who gets which instructions, and what 1.x left behind. It lists roles without checking them; `kein open <role> --print` does that |
 
 Options of `kein open`:
 
@@ -44,8 +44,8 @@ Options of `kein open`:
 | `--worktree <branch>` | Use this branch's worktree, creating it if needed |
 | `--base <branch>` | Start the new worktree from this branch |
 | `--here` | Use the current checkout even if the role asks for a worktree |
-| `--in <folder>` | Start in this folder instead of the role's `cwd` |
-| `--issue <number>` | Link a GitHub issue to the new worktree |
+| `--in <folder>` | Start in this folder instead of the role's `cwd`. `write` paths inside `cwd` move with it |
+| `--issue <number>` | Link a GitHub issue to the new worktree. Needs Orca |
 | `--mcp`, `--skills` | Add servers or skills this time only |
 | `--model`, `--effort` | Model and effort this time only |
 | `--no-lead` | Report to you, not to the session that started it |
@@ -59,7 +59,7 @@ The rest are what `work` uses to keep its record:
 | :--- | :--- |
 | `kein start` | The goal, done criteria and what to leave alone |
 | `kein task` | Work running at the same time, with its paths |
-| `kein check` | A command and whether it passed |
+| `kein check -- <command>` | A command and whether it passed. For a mistyped command or an unrelated failure, `kein check --set-aside <reason> -- <command>` takes it out |
 | `kein review` | A review being opened. Refused while a check is failing |
 | `kein file` | The reviewer's findings |
 | `kein settle` | What became of one finding |
@@ -75,7 +75,7 @@ Change these in `/config`, or under `pluginConfigs` in `~/.claude/settings.json`
 | Option | Meaning | Default |
 | :--- | :--- | :--- |
 | `hud` | Shows the status line. An existing one stays, with this line above it | `false` |
-| `usage_log` | Appends a line of JSON to this file each time 5-hour or weekly usage rises | Empty: records nothing |
+| `usage_log` | Appends a line of JSON to this file each time 5-hour or weekly usage rises. Must be an absolute path or start with `~/` | Empty: records nothing |
 
 ## Environment variables
 
@@ -90,8 +90,8 @@ Set these under `env` in Claude Code's settings, or in the shell that starts it.
 
 | Hook | Blocks | Lets through |
 | :--- | :--- | :--- |
-| Git guard | Subagents running commands such as `commit`, `merge`, `rebase`, `push`, `checkout`, `reset`, `clean` and `stash` in this repository | Reading, `add`, creating a branch without switching, and any command from the lead or a member |
-| Write guard | Members editing files outside their role's `write` paths with the edit tools | Writes through Bash |
+| Git guard | Subagents running commands such as `commit`, `merge`, `rebase`, `push`, `checkout`, `reset`, `clean` and `stash` in this repository, including its other worktrees | Reading, `add`, creating a branch without switching, and any command from the lead or a member |
+| Write guard | Members editing files outside their role's `write` paths with the edit tools | Writes through Bash, and files outside this repository |
 
 A message from either begins with `Blocked by the kein hook`. If that is missing, look at Claude Code's permission settings or the repository's own git hooks.
 

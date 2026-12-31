@@ -13,7 +13,7 @@ Call a skill by name, such as `/kein:work`, or describe the situation and let Cl
 | What to build is still vague | [`interview`](../../plugins/kein/skills/interview/SKILL.md) | A requirements document that keeps decisions apart from assumptions |
 | It is clear, but too big to merge at once | [`plan`](../../plugins/kein/skills/plan/SKILL.md) | The decisions, and a few pieces that can each be merged alone |
 | One change where a mistake would cost a lot | [`work`](../../plugins/kein/skills/work/SKILL.md) | A change ready to merge, checked and reviewed |
-| Something is broken and the cause is not visible | [`diagnose`](../../plugins/kein/skills/diagnose/SKILL.md) | A command that reproduces it, the confirmed cause, and the fix |
+| Something is broken or fails now and then, and the cause is not visible | [`diagnose`](../../plugins/kein/skills/diagnose/SKILL.md) | A command that reproduces it, the confirmed cause, and the fix |
 | Every check of the app starts with finding out how to run it | [`verify`](../../plugins/kein/skills/verify/SKILL.md) | A skill in your repository that runs and checks the app |
 | Another session should take this | [`open`](../../plugins/kein/skills/open/SKILL.md) | A new session that has the task |
 | `AGENTS.md` is too long, or is not followed | [`rules`](../../plugins/kein/skills/rules/SKILL.md) | Fewer rules, each kept for a stated reason |
@@ -66,8 +66,8 @@ Findings are treated as claims to check. Each one ends as:
 - **dismissed**, because it is not true or not worth fixing, with the reason
 - **deferred**, because it is true but belongs to another change
 
-A review cannot start while a check is failing. Starting `work` does not give Claude permission to push or merge; that follows your repository's rules.
+A review cannot start while a check is failing. A failure that has nothing to do with the change can be set aside with a reason, which stays in the record. Starting `work` does not give Claude permission to push or merge; that follows your repository's rules.
 
 ## Models
 
-The two reviewers run on Opus at medium effort, and the parallel implementer runs on Sonnet at high effort. Everything else uses the model of your session.
+The agents that review a change for `work` and a plan for `plan` run on Opus at medium effort. The agent that implements a part in parallel runs on Sonnet at high effort. The skills themselves use the model of your session. A session started with `kein open` uses its role's model, or Claude Code's default.

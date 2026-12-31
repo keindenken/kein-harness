@@ -9,6 +9,7 @@ This page takes you from installing kein to finishing one change with it, and co
 - Claude Code
 - `python3` 3.9 or newer
 - macOS or Linux. On Windows, use it inside WSL.
+- A git repository, for new sessions and for the record of your work
 
 [Orca](https://github.com/stablyai/orca), an app that manages terminal tabs and worktrees for agents, is optional. With it, a new session opens in its own tab. Without it, kein prints the command for you to run in another terminal.
 
@@ -19,13 +20,17 @@ claude plugin marketplace add keindenken/kein-harness
 claude plugin install kein@kein --scope user
 ```
 
-`--scope user` turns it on in every repository. To have it in one repository only, run the second command there with `--scope project`, which writes to the settings your team shares, or `--scope local`, which stays on your computer.
+`--scope user` turns it on in every repository. To have it in one repository only, run the second command there with `--scope project`, which writes to the settings your team shares, or `--scope local`, which stays on your computer. For a team, run the first command with `--scope project` too, so the shared settings also say where the plugin comes from.
+
+The installer may mention options that are not set yet. Both are optional.
 
 Open a new Claude Code session. You should see this line when it starts:
 
 ```text
 kein: Applied lead instructions.
 ```
+
+If you have instruction files, their names follow in parentheses.
 
 ## Finish one change
 
@@ -82,7 +87,7 @@ for: lead
 ---
 ```
 
-In `worker.md`, write `for: subagent`. This applies to both `~/.agents/kein/prompts/` and `.agents/kein/prompts/` in your repositories.
+In `worker.md`, write `for: subagent`. Do the same for extra files such as `lead.local.md` or `worker.rust.md`, in both `~/.agents/kein/prompts/` and the `.agents/kein/prompts/` of your repositories. If a file already has a 1.x header (`disable-in-toss`), replace it, because 2.0 does not load a file with a field it does not know. `kein doctor` lists every file and who gets it.
 
 To stay on 1.x instead:
 
@@ -92,7 +97,7 @@ claude plugin uninstall kein@kein --scope user
 claude plugin install kein-legacy@kein --scope user
 ```
 
-Its skills are then called `/kein-legacy:<name>`, and [its documentation](../../plugins/kein-legacy/docs/README.md) is kept with it. Leave only one of the two on in a repository.
+Its skills are then called `/kein-legacy:<name>`, and [its documentation](../../plugins/kein-legacy/docs/README.md) is kept with it. Leave only one of the two on in a repository. If you already added `for:` headers, take them out: 1.x skips files that have one.
 
 ## Remove
 
@@ -102,4 +107,6 @@ Run `/kein:setup remove` first if you set up any optional part. It shows what it
 claude plugin uninstall kein@kein --scope user
 ```
 
-Open new sessions afterwards, because sessions that were already open can still try to run the removed hooks.
+Use the scope you installed with, and open new sessions afterwards, because sessions that were already open can still try to run the removed hooks.
+
+Your own files stay: roles and instructions in `.agents/kein/`, personal instructions in `~/.agents/kein/`, and the records inside `.git/kein/`. Delete them yourself if you no longer want them. `claude plugin marketplace remove kein` drops the marketplace, which `kein-legacy` and `kein-findings` also come from.
