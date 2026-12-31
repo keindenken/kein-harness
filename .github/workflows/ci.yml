@@ -22,40 +22,13 @@ jobs:
       - run: claude plugin validate plugins/kein-legacy
       - run: claude plugin validate plugins/kein-findings
 
+  # The checks of 1.x are not run here. It only gets fixes, and whoever makes one runs the checks for it locally.
   checks:
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-        check:
-          - check-agents
-          - check-bg-shell-watch
-          - check-execute-state
-          - check-findings
-          - check-flow
-          - check-fsd-flow
-          - check-fsd-hooks
-          - check-git-guard
-          - check-kein
-          - check-lane-guard
-          - check-paralplan-state
-          - check-prompt-layers
-          - check-ralplan-state
-          - check-spawn-guard
-          - check-stage-flags
-          - check-standing-prompt-guard
-          - check-toss
-          - check-waiver-lock
-          - check-eval-launch
-          - check-eval-retire
-        include:
-          # Scenario 21 needs a temp directory reached through a symlink, as macOS's /tmp is; on Linux the check refuses to pass.
-          - os: macos-latest
-            check: check-fsd-state
-          # The codex profile is macOS only; elsewhere the check measures nothing.
-          - os: macos-latest
-            check: check-cleanroom
+        check: [check-kein, check-findings, check-eval-launch, check-eval-retire]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

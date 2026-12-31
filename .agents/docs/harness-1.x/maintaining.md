@@ -39,6 +39,8 @@ dev/kein-dev check-kein                            # plugin2의 kein 명령과 �
 
 매니페스트 검사에는 `--strict`를 붙이지 않는다. `--strict`가 경고를 오류로 올리는데, 그 경고는 claude.ai 게시 요건(`bin/`의 파일, 아이콘, 개인정보 처리방침 URL)이고 이 플러그인은 `ocs`를 일부러 `bin/`에 두므로 어느 트리에서나 실패한다. `ocs`가 `bin/`을 떠나면 다시 붙인다.
 
+CI는 1.x의 `check-*`를 돌리지 않는다. 1.x를 고쳤으면 고친 곳에 해당하는 검사를 직접 돌린다. `check-execute-state`는 Ubuntu에서 실패하고 macOS에서 통과하는 상태로 남아 있다.
+
 `dev/libexec/`의 검사를 고치는 동안에는 고친 섹션만 `--only`로 돌리고, 전체 실행은 끝에 한 번만 한다. 섹션마다 전체를 RED와 GREEN으로 돌리면 한 라운드가 전체 실행 수십 번이 된다. mutation으로 RED를 증명하는 것은 리뷰가 BLOCK으로 지목한 케이스만 하고, `KEIN_ROOT=<scratch copy>/plugin python3 dev/libexec/<check> --only <section>`으로 직접 부른다. `dev/kein-dev`는 `KEIN_ROOT`를 덮어쓰므로 그것으로 돌린 mutation은 진짜 플러그인을 검사한다.
 
 버전을 올릴 때는 `bump-version` 스킬로 `plugins/kein-legacy/.claude-plugin/plugin.json`을 올린다. 1.x 버전을 주면 `plugins/kein-legacy/`에 적용된다.
