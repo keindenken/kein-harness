@@ -261,6 +261,11 @@ def a_prompt_reaches_only_those_it_names(r):
     (folder / "broken.md").write_text("---\nfro: lead\n---\nB-rule"); assert "B-rule" not in r.hook("lead") and "G-rule" in r.hook("lead")
     out = r.kein("doctor"); assert "git.md → lead, develop\n" in out and "no role named devlop" in out and "unknown entry `fro: lead`" in out
     (r.path / ".agents/kein/roles/lead.md").write_text("x"); assert "not used as a role name" in r.kein("open", "lead", "x", fails=True) and "for: lead" in r.kein("doctor")
+    roles, listed = r.path / ".agents/kein/roles", lambda: {l.split()[0]: l for l in r.kein("doctor").partition("Roles (")[2].splitlines()[1:] if l.startswith("  ")}
+    assert "Warning" not in listed()["design"] and "Warning" not in listed()["develop"]
+    for name, text, said in (("r-field", "wirte: docs", "unknown entry `wirte: docs`"), ("r-server", "mcp: nope", "MCP nope is not in"), ("r-skill", "skills: nope", "No skill matches `nope`"), ("r-folder", "cwd: nope", "start folder does not exist: nope")):
+        (roles / f"{name}.md").write_text(f"---\n{text}\n---\nx"); assert said in listed()[name], (name, listed()); (roles / f"{name}.md").unlink()  # doctor says what `kein open` would refuse
+    kept = (r.path / ".agents/kein/mcp.json").read_text(); (r.path / ".agents/kein/mcp.json").write_text("{"); assert "Warning" in listed()["design"]; (r.path / ".agents/kein/mcp.json").write_text(kept)
     (r.fake / "agents.json").write_text(json.dumps([{"id": "kein@any", "enabled": True}, {"id": "kein-legacy@any", "enabled": True}])); out = r.kein("doctor"); assert "Warning: kein-legacy@any is also on" in out and "Warning: kein@any" not in out
 
 

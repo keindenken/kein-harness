@@ -40,6 +40,24 @@ def show_prompts(name, base, roles):
         print(f"  {path.name} → {', '.join(audience) or 'no session gets it'}" + (f" (Warning: no role named {', '.join(unknown)})" if unknown else ""))
 
 
+def show_roles(folder, root):
+    """List the roles, with what would stop `kein open` from starting each."""
+    found = members.roles(root)
+    print(f"Roles ({folder}):" + ("" if found else " none"))
+    for name, path in found.items():
+        wrong = None
+        try:
+            role = members.read_role(path)
+            opening.tools(root, role, [], [])
+            if not (root / (role.get("cwd") or ".")).is_dir():
+                wrong = f"The start folder does not exist: {role['cwd']}"
+        except (OSError, ValueError, AttributeError) as error:
+            wrong = str(error)
+        except SystemExit as error:  # how `kein open` refuses
+            wrong = str(error)[len("kein: "):]
+        print(f"  {name}" + (f" (Warning: cannot be opened. {wrong})" if wrong else ""))
+
+
 def doctor():
     here = Path.cwd()
     root = members.top(here)
@@ -52,7 +70,7 @@ def doctor():
     show_prompts("Personal instructions", Path.home(), None)  # roles differ by repository, so unknown names are not reported
     if members.store(here):
         show_prompts("Repository instructions", root, members.roles(root))
-        print(f"Roles ({repo / 'roles'}): {', '.join(members.roles(root)) or 'none'}")
+        show_roles(repo / "roles", root)
         for path in (repo / "roles" / f"{kind}.md" for kind in members.KINDS):
             if path.exists():
                 print(f"  Warning: {path.name} is not used as a role. Move its content to `prompts/` and add `for: {path.stem}`")
