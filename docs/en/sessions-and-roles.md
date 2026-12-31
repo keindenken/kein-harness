@@ -67,7 +67,7 @@ kein open design --worktree login-errors "..."    # in a separate worktree and b
 kein open design --print                          # show the settings without starting
 ```
 
-Run `--print` after writing a role: it reports a missing server, skill or folder. Do not run the command it shows, because its settings files are written only when the session really starts.
+After writing a role, run `kein doctor`: it reports a missing server, skill or folder. `--print` shows what one session would get. Do not run the command it shows, because its settings files are written only when the session really starts.
 
 Use `--worktree` when the new session will edit code at the same time as another. A new worktree starts from the default branch and has no uncommitted files or installed dependencies.
 

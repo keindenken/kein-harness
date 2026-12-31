@@ -6,9 +6,6 @@ Use it when a mistake in a change would cost you, when jobs are too big or vague
 
 **English** | [한국어](README.ko.md)
 
-> [!NOTE]
-> This describes 2.0, in beta. If you used the previous version, see [Coming from 1.x](#coming-from-1x).
-
 ## Install
 
 ```sh
@@ -101,7 +98,7 @@ They catch accidents and are not a security boundary.
 
 ## Coming from 1.x
 
-1.x was also called `kein`, so updating it brings you 2.0, a rewrite. Its first session names what 1.x left behind, and `/kein:setup` helps you clean it up. A `for:` line now decides who gets an instruction file; [Move from 1.x](docs/en/getting-started.md#move-from-1x) shows how, and how to stay on 1.x as `kein-legacy`.
+1.x was also called `kein`, so updating it brings you 2.0, a rewrite. Its first session names what 1.x left behind, and `/kein:setup` helps you clean it up. To stay on 1.x, uninstall `kein@kein` and install `kein-legacy@kein`, which has [its own documentation](plugins/kein-legacy/docs/README.md).
 
 ## License
 

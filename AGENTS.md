@@ -2,7 +2,7 @@
 
 Claude Code용 하네스를 만드는 저장소다. 두 버전이 함께 있다.
 
-- **2.0 (`plugins/kein/`, 이름과 명령은 `kein`):** 개발은 여기에 한다. 베타를 배포하고 있다. 백지에서 쓴 것이라 1.x의 코드를 가져오지 않는다. 1.x에 있었다는 것은 넣을 이유가 되지 않는다.
+- **2.0 (`plugins/kein/`, 이름과 명령은 `kein`):** 개발은 여기에 한다. 백지에서 쓴 것이라 1.x의 코드를 가져오지 않는다. 1.x에 있었다는 것은 넣을 이유가 되지 않는다.
 - **1.x (`plugins/kein-legacy/`, `agents/`):** 이미 배포된 버전이라 쓰는 데 막히는 문제만 고친다. 고치기 전에 `.agents/docs/harness-1.x/maintaining.md`를 읽는다. 역할 파일은 렌더 결과라 직접 고치면 사라진다.
 - **`kein-findings` (`plugins/kein-findings/`):** 에이전트 런타임의 동작을 측정한 기록을 찾아보는 별도 플러그인이다.
 
@@ -42,6 +42,6 @@ Claude Code용 하네스를 만드는 저장소다. 두 버전이 함께 있다.
 
 ## 문서와 커밋
 
-- 에이전트가 읽는 문서는 `.agents/docs/`에, 사람이 읽는 문서는 루트의 README와 `docs/`에 둔다. `docs/en/`이 원문이고 `docs/ko/`는 같은 경로의 번역이라 같은 커밋에서 함께 고친다. 스킬의 절차는 옮겨 적지 않고 `SKILL.md`로 링크한다. `kein`의 옵션, 역할 파일의 필드, 설정을 바꾸면 `reference.md`도 고친다. 1.x의 문서는 `plugins/kein-legacy/docs/`에 있다.
+- 에이전트가 읽는 문서는 `.agents/docs/`에, 사람이 읽는 문서는 루트의 README와 `docs/`에 둔다. `docs/en/`이 원문이고 `docs/ko/`는 같은 경로의 번역이라 같은 커밋에서 함께 고친다. 스킬의 절차는 옮겨 적지 않고 `SKILL.md`로 링크한다. `kein`의 옵션, 역할 파일의 필드, 설정을 바꾸면 `reference.md`도 고친다. 1.x의 문서는 `plugins/kein-legacy/docs/`에 있고, 2.0의 문서는 `design.md`와 README 말고는 1.x를 언급하지 않는다.
 - 커밋은 `feat(kein): ...`처럼 접두어 뒤에 무엇이 달라졌는지 영어 문장으로 쓴다.
 - 작업 단위가 검증까지 끝나면 요청을 기다리지 않고 `dev`에 커밋하고 push한다. `main`은 사용자가 설치하는 브랜치라 오너가 릴리스하라고 했을 때 `bump-version` 스킬로만 움직인다.

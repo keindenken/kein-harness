@@ -34,7 +34,7 @@ These three are useful to run yourself:
 | :--- | :--- |
 | `kein open [role] [task]` | Starts a session. Without arguments, lists roles and started sessions |
 | `kein status` | Summarises the goal, checks and review of the work in this worktree. The text works as a pull request body |
-| `kein doctor` | Shows what is set up, who gets which instructions, and what 1.x left behind. It lists roles without checking them; `kein open <role> --print` does that |
+| `kein doctor` | Shows what is set up, who gets which instructions, and which roles cannot be opened and why |
 
 Options of `kein open`:
 
