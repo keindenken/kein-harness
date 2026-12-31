@@ -4,7 +4,7 @@
 
 ## 배포와 명령
 
-- `plugins/kein-legacy/`와 `plugins/kein-findings/`(kein-findings)만 설치된다. `agents/`, `dev/`, `docs/`, `.agents/`는 배포되지 않는다. 하네스가 실행 중에 쓰는 것은 `plugins/kein-legacy/` 안에, 하네스를 만들고 검사하는 도구는 `dev/`에 둔다.
+- `plugins/kein-legacy/`와 `plugins/kein-findings/`(kein-findings)만 설치된다. 1.x의 문서는 `plugins/kein-legacy/docs/`에 있다. `agents/`, `dev/`, `docs/`, `.agents/`는 배포되지 않는다. 하네스가 실행 중에 쓰는 것은 `plugins/kein-legacy/` 안에, 하네스를 만들고 검사하는 도구는 `dev/`에 둔다.
 - `plugins/kein-legacy/bin/`에는 `ocs` 하나만 둔다. 여기 있는 파일은 플러그인이 켜진 모든 프로젝트에서 Bash PATH에 올라간다. 서브커맨드는 `plugins/kein-legacy/libexec/ocs-<name>`으로 만들고, 첫 `#:` 주석 줄이 `ocs help`의 요약이 된다.
 - 개발용 명령은 `dev/libexec/<name>`에 두고 `dev/kein-dev <name>`으로 부른다. `ocs`에서 `dev/`를 참조하지 않는다.
 

@@ -1,11 +1,11 @@
 # kein-harness
 
-**A light Claude Code harness**: skills for the parts of the work a model tends to get wrong on its own, sessions that carry a role, and hooks that stop only the mistakes you cannot undo.
+**A light harness for Claude Code.** It helps with the parts of the work a model tends to get wrong alone, gives a session the tools and rules of its role, and stops two kinds of accident that are hard to undo.
 
 **English** | [한국어](README.ko.md)
 
 > [!NOTE]
-> This describes 2.0, in beta. The previous version is still here as `kein-legacy`; see [Coming from 1.x](#coming-from-1x).
+> This describes 2.0, in beta. If you used the previous version, see [Coming from 1.x](#coming-from-1x).
 
 ## Install
 
@@ -14,29 +14,59 @@ claude plugin marketplace add keindenken/kein-harness
 claude plugin install kein@kein --scope user
 ```
 
-You need `python3` 3.9 or newer on macOS or Linux (on Windows, inside WSL). In a new session, `/kein:setup` goes through the optional parts: the `kein` command in your own shell, a status line, personal prompts, roles and MCP servers. Nothing else has to be set up.
+You need `python3` 3.9 or newer on macOS or Linux (on Windows, inside WSL). Open a new session and it works. `/kein:setup` offers optional parts, such as a status line and personal instructions.
+
+## What it looks like
+
+Take a small shop whose code can only refund an order in full, and ask for one thing:
+
+```text
+/kein:work Let support staff refund part of an order. Several partial refunds on one order should be possible.
+```
+
+Claude first settles what done means, then implements, runs the checks, and hands the change to a reviewer who has not seen the conversation. This is the record it kept, as `kein status` prints it:
+
+```text
+# partial-refunds
+
+Support staff can refund part of a paid order, several times, up to its total
+
+Done when
+- Several partial refunds on one order are each recorded; the order becomes refunded once they reach the total
+- A refund that is zero, negative, not whole cents, or above what is left raises RefundError and leaves the order unchanged
+- revenue() counts a partly refunded order as its total minus its refunds
+
+Do not touch
+- Full refunds, the unpaid-order error, the order dict shape and the existing status values
+
+## Checks
+- passed: python3 -m unittest (0.0s)
+
+## Review
+- reviews submitted: 1
+```
+
+The request never mentioned revenue. Left alone, a partly refunded order would have kept counting in full. Claude's report also lists what it decided for you and what it left out, such as recording who made each refund.
 
 ## Skills
 
-Ask for small, clear work as usual. Reach for a skill when the situation matches, or just describe it and Claude opens the right one. No step is enforced.
+Ask for small, clear work as usual. When a situation below matches, call the skill or just describe the situation. No order is enforced.
 
-| Situation | Skill |
-| :--- | :--- |
-| What to build is still vague | `/kein:interview` |
-| It is clear, but too big to merge at once | `/kein:plan` |
-| One piece of work where a mistake would cost a lot | `/kein:work` |
-| Something is broken and the cause is not visible | `/kein:diagnose` |
-| Every check of the app starts with finding out how to run it | `/kein:verify` |
-| Another session should take this | `/kein:open` |
-| `AGENTS.md` is too long, or is not followed | `/kein:rules` |
-| Set up, check or remove the optional parts | `/kein:setup` |
-| How does this plugin work? | `/kein:guide` |
+| Situation | Skill | What you have at the end |
+| :--- | :--- | :--- |
+| What to build is still vague | `/kein:interview` | Requirements that keep decisions apart from assumptions |
+| It is clear, but too big to merge at once | `/kein:plan` | Decisions, and pieces that can each be merged alone |
+| One change where a mistake would cost a lot | `/kein:work` | A checked and reviewed change |
+| Something is broken and the cause is not visible | `/kein:diagnose` | A way to reproduce it, the cause, and the fix |
+| Every check of the app starts with finding out how to run it | `/kein:verify` | A skill that runs and checks your app |
+| Another session should take this | `/kein:open` | A new session that has the task |
+| `AGENTS.md` is too long, or is not followed | `/kein:rules` | Fewer rules, each with a reason |
 
-`work` settles what done means, implements, checks each point with a command, and has the whole change reviewed by an agent that does not know why it was written that way.
+`/kein:setup` manages the optional parts, and `/kein:guide` answers questions about the plugin. [Skills](docs/en/skills.md) follows a larger job from interview to finished work.
 
 ## Sessions with a role
 
-Design and backend work need different tools and rules. Put each in a role file at `.agents/kein/roles/<name>.md`:
+Design and backend work need different tools and rules. Describe each in a file such as `.agents/kein/roles/design.md`:
 
 ```markdown
 ---
@@ -49,33 +79,27 @@ mcp: figma, chrome-devtools
 Done means checked at a narrow and a wide width. Do not change the API; report what it needs.
 ```
 
-`kein open design "tidy the login error messages"` then starts a separate session in that folder, with those servers and those rules only. With [Orca](https://github.com/stablyai/orca) it opens in a new tab; without it, `kein` prints the command to run.
-
-Rules several sessions share go in `.agents/kein/prompts/` for one repository, or `~/.agents/kein/prompts/` for all of yours. A `for: lead, design` line at the top of a file says who gets it.
+Then tell Claude "give this to a design session". A separate session starts in that folder with only those MCP servers and those extra rules. With [Orca](https://github.com/stablyai/orca) it opens in a new tab; without it, you get a command to run. [Sessions and roles](docs/en/sessions-and-roles.md) explains the rest.
 
 ## What the hooks stop
 
-- A subagent changing git state in the checkout it shares with others.
-- A role session editing files outside its `write` folders.
+- A subagent changing git state in a checkout it shares with others
+- A role session editing files outside its `write` folders with the edit tools
 
-These catch accidents. They are not a security boundary.
+They catch accidents and are not a security boundary.
 
-## The other plugin
+## Documentation
 
-`kein-findings` holds recorded measurements of how Claude Code, Codex, Orca, hooks and subagents behave, each with the version it was measured on. Install it with `claude plugin install kein-findings@kein --scope user`; [Findings](docs/en/guides/findings.md) explains it.
+- [Getting started](docs/en/getting-started.md): install, first change, update, remove
+- [Skills](docs/en/skills.md): which one to use when
+- [Sessions and roles](docs/en/sessions-and-roles.md): tools and rules for each kind of work
+- [Reference](docs/en/reference.md): fields, commands, settings and files
+- [Design](docs/en/design.md): why it is built this way
+- [Findings](docs/en/findings.md): `kein-findings`, a separate plugin for recording how agent runtimes really behave
 
 ## Coming from 1.x
 
-1.x was also called `kein`, so updating it brings you 2.0, which is a rewrite. To stay on 1.x:
-
-```sh
-claude plugin uninstall kein@kein --scope user
-claude plugin install kein-legacy@kein --scope user
-```
-
-Its skills are then called `/kein-legacy:<name>`. The pages under [docs/](docs/README.md) describe 1.x.
-
-If you move to 2.0, the first session names what 1.x left behind, and `/kein:setup` cleans it up with you. The part that changes behaviour is prompt files: add a `for:` line to the files you keep in `.agents/kein/prompts/` and `~/.agents/kein/prompts/`. 2.0 gives a file without one to the lead and every role session, whatever its name: use `for: lead` in `lead.md` and `for: subagent` in `worker.md`.
+1.x was also called `kein`, so updating it brings you 2.0, a rewrite. Its first session names what 1.x left behind, and `/kein:setup` helps you clean it up. Instruction files need a `for:` line now; [Move from 1.x](docs/en/getting-started.md#move-from-1x) shows how, and how to stay on 1.x as `kein-legacy`.
 
 ## License
 

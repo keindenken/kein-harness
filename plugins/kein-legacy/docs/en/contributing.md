@@ -30,7 +30,7 @@ Do not write a model name in prompt prose. The model comes from the role's `tier
 
 - Run state and work products go under the directory that `ocs state-dir` prints, `.agents/kein/`. `runs/` is transient. `requirements/`, `plans/` and `handoff/` are records that are kept.
 - `.agents/kein/reports/` collects one `<run name>.md` per `ocs team` worker run, and reports that sessions in other projects leave in the harness. If the reports cause trouble, for example by moving the fingerprint of a run executing in this checkout or by making `git status` dirty, put that directory in `.gitignore`. Under `.agents/`, the `.gitignore` today excludes only `.agents/kein/runs/`.
-- Documents that agents keep reading go in `.agents/docs/`. The root `docs/` is for documents that people read, such as this one. The English source is in `docs/en/` and the Korean translation is at the same relative path under `docs/ko/`, and `README.md` pairs with `README.ko.md` the same way. When you change one side, change the other in the same commit.
+- Documents that agents keep reading go in `.agents/docs/`. Documents that people read about 1.x, such as this one, go in `plugins/kein-legacy/docs/`. The English source is in `en/` and the Korean translation is at the same relative path under `ko/`, and `README.md` pairs with `README.ko.md` the same way. When you change one side, change the other in the same commit.
 - Measurement results for a skill go in `.agents/docs/skills/<skill>/YYMMDD-<topic>.md`. Deferred work goes in `open.md` in the same folder, or in `.agents/docs/open-threads.md` when it belongs to no skill. When an item closes, move it to `closed.md` in the same folder or to `.agents/docs/closed-threads.md`, and do not delete it.
 
 ## Changing a skill or a prompt

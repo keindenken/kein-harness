@@ -12,7 +12,8 @@
 agents/                the role library, SOURCE. One file per role: a vendor-neutral
                        frontmatter (`description`, `tier`, `sandbox_mode`), then the body
 dev/                   tools that build and check the harness (`kein-dev`); never shipped
-docs/                  documentation people read
+docs/                  documentation people read about 2.0 and kein-findings; this page and
+                       the other 1.x pages are in plugins/kein-legacy/docs/
 README.md
 .claude-plugin/
   marketplace.json     the marketplace, at the root because that is the only place
@@ -191,7 +192,7 @@ Antigravity 제공자는 `agy -p`를 실행하는데, 이것은 자체 읽기 �
 
 `ocs team`에는 그런 플래그가 없습니다. 누가 요청했는지와 상관없이 런 디렉터리를 만들고 역할 프롬프트를 복사하므로, 사양, 시작 환경, Orca 핸들까지 기록하는 한계 비용은 작은 파일 몇 개입니다. 거기에 담긴 것은 레인이 실제로 어떤 홈, 모델, 샌드박스를 받았는지에 대한 유일한 기록이며, 플래그를 기억하는 데 의존하는 기록은 바로 그 논거가 지적하는 실패입니다. 그 논거는 `execute` 스킬의 레인 레퍼런스에 있으며, 거기서는 리드가 벤더 Executor의 벤더, 모델, 홈을 기록해야 한다는 요구를 뺐습니다. `ocs team`이 이미 그것들을 메커니즘으로 기록하므로, 잊을 수 있는 리드를 통하지 않기 때문입니다. 자료는 레인이 성공한 뒤가 아니라 각 조각이 알려지는 대로 쓰이므로, 일찍 죽은 레인도 그때까지 얻은 것을 남깁니다.
 
-브리지의 원래 요구사항은 [ask 브리지 요구사항](../../.agents/kein/requirements/260803-kein-ask-bridge.md)에 있습니다.
+브리지의 원래 요구사항은 [ask 브리지 요구사항](../../../../.agents/kein/requirements/260803-kein-ask-bridge.md)에 있습니다.
 
 ## Claude 서브에이전트
 

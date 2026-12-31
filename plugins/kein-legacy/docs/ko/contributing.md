@@ -30,7 +30,7 @@ dev/kein-dev check-agents
 
 - 런 상태와 작업 산출물은 `ocs state-dir`이 출력하는 디렉터리, `.agents/kein/` 아래에 둡니다. `runs/`는 임시입니다. `requirements/`, `plans/`, `handoff/`는 남기는 기록입니다.
 - `.agents/kein/reports/`에는 `ocs team` 워커 런마다 `<run name>.md` 하나, 그리고 다른 프로젝트의 세션이 하네스에 남기는 보고서가 모입니다. 보고서가 문제를 일으키면, 예를 들어 이 체크아웃에서 실행 중인 런의 fingerprint를 움직이거나 `git status`를 더럽히면, 이 디렉터리를 `.gitignore`에 넣으십시오. `.agents/` 아래에서 `.gitignore`가 현재 제외하는 것은 `.agents/kein/runs/`뿐입니다.
-- 에이전트가 꾸준히 읽는 문서는 `.agents/docs/`에 둡니다. 루트 `docs/`는 이 문서처럼 사람이 읽는 문서를 위한 곳입니다. 영어 원본은 `docs/en/`에, 한국어 번역은 `docs/ko/` 아래 같은 상대 경로에 있고, `README.md`는 `README.ko.md`와 같은 방식으로 짝을 이룹니다. 한쪽을 바꾸면 같은 커밋에서 다른 쪽도 바꾸십시오.
+- 에이전트가 꾸준히 읽는 문서는 `.agents/docs/`에 둡니다. 이 문서처럼 1.x에 대해 사람이 읽는 문서는 `plugins/kein-legacy/docs/`에 둡니다. 영어 원본은 `en/`에, 한국어 번역은 `ko/` 아래 같은 상대 경로에 있고, `README.md`는 `README.ko.md`와 같은 방식으로 짝을 이룹니다. 한쪽을 바꾸면 같은 커밋에서 다른 쪽도 바꾸십시오.
 - 스킬의 측정 결과는 `.agents/docs/skills/<skill>/YYMMDD-<topic>.md`에 둡니다. 보류한 일은 같은 폴더의 `open.md`에, 어느 스킬에도 속하지 않으면 `.agents/docs/open-threads.md`에 둡니다. 항목이 닫히면 지우지 말고 같은 폴더의 `closed.md` 또는 `.agents/docs/closed-threads.md`로 옮기십시오.
 
 ## 스킬이나 프롬프트 바꾸기

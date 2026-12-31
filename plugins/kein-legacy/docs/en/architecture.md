@@ -12,7 +12,8 @@ This page explains how the repository is laid out and why. It is for people who 
 agents/                the role library, SOURCE. One file per role: a vendor-neutral
                        frontmatter (`description`, `tier`, `sandbox_mode`), then the body
 dev/                   tools that build and check the harness (`kein-dev`); never shipped
-docs/                  documentation people read
+docs/                  documentation people read about 2.0 and kein-findings; this page and
+                       the other 1.x pages are in plugins/kein-legacy/docs/
 README.md
 .claude-plugin/
   marketplace.json     the marketplace, at the root because that is the only place
@@ -192,7 +193,7 @@ The provider runs with `CODEX_HOME` pinned to the operator's plain Codex home an
 
 `ocs team` has no such flag. It creates its run directory and copies the role prompt whether or not anyone asked, so the marginal cost of also recording the spec, the launch environment and the Orca handles is a few small files. What they hold is the only record of which home, model and sandbox a lane actually received, and a record that depends on remembering a flag is precisely the failure that argument names. That argument is the one in the `execute` skill's lane reference, which drops a requirement for the lead to record a vendor Executor's vendor, model and home, because `ocs team` already records them by mechanism and not through a lead who can forget. The material is written as each piece becomes known and not once the lane succeeds, so a lane that dies early still leaves what it got that far with.
 
-The original requirements for the bridge are in [the ask-bridge requirements](../../.agents/kein/requirements/260803-kein-ask-bridge.md).
+The original requirements for the bridge are in [the ask-bridge requirements](../../../../.agents/kein/requirements/260803-kein-ask-bridge.md).
 
 ## Claude subagents
 

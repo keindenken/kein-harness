@@ -1,22 +1,12 @@
 # Documentation / 문서
 
-These pages describe 1.x, now `kein-legacy`, except Findings. For 2.0 see the [README](../README.md). / Findings를 빼면 1.x(지금 이름은 `kein-legacy`)를 설명합니다. 2.0은 [README](../README.ko.md)를 보세요.
-
-Every page exists in English under `docs/en/` and in Korean under `docs/ko/` with the same relative path. / 모든 문서는 `docs/en/`의 영어판과 `docs/ko/`의 한국어판이 같은 상대 경로로 있습니다.
-
 | Page | English | 한국어 |
 | :--- | :--- | :--- |
-| Getting started | [getting-started.md](en/getting-started.md) | [getting-started.md](ko/getting-started.md) |
-| Concepts | [concepts.md](en/concepts.md) | [concepts.md](ko/concepts.md) |
-| Workflows | [guides/workflows.md](en/guides/workflows.md) | [guides/workflows.md](ko/guides/workflows.md) |
-| Cross-vendor workers | [guides/cross-vendor.md](en/guides/cross-vendor.md) | [guides/cross-vendor.md](ko/guides/cross-vendor.md) |
-| Customizing | [guides/customizing.md](en/guides/customizing.md) | [guides/customizing.md](ko/guides/customizing.md) |
-| Findings | [guides/findings.md](en/guides/findings.md) | [guides/findings.md](ko/guides/findings.md) |
-| Skills reference | [reference/skills.md](en/reference/skills.md) | [reference/skills.md](ko/reference/skills.md) |
-| Agents reference | [reference/agents.md](en/reference/agents.md) | [reference/agents.md](ko/reference/agents.md) |
-| CLI reference | [reference/cli.md](en/reference/cli.md) | [reference/cli.md](ko/reference/cli.md) |
-| Configuration reference | [reference/configuration.md](en/reference/configuration.md) | [reference/configuration.md](ko/reference/configuration.md) |
-| Architecture | [architecture.md](en/architecture.md) | [architecture.md](ko/architecture.md) |
-| Contributing | [contributing.md](en/contributing.md) | [contributing.md](ko/contributing.md) |
+| Install and finish one change / 설치와 첫 작업 | [Getting started](en/getting-started.md) | [시작하기](ko/getting-started.md) |
+| Which skill to use when / 스킬 고르기 | [Skills](en/skills.md) | [스킬](ko/skills.md) |
+| Give a kind of work its own tools and rules / 일마다 도구와 규칙 나누기 | [Sessions and roles](en/sessions-and-roles.md) | [세션과 역할](ko/sessions-and-roles.md) |
+| Fields, commands, settings and files / 필드, 명령, 설정, 파일 | [Reference](en/reference.md) | [레퍼런스](ko/reference.md) |
+| Why it is built this way / 이렇게 만든 이유 | [Design](en/design.md) | [설계](ko/design.md) |
+| The `kein-findings` plugin / `kein-findings` 플러그인 | [Findings](en/findings.md) | [Findings](ko/findings.md) |
 
-The project introduction is in the repository [README](../README.md) ([한국어](../README.ko.md)). / 프로젝트 소개는 저장소의 [README](../README.md)([한국어](../README.ko.md))에 있습니다.
+These describe 2.0. For 1.x, see the [`kein-legacy` documentation](../plugins/kein-legacy/docs/README.md). / 2.0을 설명합니다. 1.x는 [`kein-legacy` 문서](../plugins/kein-legacy/docs/README.md)에 있습니다.

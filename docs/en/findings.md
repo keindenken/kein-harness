@@ -1,8 +1,8 @@
 # Findings
 
-**English** | [한국어](../../ko/guides/findings.md)
+**English** | [한국어](../ko/findings.md)
 
-`kein-findings` is a second plugin, published in the same marketplace as `kein-legacy`. It lets an agent look up what has already been measured about how an agent runtime behaves (Claude Code, Codex, Orca, subagents, skills, hooks, sandboxes, headless runs) before it answers or designs on a belief about it, and lets it record a new measurement.
+`kein-findings` is a separate plugin in the same marketplace as `kein`. Either works without the other. It lets an agent look up what has already been measured about how an agent runtime behaves (Claude Code, Codex, Orca, subagents, skills, hooks, sandboxes, headless runs) before it answers or designs on a belief about it, and lets it record a new measurement.
 
 A finding is something that was run and observed, kept so the next session does not have to derive it again. A preference, a correction or the state of ongoing work is not a finding.
 
@@ -14,7 +14,7 @@ The findings themselves are not in the plugin. The plugin ships to everyone, and
 
 ## Install and enable
 
-Install it at user scope, so it is on in every project. This differs from `kein-legacy`, which is enabled per project: a measurement of how Claude Code or Codex behaves is wanted everywhere.
+Install it at user scope, so it is on in every project. A measurement of how Claude Code or Codex behaves is wanted everywhere.
 
 ```sh
 claude plugin install kein-findings@kein --scope user
