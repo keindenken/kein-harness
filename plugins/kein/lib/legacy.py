@@ -30,12 +30,14 @@ def machine(config):
 
 
 def prompts(root):
-    """1.x chose the receiving session by file name. In 2.0, without `for` the lead and every member get it."""
+    """1.x chose the receiving session by file name, `lead.md` and `lead.*.md` or the same with `worker`. In 2.0, without `for` the lead and every member get it."""
     for base in dict.fromkeys((Path.home(), Path(root))):
-        for name in ("lead", "worker"):
-            path = base / ".agents" / "kein" / "prompts" / f"{name}.md"
+        folder = base / ".agents" / "kein" / "prompts"
+        for path in (p for name in ("lead", "worker") for p in (folder / f"{name}.md", *sorted(folder.glob(f"{name}.*.md")))):
             text = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
-            if text.strip() and not text.startswith("---\n"):
+            if text.startswith("---\n") and "disable-in-toss" in text[4:].partition("\n---")[0]:
+                yield path, "a 1.x header, so no session gets it"
+            elif text.strip() and not text.startswith("---\n"):
                 yield path, "no `for:`, so the lead and every member get it"
 
 

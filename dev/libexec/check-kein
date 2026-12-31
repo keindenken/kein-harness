@@ -510,6 +510,7 @@ def leftovers_of_1x_are_told_once(r):
     assert not say(source="resume") and not (r.hook("lead", entry="sdk-cli", env={"KEIN_PROMPTS": "1"}), "from 1.x" in r.notice)[1]
     assert say() and "kein-standing-prompt.md" in r.notice and "rules/kein," not in r.notice and "/kein:setup" in r.notice and not say()
     (repo / "worker.md").write_text("W-rule"); assert say() and str(repo / "worker.md") in r.notice and not say()
+    (repo / "worker.rust.md").write_text("R-rule"); (repo / "lead.local.md").write_text("---\ndisable-in-toss: true\n---\nT-rule"); out = r.kein("doctor"); assert "worker.rust.md (no `for:`" in out and "lead.local.md (a 1.x header" in out and say(); (repo / "worker.rust.md").unlink(); (repo / "lead.local.md").unlink()  # 1.x also read `<name>.*.md` and one header of its own
     orca = home / ".orca/agent-hooks"; orca.mkdir(parents=True); (orca / "claude-statusline.sh").write_text("#!/bin/sh\n# >>> kein hud wrapper >>>\n"); out = r.kein("doctor"); assert out.count("Left over from 1.x") == 4, out
     (config / "skills/kein-legacy").mkdir(); out = r.kein("doctor"); assert out.count("Left over from 1.x") == 1 and "worker.md" in out  # on a computer using 1.x, the status line and links are not leftovers
     r.kein("open", "design", "x", "--name", "a"); (repo / "lead.md").write_text("L-rule"); assert not (r.hook("lead", session=r.member("a")["sessions"][-1], env={"KEIN_MEMBER": "a"}), "from 1.x" in r.notice)[1]

@@ -22,7 +22,7 @@ If `python3` is older than 3.9, the hooks and `kein` don't work: first tell the 
 
 If the state above shows `Left over from 1.x`, ask whether to clean that up before anything else. Show what was found and what you'd do in one go, and get approval. If the user still uses 1.x (`kein-legacy`) in other repositories, clean up only this repository's files.
 
-- **`lead.md` and `worker.md` in personal or repository instructions:** put a header at the top, `for: lead` in `lead.md` and `for: subagent` in `worker.md` (in 1.x a worker was a subagent). Lines pointing to `ocs` or 1.x skills (`execute`, `ralplan` and so on) have no counterpart in 2.0: propose deleting or changing them. 1.x doesn't read files that have `for`.
+- **`lead.md`, `worker.md` and files such as `worker.rust.md` in personal or repository instructions:** put a header at the top, `for: lead` in the lead's and `for: subagent` in the worker's (in 1.x a worker was a subagent). Replace a 1.x header (`disable-in-toss`). Lines pointing to `ocs` or 1.x skills (`execute`, `ralplan` and so on) have no counterpart in 2.0: propose deleting or changing them. 1.x doesn't read files that have `for`.
 - **Status line:** delete `~/.claude/kein/onboard/` first, then `~/.claude/kein/hud.json`. If Orca's `claude-statusline.sh` holds the block, take out only the lines from `# >>> kein hud wrapper` to `# <<< kein hud wrapper end`; the rest is Orca's. To keep a status line, turn it on under "Status line" below.
 - **Rule links:** delete only the link, not the file it points to.
 
