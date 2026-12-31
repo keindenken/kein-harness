@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "kein",
   "displayName": "Kein",
-  "version": "2.0.0-beta.3",
+  "version": "2.0.0-beta.4",
   "description": "A light harness that helps with interview, planning, implementation, checks and review, and starts sessions by role",
   "author": {
     "name": "kein"
